@@ -60,9 +60,13 @@ def test_fastapi_crud_dual_sse_rollback_regenerate_and_reload(tmp_path: Path) ->
         assert ev_resp.status_code == 200
         assert "event: async_post_done" in ev_resp.text
 
-        # State GET / PATCH
+        # State GET / PATCH & Messages GET
         st = client.get("/api/sessions/api_s1/state").json()
         assert st["turn_count"] == 1
+        msgs = client.get("/api/sessions/api_s1/messages").json()
+        assert len(msgs) == 2
+        assert msgs[0]["role"] == "user"
+        assert msgs[1]["role"] == "assistant"
         patched = client.patch("/api/sessions/api_s1/state", json={"updates": {"mood": "excited"}})
         assert patched.status_code == 200
         assert patched.json()["mood"] == "excited"
@@ -77,6 +81,7 @@ def test_fastapi_crud_dual_sse_rollback_regenerate_and_reload(tmp_path: Path) ->
         rb = client.post("/api/sessions/api_s1/rollback", json={"target_turn": 0})
         assert rb.status_code == 200
         assert rb.json()["turn_count"] == 0
+        assert client.get("/api/sessions/api_s1/messages").json() == []
 
         # Reload config
         assert client.post("/api/config/reload").json()["reloaded"] is True

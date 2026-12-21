@@ -1,0 +1,233 @@
+import {
+  Brain,
+  Clock,
+  RefreshCw,
+  RotateCcw,
+  Send,
+  ShieldAlert,
+  Sparkles,
+  Square,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import type { CharacterInfo, CharacterState, ChatBubble } from "../types";
+
+const EXPR_BADGE: Record<string, string> = {
+  happy: "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300",
+  shy: "bg-pink-100 text-pink-800 dark:bg-pink-500/20 dark:text-pink-300",
+  annoyed: "bg-rose-100 text-rose-800 dark:bg-rose-500/20 dark:text-rose-300",
+  surprised: "bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-300",
+  sad: "bg-indigo-100 text-indigo-800 dark:bg-indigo-500/20 dark:text-indigo-300",
+  neutral: "bg-slate-200 text-slate-700 dark:bg-slate-700/70 dark:text-slate-200",
+};
+
+interface ChatPaneProps {
+  character: CharacterInfo | null;
+  state: CharacterState | null;
+  bubbles: ChatBubble[];
+  activePath: string | null;
+  streaming: boolean;
+  onSend: (text: string) => void;
+  onStop: () => void;
+  onRegenerate: () => void;
+  onRollback: (targetTurn: number) => void;
+}
+
+export function ChatPane({
+  character,
+  state,
+  bubbles,
+  activePath,
+  streaming,
+  onSend,
+  onStop,
+  onRegenerate,
+  onRollback,
+}: ChatPaneProps) {
+  const [input, setInput] = useState("");
+  const endRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [bubbles.length, bubbles[bubbles.length - 1]?.content]);
+
+  const submit = () => {
+    const text = input.trim();
+    if (!text || streaming) return;
+    setInput("");
+    onSend(text);
+  };
+
+  const expr = state?.expression ?? "neutral";
+  const exprClass = EXPR_BADGE[expr] ?? EXPR_BADGE.neutral;
+  const hasTurns = bubbles.length > 0;
+
+  return (
+    <section className="flex h-full min-h-0 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+      {/* Status Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-2.5 dark:border-slate-800">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-pink-500 to-amber-400 text-base font-bold text-white shadow-sm">
+            {character?.name?.[0] ?? "A"}
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-semibold">{character?.name ?? "未选择角色"}</span>
+              <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${exprClass}`}>
+                expr:{expr}
+              </span>
+              {state?.mood && (
+                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                  mood:{state.mood}
+                </span>
+              )}
+            </div>
+            <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+              <Clock className="h-3 w-3" />
+              <span>
+                {state?.scene.location || "-"} ({state?.scene.time_of_day || "-"})
+              </span>
+              <span>·</span>
+              <span>
+                {state?.relationship_stage ?? "-"} ({state?.affection ?? 0})
+              </span>
+            </div>
+          </div>
+        </div>
+        {activePath && (
+          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+            <Sparkles className="h-3 w-3" />
+            {activePath}
+          </span>
+        )}
+      </div>
+
+      {/* Messages */}
+      <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
+        {bubbles.length === 0 ? (
+          <div className="flex h-full flex-col items-center justify-center text-center text-sm text-slate-400">
+            <Sparkles className="mb-2 h-8 w-8 opacity-40" />
+            <p>发送一句消息开始测试流式对话与 4 层硬门禁</p>
+            <p className="mt-1 text-xs opacity-75">
+              右侧实时展示 Trace 瀑布、Prefix Cache 命中率、内心独白与状态机
+            </p>
+          </div>
+        ) : (
+          bubbles.map((b) => (
+            <div
+              key={b.id}
+              className={`group flex flex-col ${b.role === "user" ? "items-end" : "items-start"}`}
+            >
+              {b.role === "assistant" && b.thought && (
+                <details className="mb-1 max-w-[85%] rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-500 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-400">
+                  <summary className="flex cursor-pointer items-center gap-1 select-none font-medium">
+                    <Brain className="h-3 w-3 text-violet-500" />
+                    隐藏内心独白（不进气泡）
+                  </summary>
+                  <p className="mt-1 whitespace-pre-wrap leading-relaxed">{b.thought}</p>
+                </details>
+              )}
+
+              <div
+                className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed shadow-xs ${
+                  b.role === "user"
+                    ? "bg-indigo-600 text-white"
+                    : "border border-slate-200 bg-slate-50 text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                }`}
+              >
+                {b.role === "assistant" && b.expression && (
+                  <span
+                    className={`mr-1.5 inline-block rounded px-1.5 py-0.5 text-[10px] font-medium align-middle ${
+                      EXPR_BADGE[b.expression] ?? EXPR_BADGE.neutral
+                    }`}
+                  >
+                    {b.expression}
+                  </span>
+                )}
+                <span className="whitespace-pre-wrap">{b.content || (b.streaming ? "…" : "")}</span>
+                {b.replaced && (
+                  <span className="ml-2 inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                    <ShieldAlert className="h-3 w-3" />
+                    已替换
+                  </span>
+                )}
+                {b.aborted && (
+                  <span className="ml-2 rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-medium text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
+                    已中断
+                  </span>
+                )}
+              </div>
+
+              {b.role === "assistant" && !b.streaming && (
+                <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-400 opacity-0 transition-opacity group-hover:opacity-100">
+                  <span>Turn #{b.turnIndex}</span>
+                  <button
+                    type="button"
+                    disabled={streaming}
+                    onClick={() => onRollback(Math.max(0, b.turnIndex - 1))}
+                    className="inline-flex items-center gap-0.5 hover:text-rose-500 disabled:opacity-40"
+                    title="回退到本轮之前"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    回退到此轮前
+                  </button>
+                </div>
+              )}
+            </div>
+          ))
+        )}
+        <div ref={endRef} />
+      </div>
+
+      {/* Composer */}
+      <div className="border-t border-slate-200 p-3 dark:border-slate-800">
+        <div className="flex items-end gap-2">
+          <textarea
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                submit();
+              }
+            }}
+            rows={2}
+            placeholder="输入消息（Enter 发送，Shift+Enter 换行）..."
+            className="flex-1 resize-none rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+          />
+          <div className="flex flex-col gap-1.5">
+            {streaming ? (
+              <button
+                type="button"
+                onClick={onStop}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 text-xs font-medium text-white hover:bg-rose-700"
+              >
+                <Square className="h-3.5 w-3.5 fill-current" />
+                停止
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={submit}
+                disabled={!input.trim()}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-40"
+              >
+                <Send className="h-3.5 w-3.5" />
+                发送
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={!hasTurns || streaming}
+              onClick={onRegenerate}
+              className="inline-flex h-7 items-center justify-center gap-1 rounded-lg border border-slate-300 px-2.5 text-[11px] text-slate-600 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              title="重新生成上一轮"
+            >
+              <RefreshCw className="h-3 w-3" />
+              重生
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

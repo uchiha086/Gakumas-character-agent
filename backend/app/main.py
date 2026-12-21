@@ -28,7 +28,9 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from backend.adapters.asset_loader import FileSystemAssetProvider, load_dotenv_file
@@ -103,6 +105,13 @@ def create_app(
             await store.close()
 
     app = FastAPI(title="anime-character-agent", version="2.1.0", lifespan=lifespan)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
     app.state.assets = assets
     app.state.store = store
     app.state.orchestrator = orchestrator
@@ -267,6 +276,18 @@ def create_app(
         traces = await store.get_traces(session_id, execution_path=execution_path, limit=limit)
         return [t.model_dump(mode="json") for t in traces]
 
+    @app.get("/api/sessions/{session_id}/messages")
+    async def list_messages(
+        session_id: str,
+        from_turn: int = Query(default=0, ge=0),
+    ) -> list[dict[str, Any]]:
+        try:
+            await store.get_state(session_id)
+        except SessionNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        msgs = await store.get_messages(session_id, from_turn=from_turn)
+        return [m.model_dump(mode="json") for m in msgs]
+
     @app.post("/api/config/reload")
     async def reload_config() -> dict[str, Any]:
         try:
@@ -277,6 +298,10 @@ def create_app(
             "reloaded": True,
             "characters": [c.id for c in assets.list_characters()],
         }
+
+    dist_dir = root / "frontend" / "dist"
+    if dist_dir.is_dir():
+        app.mount("/", StaticFiles(directory=str(dist_dir), html=True), name="frontend")
 
     return app
 
