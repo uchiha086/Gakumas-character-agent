@@ -69,10 +69,16 @@
         "deflect_in_character": { "type": "boolean" }
       }
     },
+    "memory_journal": { "type": "boolean" },
+    "request_hash": { "type": "string" },
+    "dialogue_model": { "type": "string" },
+    "sampling": { "type": "object", "additionalProperties": { "type": "number" } },
     "router_decision": {
       "type": "object",
       "properties": {
         "intent": { "type": "string" },
+        "rag_query_rewrite": { "type": "string" },
+        "fallback_reason": { "type": "string" },
         "user_emotion": { "type": "string" },
         "need_episodic_rag": { "type": "boolean" },
         "need_lorebook": { "type": "boolean" },
@@ -106,7 +112,9 @@
     "agent_loop": {
       "type": "object",
       "properties": {
-        "steps_taken": { "type": "integer" },
+        "steps_taken": { "type": "integer", "minimum": 0, "maximum": 2 },
+        "stop_reason": { "type": "string" },
+        "rejection_reason": { "type": "string" },
         "inner_monologue": { "type": "string" },
         "tool_calls": { "type": "array", "items": { "type": "object" } }
       }

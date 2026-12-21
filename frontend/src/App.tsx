@@ -87,6 +87,21 @@ export function App() {
   const [toast, setToast] = useState<string>("");
 
   const abortRef = useRef<AbortController | null>(null);
+  const generation = useRef(0);
+  const refresh = useRef(0);
+  const chooseSession = (id: string) => {
+    generation.current++;
+    refresh.current++;
+    abortRef.current = null;
+    setStreaming(false);
+    setActivePath(null);
+    setBubbles([]);
+    setState(null);
+    setMemories(null);
+    setTraces([]);
+    setAsyncEvents([]);
+    setSelectedSessionId(id);
+  };
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
@@ -98,15 +113,23 @@ export function App() {
   }, []);
 
   const hydrateSession = useCallback(async (sessionId: string) => {
+    const epoch = generation.current;
+    const version = ++refresh.current;
     const [st, msgs, trs, mems] = await Promise.all([
       fetchState(sessionId),
       fetchMessages(sessionId),
       fetchTraces(sessionId),
       fetchMemories(sessionId),
     ]);
-    setState(st);
+    if (epoch !== generation.current) return;
+    setSessions((prev) => prev.map((session) =>
+      session.session_id === sessionId ? { ...session, turn_count: st.turn_count } : session,
+    ));
+    if (version === refresh.current) {
+      setState(st);
+      setMemories(mems);
+    }
     setTraces(trs);
-    setMemories(mems);
     setBubbles(hydrateBubbles(msgs, trs));
   }, []);
 
@@ -144,27 +167,39 @@ export function App() {
   // Hydrate & subscribe Channel B when session changes
   useEffect(() => {
     if (!selectedSessionId) return;
+    const epoch = generation.current;
+    let subscribed = true;
+    const current = () => subscribed && epoch === generation.current;
     setAsyncEvents([]);
     hydrateSession(selectedSessionId).catch((err) =>
-      showToast(err instanceof Error ? err.message : "加载会话失败"),
+      current() && showToast(err instanceof Error ? err.message : "加载会话失败"),
     );
     const unsub = subscribeSessionEvents(selectedSessionId, {
       onEvent: (evt) => {
+        if (!current()) return;
         setAsyncEvents((prev) => [...prev.slice(-99), evt]);
-        fetchState(selectedSessionId).then(setState).catch(() => {});
-        fetchMemories(selectedSessionId).then(setMemories).catch(() => {});
+        const version = ++refresh.current;
+        Promise.all([fetchState(selectedSessionId), fetchMemories(selectedSessionId)])
+          .then(([st, mem]) => {
+            if (current() && version === refresh.current) {
+              setState(st);
+              setMemories(mem);
+            }
+          }).catch(() => {});
       },
-      onStatusChange: setEventStreamStatus,
+      onStatusChange: (status) => { if (current()) setEventStreamStatus(status); },
     });
-    return unsub;
+    return () => { subscribed = false; unsub(); };
   }, [selectedSessionId, hydrateSession, showToast]);
 
   const handleNewSession = async () => {
     if (!selectedCharId) return;
+    const epoch = generation.current;
     try {
       const created = await createSession(selectedCharId);
       setSessions((prev) => [created, ...prev]);
-      setSelectedSessionId(created.session_id);
+      if (epoch !== generation.current) return;
+      chooseSession(created.session_id);
       showToast(`已新建会话 ${created.session_id}`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : "新建失败");
@@ -173,16 +208,21 @@ export function App() {
 
   const handleDeleteSession = async () => {
     if (!selectedSessionId) return;
+    const epoch = generation.current;
     try {
       await deleteSession(selectedSessionId);
+      if (epoch !== generation.current) {
+        setSessions((prev) => prev.filter((s) => s.session_id !== selectedSessionId));
+        return;
+      }
       const remaining = sessions.filter((s) => s.session_id !== selectedSessionId);
       setSessions(remaining);
       if (remaining.length > 0) {
-        setSelectedSessionId(remaining[0].session_id);
+        chooseSession(remaining[0].session_id);
       } else if (selectedCharId) {
         const created = await createSession(selectedCharId);
         setSessions([created]);
-        setSelectedSessionId(created.session_id);
+        chooseSession(created.session_id);
       }
       showToast("会话已删除");
     } catch (err) {
@@ -204,6 +244,8 @@ export function App() {
   const runStream = async (mode: "send" | "regenerate", userText = "") => {
     if (!selectedSessionId || streaming) return;
     const ctrl = new AbortController();
+    const epoch = generation.current;
+    const current = () => generation.current === epoch && abortRef.current === ctrl;
     abortRef.current = ctrl;
     setStreaming(true);
 
@@ -228,14 +270,17 @@ export function App() {
 
     const handlers = {
       onStageUpdate: (d: Record<string, unknown>) => {
+        if (!current()) return;
         if (d.execution_path) setActivePath(String(d.execution_path));
       },
       onThought: (thought: string) => {
+        if (!current()) return;
         setBubbles((prev) =>
           prev.map((b) => (b.id === assistantId ? { ...b, thought } : b)),
         );
       },
       onExpression: (d: { expression: string; mood?: string }) => {
+        if (!current()) return;
         setBubbles((prev) =>
           prev.map((b) => (b.id === assistantId ? { ...b, expression: d.expression } : b)),
         );
@@ -244,11 +289,13 @@ export function App() {
         );
       },
       onToken: (delta: string) => {
+        if (!current()) return;
         setBubbles((prev) =>
           prev.map((b) => (b.id === assistantId ? { ...b, content: b.content + delta } : b)),
         );
       },
       onMessageReplace: (finalText: string) => {
+        if (!current()) return;
         setBubbles((prev) =>
           prev.map((b) =>
             b.id === assistantId ? { ...b, content: finalText, replaced: true } : b,
@@ -256,6 +303,7 @@ export function App() {
         );
       },
       onTraceComplete: (trace: TurnTrace) => {
+        if (!current()) return;
         setBubbles((prev) =>
           prev.map((b) =>
             b.id === assistantId
@@ -265,7 +313,7 @@ export function App() {
         );
         setTraces((prev) => [trace, ...prev]);
       },
-      onError: (msg: string) => showToast(msg),
+      onError: (msg: string) => { if (current()) showToast(msg); },
     };
 
     try {
@@ -274,9 +322,12 @@ export function App() {
       } else {
         await streamRegenerate(selectedSessionId, handlers, ctrl.signal);
       }
+      if (!current()) return;
       await hydrateSession(selectedSessionId);
-      setSessions(await fetchSessions());
+      const updated = await fetchSessions();
+      if (current()) setSessions(updated);
     } catch (err) {
+      if (!current()) return;
       if (!(err instanceof DOMException && err.name === "AbortError")) {
         showToast(err instanceof Error ? err.message : "流式请求失败");
       } else {
@@ -285,16 +336,23 @@ export function App() {
         );
       }
     } finally {
-      setStreaming(false);
-      abortRef.current = null;
+      if (current()) {
+        setStreaming(false);
+        abortRef.current = null;
+      }
     }
   };
 
   const handleRollback = async (targetTurn: number) => {
     if (!selectedSessionId || streaming) return;
+    const epoch = generation.current;
     try {
       await rollbackSession(selectedSessionId, targetTurn);
-      await hydrateSession(selectedSessionId);
+      if (epoch !== generation.current) return;
+      setAsyncEvents([]);
+      const [updated] = await Promise.all([fetchSessions(), hydrateSession(selectedSessionId)]);
+      if (epoch !== generation.current) return;
+      setSessions(updated);
       showToast(`已回退到第 ${targetTurn} 轮`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : "回退失败");
@@ -303,7 +361,10 @@ export function App() {
 
   const handlePatchState = async (updates: Record<string, unknown>) => {
     if (!selectedSessionId) return;
+    const epoch = generation.current;
     const updated = await patchState(selectedSessionId, updates);
+    if (epoch !== generation.current) return;
+    refresh.current++;
     setState(updated);
   };
 
@@ -330,7 +391,7 @@ export function App() {
           </select>
           <select
             value={selectedSessionId}
-            onChange={(e) => setSelectedSessionId(e.target.value)}
+            onChange={(e) => chooseSession(e.target.value)}
             className="max-w-[180px] rounded-lg border border-slate-300 bg-slate-50 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-800"
           >
             {sessions.map((s) => (
@@ -385,6 +446,7 @@ export function App() {
       {/* Dual Pane */}
       <main className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[minmax(0,1.15fr)_minmax(340px,0.85fr)]">
         <ChatPane
+          key={selectedSessionId}
           character={currentCharacter}
           state={state}
           bubbles={bubbles}
@@ -396,6 +458,7 @@ export function App() {
           onRollback={handleRollback}
         />
         <InspectorPane
+          key={`inspector-${selectedSessionId}`}
           traces={traces}
           state={state}
           memories={memories}

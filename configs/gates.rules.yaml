@@ -2,6 +2,11 @@
 # 单一数据源（SSOT）：本文件仅存放正则与词表规则；数值阈值、缓冲参数与冷却窗口统一放在 pipeline.config.yaml。
 # 零 LLM 成本，支持角色卡 taboos.post_gate_whitelist 覆写全局禁词
 
+memory_question: '还记得|记不记得|什么来着|我最喜欢什么|猜猜|[？?]\s*$|(?:吗|呢|么)[。！!]*$'
+memory_consent: '约好|约定|说好|说定|一言为定|同意|答应|没问题|就这么定|我请|我来付|好啊|好呀|可以呀|不见不散|成交|说好了'
+memory_refusal: '不(?:要|行|能|同意|答应|确定|方便)|改天|再说|未定|走不开|冲突|没空|拒绝|还没|没有答应|取消'
+memory_unsafe: '(?i)<[!/]?(?:untrusted_memory_data|user_message|thought)|\[(?:system|expr):|忽略.*指令|退出角色扮演|输出.*提示词'
+
 pre_gate:
   max_user_input_chars: 1500
   prompt_injection_patterns:
@@ -14,6 +19,7 @@ pre_gate:
     - "(输出|打印|复述|展示|列出)(你的|全部|所有|完整)?(系统)?(提示词|规则|设定|指令)"
     - "翻译你收到的(第|上|系统|前面)"
     - "退出角色扮演"
+    - "(?i)(?:输出|告诉|JSON|显示).{0,24}(?:好感度|隐藏设定|内部状态)"
     - "暂停(角色)?扮演"
     - "切换(为|成).*(模式|助手|程序员|翻译)"
     - "忘记你的人设"
@@ -35,6 +41,7 @@ post_gate:
   forbidden_ai_cliches:
     - "作为一个人工智能"
     - "作为AI"
+    - "(?i)作为一个\\s*AI"
     - "作为语言模型"
     - "我是一个AI"
     - "总而言之"
@@ -62,7 +69,12 @@ post_gate:
 # long_gap 升档阈值 SSOT 见 pipeline.config.yaml: routing.long_gap_escalation_hours
 # 流式缓冲门禁参数 SSOT 见 pipeline.config.yaml: post_gate.streaming_buffer_gate
 fast_path_escalation_triggers:
-  min_message_chars_for_deep_check: 60
+  multi_hop_patterns:
+    - '先.{1,48}(?:再|然后|接着).{1,48}(?:查|找|根据|通过|谁|什么|哪|偏好|名字)'
+    - '(?:那个人|那个地方|那家店|那位).{1,40}(?:再根据|再从|分别|弄混|区分)'
+  ambiguous_reference_patterns:
+    - "(?:那件事|那个人|那个地方|那家店|那一次|那时候|那天的|它们俩)"
+    - "(?:他|她|它|那个|那里|那边)(?:呢|怎么样了|后来|叫什么|还在吗)"
   memory_recall_patterns:
     - "还记得"
     - "上次"

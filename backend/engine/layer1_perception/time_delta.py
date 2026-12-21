@@ -33,6 +33,11 @@ class TimeDeltaHook:
         self._config = config
         self._tz = _resolve_tz(config.timezone)
 
+    def local_time(self, instant: datetime) -> datetime:
+        if instant.tzinfo is None:
+            instant = instant.replace(tzinfo=timezone.utc)
+        return instant.astimezone(self._tz)
+
     def _map_gap_bucket(self, elapsed_minutes: float) -> str:
         buckets = self._config.gap_buckets_minutes
         if elapsed_minutes <= buckets.continuous:

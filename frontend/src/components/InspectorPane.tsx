@@ -1,5 +1,6 @@
 import { Activity, BookOpen, Database, Radio, Save } from "lucide-react";
 import { useEffect, useState } from "react";
+import { ReplayPanel } from "./ReplayPanel";
 import type {
   AsyncSessionEvent,
   CharacterState,
@@ -60,8 +61,8 @@ export function InspectorPane({
   const [saveMsg, setSaveMsg] = useState<string>("");
 
   useEffect(() => {
-    if (traces.length > 0 && !traces.some((t) => t.trace_id === selectedTraceId)) {
-      setSelectedTraceId(traces[0].trace_id);
+    if (selectedTraceId && !traces.some((t) => t.trace_id === selectedTraceId)) {
+      setSelectedTraceId("");
     }
   }, [traces, selectedTraceId]);
 
@@ -158,7 +159,7 @@ export function InspectorPane({
                   <span className="text-slate-500">轮次：</span>
                   <select
                     value={activeTrace?.trace_id ?? ""}
-                    onChange={(e) => setSelectedTraceId(e.target.value)}
+                    onChange={(e) => setSelectedTraceId(e.target.value === traces[0]?.trace_id ? "" : e.target.value)}
                     className="flex-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
                   >
                     {traces.map((t) => (
@@ -167,6 +168,11 @@ export function InspectorPane({
                       </option>
                     ))}
                   </select>
+                  {selectedTraceId && (
+                    <button type="button" className="shrink-0 text-indigo-500" onClick={() => setSelectedTraceId("")}>
+                      已锁定 · 回到最新
+                    </button>
+                  )}
                 </div>
 
                 {activeTrace && (
@@ -175,7 +181,7 @@ export function InspectorPane({
                       <KpiCard label="执行通道" value={activeTrace.execution_path} />
                       <KpiCard
                         label="可见 TTFT"
-                        value={`${activeTrace.latency_ms.visible_ttft_ms} ms`}
+                        value={activeTrace.latency_ms.visible_ttft_ms ? `${activeTrace.latency_ms.visible_ttft_ms} ms` : "无首字"}
                         sub={`raw ${activeTrace.latency_ms.raw_ttft_ms} ms`}
                       />
                       <KpiCard
@@ -189,6 +195,8 @@ export function InspectorPane({
                         sub={`retries=${activeTrace.post_gate.retries}`}
                       />
                     </div>
+
+                    <ReplayPanel key={activeTrace.trace_id} trace={activeTrace} />
 
                     {/* Layer Latency Waterfall */}
                     <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">

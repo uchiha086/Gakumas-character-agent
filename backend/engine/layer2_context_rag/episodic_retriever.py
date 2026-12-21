@@ -66,13 +66,13 @@ class HybridEpisodicRetriever:
                 q_vec = await self._embed.embed_query(query)
             if q_vec:
                 vec_candidates = await self._store.search_episodic_vectors(
-                    character_id, session_id, q_vec, top_k=30
+                    character_id, session_id, q_vec, top_k=30, now=current
                 )
             else:
                 vec_candidates = []
 
         bm25_ids = await self._store.search_episodic_bm25(
-            character_id, session_id, query, top_k=10
+            character_id, session_id, query, top_k=10, now=current
         )
         bm25_rank_map = {mid: idx + 1 for idx, mid in enumerate(bm25_ids)}
         vec_rank_map = {mem.id: idx + 1 for idx, (mem, _) in enumerate(vec_candidates)}
@@ -89,11 +89,16 @@ class HybridEpisodicRetriever:
         admitted: list[tuple[float, MemorySnippet, RagHitTrace]] = []
         dropped = 0
         for mid, mem in mem_map.items():
+            if mem.expired_at(current):
+                continue
             raw_cos = cos_map[mid]
             bm_rank = bm25_rank_map.get(mid)
             # Stage 1: pure-cosine admission gate
             passed_vec = raw_cos >= sem_thr
-            passed_bm25 = bm_rank is not None and raw_cos >= bm25_floor
+            short_exact = (2 <= len(query) <= self._config.short_query_chars
+                           and (query in mem.content or query in mem.entities))
+            floor = self._config.short_exact_cosine_floor if short_exact else bm25_floor
+            passed_bm25 = bm_rank is not None and raw_cos >= floor
             if not (passed_vec or passed_bm25):
                 dropped += 1
                 continue

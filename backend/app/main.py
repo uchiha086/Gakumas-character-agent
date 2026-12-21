@@ -7,6 +7,7 @@ Endpoints (Phase 1A):
   - GET    /api/sessions
   - DELETE /api/sessions/{session_id}
   - POST   /api/chat/stream               (Channel A SSE, closes after trace_complete)
+  - POST   /api/chat/replay
   - GET    /api/sessions/{session_id}/events (Channel B SSE, supports Last-Event-ID)
   - POST   /api/sessions/{session_id}/regenerate
   - POST   /api/sessions/{session_id}/rollback
@@ -27,11 +28,12 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, Header, HTTPException, Query, Request
+from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+from starlette.types import Receive, Scope, Send
 
 from backend.adapters.asset_loader import FileSystemAssetProvider, load_dotenv_file
 from backend.adapters.deepseek_client import DeepSeekLLMClient
@@ -39,13 +41,14 @@ from backend.adapters.embedding_provider import FastEmbedProvider
 from backend.adapters.jieba_tokenizer import PerCharacterJiebaTokenizer
 from backend.adapters.sqlite_store import SQLiteSessionStore
 from backend.engine.orchestrator import TurnOrchestrator
+from backend.engine.replay import ReplayMismatch, ReplayRequest, ReplayUnavailable
 from backend.engine.shared.errors import (
     CharacterNotFoundError,
     ConfigValidationError,
     SessionConflictError,
     SessionNotFoundError,
 )
-from backend.engine.shared.models import STAGE_ORDER
+from backend.engine.shared.models import STAGE_ORDER, RelationshipStage, SceneState
 from backend.engine.shared.protocols import EmbeddingProviderProtocol, LLMClientProtocol
 
 _STAGE_RANK = {stage: idx for idx, stage in enumerate(STAGE_ORDER)}
@@ -59,6 +62,33 @@ def _format_sse(event: str, data: dict[str, Any], *, event_id: int | None = None
     return f"{prefix}event: {event}\ndata: {payload}\n\n"
 
 
+class TurnResponse(StreamingResponse):
+    """Cancel the upstream iterator on disconnect, not the pending SQLite commit."""
+
+    def __init__(self, events: AsyncIterator[str], disconnected: asyncio.Event) -> None:
+        super().__init__(events, media_type="text/event-stream")
+        self.disconnected = disconnected
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        async def watch() -> None:
+            await self.listen_for_disconnect(receive)
+            self.disconnected.set()
+
+        async def deliver(message: Any) -> None:
+            if not self.disconnected.is_set():
+                try:
+                    await send(message)
+                except OSError:
+                    self.disconnected.set()
+
+        watcher = asyncio.create_task(watch())
+        try:
+            await self.stream_response(deliver)
+        finally:
+            watcher.cancel()
+            await asyncio.gather(watcher, return_exceptions=True)
+
+
 class CreateSessionRequest(BaseModel):
     character_id: str
     session_id: str | None = None
@@ -69,12 +99,36 @@ class ChatStreamRequest(BaseModel):
     user_input: str = Field(min_length=1)
 
 
-class RollbackRequest(BaseModel):
+class RollbackRequest(BaseModel, strict=True):
     target_turn: int = Field(ge=0)
 
 
-class PatchStateRequest(BaseModel):
-    updates: dict[str, Any] = Field(default_factory=dict)
+class DebugScene(SceneState, extra="forbid", strict=True):
+    pass
+
+
+class DebugUpdates(BaseModel, extra="forbid", strict=True):
+    mood: str | None = None
+    expression: str | None = None
+    affection: float | None = Field(default=None, ge=0, le=100)
+    relationship_stage: RelationshipStage | None = None
+    scene: DebugScene | None = None
+    next_turn_anchor: str | None = None
+    custom_flags: dict[str, bool] | None = None
+    rolling_summary: str | None = None
+    last_interaction_at: None = None
+
+    @model_validator(mode="after")
+    def valid_update(self) -> DebugUpdates:
+        if not self.model_fields_set or any(
+            getattr(self, k) is None for k in self.model_fields_set - {"last_interaction_at"}
+        ):
+            raise ValueError("状态更新不能为空")
+        return self
+
+
+class PatchStateRequest(BaseModel, extra="forbid"):
+    updates: DebugUpdates
 
 
 def _load_all_jieba_terms(
@@ -182,9 +236,12 @@ def create_app(
         sid = req.session_id or f"sess_{uuid.uuid4().hex[:10]}"
         try:
             init_state = assets.get_initial_state(req.character_id, sid)
+            with orchestrator.reserve_session(sid):
+                summary = await store.create_session(init_state)
+        except SessionConflictError as exc:
+            raise HTTPException(409, detail=str(exc)) from exc
         except CharacterNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        summary = await store.create_session(init_state)
         return summary.model_dump(mode="json")
 
     @app.get("/api/sessions")
@@ -196,14 +253,19 @@ def create_app(
 
     @app.delete("/api/sessions/{session_id}")
     async def delete_session(session_id: str) -> dict[str, Any]:
-        await orchestrator.async_queue.drain_session(session_id)
-        deleted = await store.delete_session(session_id)
+        try:
+            with orchestrator.reserve_session(session_id):
+                await orchestrator.async_queue.drain_session(session_id)
+                deleted = await store.delete_session(session_id)
+                await orchestrator.async_queue.retire(session_id)
+        except (SessionConflictError, asyncio.TimeoutError) as exc:
+            raise HTTPException(409, detail="会话正在处理其他操作") from exc
         if not deleted:
             raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found.")
         return {"deleted": True, "session_id": session_id}
 
     @app.post("/api/chat/stream")
-    async def chat_stream(req: ChatStreamRequest, request: Request) -> StreamingResponse:
+    async def chat_stream(req: ChatStreamRequest) -> StreamingResponse:
         try:
             await store.get_state(req.session_id)
         except SessionNotFoundError as exc:
@@ -215,12 +277,14 @@ def create_app(
                 detail=f"Session '{req.session_id}' already has an active turn.",
             )
 
+        disconnected = asyncio.Event()
+
         async def event_gen() -> AsyncIterator[str]:
             try:
                 async for evt in orchestrator.run_turn_stream(
                     session_id=req.session_id,
                     user_input=req.user_input,
-                    is_disconnected=request.is_disconnected,
+                    disconnected=disconnected,
                 ):
                     yield _format_sse(evt.event, evt.data)
             except SessionConflictError as exc:
@@ -228,7 +292,7 @@ def create_app(
             except Exception as exc:
                 yield _format_sse("error", {"code": "internal_error", "message": str(exc)})
 
-        return StreamingResponse(event_gen(), media_type="text/event-stream")
+        return TurnResponse(event_gen(), disconnected)
 
     @app.get("/api/sessions/{session_id}/events")
     async def session_events(
@@ -250,15 +314,21 @@ def create_app(
 
         async def event_gen() -> AsyncIterator[str]:
             missed = orchestrator.async_queue.get_events_since(session_id, last_id)
-            for evt in missed:
-                yield _format_sse(evt.event, evt.data, event_id=evt.event_id)
-            if once:
-                return
             sub = orchestrator.async_queue.subscribe(session_id)
             try:
-                while True:
-                    evt = await asyncio.wait_for(sub.get(), timeout=15.0)
+                for evt in missed:
                     yield _format_sse(evt.event, evt.data, event_id=evt.event_id)
+                if once:
+                    return
+                while True:
+                    try:
+                        evt = await asyncio.wait_for(sub.get(), timeout=15.0)
+                    except asyncio.TimeoutError:
+                        yield ": keepalive\n\n"
+                        continue
+                    yield _format_sse(evt.event, evt.data, event_id=evt.event_id)
+                    if evt.event == "session_deleted":
+                        return
             except (asyncio.TimeoutError, asyncio.CancelledError):
                 return
             finally:
@@ -267,25 +337,33 @@ def create_app(
         return StreamingResponse(event_gen(), media_type="text/event-stream")
 
     @app.post("/api/sessions/{session_id}/regenerate")
-    async def regenerate(session_id: str, request: Request) -> StreamingResponse:
+    async def regenerate(session_id: str) -> StreamingResponse:
         try:
             await store.get_state(session_id)
         except SessionNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-        async def event_gen() -> AsyncIterator[str]:
-            async for evt in orchestrator.regenerate_last_turn(
-                session_id=session_id,
-                is_disconnected=request.is_disconnected,
-            ):
-                yield _format_sse(evt.event, evt.data)
+        disconnected = asyncio.Event()
 
-        return StreamingResponse(event_gen(), media_type="text/event-stream")
+        async def event_gen() -> AsyncIterator[str]:
+            try:
+                async for evt in orchestrator.regenerate_last_turn(
+                    session_id=session_id, disconnected=disconnected,
+                ):
+                    yield _format_sse(evt.event, evt.data)
+            except (SessionConflictError, asyncio.TimeoutError) as exc:
+                yield _format_sse("error", {"code": "conflict", "message": str(exc)})
+
+        return TurnResponse(event_gen(), disconnected)
 
     @app.post("/api/sessions/{session_id}/rollback")
     async def rollback(session_id: str, req: RollbackRequest) -> dict[str, Any]:
         try:
             state = await orchestrator.rollback_session(session_id, req.target_turn)
+        except ValueError as exc:
+            raise HTTPException(422, detail=str(exc)) from exc
+        except (SessionConflictError, asyncio.TimeoutError) as exc:
+            raise HTTPException(409, detail=str(exc) or "后台任务未排空") from exc
         except SessionNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return state.model_dump(mode="json")
@@ -301,7 +379,19 @@ def create_app(
     @app.patch("/api/sessions/{session_id}/state")
     async def patch_state(session_id: str, req: PatchStateRequest) -> dict[str, Any]:
         try:
-            state = await store.update_state_columns(session_id, req.updates)
+            with orchestrator.reserve_session(session_id):
+                await orchestrator.async_queue.drain_session(session_id)
+                updates = req.updates.model_dump(exclude_unset=True)
+                if "scene" in updates or "expression" in updates:
+                    current = await store.get_state(session_id)
+                    if "scene" in updates:
+                        updates["scene"] = {**current.scene.model_dump(), **updates["scene"]}
+                    if ("expression" in updates and updates["expression"] not in
+                            assets.get_character_card(current.character_id).expressions):
+                        raise HTTPException(422, detail="表情不在角色允许列表中")
+                state = await store.update_state_columns(session_id, updates)
+        except (SessionConflictError, asyncio.TimeoutError) as exc:
+            raise HTTPException(409, detail="会话正在处理其他操作") from exc
         except SessionNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return state.model_dump(mode="json")
@@ -363,6 +453,17 @@ def create_app(
             "episodic_memories": [e.model_dump(mode="json") for e in episodic],
             "lorebook": {"unlocked": unlocked, "locked": locked},
         }
+
+    @app.post("/api/chat/replay")
+    async def replay(request: ReplayRequest) -> dict[str, Any]:
+        try:
+            return await orchestrator.replay(request)
+        except LookupError as exc:
+            raise HTTPException(404, detail=str(exc)) from exc
+        except (ReplayMismatch, CharacterNotFoundError) as exc:
+            raise HTTPException(409, detail=str(exc)) from exc
+        except ReplayUnavailable as exc:
+            raise HTTPException(502, detail=str(exc)) from exc
 
     @app.post("/api/config/reload")
     async def reload_config() -> dict[str, Any]:

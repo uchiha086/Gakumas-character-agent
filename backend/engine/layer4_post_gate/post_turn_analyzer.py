@@ -13,16 +13,20 @@ Also executes lazy TTL expiration and periodic Consolidation on the per-session 
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from datetime import datetime
 from typing import Any
 
+from backend.engine.layer1_perception.time_delta import TimeDeltaHook
 from backend.engine.layer2_context_rag.context_orchestrator import strip_thought_tags
+from backend.engine.layer4_post_gate.memory_evidence import ground_analysis
 from backend.engine.layer4_post_gate.streaming_gate import (
     StateTransitionGate,
     validate_profile_slot,
 )
 from backend.engine.shared.config import RuntimeConfig
+from backend.engine.shared.dates import resolved_dates
 from backend.engine.shared.models import (
     CharacterCard,
     CharacterState,
@@ -126,6 +130,10 @@ class PostTurnAnalyzer:
         rendered = self._template
         replacements = {
             "{{CURRENT_DATE}}": current_date,
+            "{{DATE_HINTS}}": json.dumps(
+                resolved_dates(user_input, datetime.fromisoformat(current_date).date()),
+                ensure_ascii=False,
+            ),
             "{{CHARACTER_NAME}}": card.name,
             "{{SPEECH_STYLE_AND_TABOOS_BRIEF}}": style_brief,
             "{{CURRENT_STATE_JSON}}": state_json,
@@ -165,7 +173,7 @@ class PostTurnAnalyzer:
         final_output: str,
         now: datetime | None = None,
     ) -> dict[str, Any]:
-        current = now or utc_now()
+        current = TimeDeltaHook(self._config.pipeline.temporal_hook).local_time(now or utc_now())
         current_date = current.strftime("%Y-%m-%d")
         cfg = self._config
         state = await self._store.get_state(session_id)
@@ -197,6 +205,16 @@ class PostTurnAnalyzer:
             timeout_seconds=cfg.pipeline.llm_provider.request_timeout_seconds,
         )
         analysis = self._parse_result(raw_json)
+        ground_analysis(
+            analysis, user_input, current.date(),
+            question=re.compile(cfg.gates.memory_question),
+            consent=re.compile(cfg.gates.memory_consent),
+            refusal=re.compile(cfg.gates.memory_refusal),
+            unsafe=re.compile(cfg.gates.memory_unsafe),
+            prior_reply=next((m.content for m in reversed(recent_ctx)
+                              if not m.aborted and m.role == "assistant"), ""),
+            reply=final_output,
+        )
         return await self.apply_analysis(
             session_id=session_id,
             card=card,
@@ -287,7 +305,7 @@ class PostTurnAnalyzer:
             for prop, vec in zip(proposals, vectors, strict=False):
                 # Check pre-write dedup against existing active memories
                 nearest = await self._mem.search_episodic_vectors(
-                    card.id, session_id, vec, top_k=1
+                    card.id, session_id, vec, top_k=1, now=current, private_only=True
                 )
                 if nearest and nearest[0][1] >= dedup_thr:
                     target_id = nearest[0][0].id
@@ -370,13 +388,9 @@ class PostTurnAnalyzer:
         await self._store.update_state_columns(session_id, col_updates)
 
         # 5. Memory lifecycle: lazy TTL expiry + periodic Consolidation
-        expired_count = await self._mem.expire_ttl_memories(session_id, now=current)
-        consolidated_count = 0
-        interval = rag_cfg.consolidation_interval_turns
-        if interval > 0 and turn_index > 0 and turn_index % interval == 0:
-            consolidated_count = await self._mem.consolidate_memories(
-                card.id, session_id, min_cosine=0.80
-            )
+        expired_count, consolidated_count = await self.maintain(
+            session_id, card.id, turn_index, current
+        )
 
         return {
             "turn_index": turn_index,
@@ -393,3 +407,16 @@ class PostTurnAnalyzer:
             "expired_count": expired_count,
             "consolidated_count": consolidated_count,
         }
+
+    async def maintain(
+        self, session_id: str, character_id: str, turn_index: int, current: datetime
+    ) -> tuple[int, int]:
+        expired = await self._mem.expire_ttl_memories(session_id, now=current)
+        cfg = self._config.pipeline.context_budget.episodic_rag
+        interval = cfg.consolidation_interval_turns
+        merged = 0
+        if interval > 0 and turn_index > 0 and turn_index % interval == 0:
+            merged = await self._mem.consolidate_memories(
+                character_id, session_id, min_cosine=cfg.consolidation_min_cosine
+            )
+        return expired, merged

@@ -24,6 +24,7 @@ AsyncJobFn = Callable[[], Awaitable[None]]
 class _QueuedJob:
     session_id: str
     fn: AsyncJobFn
+    turn_index: int
 
 
 class PerSessionAsyncQueue:
@@ -36,13 +37,13 @@ class PerSessionAsyncQueue:
         self._max_events = max_events_per_session
         self._closing = False
 
-    def enqueue(self, session_id: str, job_fn: AsyncJobFn) -> None:
+    def enqueue(self, session_id: str, job_fn: AsyncJobFn, *, turn_index: int = 0) -> None:
         if self._closing:
             return
         if session_id not in self._queues:
             self._queues[session_id] = asyncio.Queue()
             self._workers[session_id] = asyncio.create_task(self._worker_loop(session_id))
-        self._queues[session_id].put_nowait(_QueuedJob(session_id=session_id, fn=job_fn))
+        self._queues[session_id].put_nowait(_QueuedJob(session_id, job_fn, turn_index))
 
     async def _worker_loop(self, session_id: str) -> None:
         queue = self._queues[session_id]
@@ -51,14 +52,19 @@ class PerSessionAsyncQueue:
             try:
                 if item is None:
                     return
-                await item.fn()
+                try:
+                    await item.fn()
+                except Exception as exc:
+                    self.publish_event(session_id, "async_failed", {
+                        "turn_index": item.turn_index, "error_type": type(exc).__name__,
+                    })
             finally:
                 queue.task_done()
 
     def publish_event(
         self,
         session_id: str,
-        event: Literal["async_post_done", "eviction_done"],
+        event: Literal["async_post_done", "eviction_done", "async_failed", "session_deleted"],
         data: dict[str, Any],
     ) -> SessionAsyncEvent:
         self._event_counter += 1
@@ -98,6 +104,22 @@ class PerSessionAsyncQueue:
         if queue is None:
             return
         await asyncio.wait_for(queue.join(), timeout=timeout)
+
+    def discard_history(self, session_id: str) -> None:
+        self._history.pop(session_id, None)
+
+    async def retire(self, session_id: str) -> None:
+        """Caller has reserved the session and drained all writes."""
+        for sub in self._subscribers.get(session_id, []):
+            while not sub.empty():
+                sub.get_nowait()
+        self.publish_event(session_id, "session_deleted", {})
+        self._subscribers.pop(session_id, None)
+        self.discard_history(session_id)
+        queue = self._queues.pop(session_id, None)
+        if queue is not None:
+            queue.put_nowait(None)
+            await self._workers.pop(session_id)
 
     async def shutdown(self, timeout_seconds: float = 15.0) -> None:
         self._closing = True

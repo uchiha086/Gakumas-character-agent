@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -45,17 +46,46 @@ class DialogueRunner:
         pipeline: PipelineConfig,
         card: CharacterCard,
         messages: list[dict[str, str]],
+        disconnected: asyncio.Event | None = None,
     ) -> AsyncIterator[LlmChunk]:
         sampling = self.build_sampling_params(pipeline=pipeline, card=card)
         model = pipeline.models.dialogue_generator
         timeout = pipeline.llm_provider.request_timeout_seconds
-        async for chunk in self._llm.stream_chat(
+        stream = self._llm.stream_chat(
             messages=messages,
             model=model,
             sampling=sampling,
             timeout_seconds=timeout,
-        ):
+        )
+        async for chunk in _until_disconnect(stream, disconnected):
             if isinstance(chunk, LlmChunk):
                 yield chunk
             else:
                 yield LlmChunk.model_validate(chunk)
+
+
+async def _until_disconnect(
+    stream: AsyncIterator[Any], disconnected: asyncio.Event | None,
+) -> AsyncIterator[Any]:
+    if disconnected is None:
+        async for chunk in stream:
+            yield chunk
+        return
+    stop = asyncio.create_task(disconnected.wait())
+    try:
+        while not disconnected.is_set():
+            pending = asyncio.ensure_future(anext(stream))
+            try:
+                await asyncio.wait((pending, stop), return_when=asyncio.FIRST_COMPLETED)
+                if stop.done():
+                    return
+                yield pending.result()
+            except StopAsyncIteration:
+                return
+            finally:
+                if not pending.done():
+                    pending.cancel()
+                    await asyncio.gather(pending, return_exceptions=True)
+    finally:
+        stop.cancel()
+        await asyncio.gather(stop, return_exceptions=True)

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
 
@@ -13,17 +15,22 @@ from backend.engine.layer1_perception.lane_router import LaneRouter
 from backend.engine.layer1_perception.pre_gate import PreGate
 from backend.engine.layer1_perception.time_delta import TimeDeltaHook
 from backend.engine.layer2_context_rag.context_orchestrator import (
+    AssembledPrompt,
     ContextOrchestrator,
     strip_thought_tags,
 )
 from backend.engine.layer2_context_rag.episodic_retriever import HybridEpisodicRetriever
 from backend.engine.layer2_context_rag.lorebook import LorebookRetriever
 from backend.engine.layer3_agent_loop.dialogue_runner import DialogueRunner
+from backend.engine.layer3_agent_loop.tool_planner import plan_tools
 from backend.engine.layer4_post_gate.post_turn_analyzer import PostTurnAnalyzer
 from backend.engine.layer4_post_gate.session_queue import PerSessionAsyncQueue
 from backend.engine.layer4_post_gate.streaming_gate import StreamingBufferGate
+from backend.engine.replay import ReplayRequest, replay_turn, request_hash
+from backend.engine.shared.dates import resolved_dates
 from backend.engine.shared.errors import ContentModerationError, SessionConflictError
 from backend.engine.shared.models import (
+    AgentLoopTrace,
     CacheMetrics,
     CharacterCard,
     CharacterState,
@@ -47,6 +54,7 @@ from backend.engine.shared.protocols import (
     LLMClientProtocol,
     MemoryStoreProtocol,
     SessionStoreProtocol,
+    ToolPlannerProtocol,
 )
 
 _EXPR_PREFIX_RE = re.compile(r"^\[expr:([a-z_]+)\]\s*")
@@ -133,11 +141,25 @@ class TurnOrchestrator:
                 cfg, self._assets.get_prompt_template("post_turn_analyzer")
             )
 
+    async def replay(self, request: ReplayRequest) -> dict[str, Any]:
+        return await replay_turn(request, store=self._store, assets=self._assets,
+                                 context=self._context, client=self._llm)
+
     async def shutdown(self) -> None:
         timeout = (
             self._assets.get_config().pipeline.async_post_processing.graceful_shutdown_timeout_seconds
         )
         await self.async_queue.shutdown(timeout_seconds=timeout)
+
+    @contextmanager
+    def reserve_session(self, session_id: str) -> Iterator[None]:
+        if session_id in self._active_sessions:
+            raise SessionConflictError("会话正在处理其他操作")
+        self._active_sessions.add(session_id)
+        try:
+            yield
+        finally:
+            self._active_sessions.discard(session_id)
 
     async def run_turn_stream(
         self,
@@ -146,20 +168,17 @@ class TurnOrchestrator:
         user_input: str,
         is_disconnected: Callable[[], Awaitable[bool]] | None = None,
         now: datetime | None = None,
+        disconnected: asyncio.Event | None = None,
     ) -> AsyncIterator[StreamEvent]:
-        if session_id in self._active_sessions:
-            raise SessionConflictError(f"Session '{session_id}' already has an active turn.")
-        self._active_sessions.add(session_id)
-        try:
+        with self.reserve_session(session_id):
             async for evt in self._run_turn_inner(
                 session_id=session_id,
                 user_input=user_input,
                 is_disconnected=is_disconnected,
                 now=now,
+                disconnected=disconnected,
             ):
                 yield evt
-        finally:
-            self._active_sessions.discard(session_id)
 
     async def _run_turn_inner(
         self,
@@ -168,9 +187,10 @@ class TurnOrchestrator:
         user_input: str,
         is_disconnected: Callable[[], Awaitable[bool]] | None,
         now: datetime | None,
+        disconnected: asyncio.Event | None,
     ) -> AsyncIterator[StreamEvent]:
         t_start = time.perf_counter()
-        current_time = now or utc_now()
+        current_time = self._time_delta.local_time(now or utc_now())
         cfg = self._assets.get_config()
         state = await self._store.get_state(session_id)
         card: CharacterCard = self._assets.get_character_card(state.character_id)
@@ -180,6 +200,7 @@ class TurnOrchestrator:
         # Layer 1: Pre-Gate, Time-Delta Hook, Lane Router
         t_l1 = time.perf_counter()
         pre_res = self._pre_gate.check(user_input)
+        phatic = self._pre_gate.is_low_info_turn(pre_res.sanitized_input)
         td_info, td_sync_patch = self._time_delta.evaluate(
             card=card, state=state, now=current_time
         )
@@ -189,6 +210,8 @@ class TurnOrchestrator:
             working_state.mood = td_sync_patch["mood"]
         if "scene" in td_sync_patch:
             working_state.scene = working_state.scene.model_validate(td_sync_patch["scene"])
+        if cfg.pipeline.temporal_hook.enabled:
+            working_state.scene.time_of_day = td_info.local_time_of_day
 
         # Layer 1 optional ~15ms local vector pre-escalation (computed ONCE, reused in Layer 2!)
         query_vector: list[float] | None = None
@@ -199,10 +222,11 @@ class TurnOrchestrator:
             and self._embed is not None
             and cfg.pipeline.routing.local_embedding_escalation.enabled
             and not pre_res.deflect_in_character
+            and not phatic
         ):
             query_vector = await self._embed.embed_query(pre_res.sanitized_input)
             vec_candidates = await self._mem.search_episodic_vectors(
-                card.id, session_id, query_vector, top_k=30
+                card.id, session_id, query_vector, top_k=30, now=current_time
             )
             if vec_candidates:
                 top1_cosine = vec_candidates[0][1]
@@ -212,6 +236,33 @@ class TurnOrchestrator:
             time_delta=td_info,
             embedding_top1_cosine=top1_cosine,
         )
+        history = await self._store.get_messages(
+            session_id, from_turn=working_state.active_window_start_turn
+        )
+        route = await self._router.refine(
+            route, text=pre_res.sanitized_input, history=history, client=self._llm,
+            template=self._assets.get_prompt_template("router"),
+        )
+        if route.execution_path == "deep_tool" and not isinstance(self._llm, ToolPlannerProtocol):
+            route.execution_path = "deep_inline"
+            route.fallback_reason = "planner_unavailable"
+        query = route.rag_query_rewrite or pre_res.sanitized_input
+        if query != pre_res.sanitized_input:
+            query_vector = vec_candidates = None
+        dates = resolved_dates(query, current_time.date())
+        if dates and re.search(cfg.gates.memory_question, query) and route.intent != "meta_attack":
+            route.need_episodic_rag = True
+            for phrase, absolute in dates.items():
+                query = query.replace(phrase, absolute)
+            route.rag_query_rewrite = query
+            query_vector = vec_candidates = None
+        # A lexical candidate can pass L2 admission without changing the generation lane.
+        rag = cfg.pipeline.context_budget.episodic_rag
+        if (self._hybrid_rag is not None and route.escalated_by == "default"
+                and not phatic
+                and (2 <= len(query) <= rag.short_query_chars
+                     or (top1_cosine is not None and top1_cosine >= rag.bm25_min_cosine_floor))):
+            route.need_episodic_rag = True
         l1_ms = int((time.perf_counter() - t_l1) * 1000)
         yield StreamEvent(
             event="stage_update",
@@ -225,12 +276,9 @@ class TurnOrchestrator:
 
         # Layer 2: Lorebook + 3-tier memory + Prefix-Cache context assembly
         t_l2 = time.perf_counter()
-        history = await self._store.get_messages(
-            session_id, from_turn=working_state.active_window_start_turn
-        )
         lore_hits = (
             self._lorebook.retrieve(
-                lorebook=lorebook, state=working_state, query=pre_res.sanitized_input
+                lorebook=lorebook, state=working_state, query=query
             )
             if route.need_lorebook
             else []
@@ -240,7 +288,8 @@ class TurnOrchestrator:
         milestones: list[Milestone] = []
         if self._mem is not None:
             profile_slots = await self._mem.list_profile_slots(card.id, session_id)
-            milestones = await self._mem.list_milestones(card.id, session_id)
+            milestones = [m for m in await self._mem.list_milestones(card.id, session_id)
+                          if m.pinned][:cfg.pipeline.context_budget.milestones.max_pinned]
 
         episodic_hits: list[MemorySnippet] = []
         rag_metrics = RagRetrievalMetrics(
@@ -251,7 +300,7 @@ class TurnOrchestrator:
             episodic_hits, rag_metrics = await self._hybrid_rag.retrieve_with_metrics(
                 character_id=card.id,
                 session_id=session_id,
-                query=pre_res.sanitized_input,
+                query=query,
                 top_k=cfg.pipeline.context_budget.episodic_rag.top_k,
                 lorebook_hits=lore_titles,
                 precomputed_query_vector=query_vector,
@@ -262,7 +311,7 @@ class TurnOrchestrator:
             episodic_hits = await self._episodic.retrieve(
                 character_id=card.id,
                 session_id=session_id,
-                query=pre_res.sanitized_input,
+                query=query,
                 top_k=cfg.pipeline.context_budget.episodic_rag.top_k,
             )
 
@@ -279,22 +328,21 @@ class TurnOrchestrator:
                 active_anchor = ""
 
         td_text = TimeDeltaHook.format_context(td_info, now=current_time)
-        assembled = self._context.assemble(
-            card=card,
-            state=working_state,
-            history=history,
-            user_input=pre_res.sanitized_input,
-            time_delta=td_info,
-            time_delta_text=td_text,
-            execution_path=route.execution_path,
-            lorebook_hits=lore_hits,
-            episodic_hits=episodic_hits,
-            deflect_in_character=pre_res.deflect_in_character,
-            next_turn_anchor=active_anchor,
-            profile_slots=profile_slots,
-            milestones=milestones,
-            now=current_time,
-        )
+        if phatic:
+            td_text += " | 寒暄不表明对方作息，不要猜测对方何时起床。"
+        observations: list[str] = []
+
+        def assemble(feedback: str = "") -> AssembledPrompt:
+            return self._context.assemble(
+                card=card, state=working_state, history=history, user_input=pre_res.sanitized_input,
+                time_delta=td_info, time_delta_text=td_text, execution_path=route.execution_path,
+                lorebook_hits=lore_hits, episodic_hits=episodic_hits,
+                deflect_in_character=pre_res.deflect_in_character or route.intent == "meta_attack",
+                next_turn_anchor=active_anchor, profile_slots=profile_slots, milestones=milestones,
+                retry_feedback=feedback, observations=observations, now=current_time,
+            )
+
+        assembled = assemble()
         l2_ms = int((time.perf_counter() - t_l2) * 1000)
         yield StreamEvent(
             event="stage_update",
@@ -323,33 +371,50 @@ class TurnOrchestrator:
         last_gate_metrics = StreamingGateMetrics()
 
         t_l3 = time.perf_counter()
+        agent_loop = AgentLoopTrace()
+        if route.execution_path == "deep_tool" and isinstance(self._llm, ToolPlannerProtocol):
+            async def search_memory(term: str, limit: int) -> list[str]:
+                if self._hybrid_rag is not None:
+                    hits, _ = await self._hybrid_rag.retrieve_with_metrics(
+                        character_id=card.id, session_id=session_id, query=term,
+                        top_k=limit, now=current_time,
+                    )
+                elif self._episodic is not None:
+                    hits = await self._episodic.retrieve(
+                        character_id=card.id, session_id=session_id, query=term, top_k=limit
+                    )
+                else:
+                    return []
+                return [hit.content for hit in hits]
+
+            def lookup_lore(term: str) -> list[str]:
+                entries = self._lorebook.retrieve(
+                    lorebook=lorebook, state=working_state, query=term, exact=True
+                )
+                return [f"{e.title}: {e.content}" for e in entries]
+
+            agent_loop, observations = await plan_tools(
+                pipeline=cfg.pipeline, client=self._llm,
+                template=self._assets.get_prompt_template("tool_planner"),
+                character_name=card.name, context=assembled.messages[1:],
+                search_memory=search_memory, lookup_lore=lookup_lore,
+            )
+            if observations:
+                assembled = assemble()
+
         while attempt <= max_retries:
             if attempt > 0:
-                assembled = self._context.assemble(
-                    card=card,
-                    state=working_state,
-                    history=history,
-                    user_input=pre_res.sanitized_input,
-                    time_delta=td_info,
-                    time_delta_text=td_text,
-                    execution_path=route.execution_path,
-                    lorebook_hits=lore_hits,
-                    episodic_hits=episodic_hits,
-                    deflect_in_character=pre_res.deflect_in_character,
-                    next_turn_anchor=active_anchor,
-                    profile_slots=profile_slots,
-                    milestones=milestones,
-                    retry_feedback=retry_feedback,
-                    now=current_time,
-                )
+                assembled = assemble(retry_feedback)
 
             gate = StreamingBufferGate(
-                config=cfg, card=card, execution_path=route.execution_path
+                config=cfg, card=card, execution_path=route.execution_path,
+                hold_until_finish=route.intent == "meta_attack",
             )
             emitted_any_token = False
             try:
                 async for chunk in self._dialogue.stream_dialogue(
-                    pipeline=cfg.pipeline, card=card, messages=assembled.messages
+                    pipeline=cfg.pipeline, card=card, messages=assembled.messages,
+                    disconnected=disconnected,
                 ):
                     if is_disconnected is not None and await is_disconnected():
                         aborted = True
@@ -358,7 +423,7 @@ class TurnOrchestrator:
                         cache_metrics = chunk.usage
                     if not chunk.delta:
                         continue
-                    now_ms = int((time.perf_counter() - t_l3) * 1000)
+                    now_ms = max(1, int((time.perf_counter() - t_start) * 1000))
                     if raw_ttft_ms == 0:
                         raw_ttft_ms = now_ms
                     events = gate.feed(chunk.delta)
@@ -384,7 +449,7 @@ class TurnOrchestrator:
                         elif ge.event == "gate_retry":
                             yield StreamEvent(
                                 event="gate_retry",
-                                data={"attempt": attempt + 1, **ge.data},
+                                data={"attempt": attempt + 1, "reason": "output_gate"},
                             )
                     if gate.result.aborted_before_flush:
                         break
@@ -405,9 +470,12 @@ class TurnOrchestrator:
                         "fallback_used": True,
                     },
                 )
+                visible_ttft_ms = max(1, int((time.perf_counter() - t_start) * 1000))
                 yield StreamEvent(event="token", data={"delta": final_body})
                 break
 
+            if disconnected is not None and disconnected.is_set():
+                aborted = True
             if aborted:
                 final_body = gate.result.flushed_body
                 last_gate_metrics = StreamingGateMetrics(
@@ -439,7 +507,9 @@ class TurnOrchestrator:
                 violations.extend(res.violations)
                 if attempt < max_retries:
                     attempt += 1
-                    retry_feedback = f"上一稿触发门禁规则（{res.violations[0]}），请保持角色纯口语重说。"
+                    retry_feedback = ("不要复述用户的话，换个日常话题，只说一句。"
+                                      if route.intent == "meta_attack" else
+                                      f"上一稿触发门禁规则（{res.violations[0]}），请保持角色纯口语重说。")
                     continue
                 # Retries exhausted -> preset in-character fallback
                 used_fallback = True
@@ -453,13 +523,14 @@ class TurnOrchestrator:
                         "fallback_used": True,
                     },
                 )
+                visible_ttft_ms = max(1, int((time.perf_counter() - t_start) * 1000))
                 yield StreamEvent(event="token", data={"delta": final_body})
                 break
 
             for fe in finish_events:
                 if fe.event == "token":
                     if not emitted_any_token:
-                        visible_ttft_ms = int((time.perf_counter() - t_l3) * 1000)
+                        visible_ttft_ms = max(1, int((time.perf_counter() - t_start) * 1000))
                         emitted_any_token = True
                     yield StreamEvent(event="token", data=fe.data)
                 elif fe.event == "expression":
@@ -497,17 +568,11 @@ class TurnOrchestrator:
             sync_fields["next_turn_anchor"] = ""
             sync_fields["next_turn_anchor_for_turn"] = None
 
-        await self._store.append_turn_messages(
-            session_id,
-            turn_index=new_turn_index,
-            user_content=pre_res.sanitized_input,
-            assistant_content=assistant_stored,
-            aborted=aborted,
-        )
-        await self._store.update_state_columns(session_id, sync_fields)
-
         total_ms = int((time.perf_counter() - t_start) * 1000)
+        sampling = self._dialogue.build_sampling_params(pipeline=cfg.pipeline, card=card)
+        model = cfg.pipeline.models.dialogue_generator
         trace = TurnTrace(
+            memory_journal=True,
             trace_id=f"tr_{uuid.uuid4().hex[:12]}",
             session_id=session_id,
             character_id=card.id,
@@ -520,6 +585,10 @@ class TurnOrchestrator:
             system_prompt_hash=assembled.system_prompt_hash,
             history_turn_ids=assembled.history_turn_ids,
             ephemeral_tail=assembled.ephemeral_tail,
+            sampling=sampling,
+            dialogue_model=model,
+            request_hash=request_hash(assembled.messages, model, sampling),
+            agent_loop=agent_loop,
             time_delta=td_info,
             pre_gate={
                 "passed": pre_res.passed,
@@ -535,7 +604,7 @@ class TurnOrchestrator:
                 passed=not bool(violations) and not used_fallback and not used_moderation_fallback,
                 retries=attempt,
                 violations=violations,
-                used_fallback=used_fallback,
+                used_fallback=used_fallback or last_gate_metrics.replaced_output is not None,
                 used_moderation_fallback=used_moderation_fallback,
             ),
             cache_metrics=cache_metrics,
@@ -550,14 +619,11 @@ class TurnOrchestrator:
                 visible_ttft_ms=visible_ttft_ms,
             ),
         )
-        await self._store.save_trace(trace)
+        await self._store.commit_turn(trace, assistant_stored, sync_fields)
 
         # Enqueue serial per-session FIFO async post-processing (skip on aborted turns)
         if not aborted:
-            skipped_low_info = (
-                cfg.pipeline.async_post_processing.skip_low_info_turns
-                and self._pre_gate.is_low_info_turn(pre_res.sanitized_input)
-            )
+            skipped_low_info = cfg.pipeline.async_post_processing.skip_low_info_turns and phatic
             self._enqueue_post_turn(
                 session_id=session_id,
                 card=card,
@@ -566,6 +632,7 @@ class TurnOrchestrator:
                 user_input=pre_res.sanitized_input,
                 final_output=final_body,
                 skipped_low_info=skipped_low_info,
+                skip_untrusted=route.intent == "meta_attack" or used_moderation_fallback,
                 current_time=current_time,
             )
 
@@ -581,13 +648,13 @@ class TurnOrchestrator:
         user_input: str,
         final_output: str,
         skipped_low_info: bool,
+        skip_untrusted: bool,
         current_time: datetime,
     ) -> None:
         current_date = current_time.strftime("%Y-%m-%d")
 
-        async def _job() -> None:
-            cfg = self._assets.get_config()
-            if not skipped_low_info and self._post_analyzer is not None:
+        async def _analyze() -> None:
+            if not skipped_low_info and not skip_untrusted and self._post_analyzer is not None:
                 payload = await self._post_analyzer.analyze_and_apply(
                     session_id=session_id,
                     card=card,
@@ -598,9 +665,12 @@ class TurnOrchestrator:
                     now=current_time,
                 )
             else:
+                if self._post_analyzer is not None:
+                    await self._post_analyzer.maintain(session_id, card.id, turn_index, current_time)
                 payload = {
                     "turn_index": turn_index,
                     "skipped_low_info": skipped_low_info,
+                    "skipped_untrusted": skip_untrusted,
                     "profile_updates": [],
                     "new_memories": [],
                     "deduped_memories": [],
@@ -608,17 +678,41 @@ class TurnOrchestrator:
                     "ooc_review": {},
                 }
             self.async_queue.publish_event(session_id, "async_post_done", payload)
+
+        async def _job() -> None:
+            if self._mem is not None:
+                async with self._mem.memory_turn(session_id, turn_index):
+                    await _analyze()
+            else:
+                await _analyze()
+            cfg = self._assets.get_config()
             # Check Block Eviction (LLM call happens outside any DB lock!)
             cur_state = await self._store.get_state(session_id)
             cur_history = await self._store.get_messages(
                 session_id, from_turn=cur_state.active_window_start_turn
             )
+            cur_history = [m for m in cur_history if m.turn_index <= turn_index]
             if not self._context.should_trigger_block_eviction(cur_history):
                 return
             evicted_msgs, evicted_end, new_start = self._context.select_eviction_batch(cur_history)
             if not evicted_msgs:
                 return
             evicted_range = f"{evicted_msgs[0].turn_index}-{evicted_end}"
+            # Do not turn spontaneous guesses in greetings or injection attempts
+            # into long-lived facts. The actual messages and replay inputs stay intact.
+            omit_turns = {
+                m.turn_index for m in evicted_msgs if m.role == "user"
+                and (self._pre_gate.is_low_info_turn(m.content)
+                     or self._pre_gate.check(m.content).deflect_in_character)
+            }
+            evicted_msgs = [m for m in evicted_msgs if m.turn_index not in omit_turns]
+            for msg in evicted_msgs:
+                if msg.role != "user" or not resolved_dates(msg.content, current_time.date()):
+                    continue
+                original = await self._store.get_trace_by_turn(session_id, msg.turn_index)
+                when = original.timestamp if original else msg.created_at
+                dates = resolved_dates(msg.content, self._time_delta.local_time(when).date())
+                msg.content += "（日期对照：" + "，".join(f"{k}={v}" for k, v in dates.items()) + "）"
             prompt_msgs = self._context.build_eviction_prompt_messages(
                 card=card,
                 existing_summary=cur_state.rolling_summary,
@@ -626,16 +720,18 @@ class TurnOrchestrator:
                 evicted_range=evicted_range,
                 current_date=current_date,
             )
-            summary_text = await self._llm.complete_text(
-                messages=prompt_msgs,
-                model=cfg.pipeline.models.post_turn_analyzer,
-                temperature=0.1,
-                max_tokens=400,
-                timeout_seconds=cfg.pipeline.llm_provider.request_timeout_seconds,
-            )
-            summary_clean = summary_text.strip()
-            if not summary_clean:
-                return
+            summary_clean = cur_state.rolling_summary
+            if evicted_msgs:
+                summary_text = await self._llm.complete_text(
+                    messages=prompt_msgs,
+                    model=cfg.pipeline.models.post_turn_analyzer,
+                    temperature=0.1,
+                    max_tokens=400,
+                    timeout_seconds=cfg.pipeline.llm_provider.request_timeout_seconds,
+                )
+                summary_clean = summary_text.strip()
+                if not summary_clean or re.search(cfg.gates.memory_unsafe, summary_clean):
+                    raise ValueError("Invalid eviction summary")
             # Single-writer update for Block Eviction columns only
             await self._store.update_state_columns(
                 session_id,
@@ -654,42 +750,45 @@ class TurnOrchestrator:
                 },
             )
 
-        self.async_queue.enqueue(session_id, _job)
+        self.async_queue.enqueue(session_id, _job, turn_index=turn_index)
 
     async def rollback_session(self, session_id: str, target_turn: int) -> CharacterState:
         """Roll back session messages/traces strictly after target_turn."""
-        if target_turn < 0:
-            target_turn = 0
+        with self.reserve_session(session_id):
+            return await self._rollback(session_id, target_turn)
+
+    async def _rollback(self, session_id: str, target_turn: int) -> CharacterState:
+        current = await self._store.get_state(session_id)
+        if not 0 <= target_turn <= current.turn_count:
+            raise ValueError("目标轮次超出当前会话范围")
         await self.async_queue.drain_session(session_id)
-        restored: CharacterState | None = None
-        if target_turn == 0:
-            cur = await self._store.get_state(session_id)
-            restored = self._assets.get_initial_state(cur.character_id, session_id)
-        else:
-            next_trace = await self._store.get_trace_by_turn(session_id, target_turn + 1)
-            if next_trace and next_trace.state_snapshot:
-                restored = CharacterState.model_validate(next_trace.state_snapshot)
-                restored.turn_count = target_turn
-        return await self._store.rollback_to_turn(
+        if current.turn_count == target_turn:
+            return await self._store.get_state(session_id)
+        next_trace = await self._store.get_trace_by_turn(session_id, target_turn + 1)
+        if not next_trace or not next_trace.state_snapshot or not next_trace.memory_journal:
+            raise SessionConflictError("历史轮缺少可逆记忆日志，无法安全回退")
+        restored = CharacterState.model_validate(next_trace.state_snapshot)
+        result = await self._store.rollback_to_turn(
             session_id, target_turn, restored_state=restored
         )
+        self.async_queue.discard_history(session_id)
+        return result
 
     async def regenerate_last_turn(
         self,
         *,
         session_id: str,
         is_disconnected: Callable[[], Awaitable[bool]] | None = None,
+        disconnected: asyncio.Event | None = None,
     ) -> AsyncIterator[StreamEvent]:
-        state = await self._store.get_state(session_id)
-        if state.turn_count <= 0:
-            return
-        last_trace = await self._store.get_trace_by_turn(session_id, state.turn_count)
-        if last_trace is None:
-            return
-        await self.rollback_session(session_id, state.turn_count - 1)
-        async for evt in self.run_turn_stream(
-            session_id=session_id,
-            user_input=last_trace.user_input,
-            is_disconnected=is_disconnected,
-        ):
-            yield evt
+        with self.reserve_session(session_id):
+            state = await self._store.get_state(session_id)
+            last_trace = await self._store.get_trace_by_turn(session_id, state.turn_count)
+            if last_trace is None:
+                return
+            await self._rollback(session_id, state.turn_count - 1)
+            async for evt in self._run_turn_inner(
+                session_id=session_id, user_input=last_trace.user_input,
+                is_disconnected=is_disconnected, now=None, disconnected=disconnected,
+            ):
+                yield evt

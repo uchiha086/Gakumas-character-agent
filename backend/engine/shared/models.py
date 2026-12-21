@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -203,6 +203,9 @@ class EpisodicMemory(BaseModel):
     created_at: datetime = Field(default_factory=utc_now)
     last_accessed_at: datetime = Field(default_factory=utc_now)
 
+    def expired_at(self, now: datetime) -> bool:
+        return self.ttl_days is not None and now >= self.created_at + timedelta(days=self.ttl_days)
+
 
 class RagHitTrace(BaseModel):
     memory_id: str
@@ -221,6 +224,7 @@ class RagRetrievalMetrics(BaseModel):
 
 
 class ProfileSlotUpdateProposal(BaseModel):
+    evidence: str = ""
     key: str
     value: str
     confidence: float = 0.8
@@ -228,11 +232,13 @@ class ProfileSlotUpdateProposal(BaseModel):
 
 
 class MilestoneProposal(BaseModel):
+    evidence: str = ""
     title: str
     summary: str
 
 
 class EpisodicMemoryProposal(BaseModel):
+    evidence: str = ""
     content: str
     category: EpisodicCategory = "shared_event"
     source: EpisodicSource = "user_fact"
@@ -280,6 +286,9 @@ class PreGateResult(BaseModel):
 
 
 class RouterDecision(BaseModel):
+    rag_query_rewrite: str = ""
+    user_emotion: str = "neutral"
+    fallback_reason: str = ""
     execution_path: ExecutionPath = "fast_path"
     intent: str = "casual_chat"
     escalated_by: str = "default"
@@ -323,7 +332,20 @@ class LatencyMetrics(BaseModel):
     visible_ttft_ms: int = 0
 
 
+class ToolCall(BaseModel):
+    name: str
+    arguments: str
+
+
+class AgentLoopTrace(BaseModel):
+    rejection_reason: str = ""
+    steps_taken: int = Field(default=0, ge=0, le=2)
+    tool_calls: list[dict[str, Any]] = Field(default_factory=list)
+    stop_reason: str = "disabled"
+
+
 class TurnTrace(BaseModel):
+    memory_journal: bool = False
     trace_id: str
     session_id: str
     character_id: str
@@ -336,6 +358,10 @@ class TurnTrace(BaseModel):
     system_prompt_hash: str = ""
     history_turn_ids: list[int] = Field(default_factory=list)
     ephemeral_tail: str = ""
+    request_hash: str = ""
+    dialogue_model: str = ""
+    sampling: dict[str, float | int] = Field(default_factory=dict)
+    agent_loop: AgentLoopTrace = Field(default_factory=AgentLoopTrace)
     time_delta: TimeDeltaInfo = Field(default_factory=TimeDeltaInfo)
     pre_gate: dict[str, Any] = Field(default_factory=dict)
     router_decision: dict[str, Any] = Field(default_factory=dict)
@@ -372,7 +398,7 @@ class StreamEvent(BaseModel):
 class SessionAsyncEvent(BaseModel):
     event_id: int
     session_id: str
-    event: Literal["async_post_done", "eviction_done"]
+    event: Literal["async_post_done", "eviction_done", "async_failed", "session_deleted"]
     data: dict[str, Any]
     created_at: datetime = Field(default_factory=utc_now)
 

@@ -7,8 +7,8 @@ from typing import Any
 
 from openai import AsyncOpenAI, BadRequestError
 
-from backend.engine.shared.errors import ContentModerationError
-from backend.engine.shared.models import CacheMetrics, LlmChunk
+from backend.engine.shared.errors import ContentModerationError, ParallelToolCallsError
+from backend.engine.shared.models import CacheMetrics, LlmChunk, ToolCall
 
 
 def _is_content_moderation_error(exc: BadRequestError) -> bool:
@@ -69,6 +69,23 @@ class DeepSeekLLMClient:
             if _is_content_moderation_error(exc):
                 raise ContentModerationError(str(exc)) from exc
             raise
+
+    async def plan_tool(
+        self, *, messages: list[dict[str, str]], tools: list[dict[str, Any]],
+        model: str, timeout_seconds: float, temperature: float, max_tokens: int,
+    ) -> ToolCall | None:
+        response = await self._client.chat.completions.create(  # type: ignore[call-overload]
+            model=model, messages=messages, tools=tools, tool_choice="auto",
+            temperature=temperature, max_tokens=max_tokens, timeout=timeout_seconds,
+            stream=False,
+        )
+        calls = response.choices[0].message.tool_calls
+        if not calls:
+            return None
+        if len(calls) != 1:
+            raise ParallelToolCallsError("Only one tool per planning step is allowed")
+        fn = calls[0].function
+        return ToolCall(name=fn.name, arguments=fn.arguments)
 
     async def complete_text(
         self,

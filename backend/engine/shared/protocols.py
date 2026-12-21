@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from contextlib import AbstractAsyncContextManager
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 from backend.engine.shared.config import RuntimeConfig
 from backend.engine.shared.models import (
@@ -15,10 +16,19 @@ from backend.engine.shared.models import (
     MemorySnippet,
     Milestone,
     SessionSummary,
+    ToolCall,
     TurnMessage,
     TurnTrace,
     UserProfileSlot,
 )
+
+
+@runtime_checkable
+class ToolPlannerProtocol(Protocol):
+    async def plan_tool(
+        self, *, messages: list[dict[str, str]], tools: list[dict[str, Any]],
+        model: str, timeout_seconds: float, temperature: float, max_tokens: int,
+    ) -> ToolCall | None: ...
 
 
 class LLMClientProtocol(Protocol):
@@ -69,6 +79,8 @@ class TokenizerProtocol(Protocol):
 
 
 class MemoryStoreProtocol(Protocol):
+    def memory_turn(self, session_id: str, turn_index: int) -> AbstractAsyncContextManager[None]: ...
+
     async def upsert_profile_slot(self, slot: UserProfileSlot) -> UserProfileSlot: ...
 
     async def list_profile_slots(
@@ -102,6 +114,8 @@ class MemoryStoreProtocol(Protocol):
         query_vector: list[float],
         *,
         top_k: int = 20,
+        now: datetime | None = None,
+        private_only: bool = False,
     ) -> list[tuple[EpisodicMemory, float]]: ...
 
     async def search_episodic_bm25(
@@ -111,6 +125,7 @@ class MemoryStoreProtocol(Protocol):
         query_text: str,
         *,
         top_k: int = 10,
+        now: datetime | None = None,
     ) -> list[str]: ...
 
     async def expire_ttl_memories(
@@ -179,6 +194,10 @@ class SessionStoreProtocol(Protocol):
     ) -> None: ...
 
     async def save_trace(self, trace: TurnTrace) -> None: ...
+
+    async def commit_turn(
+        self, trace: TurnTrace, assistant_content: str, sync_fields: dict[str, Any]
+    ) -> None: ...
 
     async def get_traces(
         self,

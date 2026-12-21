@@ -141,7 +141,20 @@ export interface TurnTrace {
   ephemeral_tail: string;
   time_delta: TimeDeltaInfo;
   pre_gate: Record<string, unknown>;
-  router_decision: Record<string, unknown>;
+  router_decision: {
+    intent?: string;
+    escalated_by?: string;
+    rag_query_rewrite?: string;
+    fallback_reason?: string;
+  };
+  agent_loop?: {
+    steps_taken: number;
+    stop_reason: string;
+    rejection_reason?: string;
+    tool_calls: { name: string; query: string; hits: number }[];
+  };
+  request_hash?: string;
+  sampling?: Record<string, number>;
   lorebook_hits: string[];
   rag_retrieval?: RagRetrievalMetrics;
   inner_monologue: string;
@@ -150,6 +163,21 @@ export interface TurnTrace {
   cache_metrics: CacheMetrics;
   final_output: string;
   latency_ms: LatencyMetrics;
+}
+
+export interface ReplaySample {
+  output: string;
+  sampling: Record<string, number>;
+  elapsed_ms: number;
+  gate: string;
+}
+
+export interface ReplayResult {
+  model: string;
+  original: string;
+  warning: string;
+  a: ReplaySample;
+  b: ReplaySample | null;
 }
 
 export interface UserProfileSlot {
@@ -213,7 +241,7 @@ export interface MemoriesResponse {
 export interface AsyncSessionEvent {
   event_id: number;
   session_id: string;
-  event: "async_post_done" | "eviction_done";
+  event: "async_post_done" | "eviction_done" | "async_failed";
   data: Record<string, unknown>;
   received_at: string;
 }

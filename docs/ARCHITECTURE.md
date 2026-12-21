@@ -15,7 +15,7 @@
 3. **硬门禁确定性优先 & 诚实 KPI**：能用正则、状态机、阈值、非对称数值截断解决的绝不靠 Prompt 祈祷；流式模式采用「缩小缓冲（16 字 / 句末 10 字）+ 尾句兜底替换（`message_replace`，仅限 Phase 1~5 纯文本阶段）」，Phase 6 流式 TTS 前须在音频送出前完成门禁。
 4. **解耦 SSE + 单会话串行 FIFO 异步队列**：`/api/chat/stream` 发完 `trace_complete` 立即断开；异步后台任务由**每会话单消费者串行 FIFO 队列**消化（依次执行 `Post-Turn Analyzer` 与 `Block Eviction`），通过 `/api/sessions/{id}/events`（支持 `Last-Event-ID` 补齐）推送；`per-session asyncio.Lock` 仅包毫秒级 SQLite 写入临界区，绝不包裹 LLM I/O。
 5. **安全边界与完备单写者所有权**：`rolling_summary` 与动态记忆均包裹于 `<untrusted_memory_data>` 内，防范存储型提权注入；所有状态字段（含 Time-Delta、`next_turn_anchor` 消费清空与 `custom_flags`）均明确唯一写者。
-6. **轻量可复现 Replay**：`TurnTrace` 默认持久化 `system_prompt_hash` + `history_turn_ids` + `ephemeral_tail` + `state_snapshot`，避免 $O(N^2)$ SQLite 膨胀（`rendered_messages` 仅调试模式可选保存）。
+6. **轻量可复现 Replay**：`TurnTrace` 持久化 `system_prompt_hash` + `history_turn_ids` + `ephemeral_tail` + `state_snapshot`，并记录最终生成请求的 `dialogue_model`、`sampling` 和 `request_hash`。重放复用当时的工具观测和重试反馈，不重跑检索、工具或后台任务。校验的是模型输入，随机采样的输出可能不同。
 
 ---
 
@@ -101,7 +101,7 @@ flowchart TD
    - `BAAI/bge-small-zh-v1.5` **Query 侧必须拼装** `"为这个句子生成表示以用于检索相关文章："`，**Document 侧不加前缀**。
    - `fastembed` 同步 ONNX 推理必须包入 `asyncio.to_thread()` 避免阻塞 FastAPI 事件循环；支持 `HF_ENDPOINT` 与 `local_cache_dir`。
 3. **两阶段尺度对齐检索（杜绝综合分抬过阈值）**：
-   - **第一阶段（准入门禁，纯相关性判定）**：仅当 `raw_cosine >= min_semantic_similarity`（**Phase 0A Spike 实测标定 `0.52`**）或「BM25 精确命中且 `raw_cosine >= bm25_min_cosine_floor (0.45)`」时放行；严禁将 `recency` / `importance` 混入准入门禁。
+   - **第一阶段（准入门禁，纯相关性判定）**：`raw_cosine >= min_semantic_similarity` 或 BM25 命中且达到余弦下限。普通词法下限为 `bm25_min_cosine_floor`，短词只有同时命中 FTS 及原文/实体才使用 `short_exact_cosine_floor`。L1 可在不改变生成通道的情况下请求 L2 检索；多跳关联信号可进入灰区复核。严禁将 `recency` / `importance` 混入准入门禁。
    - **第二阶段（RRF 融合重排）**：对准入集合计算 `RRF = 1/(60+rank_vec) + 1/(60+rank_bm25)`（归一化至 `[0, 1]`），再按 `0.60 * relevance_rrf + 0.20 * recency + 0.20 * importance` 排序取 Top-K（默认 ≤ 4）。
 4. **单进程硬约束**：使用进程内 `numpy` 向量矩阵阶段，FastAPI **必须以 `uvicorn --workers 1` 单进程运行**，避免多 worker 导致内存索引分裂；未来多实例部署时切换至 `VectorStore` 的 Qdrant / pgvector 后端。
 
@@ -166,6 +166,10 @@ flowchart TD
   - **晋升与降级滞回（Hysteresis）**：晋升校验 `min_affection`、`min_turns`、`required_flags`；好感跌破 `min_affection - stage_demotion_hysteresis_buffer (8)` 才触发阶段降级，防临界值震荡。
 
 #### 4.3 状态字段单写者所有权、串行队列与细粒度锁
+
+**P3.5 事务与回退**：消息对、同步字段和 Trace 在同一事务提交。SQLite 单连接的写事务串行；后台 FIFO 用临时写者表标出所属会话与轮次，触发器只将变动前的元数据或新增行键写入持久 `memory_undo`，不重复保存向量。回退先排空任务，倒序撤销私有记忆变更、清理 FTS 和向量缓存并恢复轮前快照。无日志历史轮拒绝破坏性回退。任务失败发 `async_failed`，删除会话发 `session_deleted` 并回收订阅。HTTP 断开时只中止上游生成，已发部分按 `aborted` 提交。
+
+**P3.5 证据与时钟**：在线抽取需提供当轮用户原话 `evidence`，无证据问句不生成事实，条件性邀约与双方承诺分开。用业务时区解析自然周，压缩时按发言原日期换算。破墙请求在完整输出过门禁后才发送正文。低信息轮仍执行 TTL 和周期合并；全局记忆不参与私有去重/合并。
 
 **并发语义**：同会话异步任务由**单消费者 FIFO 队列**保证先后顺序；`per-session asyncio.Lock` **仅包裹 SQLite 写入临界区（毫秒级）**，绝不包裹 DeepSeek 网络请求；采用分列组原子 `UPDATE` 并递增 `state_version`（跨列组互不冲突，不做静默丢弃或整轮重跑）：
 

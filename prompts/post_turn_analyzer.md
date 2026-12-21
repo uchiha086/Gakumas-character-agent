@@ -6,6 +6,7 @@
 
 ## 输入
 - 当前绝对日期：{{CURRENT_DATE}}（格式 `YYYY-MM-DD`，用于将相对时间转为绝对日期）
+- 本轮相对日期对照（优先使用，按自然周）：{{DATE_HINTS}}
 - 角色：{{CHARACTER_NAME}}
 - 角色风格与禁忌摘要：{{SPEECH_STYLE_AND_TABOOS_BRIEF}}
 - 当前状态快照：{{CURRENT_STATE_JSON}}
@@ -15,6 +16,7 @@
 - 角色最终回复：{{FINAL_OUTPUT}}
 
 ## 严格规则
+0. 每条画像、里程碑、情景记忆都必须携带 `evidence`，逐字复制本轮用户输入中支持该事实的完整短句（含时间），不能引用角色回复。只提问、用户未否认或角色单方提出请求时，三类数组均为空。不要把角色索要请客、报销、回礼等当作用户承诺。画像 value 用用户原话的最短值。一个事件只写一条，独立事实分别给证据。
 1. **防幻觉污染与中文归一化**：仅抽取**用户明确陈述的事实**（`user_fact`）或**双方明确达成的约定**（`mutual_promise`）。严禁把角色即兴编造的背景设定或玩笑话抽成事实记忆！抽取出的记忆正文统一使用简洁中文（`entities` 可保留日文原名/假名/中文译名双语别名，便于 Lorebook 与 FTS5 匹配）。
 2. **相对时间绝对化**：把“明天/下周/昨晚/前天”等相对表达基于 `{{CURRENT_DATE}}` 换算为 `YYYY-MM-DD` 写入 `event_date` 与记忆正文。
 3. **三层分流与存储型防注入**：
@@ -30,6 +32,7 @@
   "profile_slot_updates": [
     {
       "key": "user.favorite_drink",
+      "evidence": "我最喜欢喝冰美式",
       "value": "冰美式",
       "confidence": 0.9,
       "supersedes": null
@@ -38,12 +41,14 @@
   "new_milestones": [
     {
       "title": "简短标题",
+      "evidence": "用户原话",
       "summary": "重大羁绊或核心约定描述"
     }
   ],
   "new_episodic_memories": [
     {
       "content": "原子事实描述（已将相对日期绝对化）",
+      "evidence": "用户原话",
       "category": "user_profile | shared_event | promise | preference | emotional_milestone",
       "source": "user_fact | mutual_promise",
       "event_date": "2026-12-22",

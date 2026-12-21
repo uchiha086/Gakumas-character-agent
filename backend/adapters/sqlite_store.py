@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -11,7 +13,7 @@ from typing import Any
 import aiosqlite
 import numpy as np
 
-from backend.engine.shared.errors import SessionNotFoundError
+from backend.engine.shared.errors import SessionConflictError, SessionNotFoundError
 from backend.engine.shared.models import (
     AffectionGateMeta,
     CharacterState,
@@ -130,7 +132,44 @@ CREATE INDEX IF NOT EXISTS idx_episodic_lookup
 
 CREATE VIRTUAL TABLE IF NOT EXISTS episodic_fts
     USING fts5(memory_id UNINDEXED, character_id UNINDEXED, session_id UNINDEXED, body);
+
+-- Record only changed rows, never duplicate embedding blobs or whole histories.
+CREATE TABLE IF NOT EXISTS memory_undo (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+    turn_index INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    item TEXT NOT NULL,
+    previous TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_memory_undo ON memory_undo(session_id, turn_index);
+CREATE TEMP TABLE IF NOT EXISTS memory_writer(session_id TEXT PRIMARY KEY, turn_index INTEGER);
 """
+
+# All memory mutations from a session's FIFO worker are tagged with its own turn,
+# even if another foreground turn has already advanced session_states.turn_count.
+_JOURNAL_FIELDS = {
+    "user_profile_slots": ("key", "value,confidence,source_turn,supersedes,updated_at"),
+    "milestones": ("id", "pinned"),
+    "episodic_memories": ("id", "mention_count,last_accessed_at,status,consolidated_into_id"),
+}
+
+
+def _journal_schema() -> str:
+    sql = ""
+    for table, (key, fields) in _JOURNAL_FIELDS.items():
+        previous = "json_array(" + ",".join("OLD." + f for f in fields.split(",")) + ")"
+        for op, value in (("INSERT", "NULL"), ("UPDATE", previous)):
+            sql += f"""
+            CREATE TEMP TRIGGER IF NOT EXISTS journal_{table}_{op}
+            AFTER {op} ON {table} WHEN NEW.scope='session'
+            BEGIN
+                INSERT INTO memory_undo(session_id, turn_index, kind, item, previous)
+                SELECT session_id, turn_index, '{table}', NEW.{key}, {value}
+                FROM memory_writer WHERE session_id=NEW.session_id;
+            END;
+            """
+    return sql
 
 _STATE_COLUMN_MAP: dict[str, tuple[str, bool]] = {
     # field_name -> (column_name, is_json)
@@ -221,13 +260,33 @@ class SQLiteSessionStore:
         self._tokenizer = tokenizer
         self._conn: aiosqlite.Connection | None = None
         self._locks: dict[str, asyncio.Lock] = {}
+        self._writer = asyncio.Lock()
+        self._cache_epoch = 0
         # Single-worker in-memory vector cache: (char_id, session_id) -> list[(EpisodicMemory, vec)]
         self._vec_cache: dict[tuple[str, str], list[tuple[EpisodicMemory, np.ndarray[Any, Any]]]] = {}
 
-    def _lock_for(self, session_id: str) -> asyncio.Lock:
-        if session_id not in self._locks:
-            self._locks[session_id] = asyncio.Lock()
-        return self._locks[session_id]
+    @asynccontextmanager
+    async def _lock_for(self, session_id: str) -> AsyncIterator[None]:
+        # The connection is shared: a commit from B must not split A's undo transaction.
+        async with self._locks.setdefault(session_id, asyncio.Lock()), self._writer:
+            try:
+                yield
+            except BaseException:
+                await self._require_conn().rollback()
+                raise
+
+    @asynccontextmanager
+    async def memory_turn(self, session_id: str, turn_index: int) -> AsyncIterator[None]:
+        conn = self._require_conn()
+        async with self._lock_for(session_id):
+            await conn.execute("INSERT INTO memory_writer VALUES (?, ?)", (session_id, turn_index))
+            await conn.commit()
+        try:
+            yield
+        finally:
+            async with self._lock_for(session_id):
+                await conn.execute("DELETE FROM memory_writer WHERE session_id=?", (session_id,))
+                await conn.commit()
 
     def _require_conn(self) -> aiosqlite.Connection:
         if self._conn is None:
@@ -242,7 +301,8 @@ class SQLiteSessionStore:
         await conn.execute("PRAGMA foreign_keys = ON;")
         if self._wal_mode and str(self._db_path) != ":memory:":
             await conn.execute("PRAGMA journal_mode = WAL;")
-        await conn.executescript(_SCHEMA_SQL)
+        await conn.executescript(_SCHEMA_SQL + _journal_schema())
+        self._vec_cache.clear()
         await conn.commit()
         self._conn = conn
 
@@ -256,10 +316,12 @@ class SQLiteSessionStore:
         now_iso = utc_now().isoformat()
         sid = initial_state.session_id
         async with self._lock_for(sid):
-            await conn.execute(
-                "INSERT INTO sessions(session_id, character_id, created_at, updated_at) VALUES (?, ?, ?, ?)",
+            inserted = await conn.execute(
+                "INSERT OR IGNORE INTO sessions(session_id, character_id, created_at, updated_at) VALUES (?, ?, ?, ?)",
                 (sid, initial_state.character_id, now_iso, now_iso),
             )
+            if not inserted.rowcount:
+                raise SessionConflictError("会话 ID 已存在")
             await conn.execute(
                 """
                 INSERT INTO session_states(
@@ -347,9 +409,7 @@ class SQLiteSessionStore:
             deleted = cur.rowcount > 0
         if deleted:
             self._locks.pop(session_id, None)
-            stale_keys = [k for k in self._vec_cache if k[1] == session_id]
-            for k in stale_keys:
-                self._vec_cache.pop(k, None)
+            self._invalidate_vec_cache(None, session_id)
         return deleted
 
     async def get_state(self, session_id: str) -> CharacterState:
@@ -365,6 +425,12 @@ class SQLiteSessionStore:
     async def update_state_columns(
         self, session_id: str, fields: dict[str, Any]
     ) -> CharacterState:
+        async with self._lock_for(session_id):
+            await self._write_state(session_id, fields)
+            await self._require_conn().commit()
+        return await self.get_state(session_id)
+
+    async def _write_state(self, session_id: str, fields: dict[str, Any]) -> None:
         conn = self._require_conn()
         set_clauses: list[str] = ["state_version = state_version + 1", "updated_at = ?"]
         now_iso = utc_now().isoformat()
@@ -383,16 +449,12 @@ class SQLiteSessionStore:
                 params.append(value)
         params.append(session_id)
         sql = f"UPDATE session_states SET {', '.join(set_clauses)} WHERE session_id = ?"
-        async with self._lock_for(session_id):
-            cur = await conn.execute(sql, params)
-            if cur.rowcount == 0:
-                raise SessionNotFoundError(f"Session '{session_id}' not found.")
-            await conn.execute(
-                "UPDATE sessions SET updated_at = ? WHERE session_id = ?",
-                (now_iso, session_id),
-            )
-            await conn.commit()
-        return await self.get_state(session_id)
+        cur = await conn.execute(sql, params)
+        if cur.rowcount == 0:
+            raise SessionNotFoundError(f"Session '{session_id}' not found.")
+        await conn.execute(
+            "UPDATE sessions SET updated_at = ? WHERE session_id = ?", (now_iso, session_id)
+        )
 
     async def get_messages(
         self, session_id: str, *, from_turn: int = 0
@@ -428,45 +490,41 @@ class SQLiteSessionStore:
         assistant_content: str,
         aborted: bool = False,
     ) -> None:
-        conn = self._require_conn()
-        now_iso = utc_now().isoformat()
-        abort_int = 1 if aborted else 0
         async with self._lock_for(session_id):
-            await conn.execute(
-                """
-                INSERT INTO messages(session_id, turn_index, role, content, aborted, created_at)
-                VALUES (?, ?, 'user', ?, ?, ?)
-                """,
-                (session_id, turn_index, user_content, abort_int, now_iso),
-            )
-            await conn.execute(
-                """
-                INSERT INTO messages(session_id, turn_index, role, content, aborted, created_at)
-                VALUES (?, ?, 'assistant', ?, ?, ?)
-                """,
-                (session_id, turn_index, assistant_content, abort_int, now_iso),
-            )
-            await conn.commit()
+            await self._insert_messages(session_id, turn_index, user_content, assistant_content, aborted)
+            await self._require_conn().commit()
+
+    async def _insert_messages(self, sid: str, turn: int, user: str, assistant: str, aborted: bool) -> None:
+        now = utc_now().isoformat()
+        await self._require_conn().executemany(
+            "INSERT INTO messages(session_id, turn_index, role, content, aborted, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            [(sid, turn, role, text, int(aborted), now)
+             for role, text in (("user", user), ("assistant", assistant))],
+        )
 
     async def save_trace(self, trace: TurnTrace) -> None:
-        conn = self._require_conn()
         async with self._lock_for(trace.session_id):
-            await conn.execute(
-                """
-                INSERT INTO turn_traces(trace_id, session_id, turn_index, execution_path, aborted, trace_json, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    trace.trace_id,
-                    trace.session_id,
-                    trace.turn_index,
-                    trace.execution_path,
-                    1 if trace.aborted else 0,
-                    trace.model_dump_json(),
-                    trace.timestamp.isoformat(),
-                ),
-            )
-            await conn.commit()
+            await self._insert_trace(trace)
+            await self._require_conn().commit()
+
+    async def _insert_trace(self, trace: TurnTrace) -> None:
+        await self._require_conn().execute(
+            "INSERT INTO turn_traces(trace_id, session_id, turn_index, execution_path, aborted, trace_json, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (trace.trace_id, trace.session_id, trace.turn_index, trace.execution_path,
+             int(trace.aborted), trace.model_dump_json(), trace.timestamp.isoformat()),
+        )
+
+    async def commit_turn(
+        self, trace: TurnTrace, assistant_content: str, sync_fields: dict[str, Any]
+    ) -> None:
+        async with self._lock_for(trace.session_id):
+            await self._insert_messages(trace.session_id, trace.turn_index, trace.user_input,
+                                        assistant_content, trace.aborted)
+            await self._write_state(trace.session_id, sync_fields)
+            await self._insert_trace(trace)
+            await self._require_conn().commit()
 
     async def get_traces(
         self,
@@ -502,6 +560,30 @@ class SQLiteSessionStore:
             return None
         return TurnTrace.model_validate_json(row["trace_json"])
 
+    async def _undo_memory(self, session_id: str, target_turn: int) -> None:
+        conn = self._require_conn()
+        rows = await conn.execute_fetchall(
+            "SELECT * FROM memory_undo WHERE session_id=? AND turn_index>? ORDER BY seq DESC",
+            (session_id, target_turn),
+        )
+        for row in rows:
+            table = row["kind"]
+            key, fields = _JOURNAL_FIELDS[table]
+            where = f"WHERE session_id=? AND {key}=? AND scope='session'"
+            args = (session_id, row["item"])
+            if row["previous"] is None:
+                await conn.execute(f"DELETE FROM {table} {where}", args)
+                if table == "episodic_memories":
+                    await conn.execute(
+                        "DELETE FROM episodic_fts WHERE session_id=? AND memory_id=?", args
+                    )
+            else:
+                setters = ",".join(f"{field}=?" for field in fields.split(","))
+                await conn.execute(f"UPDATE {table} SET {setters} {where}",
+                                   (*json.loads(row["previous"]), *args))
+        await conn.execute("DELETE FROM memory_undo WHERE session_id=? AND turn_index>?",
+                           (session_id, target_turn))
+
     async def rollback_to_turn(
         self,
         session_id: str,
@@ -512,6 +594,10 @@ class SQLiteSessionStore:
         conn = self._require_conn()
         now_iso = utc_now().isoformat()
         async with self._lock_for(session_id):
+            current = await self.get_state(session_id)
+            if not 0 <= target_turn <= current.turn_count:
+                raise ValueError("目标轮次超出当前会话范围")
+            await self._undo_memory(session_id, target_turn)
             await conn.execute(
                 "DELETE FROM messages WHERE session_id = ? AND turn_index > ?",
                 (session_id, target_turn),
@@ -570,12 +656,18 @@ class SQLiteSessionStore:
                     (target_turn, now_iso, session_id),
                 )
             await conn.commit()
+        self._invalidate_vec_cache(None, session_id)
         return await self.get_state(session_id)
 
     # ---- MemoryStoreProtocol (Phase 2) ----
 
     def _invalidate_vec_cache(self, character_id: str | None, session_id: str) -> None:
-        if character_id is not None:
+        self._cache_epoch += 1
+        if not session_id:
+            for k in list(self._vec_cache):
+                if character_id is None or k[0] == character_id:
+                    self._vec_cache.pop(k)
+        elif character_id is not None:
             self._vec_cache.pop((character_id, session_id), None)
         else:
             for k in [k for k in self._vec_cache if k[1] == session_id]:
@@ -590,20 +682,20 @@ class SQLiteSessionStore:
 
     async def upsert_profile_slot(self, slot: UserProfileSlot) -> UserProfileSlot:
         conn = self._require_conn()
-        sid = slot.session_id or ""
+        sid = "" if slot.scope == "character_global" else slot.session_id or ""
         now_iso = utc_now().isoformat()
-        supersedes: str | None = slot.supersedes
+        supersedes: str | None = None
         async with self._lock_for(sid):
             async with conn.execute(
                 """
-                SELECT value FROM user_profile_slots
+                SELECT value, supersedes FROM user_profile_slots
                 WHERE character_id = ? AND session_id = ? AND key = ?
                 """,
                 (slot.character_id, sid, slot.key),
             ) as cur:
                 existing = await cur.fetchone()
-            if existing is not None and str(existing["value"]) != slot.value:
-                supersedes = str(existing["value"])
+            if existing is not None:
+                supersedes = existing["value"] if existing["value"] != slot.value else existing["supersedes"]
             await conn.execute(
                 """
                 INSERT INTO user_profile_slots(
@@ -664,7 +756,7 @@ class SQLiteSessionStore:
 
     async def add_milestone(self, milestone: Milestone, *, max_pinned: int = 6) -> Milestone:
         conn = self._require_conn()
-        sid = milestone.session_id or ""
+        sid = "" if milestone.scope == "character_global" else milestone.session_id or ""
         async with self._lock_for(sid):
             await conn.execute(
                 """
@@ -689,7 +781,7 @@ class SQLiteSessionStore:
             await conn.execute(
                 """
                 UPDATE milestones SET pinned = 0
-                WHERE character_id = ? AND session_id = ? AND id NOT IN (
+                WHERE character_id = ? AND session_id = ? AND pinned=1 AND id NOT IN (
                     SELECT id FROM milestones
                     WHERE character_id = ? AND session_id = ?
                     ORDER BY created_at DESC LIMIT ?
@@ -730,7 +822,7 @@ class SQLiteSessionStore:
         self, memory: EpisodicMemory, embedding: list[float]
     ) -> EpisodicMemory:
         conn = self._require_conn()
-        sid = memory.session_id or ""
+        sid = "" if memory.scope == "character_global" else memory.session_id or ""
         blob = _vec_to_blob(embedding)
         fts_body = " ".join(
             self._segment_text(
@@ -786,9 +878,9 @@ class SQLiteSessionStore:
                 """
                 UPDATE episodic_memories
                 SET mention_count = mention_count + 1, last_accessed_at = ?
-                WHERE id = ?
+                WHERE id = ? AND session_id = ? AND scope='session'
                 """,
-                (ts, memory_id),
+                (ts, memory_id, session_id),
             )
             await conn.commit()
         self._invalidate_vec_cache(None, session_id)
@@ -816,12 +908,14 @@ class SQLiteSessionStore:
             """
         async with conn.execute(sql, (character_id, session_id)) as cur:
             rows = await cur.fetchall()
-        return [_row_to_episodic(r) for r in rows]
+        now = utc_now()
+        return [m for m in map(_row_to_episodic, rows) if include_inactive or not m.expired_at(now)]
 
     async def _load_vec_entries(
         self, character_id: str, session_id: str
     ) -> list[tuple[EpisodicMemory, np.ndarray[Any, Any]]]:
         key = (character_id, session_id)
+        epoch = self._cache_epoch
         cached = self._vec_cache.get(key)
         if cached is not None:
             return cached
@@ -836,7 +930,8 @@ class SQLiteSessionStore:
         ) as cur:
             rows = await cur.fetchall()
         entries = [(_row_to_episodic(r), _blob_to_vec(r["embedding_blob"])) for r in rows]
-        self._vec_cache[key] = entries
+        if epoch == self._cache_epoch:
+            self._vec_cache[key] = entries
         return entries
 
     async def search_episodic_vectors(
@@ -846,6 +941,8 @@ class SQLiteSessionStore:
         query_vector: list[float],
         *,
         top_k: int = 20,
+        now: datetime | None = None,
+        private_only: bool = False,
     ) -> list[tuple[EpisodicMemory, float]]:
         entries = await self._load_vec_entries(character_id, session_id)
         if not entries or not query_vector:
@@ -855,7 +952,10 @@ class SQLiteSessionStore:
         if q_norm > 0:
             q = q / q_norm
         scored: list[tuple[EpisodicMemory, float]] = []
+        current = now or utc_now()
         for mem, vec in entries:
+            if mem.expired_at(current) or (private_only and mem.scope != "session"):
+                continue
             if vec.shape[0] != q.shape[0]:
                 continue
             cos = float(np.dot(q, vec))
@@ -870,6 +970,7 @@ class SQLiteSessionStore:
         query_text: str,
         *,
         top_k: int = 10,
+        now: datetime | None = None,
     ) -> list[str]:
         tokens = self._segment_text(character_id, query_text, filter_stopwords=True)
         safe = [t.replace('"', "") for t in tokens if t.replace('"', "")]
@@ -887,10 +988,11 @@ class SQLiteSessionStore:
                   AND f.character_id = ?
                   AND (f.session_id = ? OR m.scope = 'character_global')
                   AND m.status = 'active'
+                  AND (m.ttl_days IS NULL OR julianday(m.created_at)+m.ttl_days > julianday(?))
                 ORDER BY bm25(episodic_fts)
                 LIMIT ?
                 """,
-                (fts_query, character_id, session_id, top_k),
+                (fts_query, character_id, session_id, (now or utc_now()).isoformat(), top_k),
             ) as cur:
                 rows = await cur.fetchall()
             return [str(r["memory_id"]) for r in rows]
@@ -905,7 +1007,7 @@ class SQLiteSessionStore:
         async with conn.execute(
             """
             SELECT id, ttl_days, created_at FROM episodic_memories
-            WHERE session_id = ? AND status = 'active' AND ttl_days IS NOT NULL
+            WHERE (session_id = ? OR scope='character_global') AND status = 'active' AND ttl_days IS NOT NULL
             """,
             (session_id,),
         ) as cur:
@@ -924,7 +1026,7 @@ class SQLiteSessionStore:
                 expired_ids,
             )
             await conn.commit()
-        self._invalidate_vec_cache(None, session_id)
+        self._invalidate_vec_cache(None, "")
         return len(expired_ids)
 
     async def consolidate_memories(
@@ -934,7 +1036,8 @@ class SQLiteSessionStore:
         *,
         min_cosine: float = 0.80,
     ) -> int:
-        entries = await self._load_vec_entries(character_id, session_id)
+        entries = [(m, v) for m, v in await self._load_vec_entries(character_id, session_id)
+                   if m.scope == "session" and m.session_id == session_id]
         if len(entries) < 2:
             return 0
         # Sort newest/highest-mention first so newer/stronger memories become canonical targets

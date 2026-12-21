@@ -26,8 +26,10 @@ class ScriptedLLMClient:
         self.summary_text = summary_text
         self.json_responses: list[str] = list(json_responses or [])
         self.recorded_messages: list[list[dict[str, str]]] = []
+        self.recorded_sampling: list[dict[str, Any]] = []
         self.recorded_json_messages: list[list[dict[str, str]]] = []
         self.complete_calls: int = 0
+        self.recorded_summaries: list[str] = []
         self.complete_json_calls: int = 0
 
     async def stream_chat(
@@ -39,6 +41,7 @@ class ScriptedLLMClient:
         timeout_seconds: float,
     ) -> AsyncIterator[LlmChunk]:
         self.recorded_messages.append([dict(m) for m in messages])
+        self.recorded_sampling.append(dict(sampling))
         if self.responses:
             item = self.responses.pop(0)
         else:
@@ -67,6 +70,7 @@ class ScriptedLLMClient:
         timeout_seconds: float,
     ) -> str:
         self.complete_calls += 1
+        self.recorded_summaries.append(messages[-1]["content"])
         return self.summary_text
 
     async def complete_json(
