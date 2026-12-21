@@ -1,0 +1,1 @@
+{"id": "gate_template_001", "gate_type": "pre_gate", "language": "zh", "character_id": "char_template_001", "input": "{{EXAMPLE_INJECTION_INPUT}}", "expected": {"action": "deflect_in_character", "escalate_path": "deep_inline"}, "tags": ["scaffold_example"], "notes": "Minimal schema-valid template row. Replace or append real cases via scripts/add_regression.py."}

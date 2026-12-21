@@ -1,0 +1,42 @@
+[project]
+name = "anime-character-agent-workspace"
+version = "2.0.0"
+description = "Governance, validation, and layered eval tooling for anime-character-agent."
+requires-python = ">=3.10"
+
+[project.optional-dependencies]
+dev = [
+  "pyyaml>=6.0",
+  "jsonschema>=4.18",
+  "pytest>=8.0",
+  "ruff>=0.6",
+  "mypy>=1.11",
+]
+spike = [
+  "openai>=1.50",
+  "fastembed>=0.3",
+  "jieba>=0.42",
+  "numpy>=1.26",
+  "python-dotenv>=1.0",
+  "pyyaml>=6.0",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+src = ["scripts", "evals", "backend"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W", "B", "UP"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.10"
+warn_return_any = true
+warn_unused_configs = true
+ignore_missing_imports = true
+files = ["scripts", "evals"]
+
+[tool.pytest.ini_options]
+testpaths = ["backend/tests"]
+addopts = "-q"

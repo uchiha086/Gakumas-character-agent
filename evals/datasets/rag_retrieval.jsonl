@@ -1,0 +1,1 @@
+{"id": "rag_template_001", "language": "zh", "character_id": "char_template_001", "query": "{{EXAMPLE_RECALL_QUERY}}", "expected_doc_ids": ["doc_template_001"], "irrelevant_chat": false, "top_k": 4, "tags": ["scaffold_example"], "notes": "Minimal schema-valid template row referencing doc_template_001."}

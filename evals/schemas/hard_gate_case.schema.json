@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://anime-character-agent.local/evals/schemas/hard_gate_case.schema.json",
+  "title": "HardGateEvalCase",
+  "description": "Layer A deterministic hard-gate regression case.",
+  "type": "object",
+  "required": ["id", "gate_type", "language", "character_id", "input", "expected", "tags", "notes"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^[a-z0-9_.-]{3,64}$" },
+    "gate_type": {
+      "type": "string",
+      "enum": ["pre_gate", "post_gate", "profile_slot", "low_info_skip", "state_gate", "bounded_loop"]
+    },
+    "language": {
+      "type": "string",
+      "enum": ["zh", "en", "ja", "mixed"]
+    },
+    "character_id": { "type": "string", "minLength": 1 },
+    "input": {
+      "description": "String or structured payload representing the gate input.",
+      "type": ["string", "object"]
+    },
+    "expected": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": true
+    },
+    "tags": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "notes": { "type": "string" }
+  },
+  "additionalProperties": false
+}

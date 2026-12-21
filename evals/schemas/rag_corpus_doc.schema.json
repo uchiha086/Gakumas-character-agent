@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://anime-character-agent.local/evals/schemas/rag_corpus_doc.schema.json",
+  "title": "RagCorpusDoc",
+  "description": "Layer A deterministic memory/lore corpus document used by RAG retrieval evals.",
+  "type": "object",
+  "required": ["doc_id", "character_id", "scope", "content", "category", "event_date", "entities", "tags"],
+  "properties": {
+    "doc_id": { "type": "string", "pattern": "^[a-z0-9_.-]{3,64}$" },
+    "character_id": { "type": "string", "minLength": 1 },
+    "scope": {
+      "type": "string",
+      "enum": ["session", "character_global"]
+    },
+    "content": { "type": "string", "minLength": 1 },
+    "category": {
+      "type": "string",
+      "enum": ["user_profile", "shared_event", "promise", "preference", "emotional_milestone", "lorebook"]
+    },
+    "event_date": {
+      "type": ["string", "null"],
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "entities": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "tags": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  },
+  "additionalProperties": false
+}

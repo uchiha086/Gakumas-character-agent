@@ -1,0 +1,287 @@
+#!/usr/bin/env python3
+"""Mechanical architecture & boundary guardrail checker for anime-character-agent.
+
+Checks:
+  1. AGENTS.md exists and is strictly <= 100 lines.
+  2. Legacy root src/ directory does not exist.
+  3. Required governance/config/eval/script scaffold files exist.
+  4. AST import boundary check on backend/engine/** (auto-runs once backend/ has .py files):
+     - Enforces 4-layer DAG: shared (0) -> layer1 (1) -> layer2 (2) -> layer3 (3) -> layer4 (4).
+     - Forbids importing backend.app / app or concrete I/O SDKs inside backend/engine/**.
+     - Forbids hardcoding concrete character IDs from characters/<id>/ inside backend/engine/**.
+
+Use --self-test to verify the AST checker in-memory against synthetic valid and violating modules.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+AGENTS_MD = ROOT / "AGENTS.md"
+AGENTS_MAX_LINES = 100
+LEGACY_SRC = ROOT / "src"
+BACKEND_ENGINE = ROOT / "backend" / "engine"
+CHARACTERS_DIR = ROOT / "characters"
+
+REQUIRED_FILES = (
+    "AGENTS.md",
+    ".github/pull_request_template.md",
+    "configs/pipeline.config.yaml",
+    "configs/gates.rules.yaml",
+    "evals/run_eval.py",
+    "scripts/gate.py",
+    "scripts/validate_assets.py",
+    "scripts/add_regression.py",
+)
+
+LAYER_RANKS: dict[str, int] = {
+    "shared": 0,
+    "layer1_perception": 1,
+    "layer2_context_rag": 2,
+    "layer3_agent_loop": 3,
+    "layer4_post_gate": 4,
+}
+
+FORBIDDEN_ENGINE_IO_ROOTS = frozenset({"openai", "aiosqlite", "fastembed", "fastapi", "uvicorn"})
+FORBIDDEN_APP_PREFIXES = ("app", "backend.app")
+
+
+def _configure_utf8_stdio() -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8")
+
+
+def _extract_imported_modules(tree: ast.AST) -> list[tuple[int, str]]:
+    """Return list of (lineno, dotted_module_name) imported by an AST."""
+    found: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                found.append((node.lineno, alias.name))
+        elif isinstance(node, ast.ImportFrom):
+            if node.module:
+                found.append((node.lineno, node.module))
+    return found
+
+
+def _resolve_target_layer(module_name: str, current_layer: str | None) -> str | None:
+    parts = module_name.split(".")
+    for layer_name in LAYER_RANKS:
+        if layer_name in parts:
+            return layer_name
+    if current_layer and parts[0] in LAYER_RANKS:
+        return parts[0]
+    return None
+
+
+def _check_engine_module_source(
+    *,
+    source: str,
+    rel_label: str,
+    current_layer: str | None,
+    character_ids: set[str],
+) -> list[str]:
+    violations: list[str] = []
+    try:
+        tree = ast.parse(source, filename=rel_label)
+    except SyntaxError as exc:
+        return [f"{rel_label}:{exc.lineno}: syntax error: {exc.msg}"]
+
+    for lineno, mod in _extract_imported_modules(tree):
+        root_pkg = mod.split(".")[0]
+        if root_pkg in FORBIDDEN_ENGINE_IO_ROOTS:
+            violations.append(
+                f"{rel_label}:{lineno}: forbidden concrete I/O SDK import '{mod}' inside backend/engine/"
+            )
+            continue
+
+        if any(mod == prefix or mod.startswith(prefix + ".") for prefix in FORBIDDEN_APP_PREFIXES):
+            violations.append(
+                f"{rel_label}:{lineno}: forbidden backend app import '{mod}' inside backend/engine/"
+            )
+            continue
+
+        if current_layer is not None:
+            target_layer = _resolve_target_layer(mod, current_layer)
+            if target_layer is not None and LAYER_RANKS[target_layer] > LAYER_RANKS[current_layer]:
+                violations.append(
+                    f"{rel_label}:{lineno}: upward layer dependency "
+                    f"'{current_layer}' (rank {LAYER_RANKS[current_layer]}) -> "
+                    f"'{target_layer}' (rank {LAYER_RANKS[target_layer]}) via '{mod}'"
+                )
+
+    if character_ids:
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                if node.value in character_ids:
+                    violations.append(
+                        f"{rel_label}:{node.lineno}: hardcoded character ID '{node.value}' inside backend/engine/"
+                    )
+
+    return violations
+
+
+def _discover_character_ids(characters_dir: Path) -> set[str]:
+    if not characters_dir.exists():
+        return set()
+    return {
+        entry.name
+        for entry in characters_dir.iterdir()
+        if entry.is_dir() and not entry.name.startswith(".")
+    }
+
+
+def check_backend_ast(backend_engine_dir: Path, characters_dir: Path) -> tuple[list[str], int]:
+    """Validate all Python files under backend/engine/. Returns (violations, files_checked)."""
+    if not backend_engine_dir.exists():
+        return [], 0
+    py_files = sorted(backend_engine_dir.rglob("*.py"))
+    if not py_files:
+        return [], 0
+
+    character_ids = _discover_character_ids(characters_dir)
+    violations: list[str] = []
+    for py_file in py_files:
+        rel_parts = py_file.relative_to(backend_engine_dir).parts
+        current_layer = rel_parts[0] if rel_parts and rel_parts[0] in LAYER_RANKS else None
+        source = py_file.read_text(encoding="utf-8")
+        rel_label = str(py_file.relative_to(ROOT))
+        violations.extend(
+            _check_engine_module_source(
+                source=source,
+                rel_label=rel_label,
+                current_layer=current_layer,
+                character_ids=character_ids,
+            )
+        )
+    return violations, len(py_files)
+
+
+def run_self_test() -> int:
+    cases = [
+        (
+            "valid_downward_import",
+            "layer2_context_rag",
+            "from backend.engine.layer1_perception import pre_gate\nfrom backend.engine.shared import types\n",
+            {"demo_char"},
+            False,
+        ),
+        (
+            "invalid_upward_import",
+            "layer1_perception",
+            "from backend.engine.layer3_agent_loop import generator\n",
+            set(),
+            True,
+        ),
+        (
+            "invalid_io_sdk_import",
+            "layer3_agent_loop",
+            "import openai\n",
+            set(),
+            True,
+        ),
+        (
+            "invalid_app_import",
+            "layer4_post_gate",
+            "from backend.app.api import chat_stream\n",
+            set(),
+            True,
+        ),
+        (
+            "invalid_hardcoded_char_id",
+            "layer2_context_rag",
+            'DEFAULT_CHAR = "demo_char"\n',
+            {"demo_char"},
+            True,
+        ),
+    ]
+
+    failures: list[str] = []
+    for name, layer, source, char_ids, expect_violation in cases:
+        found = _check_engine_module_source(
+            source=source,
+            rel_label=f"<self-test:{name}>",
+            current_layer=layer,
+            character_ids=char_ids,
+        )
+        has_violation = bool(found)
+        if has_violation != expect_violation:
+            failures.append(
+                f"{name}: expected violation={expect_violation}, got {found}"
+            )
+        else:
+            status = "CAUGHT" if has_violation else "ALLOWED"
+            print(f"[PASS] {name}: {status}")
+
+    if failures:
+        for msg in failures:
+            print(f"[FAIL] {msg}", file=sys.stderr)
+        return 1
+    print(f"AST boundary self-test passed ({len(cases)}/{len(cases)} cases).")
+    return 0
+
+
+def run_checks() -> int:
+    errors: list[str] = []
+
+    if not AGENTS_MD.exists():
+        errors.append("Missing AGENTS.md at repository root.")
+    else:
+        line_count = len(AGENTS_MD.read_text(encoding="utf-8").splitlines())
+        if line_count > AGENTS_MAX_LINES:
+            errors.append(
+                f"AGENTS.md has {line_count} lines (must be <= {AGENTS_MAX_LINES})."
+            )
+        else:
+            print(f"[PASS] AGENTS.md line budget: {line_count}/{AGENTS_MAX_LINES} lines")
+
+    if LEGACY_SRC.exists():
+        errors.append("Legacy root src/ directory exists; keep it retired (engine code belongs in backend/engine/).")
+    else:
+        print("[PASS] Legacy src/ directory is retired")
+
+    missing = [rel for rel in REQUIRED_FILES if not (ROOT / rel).exists()]
+    if missing:
+        for rel in missing:
+            errors.append(f"Missing required scaffold file: {rel}")
+    else:
+        print(f"[PASS] Required scaffold files present ({len(REQUIRED_FILES)}/{len(REQUIRED_FILES)})")
+
+    ast_violations, checked_count = check_backend_ast(BACKEND_ENGINE, CHARACTERS_DIR)
+    if checked_count == 0:
+        print("[SKIP] backend/engine/ AST boundary check (no Python files yet; run --self-test to verify rules)")
+    elif ast_violations:
+        errors.extend(ast_violations)
+    else:
+        print(f"[PASS] backend/engine/ AST boundary check ({checked_count} files)")
+
+    if errors:
+        print("\nArchitecture check failed:", file=sys.stderr)
+        for err in errors:
+            print(f"- {err}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def main() -> int:
+    _configure_utf8_stdio()
+    parser = argparse.ArgumentParser(description="Check architecture & layer boundaries.")
+    parser.add_argument(
+        "--self-test",
+        action="store_true",
+        help="Run in-memory self-tests for the AST boundary checker.",
+    )
+    args = parser.parse_args()
+    if args.self_test:
+        return run_self_test()
+    return run_checks()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,1 @@
+{"doc_id": "doc_template_001", "character_id": "char_template_001", "scope": "session", "content": "{{EXAMPLE_FACT_CONTENT}}", "category": "preference", "event_date": "2026-12-21", "entities": ["{{EXAMPLE_ENTITY}}"], "tags": ["scaffold_example"]}

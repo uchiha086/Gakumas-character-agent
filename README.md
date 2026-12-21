@@ -14,12 +14,33 @@
 
 - 架构蓝图（v2.0）：[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)
 - 开发计划、API/SSE 契约与 KPI（v2.0）：[docs/DEVELOPMENT_PLAN.md](./docs/DEVELOPMENT_PLAN.md)
+- 开发者/AI 协作地图与护栏契约：[AGENTS.md](./AGENTS.md)
 - 评测与标定说明（v2.0）：[evals/README.md](./evals/README.md)
+
+## 本地门控与评测入口
+
+```bash
+# 一键本地门控（架构边界 + Schema/Config/Prompt 不变量 + Eval 脚手架校验）
+python scripts/gate.py
+
+# 验证 AST 架构边界检查规则（backend/ 落地后自动生效）
+python scripts/check_architecture.py --self-test
+
+# 校验分层 Eval JSONL 数据集（Layer A 硬门禁/检索 + Layer B 黄金行为）
+python evals/run_eval.py --layer all --mode scaffold
+
+# 踩坑即入库：向对应 JSONL 追加一条通过 Schema 校验的回归用例
+python scripts/add_regression.py --help
+```
 
 ## 当前目录结构
 
 ```text
 anime-character-agent/
+├── AGENTS.md                          # ≤ 100 行仓库地图、4 层 DAG 边界、不变量与 L1/L2/L3 开发流
+├── pyproject.toml                     # 统一工具配置（ruff / mypy / pytest）
+├── .github/
+│   └── pull_request_template.md       # 轻量 L1/L2/L3 分级路由与 L3 Micro-Spec 模板
 ├── README.md                          # 项目总览 (v2.0)
 ├── docs/
 │   ├── ARCHITECTURE.md                # v2.0 核心架构设计（缓存布局/三通道/双SSE/安全/单写者）
@@ -42,13 +63,17 @@ anime-character-agent/
 │   ├── character_card.template.json
 │   ├── lorebook.template.json
 │   └── initial_state.template.json
-├── src/                               # 语言无关分层设计规格文档（正式代码将落地于 backend/ 与 frontend/）
-│   ├── layer1_perception/
-│   ├── layer2_context_rag/
-│   ├── layer3_agent_loop/
-│   ├── layer4_post_gate/
-│   └── shared/
-└── evals/                             # 48~60 条黄金评测集说明与标定协议
+├── characters/                        # 外置角色资产目录（Phase 0B 起放入 characters/<id>/）
+├── scripts/                           # 机械护栏与复利回归工具
+│   ├── gate.py                        # 一键本地门控编排脚本
+│   ├── check_architecture.py          # AGENTS.md 行数/禁重建 src//AST 层间依赖与角色隔离检查
+│   ├── validate_assets.py             # Schema / 模板 / 配置不变量 / 正则编译 / Prompt 契约校验
+│   └── add_regression.py              # 踩坑即入库 CLI（校验并追加至 evals/datasets/*.jsonl）
+└── evals/                             # 两层轻量评估脚手架（JSONL Schema + 数据集模板 + CLI）
+    ├── README.md
+    ├── run_eval.py
+    ├── schemas/
+    └── datasets/
 ```
 
 ## 下一步执行入口

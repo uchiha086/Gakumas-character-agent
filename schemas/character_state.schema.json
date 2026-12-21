@@ -12,7 +12,7 @@
       "type": "integer",
       "minimum": 0,
       "default": 0,
-      "description": "Monotonic optimistic locking version for column-level atomic updates."
+      "description": "Monotonic counter incremented on column-group atomic writes under per-session DB lock (no global cross-group conflict rejection; ordering guaranteed by per-session serial FIFO async queue)."
     },
     "active_window_start_turn": {
       "type": "integer",
@@ -53,12 +53,17 @@
     },
     "next_turn_anchor": {
       "type": "string",
-      "description": "Author's Note written solely by unified async Post-Turn Analyzer to gently steer the next turn."
+      "description": "Consume-Once Author's Note written by async Post-Turn Analyzer and cleared atomically by sync path once consumed."
+    },
+    "next_turn_anchor_for_turn": {
+      "type": ["integer", "null"],
+      "minimum": 0,
+      "description": "Optional target turn index binding for next_turn_anchor to prevent stale reuse."
     },
     "custom_flags": {
       "type": "object",
       "additionalProperties": true,
-      "description": "Extensible key-value flags for story progression or quests."
+      "description": "Extensible key-value flags for story progression or Lorebook unlocking (single writer: PostTurnAnalyzer via allowlist-gated flag_updates)."
     },
     "last_interaction_at": {
       "type": "string",

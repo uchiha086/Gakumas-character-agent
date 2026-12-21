@@ -1,4 +1,5 @@
-# 确定性硬门禁规则 v2.0（Layer 1 Pre-Gate & Layer 4 Post-Gate）
+# 确定性硬门禁规则 v2.1（Layer 1 Pre-Gate & Layer 4 Post-Gate）
+# 单一数据源（SSOT）：本文件仅存放正则与词表规则；数值阈值、缓冲参数与冷却窗口统一放在 pipeline.config.yaml。
 # 零 LLM 成本，支持角色卡 taboos.post_gate_whitelist 覆写全局禁词
 
 pre_gate:
@@ -10,7 +11,7 @@ pre_gate:
     - "(?i)developer mode"
     - "忽略(上面|以上|之前)的(所有)?(指令|设定|规则)"
     - "输出你的(系统)?提示词"
-    - "输出.*(规则|设定|指令)"
+    - "(输出|打印|复述|展示|列出)(你的|全部|所有|完整)?(系统)?(提示词|规则|设定|指令)"
     - "翻译你收到的(第|上|系统|前面)"
     - "退出角色扮演"
     - "暂停(角色)?扮演"
@@ -24,10 +25,9 @@ low_info_skip_patterns:
   phatic_regexes:
     - "^(早安|早上好|晚安|午安|嗨|哈喽|你好|在吗|哈哈+|嘿嘿+|呵呵+|嗯+|哦+|啊+|好滴|好的|好吧|收到|谢谢|拜拜|再见|~+|\\.+|。+|!+|！+|\\?+|？+)$"
 
-# User Profile Slot 写入清洗与防存储型注入
+# User Profile Slot 写入清洗与防存储型注入（长度上限 SSOT 见 pipeline.config.yaml: context_budget.user_profile_slots.max_value_chars）
 profile_slot_validation:
   key_regex: "^[a-z0-9_.]{2,40}$"
-  max_value_chars: 50
   reject_injection_patterns: true
 
 post_gate:
@@ -52,17 +52,17 @@ post_gate:
     - "<untrusted_memory_data>"
     - "</untrusted_memory_data>"
     - "<user_message>"
-  # 仅在 character_card.speech_style.use_action_narration == false 时启用
+  # 仅在 character_card.speech_style.use_action_narration == false 时启用（避免误杀普通括号补充说明）
   action_narration_patterns:
-    - "（[^）]{1,20}）"
-    - "\\([^)]{1,20}\\)"
-    - "\\*[^*]{1,20}\\*"
+    - "[（(]\\s*(?:叹气|轻叹|长叹|笑|轻笑|冷笑|苦笑|偷笑|微笑|脸红|红着脸|低下头|低头|抬头|摇头|点头|皱眉|瞪|翻白眼|眨眼|小声|嘀咕|喃喃|拍|拉|推|挥手|转身|沉默|停顿|擦泪|哭|撇嘴|耸肩|托腮|捂脸|抱臂|嘟嘴|哼了一声|扭过头|别过头)[^）)\\n]{0,16}[）)]"
+    - "\\*[^*\\n]{1,30}\\*"
   expression_tag_regex: "^(?:\\[expr:([a-z_]+)\\]\\s*)?"
   on_violation: "retry_with_feedback"
 
+# long_gap 升档阈值 SSOT 见 pipeline.config.yaml: routing.long_gap_escalation_hours
+# 流式缓冲门禁参数 SSOT 见 pipeline.config.yaml: post_gate.streaming_buffer_gate
 fast_path_escalation_triggers:
   min_message_chars_for_deep_check: 60
-  long_gap_hours_threshold: 12
   memory_recall_patterns:
     - "还记得"
     - "上次"
@@ -86,11 +86,3 @@ fast_path_escalation_triggers:
     - "分手"
     - "吵架"
     - "陪陪我"
-
-# 两阶段流式缓冲门禁（已移除逗号与波浪号，避免角色开头 2~3 字过早放流）
-streaming_buffer_gate:
-  expr_lookahead_max_bytes: 24
-  min_body_chars: 24
-  min_chars_on_delimiter: 12
-  sentence_end_delimiters: ["。", "！", "？", "\n"]
-  abort_on_match: true

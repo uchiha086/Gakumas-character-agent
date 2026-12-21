@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+"""Validate schemas, templates, character packs, YAML configs, and prompt contracts."""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from pathlib import Path
+from typing import Any
+
+import yaml
+from jsonschema import Draft202012Validator
+
+ROOT = Path(__file__).resolve().parent.parent
+SCHEMAS_DIR = ROOT / "schemas"
+EVAL_SCHEMAS_DIR = ROOT / "evals" / "schemas"
+TEMPLATES_DIR = ROOT / "templates"
+CHARACTERS_DIR = ROOT / "characters"
+CONFIGS_DIR = ROOT / "configs"
+PROMPTS_DIR = ROOT / "prompts"
+
+FORBIDDEN_FLUSH_DELIMITERS = {"，", ",", "~"}
+
+PROMPT_REQUIRED_MARKERS: dict[str, tuple[str, ...]] = {
+    "dialogue_generator.md": ("Section A", "Section B", "<untrusted_memory_data>", "<user_message>", "rolling_summary"),
+    "block_eviction_summarizer.md": ("<untrusted_memory_data", "rolling_summary"),
+    "post_turn_analyzer.md": ("{{CURRENT_DATE}}", "{{RECENT_TURNS_CONTEXT}}", "profile_slot_updates", "flag_updates", "ooc_review"),
+    "router.md": ("fast_path", "deep_inline", "deep_tool"),
+    "critic_gate.md": ("persona_voice", "anti_ai_cliche", "memory_consistency", "boundary_safety"),
+}
+
+
+def _configure_utf8_stdio() -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8")
+
+
+def _load_json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _load_yaml(path: Path) -> Any:
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def _get_nested(data: dict[str, Any], path: str) -> Any:
+    curr: Any = data
+    for key in path.split("."):
+        if not isinstance(curr, dict) or key not in curr:
+            return None
+        curr = curr[key]
+    return curr
+
+
+def validate_schemas(errors: list[str]) -> dict[str, Draft202012Validator]:
+    validators: dict[str, Draft202012Validator] = {}
+    schema_files = sorted(SCHEMAS_DIR.glob("*.json")) + sorted(EVAL_SCHEMAS_DIR.glob("*.json"))
+    for path in schema_files:
+        try:
+            schema = _load_json(path)
+            Draft202012Validator.check_schema(schema)
+            validators[path.name] = Draft202012Validator(schema)
+        except Exception as exc:
+            errors.append(f"Schema invalid ({path.relative_to(ROOT)}): {exc}")
+    print(f"[INFO] Checked {len(schema_files)} JSON Schema files")
+    return validators
+
+
+def _validate_instance(
+    instance: Any,
+    validator: Draft202012Validator,
+    label: str,
+    errors: list[str],
+) -> None:
+    for err in sorted(validator.iter_errors(instance), key=lambda e: list(e.path)):
+        loc = ".".join(str(p) for p in err.path) or "<root>"
+        errors.append(f"{label}: [{loc}] {err.message}")
+
+
+def validate_templates_and_characters(
+    validators: dict[str, Draft202012Validator],
+    errors: list[str],
+) -> None:
+    card_val = validators.get("character_card.schema.json")
+    state_val = validators.get("character_state.schema.json")
+    mem_schema = _load_json(SCHEMAS_DIR / "memory_item.schema.json")
+    lore_entry_schema = mem_schema["properties"]["lorebook_entry"]
+    lore_val = Draft202012Validator(lore_entry_schema)
+
+    def check_pack(
+        label: str,
+        card_path: Path,
+        state_path: Path,
+        lore_path: Path,
+    ) -> None:
+        if card_val and card_path.exists():
+            _validate_instance(_load_json(card_path), card_val, f"{label}/{card_path.name}", errors)
+        else:
+            errors.append(f"Missing {card_path.relative_to(ROOT)}")
+
+        if state_val and state_path.exists():
+            _validate_instance(_load_json(state_path), state_val, f"{label}/{state_path.name}", errors)
+        else:
+            errors.append(f"Missing {state_path.relative_to(ROOT)}")
+
+        if lore_path.exists():
+            lore_doc = _load_json(lore_path)
+            entries = lore_doc.get("entries")
+            if not isinstance(entries, list):
+                errors.append(f"{label}/{lore_path.name}: expected 'entries' list")
+            else:
+                for idx, entry in enumerate(entries):
+                    _validate_instance(entry, lore_val, f"{label}/{lore_path.name}[entries.{idx}]", errors)
+        else:
+            errors.append(f"Missing {lore_path.relative_to(ROOT)}")
+
+    check_pack(
+        "templates",
+        TEMPLATES_DIR / "character_card.template.json",
+        TEMPLATES_DIR / "initial_state.template.json",
+        TEMPLATES_DIR / "lorebook.template.json",
+    )
+
+    char_packs = 0
+    if CHARACTERS_DIR.exists():
+        for entry in sorted(CHARACTERS_DIR.iterdir()):
+            if entry.is_dir() and not entry.name.startswith("."):
+                char_packs += 1
+                check_pack(
+                    f"characters/{entry.name}",
+                    entry / "character_card.json",
+                    entry / "initial_state.json",
+                    entry / "lorebook.json",
+                )
+    print(f"[INFO] Checked templates + {char_packs} character pack(s)")
+
+
+def validate_configs(errors: list[str]) -> None:
+    pipeline_path = CONFIGS_DIR / "pipeline.config.yaml"
+    gates_path = CONFIGS_DIR / "gates.rules.yaml"
+    pipeline = _load_yaml(pipeline_path)
+    gates = _load_yaml(gates_path)
+
+    # pipeline.config.yaml mechanical invariants
+    if _get_nested(pipeline, "llm_provider.prefix_cache_ordering") is not True:
+        errors.append("pipeline.config.yaml: llm_provider.prefix_cache_ordering must be true")
+    if _get_nested(pipeline, "llm_provider.stream_options_include_usage") is not True:
+        errors.append("pipeline.config.yaml: llm_provider.stream_options_include_usage must be true")
+    if _get_nested(pipeline, "storage.single_worker_only") is not True:
+        errors.append("pipeline.config.yaml: storage.single_worker_only must be true")
+
+    q_prefix = _get_nested(pipeline, "embeddings.query_instruction_prefix")
+    if not isinstance(q_prefix, str) or not q_prefix.strip():
+        errors.append("pipeline.config.yaml: embeddings.query_instruction_prefix must be non-empty")
+    d_prefix = _get_nested(pipeline, "embeddings.document_instruction_prefix")
+    if d_prefix != "":
+        errors.append("pipeline.config.yaml: embeddings.document_instruction_prefix must be empty string ''")
+
+    hard_cap = _get_nested(pipeline, "agent_loop.deep_tool_hard_cap")
+    if not isinstance(hard_cap, int) or hard_cap > 2 or hard_cap < 1:
+        errors.append(f"pipeline.config.yaml: agent_loop.deep_tool_hard_cap must be 1..2 (got {hard_cap})")
+
+    allowed_tools = _get_nested(pipeline, "agent_loop.allowed_tools") or []
+    for forbidden_tool in ("propose_state_delta", "get_world_context"):
+        if forbidden_tool in allowed_tools:
+            errors.append(
+                f"pipeline.config.yaml: {forbidden_tool} must NOT be in agent_loop.allowed_tools"
+            )
+
+    clamp = _get_nested(pipeline, "state_transition_gate.affection_delta_clamp")
+    if (
+        not isinstance(clamp, list)
+        or len(clamp) != 2
+        or not all(isinstance(v, (int, float)) for v in clamp)
+        or not (clamp[0] < 0 < clamp[1])
+    ):
+        errors.append(
+            f"pipeline.config.yaml: affection_delta_clamp must be [neg, pos] with neg < 0 < pos (got {clamp})"
+        )
+
+    p_delims = _get_nested(pipeline, "post_gate.streaming_buffer_gate.sentence_end_delimiters")
+    if not isinstance(p_delims, list) or not p_delims:
+        errors.append("pipeline.config.yaml: streaming_buffer_gate.sentence_end_delimiters must be non-empty list")
+    else:
+        bad = FORBIDDEN_FLUSH_DELIMITERS.intersection(p_delims)
+        if bad:
+            errors.append(f"pipeline.config.yaml: forbidden premature flush delimiters found: {sorted(bad)}")
+
+    # gates.rules.yaml regex compilation & delimiter invariants
+    regex_list_fields = (
+        "pre_gate.prompt_injection_patterns",
+        "low_info_skip_patterns.phatic_regexes",
+        "post_gate.forbidden_ai_cliches",
+        "post_gate.forbidden_internal_leaks",
+        "post_gate.action_narration_patterns",
+        "fast_path_escalation_triggers.memory_recall_patterns",
+        "fast_path_escalation_triggers.emotional_event_patterns",
+    )
+    compiled_count = 0
+    for field in regex_list_fields:
+        patterns = _get_nested(gates, field)
+        if not isinstance(patterns, list) or not patterns:
+            errors.append(f"gates.rules.yaml: {field} must be a non-empty list")
+            continue
+        for idx, pattern in enumerate(patterns):
+            try:
+                re.compile(str(pattern))
+                compiled_count += 1
+            except re.error as exc:
+                errors.append(f"gates.rules.yaml: invalid regex {field}[{idx}] ({pattern!r}): {exc}")
+
+    for field in ("profile_slot_validation.key_regex", "post_gate.expression_tag_regex"):
+        pattern = _get_nested(gates, field)
+        if not isinstance(pattern, str) or not pattern:
+            errors.append(f"gates.rules.yaml: {field} must be a non-empty regex string")
+            continue
+        try:
+            re.compile(pattern)
+            compiled_count += 1
+        except re.error as exc:
+            errors.append(f"gates.rules.yaml: invalid regex {field} ({pattern!r}): {exc}")
+
+    # SSOT enforcement: numeric thresholds & streaming buffer settings live only in pipeline.config.yaml
+    ssot_forbidden_in_gates = (
+        "streaming_buffer_gate",
+        "fast_path_escalation_triggers.long_gap_hours_threshold",
+        "profile_slot_validation.max_value_chars",
+    )
+    for dup_path in ssot_forbidden_in_gates:
+        if _get_nested(gates, dup_path) is not None:
+            errors.append(
+                f"gates.rules.yaml: duplicate config '{dup_path}' violates SSOT "
+                "(define solely in pipeline.config.yaml)"
+            )
+
+    print(f"[INFO] Checked configs invariants + compiled {compiled_count} regex rules")
+
+
+def validate_prompts(errors: list[str]) -> None:
+    for filename, markers in PROMPT_REQUIRED_MARKERS.items():
+        path = PROMPTS_DIR / filename
+        if not path.exists():
+            errors.append(f"Missing prompt template: prompts/{filename}")
+            continue
+        text = path.read_text(encoding="utf-8")
+        for marker in markers:
+            if marker not in text:
+                errors.append(f"prompts/{filename}: missing required marker '{marker}'")
+
+    tool_planner_path = PROMPTS_DIR / "tool_planner.md"
+    if not tool_planner_path.exists():
+        errors.append("Missing prompt template: prompts/tool_planner.md")
+    else:
+        text = tool_planner_path.read_text(encoding="utf-8")
+        match = re.search(r"```json\s*(\[.*?\])\s*```", text, flags=re.DOTALL)
+        if not match:
+            errors.append("prompts/tool_planner.md: missing fenced JSON tool array block")
+        else:
+            try:
+                tools = json.loads(match.group(1))
+                if not isinstance(tools, list):
+                    errors.append("prompts/tool_planner.md: tool definition block must be a JSON array")
+                else:
+                    names = [
+                        t.get("function", {}).get("name")
+                        for t in tools
+                        if isinstance(t, dict)
+                    ]
+                    for forbidden_tool in ("propose_state_delta", "get_world_context"):
+                        if forbidden_tool in names:
+                            errors.append(
+                                f"prompts/tool_planner.md: forbidden tool '{forbidden_tool}' must not be exposed"
+                            )
+                    print(f"[INFO] Checked prompts/tool_planner.md tool list: {names}")
+            except json.JSONDecodeError as exc:
+                errors.append(f"prompts/tool_planner.md: invalid tool JSON block: {exc.msg}")
+
+
+def main() -> int:
+    _configure_utf8_stdio()
+    errors: list[str] = []
+
+    validators = validate_schemas(errors)
+    validate_templates_and_characters(validators, errors)
+    validate_configs(errors)
+    validate_prompts(errors)
+
+    if errors:
+        print("\nAsset validation failed:", file=sys.stderr)
+        for err in errors:
+            print(f"- {err}", file=sys.stderr)
+        return 1
+
+    print("[PASS] All schemas, templates, configs, and prompts satisfy v2.1 invariants.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

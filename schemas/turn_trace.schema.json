@@ -28,7 +28,7 @@
     },
     "rendered_messages": {
       "type": "array",
-      "description": "Exact message array sent to DeepSeek for debugging Prefix Cache layout and Replay.",
+      "description": "Optional full message array for debug/small-session inspection; prefer lightweight reconstruction fields below in persistent traces to avoid O(N^2) SQLite bloat.",
       "items": {
         "type": "object",
         "required": ["role", "content"],
@@ -37,6 +37,19 @@
           "content": { "type": "string" }
         }
       }
+    },
+    "system_prompt_hash": {
+      "type": "string",
+      "description": "Hash of frozen static Message 0 system prompt used for lightweight Replay reconstruction."
+    },
+    "history_turn_ids": {
+      "type": "array",
+      "items": { "type": "integer", "minimum": 0 },
+      "description": "Ordered turn indices included in the frozen history window for lightweight Replay reconstruction."
+    },
+    "ephemeral_tail": {
+      "type": "string",
+      "description": "Exact ephemeral final user tail appended on this turn for lightweight Replay reconstruction."
     },
     "time_delta": {
       "type": "object",

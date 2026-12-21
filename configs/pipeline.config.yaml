@@ -1,10 +1,11 @@
-# 编排管线配置 v2.0（角色无关；DeepSeek + 本地 fastembed + SQLite/FTS5/jieba + 真正吃满 Prefix Cache）
+# 编排管线配置 v2.1（中文主输出 + 日系角色设定/双语专名支持；DeepSeek + 本地 fastembed + SQLite/FTS5/jieba + Prefix Cache）
 
 pipeline:
   streaming_enabled: true
-  target_fast_path_ttft_ms: 1200
-  target_deep_inline_ttft_ms: 2000
-  target_deep_tool_ttft_ms: 3500
+  # 以下 TTFT 目标为 Spike 前暂定预期区间，须在 Phase 0A Technical Spike 实测标定
+  target_fast_path_ttft_ms: 1500
+  target_deep_inline_ttft_ms: 2800
+  target_deep_tool_ttft_ms: 4200
 
 # LLM 供应商与模型分层槽位
 llm_provider:
@@ -28,6 +29,12 @@ sampling:
     temperature: 0.1
     top_p: 0.95
     max_tokens: 600                  # 防止 DeepSeek json_object 模式偶发空白死循环
+    enforce_json_object: true
+    empty_response_fallback: true
+  post_turn_analyzer:
+    temperature: 0.1
+    top_p: 0.95
+    max_tokens: 1000                 # 统一 5 项后处理任务独立容量，防长 JSON 半路截断
     enforce_json_object: true
     empty_response_fallback: true
 
@@ -62,16 +69,17 @@ storage:
   single_worker_only: true           # 硬约束：内存 numpy 索引阶段必须 uvicorn --workers 1
   fts_enabled: true
   chinese_tokenizer: "jieba"
+  per_character_jieba_tokenizer: true # 每角色独立 jieba.Tokenizer() 实例，避免多角色热更新词典互相污染
   load_lorebook_to_jieba_dict: true
 
-# Layer 1: 三通道路由（fast_path / deep_inline / deep_tool）
+# Layer 1: 核心双通道（fast_path / deep_inline）+ Phase 3 可选 slimmed deep_tool
 routing:
   default_path: "fast_path"
   enable_rule_escalation: true
   local_embedding_escalation:
     enabled: true                    # 用 ~15ms 本地向量预判替代大部分 800ms Router LLM
-    intent_anchor_threshold: 0.72    # 待 Phase 0A Spike 实测标定
-    memory_top1_threshold: 0.70      # 待 Phase 0A Spike 实测标定
+    memory_top1_threshold: 0.70      # 待 Phase 0A Spike 实测标定（已移除无锚点定义的 intent_anchor_threshold）
+    reuse_hits_in_layer2: true       # 直接将 Layer 1 检索结果透传 Layer 2，消除重复计算
   router_llm_gray_zone_only: true
   long_gap_escalation_hours: 12
 
@@ -95,12 +103,11 @@ temporal_hook:
 # Layer 2: 上下文预算、Block Eviction、三层记忆治理与混合 RAG
 context_budget:
   max_total_tokens: 6000
-  token_estimator: "conservative_cjk_1.5"
+  token_estimator: "cjk_0.85_en_0.35"    # 中文 ~0.85 / 英文 ~0.35，结合 include_usage 实测校准
   truncation_priority:
     - "episodic_memory"
     - "lorebook_low_priority"
-    - "rolling_summary"
-    - "early_block_eviction"
+    - "early_block_eviction"             # 移除冻结 rolling_summary，避免单轮裁剪击穿 Message 1 缓存
   short_term_window_high_watermark: 16   # Block Eviction 高水位线（替代逐轮滑窗保缓存）
   evict_batch_turns: 8                   # 触发时一次批量压入滚动摘要的轮数
   memory_scope_default: "session"        # session | character_global
@@ -127,8 +134,10 @@ context_budget:
       recency: 0.20
       importance: 0.20
 
-# Layer 3: 三通道执行参数
+# Layer 3: 核心双通道（fast_path / deep_inline）+ 可选 slimmed deep_tool
 agent_loop:
+  deep_tool_enabled: false               # Phase 1A/1B/2 仅启用 fast_path + deep_inline；Phase 3 按实测决定是否开启
+  strip_unexpected_thought_in_fast_path: true # fast_path 若偶发吐出 <thought>，Stage 1 静默剥离而不重试翻倍延迟
   deep_inline_thought_max_chars: 200     # <thought> 标签安全上限，超限强制转正文
   deep_tool_max_steps: 1                 # 默认 1 步工具调用
   deep_tool_hard_cap: 2                  # 硬上限 2 步
@@ -136,8 +145,7 @@ agent_loop:
   allowed_tools:
     - "search_memory"
     - "lookup_lore"
-    - "get_world_context"
-    # 已移除 propose_state_delta，消除与 Layer 4 的双头状态写入冲突
+    # 已移除 propose_state_delta（消除双头状态写入冲突）与 get_world_context（Layer 1 Time-Delta 已 0ms 免费注入）
 
 # Layer 4: 确定性非对称状态转移门禁
 state_transition_gate:
@@ -145,6 +153,7 @@ state_transition_gate:
   cooldown_seconds: 120
   max_positive_gain_per_hour: 6
   negative_exempt_from_hourly_cap: true
+  stage_demotion_hysteresis_buffer: 8    # 阶段降级滞回区间：好感跌破 min_affection - buffer 时才降级，防临界震荡
   stage_thresholds:
     acquaintance:
       min_affection: 15
@@ -173,14 +182,19 @@ post_gate:
   streaming_buffer_gate:
     enabled: true
     expr_lookahead_max_bytes: 24         # Stage 1 独立解析 [expr:...] 状态机
-    min_body_chars: 24                   # Stage 2 正文字数阈值（不含标签长度）
-    min_chars_on_delimiter: 12
+    min_body_chars: 16                   # Stage 2 正文字数阈值（不含标签长度；待 Phase 0A Spike 实测标定）
+    min_chars_on_delimiter: 10
     sentence_end_delimiters: ["。", "！", "？", "\n"]  # 已移除逗号与波浪号防过早 flush
-    emit_message_replace_on_tail_violation: true       # Stage 3 尾句严重违禁原地替换
+    abort_on_match: true
+    emit_message_replace_on_tail_violation: true       # 仅用于 Phase 1~5 纯文本阶段；Phase 6 流式 TTS 须在音频送出前完成门禁
     enforce_action_narration_flag: true
 
 async_post_processing:
-  unified_post_turn_analyzer: true       # 单次 JSON 调用合并记忆/状态/OOC 复盘
+  unified_post_turn_analyzer: true       # 单次 JSON 调用合并记忆/状态/Flag/OOC 复盘
+  per_session_serial_fifo_queue: true    # 单会话单消费者串行 FIFO 异步队列，依次消化 Post-Turn Analyzer 与 Block Eviction
+  recent_turns_context_window: 3         # 传入最近 2~3 轮上下文，避免确认句丢失指代
+  consume_once_next_turn_anchor: true    # 同步读取消费一次后立即清空，防低信息轮次粘滞
+  graceful_shutdown_timeout_seconds: 15  # 优雅停机等待在途异步队列落盘
   skip_low_info_turns: true              # 跳过早安/哈哈/嗯嗯等低信息量轮次
   db_only_session_lock: true             # 锁仅包毫秒级 DB 原子写入，绝不包 LLM I/O
   events_sse_channel: "/api/sessions/{session_id}/events"
