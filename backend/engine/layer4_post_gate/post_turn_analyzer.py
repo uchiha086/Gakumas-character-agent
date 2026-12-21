@@ -1,0 +1,395 @@
+"""Unified async Layer 4 Post-Turn Analyzer (v2.1).
+
+Single JSON LLM call (max_tokens: 1000, 2-3 turns context) producing:
+  - profile_slot_updates (key regex, <=50 chars, anti-injection, supersedes)
+  - new_milestones (max_pinned: 6)
+  - new_episodic_memories (source allowlist, cosine >= 0.88 pre-write dedup)
+  - state_proposal (mood, asymmetric affection_delta, scene_patch, allowlist flag_updates)
+  - ooc_review (Consume-Once next_turn_anchor write)
+
+Also executes lazy TTL expiration and periodic Consolidation on the per-session FIFO queue.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import datetime
+from typing import Any
+
+from backend.engine.layer2_context_rag.context_orchestrator import strip_thought_tags
+from backend.engine.layer4_post_gate.streaming_gate import (
+    StateTransitionGate,
+    validate_profile_slot,
+)
+from backend.engine.shared.config import RuntimeConfig
+from backend.engine.shared.models import (
+    CharacterCard,
+    CharacterState,
+    EpisodicMemory,
+    Lorebook,
+    Milestone,
+    PostTurnAnalysisResult,
+    TurnMessage,
+    UserProfileSlot,
+    utc_now,
+)
+from backend.engine.shared.protocols import (
+    EmbeddingProviderProtocol,
+    LLMClientProtocol,
+    MemoryStoreProtocol,
+    SessionStoreProtocol,
+)
+
+
+def _derive_allowed_flags(config: RuntimeConfig, lorebook: Lorebook) -> set[str]:
+    """Derive custom_flags write allowlist dynamically from Lorebook + stage thresholds."""
+    allowed: set[str] = set()
+    for entry in lorebook.entries:
+        allowed.update(entry.required_flags)
+    for thr in config.pipeline.state_transition_gate.stage_thresholds.values():
+        allowed.update(thr.required_flags)
+    return allowed
+
+
+def _cosine_dot(a: list[float], b: list[float]) -> float:
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    return sum(x * y for x, y in zip(a, b, strict=False))
+
+
+def _format_recent_turns(messages: list[TurnMessage], char_name: str) -> str:
+    if not messages:
+        return "（无）"
+    lines = [
+        f"[Turn {m.turn_index}] {'用户' if m.role == 'user' else char_name}：{strip_thought_tags(m.content)}"
+        for m in messages
+        if not m.aborted
+    ]
+    return "\n".join(lines) if lines else "（无）"
+
+
+class PostTurnAnalyzer:
+    def __init__(
+        self,
+        *,
+        config: RuntimeConfig,
+        prompt_template: str,
+        llm_client: LLMClientProtocol,
+        session_store: SessionStoreProtocol,
+        memory_store: MemoryStoreProtocol,
+        embedding_provider: EmbeddingProviderProtocol | None = None,
+    ) -> None:
+        self._config = config
+        self._template = prompt_template
+        self._llm = llm_client
+        self._store = session_store
+        self._mem = memory_store
+        self._embed = embedding_provider
+        self._state_gate = StateTransitionGate(config)
+
+    def update_config(self, config: RuntimeConfig, prompt_template: str) -> None:
+        self._config = config
+        self._template = prompt_template
+        self._state_gate = StateTransitionGate(config)
+
+    def build_prompt_messages(
+        self,
+        *,
+        card: CharacterCard,
+        state: CharacterState,
+        existing_slots: list[UserProfileSlot],
+        recent_messages: list[TurnMessage],
+        user_input: str,
+        final_output: str,
+        current_date: str,
+    ) -> list[dict[str, str]]:
+        style_brief = (
+            f"语气={card.speech_style.tone}；长度={card.speech_style.response_length_guideline}；"
+            f"禁用旁白={not card.speech_style.use_action_narration}；"
+            f"禁忌={'、'.join(card.taboos.never_say)}"
+        )
+        slots_json = json.dumps(
+            [{"key": s.key, "value": s.value} for s in existing_slots],
+            ensure_ascii=False,
+        )
+        state_json = json.dumps(
+            {
+                "mood": state.mood,
+                "affection": state.affection,
+                "relationship_stage": state.relationship_stage,
+                "scene": state.scene.model_dump(mode="json"),
+                "custom_flags": state.custom_flags,
+            },
+            ensure_ascii=False,
+        )
+        rendered = self._template
+        replacements = {
+            "{{CURRENT_DATE}}": current_date,
+            "{{CHARACTER_NAME}}": card.name,
+            "{{SPEECH_STYLE_AND_TABOOS_BRIEF}}": style_brief,
+            "{{CURRENT_STATE_JSON}}": state_json,
+            "{{EXISTING_PROFILE_SLOTS_JSON}}": slots_json,
+            "{{RECENT_TURNS_CONTEXT}}": _format_recent_turns(recent_messages, card.name),
+            "{{USER_INPUT}}": user_input,
+            "{{FINAL_OUTPUT}}": final_output,
+        }
+        for key, val in replacements.items():
+            rendered = rendered.replace(key, val)
+        return [{"role": "user", "content": rendered}]
+
+    def _parse_result(self, raw_json: str) -> PostTurnAnalysisResult:
+        text = raw_json.strip()
+        if not text:
+            return PostTurnAnalysisResult()
+        if text.startswith("```"):
+            text = text.strip("`").strip()
+            if text.lower().startswith("json"):
+                text = text[4:].strip()
+        try:
+            data = json.loads(text)
+            if not isinstance(data, dict):
+                return PostTurnAnalysisResult()
+            return PostTurnAnalysisResult.model_validate(data)
+        except Exception:
+            return PostTurnAnalysisResult()
+
+    async def analyze_and_apply(
+        self,
+        *,
+        session_id: str,
+        card: CharacterCard,
+        lorebook: Lorebook,
+        turn_index: int,
+        user_input: str,
+        final_output: str,
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        current = now or utc_now()
+        current_date = current.strftime("%Y-%m-%d")
+        cfg = self._config
+        state = await self._store.get_state(session_id)
+        existing_slots = await self._mem.list_profile_slots(card.id, session_id)
+        all_msgs = await self._store.get_messages(session_id, from_turn=max(0, turn_index - 3))
+        recent_ctx = [m for m in all_msgs if m.turn_index < turn_index]
+        window_turns = cfg.pipeline.async_post_processing.recent_turns_context_window
+        if window_turns > 0:
+            allowed_turns = sorted({m.turn_index for m in recent_ctx})[-window_turns:]
+            allowed_set = set(allowed_turns)
+            recent_ctx = [m for m in recent_ctx if m.turn_index in allowed_set]
+
+        prompt_msgs = self.build_prompt_messages(
+            card=card,
+            state=state,
+            existing_slots=existing_slots,
+            recent_messages=recent_ctx,
+            user_input=user_input,
+            final_output=final_output,
+            current_date=current_date,
+        )
+        slot_cfg = cfg.pipeline.sampling.post_turn_analyzer
+        # LLM call executes OUTSIDE any DB lock
+        raw_json = await self._llm.complete_json(
+            messages=prompt_msgs,
+            model=cfg.pipeline.models.post_turn_analyzer,
+            temperature=slot_cfg.temperature,
+            max_tokens=slot_cfg.max_tokens,
+            timeout_seconds=cfg.pipeline.llm_provider.request_timeout_seconds,
+        )
+        analysis = self._parse_result(raw_json)
+        return await self.apply_analysis(
+            session_id=session_id,
+            card=card,
+            lorebook=lorebook,
+            turn_index=turn_index,
+            analysis=analysis,
+            now=current,
+        )
+
+    async def apply_analysis(
+        self,
+        *,
+        session_id: str,
+        card: CharacterCard,
+        lorebook: Lorebook,
+        turn_index: int,
+        analysis: PostTurnAnalysisResult,
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Apply parsed analysis deterministically (directly testable without LLM)."""
+        current = now or utc_now()
+        cfg = self._config
+        state = await self._store.get_state(session_id)
+
+        # 1. Profile slots (validated: key regex, <=50 chars, anti-injection, supersedes)
+        accepted_slots: list[dict[str, Any]] = []
+        rejected_slots: list[dict[str, Any]] = []
+        max_slots = cfg.pipeline.context_budget.user_profile_slots.max_slots
+        existing_keys = {s.key for s in await self._mem.list_profile_slots(card.id, session_id)}
+        for upd in analysis.profile_slot_updates:
+            ok, reason = validate_profile_slot(upd.key, upd.value, cfg)
+            if not ok:
+                rejected_slots.append({"key": upd.key, "reason": reason})
+                continue
+            if upd.key not in existing_keys and len(existing_keys) >= max_slots:
+                rejected_slots.append({"key": upd.key, "reason": "max_slots"})
+                continue
+            saved = await self._mem.upsert_profile_slot(
+                UserProfileSlot(
+                    character_id=card.id,
+                    session_id=session_id,
+                    scope="session",
+                    key=upd.key,
+                    value=upd.value,
+                    confidence=upd.confidence,
+                    source_turn=turn_index,
+                    supersedes=upd.supersedes,
+                    updated_at=current,
+                )
+            )
+            existing_keys.add(saved.key)
+            accepted_slots.append(
+                {"key": saved.key, "value": saved.value, "supersedes": saved.supersedes}
+            )
+
+        # 2. Milestones (pinned, max_pinned: 6)
+        max_pinned = cfg.pipeline.context_budget.milestones.max_pinned
+        added_milestones: list[str] = []
+        for mp in analysis.new_milestones:
+            ms = await self._mem.add_milestone(
+                Milestone(
+                    id=f"ms_{uuid.uuid4().hex[:10]}",
+                    character_id=card.id,
+                    session_id=session_id,
+                    scope="session",
+                    title=mp.title,
+                    summary=mp.summary,
+                    trigger_turn=turn_index,
+                    pinned=True,
+                    created_at=current,
+                ),
+                max_pinned=max_pinned,
+            )
+            added_milestones.append(ms.title)
+
+        # 3. Episodic memories (embed with empty doc prefix + cosine >= 0.88 pre-write dedup)
+        rag_cfg = cfg.pipeline.context_budget.episodic_rag
+        dedup_thr = rag_cfg.dedup_cosine_threshold
+        new_mem_ids: list[str] = []
+        deduped_ids: list[str] = []
+        proposals = [
+            p
+            for p in analysis.new_episodic_memories
+            if p.content.strip() and p.source in ("user_fact", "mutual_promise")
+        ]
+        if proposals and self._embed is not None:
+            vectors = await self._embed.embed_documents([p.content.strip() for p in proposals])
+            for prop, vec in zip(proposals, vectors, strict=False):
+                # Check pre-write dedup against existing active memories
+                nearest = await self._mem.search_episodic_vectors(
+                    card.id, session_id, vec, top_k=1
+                )
+                if nearest and nearest[0][1] >= dedup_thr:
+                    target_id = nearest[0][0].id
+                    await self._mem.touch_episodic_memory(session_id, target_id, now=current)
+                    deduped_ids.append(target_id)
+                    continue
+                ttl = prop.ttl_days if prop.ttl_days is not None else rag_cfg.default_ttl_days
+                mem = EpisodicMemory(
+                    id=f"mem_{uuid.uuid4().hex[:10]}",
+                    character_id=card.id,
+                    session_id=session_id,
+                    scope="session",
+                    content=prop.content.strip(),
+                    category=prop.category,
+                    source=prop.source,
+                    event_date=prop.event_date,
+                    importance=min(1.0, max(0.0, prop.importance)),
+                    entities=prop.entities,
+                    ttl_days=ttl,
+                    created_at=current,
+                    last_accessed_at=current,
+                )
+                await self._mem.add_episodic_memory(mem, vec)
+                new_mem_ids.append(mem.id)
+
+        # 4. State Transition Gate (asymmetric + rolling 1-hour window + dynamic flag allowlist)
+        meta = state.affection_gate_meta.model_copy(deep=True)
+        if meta.window_started_at is None or (current - meta.window_started_at).total_seconds() >= 3600:
+            meta.window_started_at = current
+            meta.recent_gain_in_window = 0.0
+        working_state = state.model_copy(deep=True)
+        working_state.affection_gate_meta = meta
+
+        # Filter custom_flags updates through dynamic allowlist (zero hardcoded flags!)
+        allowed_flags = _derive_allowed_flags(cfg, lorebook)
+        applied_flags: dict[str, Any] = {}
+        rejected_flags: list[str] = []
+        new_flags = dict(state.custom_flags)
+        for fk, fv in analysis.state_proposal.flag_updates.items():
+            if fk in allowed_flags:
+                new_flags[fk] = fv
+                applied_flags[fk] = fv
+            else:
+                rejected_flags.append(fk)
+        working_state.custom_flags = new_flags
+
+        gate_outcome = self._state_gate.evaluate_affection(
+            state=working_state,
+            proposed_delta=analysis.state_proposal.affection_delta,
+            now=current,
+        )
+        if gate_outcome.applied_affection_delta != 0:
+            meta.last_affection_change_at = current
+            if gate_outcome.applied_affection_delta > 0:
+                meta.recent_gain_in_window = round(
+                    meta.recent_gain_in_window + gate_outcome.applied_affection_delta, 2
+                )
+        if gate_outcome.stage_after != gate_outcome.stage_before:
+            meta.stage_unlocked_at = current
+
+        col_updates: dict[str, Any] = {
+            "affection": gate_outcome.affection_after,
+            "relationship_stage": gate_outcome.stage_after,
+            "affection_gate_meta": meta.model_dump(mode="json"),
+        }
+        if analysis.state_proposal.mood:
+            col_updates["mood"] = analysis.state_proposal.mood
+        if analysis.state_proposal.scene_patch:
+            merged_scene = state.scene.model_dump(mode="json")
+            for sk, sv in analysis.state_proposal.scene_patch.items():
+                if sk in merged_scene and sv is not None:
+                    merged_scene[sk] = str(sv)
+            col_updates["scene"] = merged_scene
+        if applied_flags:
+            col_updates["custom_flags"] = new_flags
+        if analysis.ooc_review.next_turn_anchor.strip():
+            col_updates["next_turn_anchor"] = analysis.ooc_review.next_turn_anchor.strip()[:120]
+            col_updates["next_turn_anchor_for_turn"] = turn_index + 1
+
+        await self._store.update_state_columns(session_id, col_updates)
+
+        # 5. Memory lifecycle: lazy TTL expiry + periodic Consolidation
+        expired_count = await self._mem.expire_ttl_memories(session_id, now=current)
+        consolidated_count = 0
+        interval = rag_cfg.consolidation_interval_turns
+        if interval > 0 and turn_index > 0 and turn_index % interval == 0:
+            consolidated_count = await self._mem.consolidate_memories(
+                card.id, session_id, min_cosine=0.80
+            )
+
+        return {
+            "turn_index": turn_index,
+            "skipped_low_info": False,
+            "profile_updates": accepted_slots,
+            "profile_rejected": rejected_slots,
+            "new_milestones": added_milestones,
+            "new_memories": new_mem_ids,
+            "deduped_memories": deduped_ids,
+            "state_gate": gate_outcome.model_dump(mode="json"),
+            "flag_updates": applied_flags,
+            "flag_rejected": rejected_flags,
+            "ooc_review": analysis.ooc_review.model_dump(mode="json"),
+            "expired_count": expired_count,
+            "consolidated_count": consolidated_count,
+        }

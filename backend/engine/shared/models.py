@@ -147,7 +147,120 @@ class MemorySnippet(BaseModel):
     content: str
     event_date: str | None = None
     raw_cosine: float = 0.0
+    bm25_rank: int | None = None
     score: float = 0.0
+    importance: float = 0.5
+    created_at: datetime | None = None
+
+
+MemoryScope = Literal["session", "character_global"]
+EpisodicCategory = Literal[
+    "user_profile", "shared_event", "promise", "preference", "emotional_milestone"
+]
+EpisodicSource = Literal["user_fact", "mutual_promise"]
+EpisodicStatus = Literal["active", "consolidated", "expired"]
+
+
+class UserProfileSlot(BaseModel):
+    character_id: str
+    session_id: str | None = None
+    scope: MemoryScope = "session"
+    key: str
+    value: str
+    confidence: float = 0.8
+    updated_at: datetime = Field(default_factory=utc_now)
+    source_turn: int = 0
+    supersedes: str | None = None
+
+
+class Milestone(BaseModel):
+    id: str
+    character_id: str
+    session_id: str | None = None
+    scope: MemoryScope = "session"
+    title: str
+    summary: str
+    trigger_turn: int = 0
+    pinned: bool = True
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class EpisodicMemory(BaseModel):
+    id: str
+    character_id: str
+    session_id: str | None = None
+    scope: MemoryScope = "session"
+    content: str
+    category: EpisodicCategory = "shared_event"
+    source: EpisodicSource = "user_fact"
+    event_date: str | None = None
+    importance: float = 0.6
+    mention_count: int = 1
+    entities: list[str] = Field(default_factory=list)
+    status: EpisodicStatus = "active"
+    ttl_days: int | None = None
+    consolidated_into_id: str | None = None
+    created_at: datetime = Field(default_factory=utc_now)
+    last_accessed_at: datetime = Field(default_factory=utc_now)
+
+
+class RagHitTrace(BaseModel):
+    memory_id: str
+    raw_cosine: float
+    bm25_rank: int | None = None
+    score: float
+
+
+class RagRetrievalMetrics(BaseModel):
+    lorebook_hits: list[str] = Field(default_factory=list)
+    bm25_hits: list[str] = Field(default_factory=list)
+    embedding_top1_cosine: float = 0.0
+    fusion_method: str = "rrf"
+    episodic_hits: list[RagHitTrace] = Field(default_factory=list)
+    dropped_below_threshold: int = 0
+
+
+class ProfileSlotUpdateProposal(BaseModel):
+    key: str
+    value: str
+    confidence: float = 0.8
+    supersedes: str | None = None
+
+
+class MilestoneProposal(BaseModel):
+    title: str
+    summary: str
+
+
+class EpisodicMemoryProposal(BaseModel):
+    content: str
+    category: EpisodicCategory = "shared_event"
+    source: EpisodicSource = "user_fact"
+    event_date: str | None = None
+    importance: float = 0.6
+    ttl_days: int | None = 90
+    entities: list[str] = Field(default_factory=list)
+
+
+class StateProposal(BaseModel):
+    mood: str | None = None
+    affection_delta: float = 0.0
+    scene_patch: dict[str, Any] = Field(default_factory=dict)
+    flag_updates: dict[str, Any] = Field(default_factory=dict)
+
+
+class OocReviewProposal(BaseModel):
+    ooc_detected: bool = False
+    issues: list[str] = Field(default_factory=list)
+    next_turn_anchor: str = ""
+
+
+class PostTurnAnalysisResult(BaseModel):
+    profile_slot_updates: list[ProfileSlotUpdateProposal] = Field(default_factory=list)
+    new_milestones: list[MilestoneProposal] = Field(default_factory=list)
+    new_episodic_memories: list[EpisodicMemoryProposal] = Field(default_factory=list)
+    state_proposal: StateProposal = Field(default_factory=StateProposal)
+    ooc_review: OocReviewProposal = Field(default_factory=OocReviewProposal)
 
 
 class TimeDeltaInfo(BaseModel):
@@ -227,9 +340,11 @@ class TurnTrace(BaseModel):
     pre_gate: dict[str, Any] = Field(default_factory=dict)
     router_decision: dict[str, Any] = Field(default_factory=dict)
     lorebook_hits: list[str] = Field(default_factory=list)
+    rag_retrieval: RagRetrievalMetrics = Field(default_factory=RagRetrievalMetrics)
     inner_monologue: str = ""
     streaming_buffer_gate: StreamingGateMetrics = Field(default_factory=StreamingGateMetrics)
     post_gate: PostGateMetrics = Field(default_factory=PostGateMetrics)
+    state_gate: dict[str, Any] | None = None
     cache_metrics: CacheMetrics = Field(default_factory=CacheMetrics)
     final_output: str
     latency_ms: LatencyMetrics = Field(default_factory=LatencyMetrics)

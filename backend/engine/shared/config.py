@@ -65,6 +65,16 @@ class ModelsConfig(BaseModel):
     offline_eval_judge: str = "deepseek-reasoner"
 
 
+class EmbeddingsConfig(BaseModel):
+    provider: str = "local_fastembed"
+    model: str = "BAAI/bge-small-zh-v1.5"
+    dimensions: int = 512
+    query_instruction_prefix: str = "为这个句子生成表示以用于检索相关文章："
+    document_instruction_prefix: str = ""
+    run_in_threadpool: bool = True
+    local_cache_dir: str = "./data/models"
+
+
 class StorageConfig(BaseModel):
     sqlite_path: str = "./data/agent.db"
     wal_mode: bool = True
@@ -126,6 +136,16 @@ class UserProfileSlotsBudgetConfig(BaseModel):
     max_value_chars: int = 50
 
 
+class EpisodicRagScoringWeights(BaseModel):
+    relevance_rrf: float = 0.60
+    recency: float = 0.20
+    importance: float = 0.20
+
+
+class MilestonesBudgetConfig(BaseModel):
+    max_pinned: int = 6
+
+
 class EpisodicRagConfig(BaseModel):
     top_k: int = 4
     min_semantic_similarity: float = 0.52
@@ -135,6 +155,7 @@ class EpisodicRagConfig(BaseModel):
     dedup_cosine_threshold: float = 0.88
     default_ttl_days: int = 90
     consolidation_interval_turns: int = 25
+    scoring_weights: EpisodicRagScoringWeights = Field(default_factory=EpisodicRagScoringWeights)
 
 
 class ContextBudgetConfig(BaseModel):
@@ -150,6 +171,7 @@ class ContextBudgetConfig(BaseModel):
     user_profile_slots: UserProfileSlotsBudgetConfig = Field(
         default_factory=UserProfileSlotsBudgetConfig
     )
+    milestones: MilestonesBudgetConfig = Field(default_factory=MilestonesBudgetConfig)
     episodic_rag: EpisodicRagConfig = Field(default_factory=EpisodicRagConfig)
 
 
@@ -224,6 +246,7 @@ class PipelineConfig(BaseModel):
     llm_provider: LLMProviderConfig = Field(default_factory=LLMProviderConfig)
     sampling: SamplingConfig = Field(default_factory=SamplingConfig)
     models: ModelsConfig = Field(default_factory=ModelsConfig)
+    embeddings: EmbeddingsConfig = Field(default_factory=EmbeddingsConfig)
     storage: StorageConfig = Field(default_factory=StorageConfig)
     routing: RoutingConfig = Field(default_factory=RoutingConfig)
     temporal_hook: TemporalHookConfig = Field(default_factory=TemporalHookConfig)

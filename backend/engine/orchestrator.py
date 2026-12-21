@@ -16,8 +16,10 @@ from backend.engine.layer2_context_rag.context_orchestrator import (
     ContextOrchestrator,
     strip_thought_tags,
 )
+from backend.engine.layer2_context_rag.episodic_retriever import HybridEpisodicRetriever
 from backend.engine.layer2_context_rag.lorebook import LorebookRetriever
 from backend.engine.layer3_agent_loop.dialogue_runner import DialogueRunner
+from backend.engine.layer4_post_gate.post_turn_analyzer import PostTurnAnalyzer
 from backend.engine.layer4_post_gate.session_queue import PerSessionAsyncQueue
 from backend.engine.layer4_post_gate.streaming_gate import StreamingBufferGate
 from backend.engine.shared.errors import ContentModerationError, SessionConflictError
@@ -25,18 +27,25 @@ from backend.engine.shared.models import (
     CacheMetrics,
     CharacterCard,
     CharacterState,
+    EpisodicMemory,
     LatencyMetrics,
+    Lorebook,
     MemorySnippet,
+    Milestone,
     PostGateMetrics,
+    RagRetrievalMetrics,
     StreamEvent,
     StreamingGateMetrics,
     TurnTrace,
+    UserProfileSlot,
     utc_now,
 )
 from backend.engine.shared.protocols import (
     AssetProviderProtocol,
+    EmbeddingProviderProtocol,
     EpisodicRetrieverProtocol,
     LLMClientProtocol,
+    MemoryStoreProtocol,
     SessionStoreProtocol,
 )
 
@@ -60,12 +69,16 @@ class TurnOrchestrator:
         store: SessionStoreProtocol,
         llm_client: LLMClientProtocol,
         episodic_retriever: EpisodicRetrieverProtocol | None = None,
+        memory_store: MemoryStoreProtocol | None = None,
+        embedding_provider: EmbeddingProviderProtocol | None = None,
         async_queue: PerSessionAsyncQueue | None = None,
     ) -> None:
         self._assets = assets
         self._store = store
         self._llm = llm_client
         self._episodic = episodic_retriever
+        self._mem = memory_store
+        self._embed = embedding_provider
         self.async_queue = async_queue or PerSessionAsyncQueue()
         self._active_sessions: set[str] = set()
 
@@ -78,6 +91,27 @@ class TurnOrchestrator:
             budget_config=cfg.pipeline.context_budget,
             dialogue_template=assets.get_prompt_template("dialogue_generator"),
             eviction_template=assets.get_prompt_template("block_eviction_summarizer"),
+        )
+        self._hybrid_rag: HybridEpisodicRetriever | None = (
+            HybridEpisodicRetriever(
+                config=cfg.pipeline.context_budget.episodic_rag,
+                memory_store=memory_store,
+                embedding_provider=embedding_provider,
+            )
+            if memory_store is not None
+            else None
+        )
+        self._post_analyzer: PostTurnAnalyzer | None = (
+            PostTurnAnalyzer(
+                config=cfg,
+                prompt_template=assets.get_prompt_template("post_turn_analyzer"),
+                llm_client=llm_client,
+                session_store=store,
+                memory_store=memory_store,
+                embedding_provider=embedding_provider,
+            )
+            if memory_store is not None
+            else None
         )
         self._dialogue = DialogueRunner(llm_client)
 
@@ -92,6 +126,12 @@ class TurnOrchestrator:
             dialogue_template=self._assets.get_prompt_template("dialogue_generator"),
             eviction_template=self._assets.get_prompt_template("block_eviction_summarizer"),
         )
+        if self._hybrid_rag is not None:
+            self._hybrid_rag.update_config(cfg.pipeline.context_budget.episodic_rag)
+        if self._post_analyzer is not None:
+            self._post_analyzer.update_config(
+                cfg, self._assets.get_prompt_template("post_turn_analyzer")
+            )
 
     async def shutdown(self) -> None:
         timeout = (
@@ -150,7 +190,28 @@ class TurnOrchestrator:
         if "scene" in td_sync_patch:
             working_state.scene = working_state.scene.model_validate(td_sync_patch["scene"])
 
-        route = self._router.route(pre_gate=pre_res, time_delta=td_info)
+        # Layer 1 optional ~15ms local vector pre-escalation (computed ONCE, reused in Layer 2!)
+        query_vector: list[float] | None = None
+        vec_candidates: list[tuple[EpisodicMemory, float]] | None = None
+        top1_cosine: float | None = None
+        if (
+            self._mem is not None
+            and self._embed is not None
+            and cfg.pipeline.routing.local_embedding_escalation.enabled
+            and not pre_res.deflect_in_character
+        ):
+            query_vector = await self._embed.embed_query(pre_res.sanitized_input)
+            vec_candidates = await self._mem.search_episodic_vectors(
+                card.id, session_id, query_vector, top_k=30
+            )
+            if vec_candidates:
+                top1_cosine = vec_candidates[0][1]
+
+        route = self._router.route(
+            pre_gate=pre_res,
+            time_delta=td_info,
+            embedding_top1_cosine=top1_cosine,
+        )
         l1_ms = int((time.perf_counter() - t_l1) * 1000)
         yield StreamEvent(
             event="stage_update",
@@ -162,7 +223,7 @@ class TurnOrchestrator:
             },
         )
 
-        # Layer 2: Lorebook + optional episodic hook + Prefix-Cache context assembly
+        # Layer 2: Lorebook + 3-tier memory + Prefix-Cache context assembly
         t_l2 = time.perf_counter()
         history = await self._store.get_messages(
             session_id, from_turn=working_state.active_window_start_turn
@@ -174,8 +235,30 @@ class TurnOrchestrator:
             if route.need_lorebook
             else []
         )
+        lore_titles = [e.title for e in lore_hits]
+        profile_slots: list[UserProfileSlot] = []
+        milestones: list[Milestone] = []
+        if self._mem is not None:
+            profile_slots = await self._mem.list_profile_slots(card.id, session_id)
+            milestones = await self._mem.list_milestones(card.id, session_id)
+
         episodic_hits: list[MemorySnippet] = []
-        if self._episodic is not None and route.need_episodic_rag:
+        rag_metrics = RagRetrievalMetrics(
+            lorebook_hits=lore_titles,
+            embedding_top1_cosine=round(top1_cosine or 0.0, 4),
+        )
+        if self._hybrid_rag is not None and route.need_episodic_rag:
+            episodic_hits, rag_metrics = await self._hybrid_rag.retrieve_with_metrics(
+                character_id=card.id,
+                session_id=session_id,
+                query=pre_res.sanitized_input,
+                top_k=cfg.pipeline.context_budget.episodic_rag.top_k,
+                lorebook_hits=lore_titles,
+                precomputed_query_vector=query_vector,
+                precomputed_vector_candidates=vec_candidates,
+                now=current_time,
+            )
+        elif self._episodic is not None and route.need_episodic_rag:
             episodic_hits = await self._episodic.retrieve(
                 character_id=card.id,
                 session_id=session_id,
@@ -208,6 +291,9 @@ class TurnOrchestrator:
             episodic_hits=episodic_hits,
             deflect_in_character=pre_res.deflect_in_character,
             next_turn_anchor=active_anchor,
+            profile_slots=profile_slots,
+            milestones=milestones,
+            now=current_time,
         )
         l2_ms = int((time.perf_counter() - t_l2) * 1000)
         yield StreamEvent(
@@ -251,7 +337,10 @@ class TurnOrchestrator:
                     episodic_hits=episodic_hits,
                     deflect_in_character=pre_res.deflect_in_character,
                     next_turn_anchor=active_anchor,
+                    profile_slots=profile_slots,
+                    milestones=milestones,
                     retry_feedback=retry_feedback,
+                    now=current_time,
                 )
 
             gate = StreamingBufferGate(
@@ -439,6 +528,7 @@ class TurnOrchestrator:
             },
             router_decision=route.model_dump(mode="json"),
             lorebook_hits=assembled.lorebook_titles_used,
+            rag_retrieval=rag_metrics,
             inner_monologue=inner_thought,
             streaming_buffer_gate=last_gate_metrics,
             post_gate=PostGateMetrics(
@@ -471,9 +561,12 @@ class TurnOrchestrator:
             self._enqueue_post_turn(
                 session_id=session_id,
                 card=card,
+                lorebook=lorebook,
                 turn_index=new_turn_index,
+                user_input=pre_res.sanitized_input,
+                final_output=final_body,
                 skipped_low_info=skipped_low_info,
-                current_date=current_time.strftime("%Y-%m-%d"),
+                current_time=current_time,
             )
 
         yield StreamEvent(event="trace_complete", data=trace.model_dump(mode="json"))
@@ -483,21 +576,38 @@ class TurnOrchestrator:
         *,
         session_id: str,
         card: CharacterCard,
+        lorebook: Lorebook,
         turn_index: int,
+        user_input: str,
+        final_output: str,
         skipped_low_info: bool,
-        current_date: str,
+        current_time: datetime,
     ) -> None:
+        current_date = current_time.strftime("%Y-%m-%d")
+
         async def _job() -> None:
             cfg = self._assets.get_config()
-            self.async_queue.publish_event(
-                session_id,
-                "async_post_done",
-                {
+            if not skipped_low_info and self._post_analyzer is not None:
+                payload = await self._post_analyzer.analyze_and_apply(
+                    session_id=session_id,
+                    card=card,
+                    lorebook=lorebook,
+                    turn_index=turn_index,
+                    user_input=user_input,
+                    final_output=final_output,
+                    now=current_time,
+                )
+            else:
+                payload = {
                     "turn_index": turn_index,
                     "skipped_low_info": skipped_low_info,
-                    "phase": "1a_stub",
-                },
-            )
+                    "profile_updates": [],
+                    "new_memories": [],
+                    "deduped_memories": [],
+                    "state_gate": None,
+                    "ooc_review": {},
+                }
+            self.async_queue.publish_event(session_id, "async_post_done", payload)
             # Check Block Eviction (LLM call happens outside any DB lock!)
             cur_state = await self._store.get_state(session_id)
             cur_history = await self._store.get_messages(

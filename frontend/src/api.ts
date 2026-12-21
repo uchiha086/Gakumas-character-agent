@@ -2,6 +2,7 @@ import type {
   AsyncSessionEvent,
   CharacterInfo,
   CharacterState,
+  MemoriesResponse,
   SessionSummary,
   TurnMessage,
   TurnTrace,
@@ -57,6 +58,9 @@ export const patchState = (sessionId: string, updates: Record<string, unknown>) 
 
 export const fetchTraces = (sessionId: string) =>
   reqJson<TurnTrace[]>(`/api/sessions/${encodeURIComponent(sessionId)}/traces?limit=100`);
+
+export const fetchMemories = (sessionId: string) =>
+  reqJson<MemoriesResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/memories`);
 
 export const rollbackSession = (sessionId: string, target_turn: number) =>
   reqJson<CharacterState>(`/api/sessions/${encodeURIComponent(sessionId)}/rollback`, {

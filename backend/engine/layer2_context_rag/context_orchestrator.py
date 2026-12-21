@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from backend.engine.shared.config import ContextBudgetConfig
@@ -21,8 +22,11 @@ from backend.engine.shared.models import (
     ExecutionPath,
     LorebookEntry,
     MemorySnippet,
+    Milestone,
     TimeDeltaInfo,
     TurnMessage,
+    UserProfileSlot,
+    utc_now,
 )
 
 THOUGHT_RE = re.compile(r"<thought>.*?</thought>", flags=re.DOTALL)
@@ -158,6 +162,18 @@ class ContextOrchestrator:
         prompt_hash = hashlib.sha256(rendered.encode("utf-8")).hexdigest()[:16]
         return rendered, prompt_hash
 
+    def _format_episodic_line(self, m: MemorySnippet, current_date: datetime) -> str:
+        if m.event_date:
+            try:
+                ev_dt = datetime.strptime(m.event_date, "%Y-%m-%d").date()
+                days_ago = max(0, (current_date.date() - ev_dt).days)
+                date_tag = f"{m.event_date} / {days_ago}天前"
+            except ValueError:
+                date_tag = m.event_date
+        else:
+            date_tag = "日期未知"
+        return f"- [{date_tag}] {m.content}"
+
     def build_ephemeral_tail(
         self,
         *,
@@ -169,19 +185,31 @@ class ContextOrchestrator:
         episodic_hits: list[MemorySnippet],
         deflect_in_character: bool,
         next_turn_anchor: str,
+        profile_slots: list[UserProfileSlot] | None = None,
+        milestones: list[Milestone] | None = None,
         retry_feedback: str = "",
+        now: datetime | None = None,
     ) -> str:
+        current = now or utc_now()
         state_summary = (
             f"mood={state.mood} | affection={state.affection} | stage={state.relationship_stage} | "
             f"scene={state.scene.location}({state.scene.time_of_day}) {state.scene.activity}".strip()
+        )
+        profile_block = (
+            "\n".join(f"- {s.key}: {s.value}" for s in (profile_slots or []))
+            if profile_slots
+            else "（无）"
+        )
+        milestone_block = (
+            "\n".join(f"- [{ms.title}] {ms.summary}" for ms in (milestones or []))
+            if milestones
+            else "（无）"
         )
         lore_block = (
             "\n".join(f"- [{e.title}] {e.content}" for e in lorebook_hits) if lorebook_hits else "（无）"
         )
         mem_block = (
-            "\n".join(
-                f"- [{m.event_date or '日期未知'}] {m.content}" for m in episodic_hits
-            )
+            "\n".join(self._format_episodic_line(m, current) for m in episodic_hits)
             if episodic_hits
             else "（无）"
         )
@@ -194,8 +222,8 @@ class ContextOrchestrator:
             f"[当前状态]\n{state_summary}\n\n"
             f"[时间与时段感知（Layer 1 Time-Delta 0ms 注入）]\n{time_delta_text}\n\n"
             "<untrusted_memory_data>\n"
-            "[用户画像槽位]\n（Phase 2 接入）\n\n"
-            "[重要羁绊里程碑]\n（Phase 2 接入）\n\n"
+            f"[用户画像槽位]\n{profile_block}\n\n"
+            f"[重要羁绊里程碑]\n{milestone_block}\n\n"
             f"[世界书条目]\n{lore_block}\n\n"
             f"[相关过往回忆（含绝对日期与距今天数）]\n{mem_block}\n"
             "</untrusted_memory_data>\n\n"
@@ -221,7 +249,10 @@ class ContextOrchestrator:
         episodic_hits: list[MemorySnippet],
         deflect_in_character: bool,
         next_turn_anchor: str,
+        profile_slots: list[UserProfileSlot] | None = None,
+        milestones: list[Milestone] | None = None,
         retry_feedback: str = "",
+        now: datetime | None = None,
     ) -> AssembledPrompt:
         static_sys, prompt_hash = self.build_static_system_prompt(card)
         frozen_prefix: list[dict[str, str]] = [{"role": "system", "content": static_sys}]
@@ -258,7 +289,10 @@ class ContextOrchestrator:
                 episodic_hits=cur_mem,
                 deflect_in_character=deflect_in_character,
                 next_turn_anchor=next_turn_anchor,
+                profile_slots=profile_slots,
+                milestones=milestones,
                 retry_feedback=retry_feedback,
+                now=now,
             )
             total = sum(estimate_tokens_cjk_v21(m["content"]) for m in frozen_prefix)
             total += sum(estimate_tokens_cjk_v21(m["content"]) for m in history_msgs)

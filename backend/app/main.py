@@ -35,6 +35,8 @@ from pydantic import BaseModel, Field
 
 from backend.adapters.asset_loader import FileSystemAssetProvider, load_dotenv_file
 from backend.adapters.deepseek_client import DeepSeekLLMClient
+from backend.adapters.embedding_provider import FastEmbedProvider
+from backend.adapters.jieba_tokenizer import PerCharacterJiebaTokenizer
 from backend.adapters.sqlite_store import SQLiteSessionStore
 from backend.engine.orchestrator import TurnOrchestrator
 from backend.engine.shared.errors import (
@@ -43,7 +45,10 @@ from backend.engine.shared.errors import (
     SessionConflictError,
     SessionNotFoundError,
 )
-from backend.engine.shared.protocols import LLMClientProtocol
+from backend.engine.shared.models import STAGE_ORDER
+from backend.engine.shared.protocols import EmbeddingProviderProtocol, LLMClientProtocol
+
+_STAGE_RANK = {stage: idx for idx, stage in enumerate(STAGE_ORDER)}
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
@@ -72,18 +77,37 @@ class PatchStateRequest(BaseModel):
     updates: dict[str, Any] = Field(default_factory=dict)
 
 
+def _load_all_jieba_terms(
+    assets: FileSystemAssetProvider, tokenizer: PerCharacterJiebaTokenizer
+) -> None:
+    for card in assets.list_characters():
+        lore = assets.get_lorebook(card.id)
+        terms: list[str] = []
+        for entry in lore.entries:
+            terms.append(entry.title)
+            terms.extend(entry.triggers)
+        tokenizer.load_character_terms(card.id, terms)
+
+
 def create_app(
     *,
     root: Path = REPO_ROOT,
     db_path: str | Path | None = None,
     llm_client: LLMClientProtocol | None = None,
+    embedding_provider: EmbeddingProviderProtocol | None = None,
+    warmup_embeddings: bool | None = None,
     pipeline_overrides: dict[str, Any] | None = None,
 ) -> FastAPI:
     load_dotenv_file(root)
     assets = FileSystemAssetProvider(root, pipeline_overrides=pipeline_overrides)
     cfg = assets.get_config()
+    tokenizer = PerCharacterJiebaTokenizer()
+    _load_all_jieba_terms(assets, tokenizer)
+
     resolved_db = db_path if db_path is not None else (root / cfg.pipeline.storage.sqlite_path)
-    store = SQLiteSessionStore(resolved_db, wal_mode=cfg.pipeline.storage.wal_mode)
+    store = SQLiteSessionStore(
+        resolved_db, wal_mode=cfg.pipeline.storage.wal_mode, tokenizer=tokenizer
+    )
 
     resolved_llm: LLMClientProtocol
     if llm_client is not None:
@@ -93,11 +117,30 @@ def create_app(
         base_url = os.environ.get("DEEPSEEK_BASE_URL") or cfg.pipeline.llm_provider.base_url
         resolved_llm = DeepSeekLLMClient(api_key=api_key, base_url=base_url)
 
-    orchestrator = TurnOrchestrator(assets=assets, store=store, llm_client=resolved_llm)
+    resolved_embed: EmbeddingProviderProtocol
+    should_warmup = warmup_embeddings if warmup_embeddings is not None else (embedding_provider is None)
+    if embedding_provider is not None:
+        resolved_embed = embedding_provider
+    else:
+        resolved_embed = FastEmbedProvider(cfg.pipeline.embeddings, base_dir=root)
+
+    orchestrator = TurnOrchestrator(
+        assets=assets,
+        store=store,
+        llm_client=resolved_llm,
+        memory_store=store,
+        embedding_provider=resolved_embed,
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         await store.initialize()
+        if should_warmup:
+            try:
+                await resolved_embed.warmup()
+            except Exception:
+                # Allow server boot even if model download is unavailable offline
+                pass
         try:
             yield
         finally:
@@ -288,10 +331,44 @@ def create_app(
         msgs = await store.get_messages(session_id, from_turn=from_turn)
         return [m.model_dump(mode="json") for m in msgs]
 
+    @app.get("/api/sessions/{session_id}/memories")
+    async def get_memories(session_id: str) -> dict[str, Any]:
+        try:
+            state = await store.get_state(session_id)
+        except SessionNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        char_id = state.character_id
+        slots = await store.list_profile_slots(char_id, session_id)
+        milestones = await store.list_milestones(char_id, session_id)
+        episodic = await store.list_episodic_memories(
+            char_id, session_id, include_inactive=True
+        )
+        lore = assets.get_lorebook(char_id)
+        cur_rank = _STAGE_RANK.get(state.relationship_stage, 0)
+        unlocked: list[dict[str, Any]] = []
+        locked: list[dict[str, Any]] = []
+        for entry in lore.entries:
+            if not entry.enabled:
+                continue
+            req_rank = _STAGE_RANK.get(entry.min_relationship_stage, 0)
+            flags_ok = all(bool(state.custom_flags.get(f)) for f in entry.required_flags)
+            item = entry.model_dump(mode="json")
+            if cur_rank >= req_rank and flags_ok:
+                unlocked.append(item)
+            else:
+                locked.append(item)
+        return {
+            "profile_slots": [s.model_dump(mode="json") for s in slots],
+            "milestones": [m.model_dump(mode="json") for m in milestones],
+            "episodic_memories": [e.model_dump(mode="json") for e in episodic],
+            "lorebook": {"unlocked": unlocked, "locked": locked},
+        }
+
     @app.post("/api/config/reload")
     async def reload_config() -> dict[str, Any]:
         try:
             orchestrator.reload_config()
+            _load_all_jieba_terms(assets, tokenizer)
         except ConfigValidationError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {

@@ -4,22 +4,27 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import aiosqlite
+import numpy as np
 
 from backend.engine.shared.errors import SessionNotFoundError
 from backend.engine.shared.models import (
     AffectionGateMeta,
     CharacterState,
+    EpisodicMemory,
+    Milestone,
     SceneState,
     SessionSummary,
     TurnMessage,
     TurnTrace,
+    UserProfileSlot,
     utc_now,
 )
+from backend.engine.shared.protocols import TokenizerProtocol
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS sessions (
@@ -74,6 +79,57 @@ CREATE TABLE IF NOT EXISTS turn_traces (
 
 CREATE INDEX IF NOT EXISTS idx_traces_session_turn
     ON turn_traces(session_id, turn_index);
+
+CREATE TABLE IF NOT EXISTS user_profile_slots (
+    character_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    scope TEXT NOT NULL DEFAULT 'session',
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    confidence REAL NOT NULL DEFAULT 0.8,
+    source_turn INTEGER NOT NULL DEFAULT 0,
+    supersedes TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (character_id, session_id, key)
+);
+
+CREATE TABLE IF NOT EXISTS milestones (
+    id TEXT PRIMARY KEY,
+    character_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    scope TEXT NOT NULL DEFAULT 'session',
+    title TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    trigger_turn INTEGER NOT NULL DEFAULT 0,
+    pinned INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS episodic_memories (
+    id TEXT PRIMARY KEY,
+    character_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    scope TEXT NOT NULL DEFAULT 'session',
+    content TEXT NOT NULL,
+    category TEXT NOT NULL,
+    source TEXT NOT NULL,
+    event_date TEXT,
+    importance REAL NOT NULL DEFAULT 0.6,
+    mention_count INTEGER NOT NULL DEFAULT 1,
+    entities_json TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'active',
+    ttl_days INTEGER,
+    consolidated_into_id TEXT,
+    embedding_blob BLOB NOT NULL,
+    created_at TEXT NOT NULL,
+    last_accessed_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_episodic_lookup
+    ON episodic_memories(character_id, session_id, status);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS episodic_fts
+    USING fts5(memory_id UNINDEXED, character_id UNINDEXED, session_id UNINDEXED, body);
 """
 
 _STATE_COLUMN_MAP: dict[str, tuple[str, bool]] = {
@@ -119,12 +175,54 @@ def _row_to_state(row: aiosqlite.Row) -> CharacterState:
     )
 
 
+def _vec_to_blob(vec: list[float]) -> bytes:
+    arr = np.asarray(vec, dtype=np.float32)
+    norm = float(np.linalg.norm(arr))
+    if norm > 0:
+        arr = arr / norm
+    return arr.tobytes()
+
+
+def _blob_to_vec(blob: bytes) -> np.ndarray[Any, np.dtype[np.float32]]:
+    return np.frombuffer(blob, dtype=np.float32)
+
+
+def _row_to_episodic(row: aiosqlite.Row) -> EpisodicMemory:
+    return EpisodicMemory(
+        id=row["id"],
+        character_id=row["character_id"],
+        session_id=row["session_id"],
+        scope=row["scope"],
+        content=row["content"],
+        category=row["category"],
+        source=row["source"],
+        event_date=row["event_date"],
+        importance=row["importance"],
+        mention_count=row["mention_count"],
+        entities=json.loads(row["entities_json"]),
+        status=row["status"],
+        ttl_days=row["ttl_days"],
+        consolidated_into_id=row["consolidated_into_id"],
+        created_at=datetime.fromisoformat(row["created_at"]),
+        last_accessed_at=datetime.fromisoformat(row["last_accessed_at"]),
+    )
+
+
 class SQLiteSessionStore:
-    def __init__(self, db_path: str | Path, *, wal_mode: bool = True) -> None:
+    def __init__(
+        self,
+        db_path: str | Path,
+        *,
+        wal_mode: bool = True,
+        tokenizer: TokenizerProtocol | None = None,
+    ) -> None:
         self._db_path = Path(db_path)
         self._wal_mode = wal_mode
+        self._tokenizer = tokenizer
         self._conn: aiosqlite.Connection | None = None
         self._locks: dict[str, asyncio.Lock] = {}
+        # Single-worker in-memory vector cache: (char_id, session_id) -> list[(EpisodicMemory, vec)]
+        self._vec_cache: dict[tuple[str, str], list[tuple[EpisodicMemory, np.ndarray[Any, Any]]]] = {}
 
     def _lock_for(self, session_id: str) -> asyncio.Lock:
         if session_id not in self._locks:
@@ -240,11 +338,18 @@ class SQLiteSessionStore:
     async def delete_session(self, session_id: str) -> bool:
         conn = self._require_conn()
         async with self._lock_for(session_id):
+            await conn.execute("DELETE FROM user_profile_slots WHERE session_id = ?", (session_id,))
+            await conn.execute("DELETE FROM milestones WHERE session_id = ?", (session_id,))
+            await conn.execute("DELETE FROM episodic_memories WHERE session_id = ?", (session_id,))
+            await conn.execute("DELETE FROM episodic_fts WHERE session_id = ?", (session_id,))
             cur = await conn.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
             await conn.commit()
             deleted = cur.rowcount > 0
         if deleted:
             self._locks.pop(session_id, None)
+            stale_keys = [k for k in self._vec_cache if k[1] == session_id]
+            for k in stale_keys:
+                self._vec_cache.pop(k, None)
         return deleted
 
     async def get_state(self, session_id: str) -> CharacterState:
@@ -466,3 +571,408 @@ class SQLiteSessionStore:
                 )
             await conn.commit()
         return await self.get_state(session_id)
+
+    # ---- MemoryStoreProtocol (Phase 2) ----
+
+    def _invalidate_vec_cache(self, character_id: str | None, session_id: str) -> None:
+        if character_id is not None:
+            self._vec_cache.pop((character_id, session_id), None)
+        else:
+            for k in [k for k in self._vec_cache if k[1] == session_id]:
+                self._vec_cache.pop(k, None)
+
+    def _segment_text(self, character_id: str, text: str, *, filter_stopwords: bool) -> list[str]:
+        if self._tokenizer is not None:
+            return self._tokenizer.segment_for_fts(
+                character_id, text, filter_stopwords=filter_stopwords
+            )
+        return [tok.strip().lower() for tok in text.split() if tok.strip()]
+
+    async def upsert_profile_slot(self, slot: UserProfileSlot) -> UserProfileSlot:
+        conn = self._require_conn()
+        sid = slot.session_id or ""
+        now_iso = utc_now().isoformat()
+        supersedes: str | None = slot.supersedes
+        async with self._lock_for(sid):
+            async with conn.execute(
+                """
+                SELECT value FROM user_profile_slots
+                WHERE character_id = ? AND session_id = ? AND key = ?
+                """,
+                (slot.character_id, sid, slot.key),
+            ) as cur:
+                existing = await cur.fetchone()
+            if existing is not None and str(existing["value"]) != slot.value:
+                supersedes = str(existing["value"])
+            await conn.execute(
+                """
+                INSERT INTO user_profile_slots(
+                    character_id, session_id, scope, key, value, confidence,
+                    source_turn, supersedes, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(character_id, session_id, key) DO UPDATE SET
+                    value = excluded.value,
+                    confidence = excluded.confidence,
+                    source_turn = excluded.source_turn,
+                    supersedes = excluded.supersedes,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    slot.character_id,
+                    sid,
+                    slot.scope,
+                    slot.key,
+                    slot.value,
+                    slot.confidence,
+                    slot.source_turn,
+                    supersedes,
+                    now_iso,
+                ),
+            )
+            await conn.commit()
+        return slot.model_copy(
+            update={"supersedes": supersedes, "updated_at": datetime.fromisoformat(now_iso)}
+        )
+
+    async def list_profile_slots(
+        self, character_id: str, session_id: str
+    ) -> list[UserProfileSlot]:
+        conn = self._require_conn()
+        async with conn.execute(
+            """
+            SELECT * FROM user_profile_slots
+            WHERE character_id = ? AND (session_id = ? OR scope = 'character_global')
+            ORDER BY updated_at DESC
+            """,
+            (character_id, session_id),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [
+            UserProfileSlot(
+                character_id=r["character_id"],
+                session_id=r["session_id"] or None,
+                scope=r["scope"],
+                key=r["key"],
+                value=r["value"],
+                confidence=r["confidence"],
+                source_turn=r["source_turn"],
+                supersedes=r["supersedes"],
+                updated_at=datetime.fromisoformat(r["updated_at"]),
+            )
+            for r in rows
+        ]
+
+    async def add_milestone(self, milestone: Milestone, *, max_pinned: int = 6) -> Milestone:
+        conn = self._require_conn()
+        sid = milestone.session_id or ""
+        async with self._lock_for(sid):
+            await conn.execute(
+                """
+                INSERT INTO milestones(
+                    id, character_id, session_id, scope, title, summary,
+                    trigger_turn, pinned, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    milestone.id,
+                    milestone.character_id,
+                    sid,
+                    milestone.scope,
+                    milestone.title,
+                    milestone.summary,
+                    milestone.trigger_turn,
+                    1 if milestone.pinned else 0,
+                    milestone.created_at.isoformat(),
+                ),
+            )
+            # Keep at most max_pinned newest milestones pinned
+            await conn.execute(
+                """
+                UPDATE milestones SET pinned = 0
+                WHERE character_id = ? AND session_id = ? AND id NOT IN (
+                    SELECT id FROM milestones
+                    WHERE character_id = ? AND session_id = ?
+                    ORDER BY created_at DESC LIMIT ?
+                )
+                """,
+                (milestone.character_id, sid, milestone.character_id, sid, max_pinned),
+            )
+            await conn.commit()
+        return milestone
+
+    async def list_milestones(self, character_id: str, session_id: str) -> list[Milestone]:
+        conn = self._require_conn()
+        async with conn.execute(
+            """
+            SELECT * FROM milestones
+            WHERE character_id = ? AND (session_id = ? OR scope = 'character_global')
+            ORDER BY pinned DESC, created_at DESC
+            """,
+            (character_id, session_id),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [
+            Milestone(
+                id=r["id"],
+                character_id=r["character_id"],
+                session_id=r["session_id"] or None,
+                scope=r["scope"],
+                title=r["title"],
+                summary=r["summary"],
+                trigger_turn=r["trigger_turn"],
+                pinned=bool(r["pinned"]),
+                created_at=datetime.fromisoformat(r["created_at"]),
+            )
+            for r in rows
+        ]
+
+    async def add_episodic_memory(
+        self, memory: EpisodicMemory, embedding: list[float]
+    ) -> EpisodicMemory:
+        conn = self._require_conn()
+        sid = memory.session_id or ""
+        blob = _vec_to_blob(embedding)
+        fts_body = " ".join(
+            self._segment_text(
+                memory.character_id,
+                f"{memory.content} {' '.join(memory.entities)}",
+                filter_stopwords=False,
+            )
+        )
+        async with self._lock_for(sid):
+            await conn.execute(
+                """
+                INSERT INTO episodic_memories(
+                    id, character_id, session_id, scope, content, category, source,
+                    event_date, importance, mention_count, entities_json, status,
+                    ttl_days, consolidated_into_id, embedding_blob, created_at, last_accessed_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    memory.id,
+                    memory.character_id,
+                    sid,
+                    memory.scope,
+                    memory.content,
+                    memory.category,
+                    memory.source,
+                    memory.event_date,
+                    memory.importance,
+                    memory.mention_count,
+                    json.dumps(memory.entities, ensure_ascii=False),
+                    memory.status,
+                    memory.ttl_days,
+                    memory.consolidated_into_id,
+                    blob,
+                    memory.created_at.isoformat(),
+                    memory.last_accessed_at.isoformat(),
+                ),
+            )
+            await conn.execute(
+                "INSERT INTO episodic_fts(memory_id, character_id, session_id, body) VALUES (?, ?, ?, ?)",
+                (memory.id, memory.character_id, sid, fts_body),
+            )
+            await conn.commit()
+        self._invalidate_vec_cache(memory.character_id, sid)
+        return memory
+
+    async def touch_episodic_memory(
+        self, session_id: str, memory_id: str, *, now: datetime | None = None
+    ) -> None:
+        conn = self._require_conn()
+        ts = (now or utc_now()).isoformat()
+        async with self._lock_for(session_id):
+            await conn.execute(
+                """
+                UPDATE episodic_memories
+                SET mention_count = mention_count + 1, last_accessed_at = ?
+                WHERE id = ?
+                """,
+                (ts, memory_id),
+            )
+            await conn.commit()
+        self._invalidate_vec_cache(None, session_id)
+
+    async def list_episodic_memories(
+        self,
+        character_id: str,
+        session_id: str,
+        *,
+        include_inactive: bool = False,
+    ) -> list[EpisodicMemory]:
+        conn = self._require_conn()
+        if include_inactive:
+            sql = """
+                SELECT * FROM episodic_memories
+                WHERE character_id = ? AND (session_id = ? OR scope = 'character_global')
+                ORDER BY last_accessed_at DESC
+            """
+        else:
+            sql = """
+                SELECT * FROM episodic_memories
+                WHERE character_id = ? AND (session_id = ? OR scope = 'character_global')
+                  AND status = 'active'
+                ORDER BY last_accessed_at DESC
+            """
+        async with conn.execute(sql, (character_id, session_id)) as cur:
+            rows = await cur.fetchall()
+        return [_row_to_episodic(r) for r in rows]
+
+    async def _load_vec_entries(
+        self, character_id: str, session_id: str
+    ) -> list[tuple[EpisodicMemory, np.ndarray[Any, Any]]]:
+        key = (character_id, session_id)
+        cached = self._vec_cache.get(key)
+        if cached is not None:
+            return cached
+        conn = self._require_conn()
+        async with conn.execute(
+            """
+            SELECT * FROM episodic_memories
+            WHERE character_id = ? AND (session_id = ? OR scope = 'character_global')
+              AND status = 'active'
+            """,
+            (character_id, session_id),
+        ) as cur:
+            rows = await cur.fetchall()
+        entries = [(_row_to_episodic(r), _blob_to_vec(r["embedding_blob"])) for r in rows]
+        self._vec_cache[key] = entries
+        return entries
+
+    async def search_episodic_vectors(
+        self,
+        character_id: str,
+        session_id: str,
+        query_vector: list[float],
+        *,
+        top_k: int = 20,
+    ) -> list[tuple[EpisodicMemory, float]]:
+        entries = await self._load_vec_entries(character_id, session_id)
+        if not entries or not query_vector:
+            return []
+        q = np.asarray(query_vector, dtype=np.float32)
+        q_norm = float(np.linalg.norm(q))
+        if q_norm > 0:
+            q = q / q_norm
+        scored: list[tuple[EpisodicMemory, float]] = []
+        for mem, vec in entries:
+            if vec.shape[0] != q.shape[0]:
+                continue
+            cos = float(np.dot(q, vec))
+            scored.append((mem, cos))
+        scored.sort(key=lambda item: item[1], reverse=True)
+        return scored[:top_k]
+
+    async def search_episodic_bm25(
+        self,
+        character_id: str,
+        session_id: str,
+        query_text: str,
+        *,
+        top_k: int = 10,
+    ) -> list[str]:
+        tokens = self._segment_text(character_id, query_text, filter_stopwords=True)
+        safe = [t.replace('"', "") for t in tokens if t.replace('"', "")]
+        if not safe:
+            return []
+        fts_query = " OR ".join(f'"{t}"' for t in safe)
+        conn = self._require_conn()
+        try:
+            async with conn.execute(
+                """
+                SELECT f.memory_id
+                FROM episodic_fts f
+                JOIN episodic_memories m ON m.id = f.memory_id
+                WHERE episodic_fts MATCH ?
+                  AND f.character_id = ?
+                  AND (f.session_id = ? OR m.scope = 'character_global')
+                  AND m.status = 'active'
+                ORDER BY bm25(episodic_fts)
+                LIMIT ?
+                """,
+                (fts_query, character_id, session_id, top_k),
+            ) as cur:
+                rows = await cur.fetchall()
+            return [str(r["memory_id"]) for r in rows]
+        except Exception:
+            return []
+
+    async def expire_ttl_memories(
+        self, session_id: str, *, now: datetime | None = None
+    ) -> int:
+        conn = self._require_conn()
+        current = now or utc_now()
+        async with conn.execute(
+            """
+            SELECT id, ttl_days, created_at FROM episodic_memories
+            WHERE session_id = ? AND status = 'active' AND ttl_days IS NOT NULL
+            """,
+            (session_id,),
+        ) as cur:
+            rows = await cur.fetchall()
+        expired_ids: list[str] = []
+        for r in rows:
+            created = datetime.fromisoformat(r["created_at"])
+            if current >= created + timedelta(days=int(r["ttl_days"])):
+                expired_ids.append(str(r["id"]))
+        if not expired_ids:
+            return 0
+        placeholders = ",".join("?" for _ in expired_ids)
+        async with self._lock_for(session_id):
+            await conn.execute(
+                f"UPDATE episodic_memories SET status = 'expired' WHERE id IN ({placeholders})",
+                expired_ids,
+            )
+            await conn.commit()
+        self._invalidate_vec_cache(None, session_id)
+        return len(expired_ids)
+
+    async def consolidate_memories(
+        self,
+        character_id: str,
+        session_id: str,
+        *,
+        min_cosine: float = 0.80,
+    ) -> int:
+        entries = await self._load_vec_entries(character_id, session_id)
+        if len(entries) < 2:
+            return 0
+        # Sort newest/highest-mention first so newer/stronger memories become canonical targets
+        ordered = sorted(
+            entries,
+            key=lambda item: (item[0].mention_count, item[0].last_accessed_at),
+            reverse=True,
+        )
+        merged_pairs: list[tuple[str, str]] = []  # (loser_id, target_id)
+        removed: set[str] = set()
+        for i in range(len(ordered)):
+            target_mem, target_vec = ordered[i]
+            if target_mem.id in removed:
+                continue
+            for j in range(i + 1, len(ordered)):
+                loser_mem, loser_vec = ordered[j]
+                if loser_mem.id in removed or loser_vec.shape[0] != target_vec.shape[0]:
+                    continue
+                if float(np.dot(target_vec, loser_vec)) >= min_cosine:
+                    removed.add(loser_mem.id)
+                    merged_pairs.append((loser_mem.id, target_mem.id))
+        if not merged_pairs:
+            return 0
+        conn = self._require_conn()
+        async with self._lock_for(session_id):
+            for loser_id, target_id in merged_pairs:
+                await conn.execute(
+                    """
+                    UPDATE episodic_memories
+                    SET status = 'consolidated', consolidated_into_id = ?
+                    WHERE id = ?
+                    """,
+                    (target_id, loser_id),
+                )
+                await conn.execute(
+                    "UPDATE episodic_memories SET mention_count = mention_count + 1 WHERE id = ?",
+                    (target_id,),
+                )
+            await conn.commit()
+        self._invalidate_vec_cache(character_id, session_id)
+        return len(merged_pairs)

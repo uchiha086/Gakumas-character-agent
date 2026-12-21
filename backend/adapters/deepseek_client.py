@@ -96,3 +96,32 @@ class DeepSeekLLMClient:
             if _is_content_moderation_error(exc):
                 return ""
             raise
+
+    async def complete_json(
+        self,
+        *,
+        messages: list[dict[str, str]],
+        model: str,
+        temperature: float,
+        max_tokens: int,
+        timeout_seconds: float,
+    ) -> str:
+        try:
+            resp: Any = await self._client.chat.completions.create(  # type: ignore[call-overload]
+                model=model,
+                messages=messages,
+                stream=False,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                response_format={"type": "json_object"},
+                timeout=timeout_seconds,
+            )
+            if not resp.choices:
+                return "{}"
+            content = resp.choices[0].message.content
+            text = str(content or "").strip()
+            return text if text else "{}"
+        except BadRequestError as exc:
+            if _is_content_moderation_error(exc):
+                return "{}"
+            raise

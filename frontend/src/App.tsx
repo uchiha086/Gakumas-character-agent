@@ -4,6 +4,7 @@ import {
   createSession,
   deleteSession,
   fetchCharacters,
+  fetchMemories,
   fetchMessages,
   fetchSessions,
   fetchState,
@@ -22,6 +23,7 @@ import type {
   CharacterInfo,
   CharacterState,
   ChatBubble,
+  MemoriesResponse,
   SessionSummary,
   TurnMessage,
   TurnTrace,
@@ -73,6 +75,7 @@ export function App() {
   const [selectedSessionId, setSelectedSessionId] = useState("");
 
   const [state, setState] = useState<CharacterState | null>(null);
+  const [memories, setMemories] = useState<MemoriesResponse | null>(null);
   const [bubbles, setBubbles] = useState<ChatBubble[]>([]);
   const [traces, setTraces] = useState<TurnTrace[]>([]);
   const [asyncEvents, setAsyncEvents] = useState<AsyncSessionEvent[]>([]);
@@ -95,13 +98,15 @@ export function App() {
   }, []);
 
   const hydrateSession = useCallback(async (sessionId: string) => {
-    const [st, msgs, trs] = await Promise.all([
+    const [st, msgs, trs, mems] = await Promise.all([
       fetchState(sessionId),
       fetchMessages(sessionId),
       fetchTraces(sessionId),
+      fetchMemories(sessionId),
     ]);
     setState(st);
     setTraces(trs);
+    setMemories(mems);
     setBubbles(hydrateBubbles(msgs, trs));
   }, []);
 
@@ -147,6 +152,7 @@ export function App() {
       onEvent: (evt) => {
         setAsyncEvents((prev) => [...prev.slice(-99), evt]);
         fetchState(selectedSessionId).then(setState).catch(() => {});
+        fetchMemories(selectedSessionId).then(setMemories).catch(() => {});
       },
       onStatusChange: setEventStreamStatus,
     });
@@ -392,6 +398,7 @@ export function App() {
         <InspectorPane
           traces={traces}
           state={state}
+          memories={memories}
           asyncEvents={asyncEvents}
           eventStreamStatus={eventStreamStatus}
           onPatchState={handlePatchState}

@@ -29,6 +29,7 @@ class LaneRouter:
         *,
         pre_gate: PreGateResult,
         time_delta: TimeDeltaInfo,
+        embedding_top1_cosine: float | None = None,
     ) -> RouterDecision:
         text = pre_gate.sanitized_input
         if pre_gate.deflect_in_character:
@@ -65,6 +66,21 @@ class LaneRouter:
                 intent="emotional_event",
                 escalated_by="rule",
                 need_episodic_rag=False,
+                need_lorebook=True,
+            )
+
+        # Layer 1 ~15ms local fastembed pre-escalation (reused directly in Layer 2)
+        esc = self._config.pipeline.routing.local_embedding_escalation
+        if (
+            esc.enabled
+            and embedding_top1_cosine is not None
+            and embedding_top1_cosine >= esc.memory_top1_threshold
+        ):
+            return RouterDecision(
+                execution_path="deep_inline",
+                intent="memory_recall",
+                escalated_by="local_embedding",
+                need_episodic_rag=True,
                 need_lorebook=True,
             )
 

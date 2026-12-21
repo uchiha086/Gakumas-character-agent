@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from datetime import datetime
 from typing import Any, Protocol
 
 from backend.engine.shared.config import RuntimeConfig
 from backend.engine.shared.models import (
     CharacterCard,
     CharacterState,
+    EpisodicMemory,
     Lorebook,
     MemorySnippet,
+    Milestone,
     SessionSummary,
     TurnMessage,
     TurnTrace,
+    UserProfileSlot,
 )
 
 
@@ -36,6 +40,90 @@ class LLMClientProtocol(Protocol):
         max_tokens: int,
         timeout_seconds: float,
     ) -> str: ...
+
+    async def complete_json(
+        self,
+        *,
+        messages: list[dict[str, str]],
+        model: str,
+        temperature: float,
+        max_tokens: int,
+        timeout_seconds: float,
+    ) -> str: ...
+
+
+class EmbeddingProviderProtocol(Protocol):
+    async def warmup(self) -> None: ...
+
+    async def embed_query(self, query: str) -> list[float]: ...
+
+    async def embed_documents(self, texts: list[str]) -> list[list[float]]: ...
+
+
+class TokenizerProtocol(Protocol):
+    def load_character_terms(self, character_id: str, terms: list[str]) -> None: ...
+
+    def segment_for_fts(
+        self, character_id: str, text: str, *, filter_stopwords: bool = False
+    ) -> list[str]: ...
+
+
+class MemoryStoreProtocol(Protocol):
+    async def upsert_profile_slot(self, slot: UserProfileSlot) -> UserProfileSlot: ...
+
+    async def list_profile_slots(
+        self, character_id: str, session_id: str
+    ) -> list[UserProfileSlot]: ...
+
+    async def add_milestone(self, milestone: Milestone, *, max_pinned: int = 6) -> Milestone: ...
+
+    async def list_milestones(self, character_id: str, session_id: str) -> list[Milestone]: ...
+
+    async def add_episodic_memory(
+        self, memory: EpisodicMemory, embedding: list[float]
+    ) -> EpisodicMemory: ...
+
+    async def touch_episodic_memory(
+        self, session_id: str, memory_id: str, *, now: datetime | None = None
+    ) -> None: ...
+
+    async def list_episodic_memories(
+        self,
+        character_id: str,
+        session_id: str,
+        *,
+        include_inactive: bool = False,
+    ) -> list[EpisodicMemory]: ...
+
+    async def search_episodic_vectors(
+        self,
+        character_id: str,
+        session_id: str,
+        query_vector: list[float],
+        *,
+        top_k: int = 20,
+    ) -> list[tuple[EpisodicMemory, float]]: ...
+
+    async def search_episodic_bm25(
+        self,
+        character_id: str,
+        session_id: str,
+        query_text: str,
+        *,
+        top_k: int = 10,
+    ) -> list[str]: ...
+
+    async def expire_ttl_memories(
+        self, session_id: str, *, now: datetime | None = None
+    ) -> int: ...
+
+    async def consolidate_memories(
+        self,
+        character_id: str,
+        session_id: str,
+        *,
+        min_cosine: float = 0.80,
+    ) -> int: ...
 
 
 class AssetProviderProtocol(Protocol):

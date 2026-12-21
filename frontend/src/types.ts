@@ -110,6 +110,22 @@ export interface PostGateMetrics {
   used_moderation_fallback: boolean;
 }
 
+export interface RagHitTrace {
+  memory_id: string;
+  raw_cosine: number;
+  bm25_rank: number | null;
+  score: number;
+}
+
+export interface RagRetrievalMetrics {
+  lorebook_hits: string[];
+  bm25_hits: string[];
+  embedding_top1_cosine: number;
+  fusion_method: string;
+  episodic_hits: RagHitTrace[];
+  dropped_below_threshold: number;
+}
+
 export interface TurnTrace {
   trace_id: string;
   session_id: string;
@@ -127,12 +143,71 @@ export interface TurnTrace {
   pre_gate: Record<string, unknown>;
   router_decision: Record<string, unknown>;
   lorebook_hits: string[];
+  rag_retrieval?: RagRetrievalMetrics;
   inner_monologue: string;
   streaming_buffer_gate: StreamingGateMetrics;
   post_gate: PostGateMetrics;
   cache_metrics: CacheMetrics;
   final_output: string;
   latency_ms: LatencyMetrics;
+}
+
+export interface UserProfileSlot {
+  character_id: string;
+  session_id: string | null;
+  scope: "session" | "character_global";
+  key: string;
+  value: string;
+  confidence: number;
+  updated_at: string;
+  source_turn: number;
+  supersedes: string | null;
+}
+
+export interface MilestoneItem {
+  id: string;
+  title: string;
+  summary: string;
+  trigger_turn: number;
+  pinned: boolean;
+  created_at: string;
+}
+
+export interface EpisodicMemoryItem {
+  id: string;
+  content: string;
+  category: string;
+  source: string;
+  event_date: string | null;
+  importance: number;
+  mention_count: number;
+  entities: string[];
+  status: "active" | "consolidated" | "expired";
+  ttl_days: number | null;
+  consolidated_into_id: string | null;
+  created_at: string;
+  last_accessed_at: string;
+}
+
+export interface LorebookEntryItem {
+  id: string;
+  title: string;
+  triggers: string[];
+  content: string;
+  priority: number;
+  min_relationship_stage: RelationshipStage;
+  required_flags: string[];
+  enabled: boolean;
+}
+
+export interface MemoriesResponse {
+  profile_slots: UserProfileSlot[];
+  milestones: MilestoneItem[];
+  episodic_memories: EpisodicMemoryItem[];
+  lorebook: {
+    unlocked: LorebookEntryItem[];
+    locked: LorebookEntryItem[];
+  };
 }
 
 export interface AsyncSessionEvent {
