@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://anime-character-agent.local/schemas/character_state.schema.json",
+  "title": "CharacterState",
+  "description": "Dynamic per-session state machine for a character, injected directly into context without RAG.",
+  "type": "object",
+  "required": ["character_id", "session_id", "mood", "affection", "relationship_stage", "scene", "turn_count"],
+  "properties": {
+    "character_id": { "type": "string" },
+    "session_id": { "type": "string" },
+    "mood": {
+      "type": "string",
+      "description": "Current emotional state (e.g., neutral, happy, annoyed, worried)."
+    },
+    "expression": {
+      "type": "string",
+      "description": "Current visual expression tag."
+    },
+    "affection": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "relationship_stage": {
+      "type": "string",
+      "enum": ["stranger", "acquaintance", "friend", "close", "intimate"]
+    },
+    "scene": {
+      "type": "object",
+      "required": ["location", "time_of_day"],
+      "properties": {
+        "location": { "type": "string" },
+        "time_of_day": { "type": "string" },
+        "activity": { "type": "string" }
+      }
+    },
+    "turn_count": { "type": "integer", "minimum": 0 },
+    "rolling_summary": {
+      "type": "string",
+      "description": "Compressed summary of older turns outside the short-term window."
+    },
+    "next_turn_anchor": {
+      "type": "string",
+      "description": "Optional Author's Note written by async OOC review to gently steer the next turn."
+    },
+    "custom_flags": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Extensible key-value flags for story progression or quests."
+    },
+    "updated_at": { "type": "string", "format": "date-time" }
+  }
+}

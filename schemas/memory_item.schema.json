@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://anime-character-agent.local/schemas/memory_item.schema.json",
+  "title": "MemoryAndLoreSchemas",
+  "description": "Schemas for Episodic Memory (semantic RAG) and Lorebook entries (deterministic keyword/entity RAG).",
+  "type": "object",
+  "properties": {
+    "episodic_memory": {
+      "type": "object",
+      "required": ["id", "character_id", "content", "category", "importance", "created_at"],
+      "properties": {
+        "id": { "type": "string" },
+        "character_id": { "type": "string" },
+        "session_id": { "type": "string" },
+        "content": { "type": "string", "description": "Atomic fact or event summary." },
+        "category": {
+          "type": "string",
+          "enum": ["user_profile", "shared_event", "promise", "preference", "emotional_milestone"]
+        },
+        "importance": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Used with similarity and recency decay for RAG ranking."
+        },
+        "entities": { "type": "array", "items": { "type": "string" } },
+        "created_at": { "type": "string", "format": "date-time" },
+        "last_accessed_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "lorebook_entry": {
+      "type": "object",
+      "required": ["id", "title", "triggers", "content", "priority"],
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "triggers": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 1,
+          "description": "Exact keywords or entity aliases that activate this lore entry."
+        },
+        "content": { "type": "string" },
+        "priority": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "enabled": { "type": "boolean", "default": true }
+      }
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "character_id": "char_template_001",
+  "session_id": "session_default",
+  "mood": "neutral",
+  "expression": "neutral",
+  "affection": 20,
+  "relationship_stage": "acquaintance",
+  "scene": {
+    "location": "{{初始场景地点}}",
+    "time_of_day": "{{初始时间段}}",
+    "activity": "{{角色当前正在做的事}}"
+  },
+  "turn_count": 0,
+  "rolling_summary": "",
+  "next_turn_anchor": "",
+  "custom_flags": {}
+}

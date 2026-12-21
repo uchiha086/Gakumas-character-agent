@@ -1,0 +1,32 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Logs & Runtime Traces
+logs/
+traces/
+*.jsonl
+
+# Local Databases & Vector Stores
+*.db
+*.sqlite
+*.sqlite3
+chroma_db/
+qdrant_storage/
+
+# Common Language Build/Dependency Artifacts
+__pycache__/
+*.pyc
+.venv/
+venv/
+node_modules/
+dist/
+build/

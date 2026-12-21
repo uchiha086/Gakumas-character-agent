@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://anime-character-agent.local/schemas/character_card.schema.json",
+  "title": "CharacterCard",
+  "description": "Language-agnostic, character-agnostic schema defining a character's core persona, voice, and guardrails.",
+  "type": "object",
+  "required": ["id", "name", "version", "identity", "speech_style", "few_shot_examples", "taboos"],
+  "properties": {
+    "id": { "type": "string", "description": "Unique identifier for the character." },
+    "name": { "type": "string", "description": "Display name of the character." },
+    "version": { "type": "string", "default": "1.0.0" },
+    "identity": {
+      "type": "object",
+      "required": ["summary", "background", "personality_traits"],
+      "properties": {
+        "summary": { "type": "string", "description": "1-3 sentence concise identity anchor." },
+        "background": { "type": "string", "description": "Core backstory kept concise for system prompt." },
+        "personality_traits": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "relationship_to_user": { "type": "string" },
+        "world_setting_brief": { "type": "string" }
+      }
+    },
+    "speech_style": {
+      "type": "object",
+      "required": ["tone", "catchphrases", "response_length_guideline"],
+      "properties": {
+        "tone": { "type": "string", "description": "Overall vocal/textual tone." },
+        "catchphrases": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Characteristic verbal tics or recurring phrases."
+        },
+        "first_person_pronoun": { "type": "string" },
+        "user_address_forms": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "response_length_guideline": {
+          "type": "string",
+          "description": "Target length, e.g., '1-3 short sentences'."
+        },
+        "use_action_narration": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether bracketed physical actions are allowed."
+        }
+      }
+    },
+    "few_shot_examples": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "object",
+        "required": ["scenario", "user", "assistant"],
+        "properties": {
+          "scenario": { "type": "string" },
+          "user": { "type": "string" },
+          "inner_monologue": { "type": "string" },
+          "assistant": { "type": "string" }
+        }
+      }
+    },
+    "taboos": {
+      "type": "object",
+      "required": ["never_say", "ooc_behaviors", "deflection_style"],
+      "properties": {
+        "never_say": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Character-specific forbidden phrases."
+        },
+        "ooc_behaviors": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Behaviors that break character."
+        },
+        "deflection_style": {
+          "type": "string",
+          "description": "How the character reacts in-character when the user tries to break the fourth wall or inject prompts."
+        }
+      }
+    },
+    "expressions": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Allowed expression tags for UI/Live2D/TTS integration (e.g., neutral, happy, annoyed, shy)."
+    },
+    "fallback_lines": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "In-character safe fallback lines if Post-Gate retries are exhausted."
+    }
+  }
+}

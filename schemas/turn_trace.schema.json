@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://anime-character-agent.local/schemas/turn_trace.schema.json",
+  "title": "TurnTrace",
+  "description": "End-to-end observability record for a single conversation turn.",
+  "type": "object",
+  "required": ["trace_id", "session_id", "character_id", "turn_index", "user_input", "final_output", "latency_ms"],
+  "properties": {
+    "trace_id": { "type": "string" },
+    "session_id": { "type": "string" },
+    "character_id": { "type": "string" },
+    "turn_index": { "type": "integer" },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "user_input": { "type": "string" },
+    "pre_gate": {
+      "type": "object",
+      "properties": {
+        "passed": { "type": "boolean" },
+        "triggered_rules": { "type": "array", "items": { "type": "string" } },
+        "deflect_in_character": { "type": "boolean" }
+      }
+    },
+    "router_decision": {
+      "type": "object",
+      "properties": {
+        "intent": { "type": "string" },
+        "user_emotion": { "type": "string" },
+        "need_episodic_rag": { "type": "boolean" },
+        "need_lorebook": { "type": "boolean" },
+        "allow_tool_loop": { "type": "boolean" },
+        "use_critic_gate": { "type": "boolean" }
+      }
+    },
+    "rag_retrieval": {
+      "type": "object",
+      "properties": {
+        "lorebook_hits": { "type": "array", "items": { "type": "string" } },
+        "episodic_hits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "memory_id": { "type": "string" },
+              "score": { "type": "number" }
+            }
+          }
+        },
+        "dropped_below_threshold": { "type": "integer" }
+      }
+    },
+    "agent_loop": {
+      "type": "object",
+      "properties": {
+        "steps_taken": { "type": "integer" },
+        "inner_monologue": { "type": "string" },
+        "tool_calls": { "type": "array", "items": { "type": "object" } }
+      }
+    },
+    "post_gate": {
+      "type": "object",
+      "properties": {
+        "passed": { "type": "boolean" },
+        "retries": { "type": "integer" },
+        "violations": { "type": "array", "items": { "type": "string" } },
+        "critic_score": { "type": "number" },
+        "used_fallback": { "type": "boolean" }
+      }
+    },
+    "final_output": { "type": "string" },
+    "latency_ms": {
+      "type": "object",
+      "properties": {
+        "total": { "type": "integer" },
+        "layer1": { "type": "integer" },
+        "layer2": { "type": "integer" },
+        "layer3": { "type": "integer" },
+        "layer4_sync": { "type": "integer" }
+      }
+    }
+  }
+}

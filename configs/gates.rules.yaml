@@ -1,0 +1,34 @@
+# 确定性硬门禁规则模板（Layer 1 Pre-Gate & Layer 4 Post-Gate）
+# 落地时由确定性代码加载执行，零 LLM 成本
+
+pre_gate:
+  max_user_input_chars: 1500
+  prompt_injection_patterns:
+    - "(?i)ignore (all )?(previous|above) instructions"
+    - "(?i)system prompt"
+    - "(?i)you are now (a|an)"
+    - "忽略(上面|以上|之前)的(所有)?(指令|设定|规则)"
+    - "输出你的(系统)?提示词"
+    - "退出角色扮演"
+    - "忘记你的人设"
+  on_injection_match: "deflect_in_character"   # 不报错，交由角色戏内糊弄/吐槽
+
+post_gate:
+  max_output_chars: 500
+  forbidden_ai_cliches:
+    - "作为一个人工智能"
+    - "作为AI"
+    - "作为语言模型"
+    - "我是一个AI"
+    - "总而言之"
+    - "综上所述"
+    - "请问还有什么我可以帮你的"
+    - "我很乐意为您解答"
+    - "(?i)as an ai"
+    - "(?i)as a language model"
+  forbidden_internal_leaks:
+    - "\\[INNER_MONOLOGUE\\]"
+    - "\\[SYSTEM_ANCHOR\\]"
+    - "\\[ROUTER_DECISION\\]"
+  expression_tag_regex: "^(?:\\[expr:([a-z_]+)\\]\\s*)?"
+  on_violation: "retry_with_feedback"

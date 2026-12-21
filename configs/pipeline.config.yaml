@@ -1,0 +1,51 @@
+# 语言无关、角色无关的编排管线配置模板
+
+pipeline:
+  streaming_enabled: true
+  target_first_token_latency_ms: 2500
+
+# 模型分层路由（抽象槽位，落地时映射到具体供应商/本地模型）
+models:
+  router: "fast_lightweight_model"
+  planner_and_tools: "strong_instruction_model"
+  dialogue_generator: "best_roleplay_model"
+  critic_gate: "fast_lightweight_model"
+  async_memory_extractor: "fast_lightweight_model"
+
+# Layer 2: 上下文与混合 RAG 预算
+context_budget:
+  max_total_tokens: 6000
+  short_term_window_turns: 12
+  lorebook:
+    max_entries: 3
+    case_sensitive: false
+  episodic_rag:
+    top_k: 4
+    min_similarity_threshold: 0.72   # 严格门禁：低于此阈值直接丢弃
+    scoring_weights:
+      similarity: 0.60
+      recency: 0.20
+      importance: 0.20
+
+# Layer 3: 受限 Agent Loop 参数
+agent_loop:
+  max_steps: 2                       # 严格限制步数，避免对话延迟爆炸
+  enable_inner_monologue: true
+  allowed_tools:
+    - "search_memory"
+    - "lookup_lore"
+    - "get_world_context"
+    - "propose_state_delta"
+
+# Layer 4: 输出硬门禁与异步后处理
+post_gate:
+  enable_deterministic_rules: true
+  enable_sync_critic: false          # 开启流式时建议关闭同步 Critic，改为异步纠偏
+  enable_async_ooc_review: true
+  max_retries: 1                     # 最多重写 1 次，失败则走安全降级
+  fallback_strategy: "clean_or_preset_line"
+
+async_post_processing:
+  extract_memory_every_n_turns: 1
+  summarize_when_window_exceeds_turns: 16
+  persist_turn_trace: true
