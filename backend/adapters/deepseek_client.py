@@ -1,0 +1,98 @@
+"""DeepSeek AsyncOpenAI adapter (mandatory include_usage + HTTP 400 moderation fallback)."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from typing import Any
+
+from openai import AsyncOpenAI, BadRequestError
+
+from backend.engine.shared.errors import ContentModerationError
+from backend.engine.shared.models import CacheMetrics, LlmChunk
+
+
+def _is_content_moderation_error(exc: BadRequestError) -> bool:
+    msg = str(exc).lower()
+    return "content exists risk" in msg or "content_filter" in msg or "moderation" in msg
+
+
+class DeepSeekLLMClient:
+    def __init__(self, *, api_key: str, base_url: str) -> None:
+        self._client = AsyncOpenAI(api_key=api_key, base_url=base_url)
+
+    async def stream_chat(
+        self,
+        *,
+        messages: list[dict[str, str]],
+        model: str,
+        sampling: dict[str, Any],
+        timeout_seconds: float,
+    ) -> AsyncIterator[LlmChunk]:
+        try:
+            stream = await self._client.chat.completions.create(  # type: ignore[call-overload]
+                model=model,
+                messages=messages,
+                stream=True,
+                stream_options={"include_usage": True},
+                temperature=sampling.get("temperature", 1.2),
+                top_p=sampling.get("top_p", 0.9),
+                frequency_penalty=sampling.get("frequency_penalty", 0.25),
+                presence_penalty=sampling.get("presence_penalty", 0.20),
+                max_tokens=sampling.get("max_tokens", 320),
+                timeout=timeout_seconds,
+            )
+            async for event in stream:
+                usage_obj = getattr(event, "usage", None)
+                if usage_obj is not None:
+                    yield LlmChunk(
+                        delta="",
+                        usage=CacheMetrics(
+                            prompt_tokens=int(getattr(usage_obj, "prompt_tokens", 0) or 0),
+                            prompt_cache_hit_tokens=int(
+                                getattr(usage_obj, "prompt_cache_hit_tokens", 0) or 0
+                            ),
+                            prompt_cache_miss_tokens=int(
+                                getattr(usage_obj, "prompt_cache_miss_tokens", 0) or 0
+                            ),
+                            completion_tokens=int(
+                                getattr(usage_obj, "completion_tokens", 0) or 0
+                            ),
+                        ),
+                    )
+                choices = getattr(event, "choices", None)
+                if not choices:
+                    continue
+                delta = getattr(choices[0].delta, "content", None)
+                if delta:
+                    yield LlmChunk(delta=str(delta))
+        except BadRequestError as exc:
+            if _is_content_moderation_error(exc):
+                raise ContentModerationError(str(exc)) from exc
+            raise
+
+    async def complete_text(
+        self,
+        *,
+        messages: list[dict[str, str]],
+        model: str,
+        temperature: float,
+        max_tokens: int,
+        timeout_seconds: float,
+    ) -> str:
+        try:
+            resp: Any = await self._client.chat.completions.create(
+                model=model,
+                messages=messages,  # type: ignore[arg-type]
+                stream=False,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                timeout=timeout_seconds,
+            )
+            if not resp.choices:
+                return ""
+            content = resp.choices[0].message.content
+            return str(content or "").strip()
+        except BadRequestError as exc:
+            if _is_content_moderation_error(exc):
+                return ""
+            raise

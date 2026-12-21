@@ -1,0 +1,296 @@
+"""Typed Pydantic v2 configuration models loaded from configs/*.yaml (SSOT)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+
+class PipelineTargetsConfig(BaseModel):
+    streaming_enabled: bool = True
+    target_fast_path_ttft_ms: int = 1200
+    target_deep_inline_ttft_ms: int = 1600
+    target_deep_tool_ttft_ms: int = 4200
+
+
+class LLMProviderConfig(BaseModel):
+    name: str = "deepseek"
+    base_url: str = "https://api.deepseek.com"
+    api_key_env: str = "DEEPSEEK_API_KEY"
+    prefix_cache_ordering: bool = True
+    stream_options_include_usage: bool = True
+    moderation_fallback_enabled: bool = True
+    request_timeout_seconds: float = 15.0
+
+
+class SamplingSlotConfig(BaseModel):
+    temperature: float = 1.2
+    top_p: float = 0.9
+    frequency_penalty: float = 0.0
+    presence_penalty: float = 0.0
+    max_tokens: int = 320
+    enforce_json_object: bool = False
+    empty_response_fallback: bool = True
+
+
+class SamplingConfig(BaseModel):
+    dialogue_generator: SamplingSlotConfig = Field(default_factory=SamplingSlotConfig)
+    json_slots: SamplingSlotConfig = Field(
+        default_factory=lambda: SamplingSlotConfig(
+            temperature=0.1,
+            top_p=0.95,
+            max_tokens=600,
+            enforce_json_object=True,
+            empty_response_fallback=True,
+        )
+    )
+    post_turn_analyzer: SamplingSlotConfig = Field(
+        default_factory=lambda: SamplingSlotConfig(
+            temperature=0.1,
+            top_p=0.95,
+            max_tokens=1000,
+            enforce_json_object=True,
+            empty_response_fallback=True,
+        )
+    )
+
+
+class ModelsConfig(BaseModel):
+    router: str = "deepseek-chat"
+    planner_and_tools: str = "deepseek-chat"
+    dialogue_generator: str = "deepseek-chat"
+    critic_gate: str = "deepseek-chat"
+    post_turn_analyzer: str = "deepseek-chat"
+    offline_eval_judge: str = "deepseek-reasoner"
+
+
+class StorageConfig(BaseModel):
+    sqlite_path: str = "./data/agent.db"
+    wal_mode: bool = True
+    vector_backend: str = "sqlite_numpy"
+    single_worker_only: bool = True
+    fts_enabled: bool = True
+    chinese_tokenizer: str = "jieba"
+    per_character_jieba_tokenizer: bool = True
+    load_lorebook_to_jieba_dict: bool = True
+
+
+class LocalEmbeddingEscalationConfig(BaseModel):
+    enabled: bool = True
+    memory_top1_threshold: float = 0.52
+    reuse_hits_in_layer2: bool = True
+
+
+class RoutingConfig(BaseModel):
+    default_path: str = "fast_path"
+    enable_rule_escalation: bool = True
+    local_embedding_escalation: LocalEmbeddingEscalationConfig = Field(
+        default_factory=LocalEmbeddingEscalationConfig
+    )
+    router_llm_gray_zone_only: bool = True
+    long_gap_escalation_hours: float = 12.0
+
+
+class GapBucketsMinutesConfig(BaseModel):
+    continuous: int = 30
+    short_break: int = 180
+    hours: int = 720
+    days: int = 4320
+
+
+class TemporalHookConfig(BaseModel):
+    enabled: bool = True
+    timezone: str = "Asia/Shanghai"
+    mood_decay_hours: float = 6.0
+    cross_day_scene_refresh: bool = True
+    gap_buckets_minutes: GapBucketsMinutesConfig = Field(default_factory=GapBucketsMinutesConfig)
+    time_of_day_buckets: dict[str, list[int]] = Field(
+        default_factory=lambda: {
+            "late_night": [0, 5],
+            "morning": [6, 11],
+            "afternoon": [12, 17],
+            "evening": [18, 23],
+        }
+    )
+
+
+class LorebookBudgetConfig(BaseModel):
+    max_entries: int = 3
+    case_sensitive: bool = False
+    respect_stage_gates: bool = True
+
+
+class UserProfileSlotsBudgetConfig(BaseModel):
+    max_slots: int = 12
+    max_value_chars: int = 50
+
+
+class EpisodicRagConfig(BaseModel):
+    top_k: int = 4
+    min_semantic_similarity: float = 0.52
+    bm25_min_cosine_floor: float = 0.45
+    fusion_method: str = "rrf"
+    rrf_k: int = 60
+    dedup_cosine_threshold: float = 0.88
+    default_ttl_days: int = 90
+    consolidation_interval_turns: int = 25
+
+
+class ContextBudgetConfig(BaseModel):
+    max_total_tokens: int = 6000
+    token_estimator: str = "cjk_0.85_en_0.35"
+    truncation_priority: list[str] = Field(
+        default_factory=lambda: ["episodic_memory", "lorebook_low_priority", "early_block_eviction"]
+    )
+    short_term_window_high_watermark: int = 16
+    evict_batch_turns: int = 8
+    memory_scope_default: str = "session"
+    lorebook: LorebookBudgetConfig = Field(default_factory=LorebookBudgetConfig)
+    user_profile_slots: UserProfileSlotsBudgetConfig = Field(
+        default_factory=UserProfileSlotsBudgetConfig
+    )
+    episodic_rag: EpisodicRagConfig = Field(default_factory=EpisodicRagConfig)
+
+
+class AgentLoopConfig(BaseModel):
+    deep_tool_enabled: bool = False
+    strip_unexpected_thought_in_fast_path: bool = True
+    deep_inline_thought_max_chars: int = 200
+    deep_tool_max_steps: int = 1
+    deep_tool_hard_cap: int = 2
+    use_native_function_calling: bool = True
+    allowed_tools: list[str] = Field(default_factory=lambda: ["search_memory", "lookup_lore"])
+
+
+class StageThresholdConfig(BaseModel):
+    min_affection: float
+    min_turns: int
+    required_flags: list[str] = Field(default_factory=list)
+
+
+class StateTransitionGateConfig(BaseModel):
+    affection_delta_clamp: list[float] = Field(default_factory=lambda: [-10.0, 3.0])
+    cooldown_seconds: float = 120.0
+    max_positive_gain_per_hour: float = 6.0
+    negative_exempt_from_hourly_cap: bool = True
+    stage_demotion_hysteresis_buffer: float = 8.0
+    stage_thresholds: dict[str, StageThresholdConfig] = Field(
+        default_factory=lambda: {
+            "acquaintance": StageThresholdConfig(min_affection=15, min_turns=3),
+            "friend": StageThresholdConfig(min_affection=40, min_turns=15),
+            "close": StageThresholdConfig(min_affection=68, min_turns=40),
+            "intimate": StageThresholdConfig(min_affection=85, min_turns=80),
+        }
+    )
+
+
+class StreamingBufferGateConfig(BaseModel):
+    enabled: bool = True
+    expr_lookahead_max_bytes: int = 24
+    min_body_chars: int = 16
+    min_chars_on_delimiter: int = 10
+    sentence_end_delimiters: list[str] = Field(default_factory=lambda: ["。", "！", "？", "\n"])
+    abort_on_match: bool = True
+    emit_message_replace_on_tail_violation: bool = True
+    enforce_action_narration_flag: bool = True
+
+
+class PostGateConfig(BaseModel):
+    enable_deterministic_rules: bool = True
+    enable_sync_critic: bool = False
+    enable_async_ooc_review: bool = True
+    max_retries: int = 1
+    fallback_strategy: str = "clean_or_preset_line"
+    streaming_buffer_gate: StreamingBufferGateConfig = Field(
+        default_factory=StreamingBufferGateConfig
+    )
+
+
+class AsyncPostProcessingConfig(BaseModel):
+    unified_post_turn_analyzer: bool = True
+    per_session_serial_fifo_queue: bool = True
+    recent_turns_context_window: int = 3
+    consume_once_next_turn_anchor: bool = True
+    graceful_shutdown_timeout_seconds: float = 15.0
+    skip_low_info_turns: bool = True
+    db_only_session_lock: bool = True
+    events_sse_channel: str = "/api/sessions/{session_id}/events"
+    persist_turn_trace: bool = True
+
+
+class PipelineConfig(BaseModel):
+    pipeline: PipelineTargetsConfig = Field(default_factory=PipelineTargetsConfig)
+    llm_provider: LLMProviderConfig = Field(default_factory=LLMProviderConfig)
+    sampling: SamplingConfig = Field(default_factory=SamplingConfig)
+    models: ModelsConfig = Field(default_factory=ModelsConfig)
+    storage: StorageConfig = Field(default_factory=StorageConfig)
+    routing: RoutingConfig = Field(default_factory=RoutingConfig)
+    temporal_hook: TemporalHookConfig = Field(default_factory=TemporalHookConfig)
+    context_budget: ContextBudgetConfig = Field(default_factory=ContextBudgetConfig)
+    agent_loop: AgentLoopConfig = Field(default_factory=AgentLoopConfig)
+    state_transition_gate: StateTransitionGateConfig = Field(
+        default_factory=StateTransitionGateConfig
+    )
+    post_gate: PostGateConfig = Field(default_factory=PostGateConfig)
+    async_post_processing: AsyncPostProcessingConfig = Field(
+        default_factory=AsyncPostProcessingConfig
+    )
+
+    @classmethod
+    def from_raw(cls, data: dict[str, Any]) -> PipelineConfig:
+        return cls.model_validate(data)
+
+
+class PreGateRulesConfig(BaseModel):
+    max_user_input_chars: int = 1500
+    prompt_injection_patterns: list[str] = Field(default_factory=list)
+    on_injection_match: str = "deflect_in_character"
+
+
+class LowInfoSkipRulesConfig(BaseModel):
+    max_chars: int = 6
+    phatic_regexes: list[str] = Field(default_factory=list)
+
+
+class ProfileSlotValidationRulesConfig(BaseModel):
+    key_regex: str = r"^[a-z0-9_.]{2,40}$"
+    reject_injection_patterns: bool = True
+
+
+class PostGateRulesConfig(BaseModel):
+    max_output_chars: int = 500
+    forbidden_ai_cliches: list[str] = Field(default_factory=list)
+    forbidden_internal_leaks: list[str] = Field(default_factory=list)
+    action_narration_patterns: list[str] = Field(default_factory=list)
+    expression_tag_regex: str = r"^(?:\[expr:([a-z_]+)\]\s*)?"
+    on_violation: str = "retry_with_feedback"
+
+
+class FastPathEscalationTriggersConfig(BaseModel):
+    min_message_chars_for_deep_check: int = 60
+    memory_recall_patterns: list[str] = Field(default_factory=list)
+    emotional_event_patterns: list[str] = Field(default_factory=list)
+
+
+class GatesConfig(BaseModel):
+    pre_gate: PreGateRulesConfig = Field(default_factory=PreGateRulesConfig)
+    low_info_skip_patterns: LowInfoSkipRulesConfig = Field(default_factory=LowInfoSkipRulesConfig)
+    profile_slot_validation: ProfileSlotValidationRulesConfig = Field(
+        default_factory=ProfileSlotValidationRulesConfig
+    )
+    post_gate: PostGateRulesConfig = Field(default_factory=PostGateRulesConfig)
+    fast_path_escalation_triggers: FastPathEscalationTriggersConfig = Field(
+        default_factory=FastPathEscalationTriggersConfig
+    )
+
+    @classmethod
+    def from_raw(cls, data: dict[str, Any]) -> GatesConfig:
+        return cls.model_validate(data)
+
+
+class RuntimeConfig(BaseModel):
+    """Unified snapshot of pipeline + gates config (atomically swapped on reload)."""
+
+    pipeline: PipelineConfig
+    gates: GatesConfig

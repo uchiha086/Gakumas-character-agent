@@ -1,0 +1,284 @@
+"""Pydantic v2 DTOs aligned with schemas/*.schema.json (v2.1)."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+RelationshipStage = Literal["stranger", "acquaintance", "friend", "close", "intimate"]
+ExecutionPath = Literal["fast_path", "deep_inline", "deep_tool"]
+STAGE_ORDER: tuple[RelationshipStage, ...] = (
+    "stranger",
+    "acquaintance",
+    "friend",
+    "close",
+    "intimate",
+)
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class CharacterIdentity(BaseModel):
+    summary: str
+    background: str
+    personality_traits: list[str]
+    relationship_to_user: str = ""
+    world_setting_brief: str = ""
+
+
+class SpeechStyle(BaseModel):
+    tone: str
+    catchphrases: list[str]
+    first_person_pronoun: str = ""
+    user_address_forms: list[str] = Field(default_factory=list)
+    stage_address_forms: dict[str, str] = Field(default_factory=dict)
+    response_length_guideline: str
+    use_action_narration: bool = False
+
+
+class FewShotExample(BaseModel):
+    scenario: str
+    user: str
+    inner_monologue: str | None = None
+    assistant: str
+
+
+class CharacterTaboos(BaseModel):
+    never_say: list[str]
+    ooc_behaviors: list[str]
+    deflection_style: str
+    post_gate_whitelist: list[str] = Field(default_factory=list)
+
+
+class ScheduleSlot(BaseModel):
+    location: str
+    activity: str
+
+
+class SamplingOverrides(BaseModel):
+    temperature: float | None = None
+    top_p: float | None = None
+    frequency_penalty: float | None = None
+    presence_penalty: float | None = None
+    max_tokens: int | None = None
+
+
+class CharacterCard(BaseModel):
+    id: str
+    name: str
+    version: str = "2.1.0"
+    output_language: Literal["zh", "en", "ja"] = "zh"
+    source_culture: str = "ja"
+    default_mood: str = "neutral"
+    identity: CharacterIdentity
+    speech_style: SpeechStyle
+    few_shot_examples: list[FewShotExample]
+    taboos: CharacterTaboos
+    expressions: list[str]
+    fallback_lines: list[str]
+    moderation_fallback_lines: list[str] = Field(default_factory=list)
+    daily_schedule: dict[str, ScheduleSlot] = Field(default_factory=dict)
+    sampling_overrides: SamplingOverrides | None = None
+
+
+class LorebookEntry(BaseModel):
+    id: str
+    title: str
+    triggers: list[str]
+    content: str
+    priority: int = 50
+    min_relationship_stage: RelationshipStage = "stranger"
+    required_flags: list[str] = Field(default_factory=list)
+    enabled: bool = True
+
+
+class Lorebook(BaseModel):
+    lorebook_version: str = "2.1.0"
+    entries: list[LorebookEntry] = Field(default_factory=list)
+
+
+class SceneState(BaseModel):
+    location: str = ""
+    time_of_day: str = "afternoon"
+    activity: str = ""
+
+
+class AffectionGateMeta(BaseModel):
+    recent_gain_in_window: float = 0.0
+    window_started_at: datetime | None = None
+    last_affection_change_at: datetime | None = None
+    stage_unlocked_at: datetime | None = None
+
+
+class CharacterState(BaseModel):
+    character_id: str
+    session_id: str
+    state_version: int = 0
+    active_window_start_turn: int = 0
+    mood: str = "neutral"
+    expression: str = "neutral"
+    affection: float = 0.0
+    relationship_stage: RelationshipStage = "stranger"
+    scene: SceneState = Field(default_factory=SceneState)
+    turn_count: int = 0
+    rolling_summary: str = ""
+    next_turn_anchor: str = ""
+    next_turn_anchor_for_turn: int | None = None
+    custom_flags: dict[str, Any] = Field(default_factory=dict)
+    last_interaction_at: datetime | None = None
+    affection_gate_meta: AffectionGateMeta = Field(default_factory=AffectionGateMeta)
+    updated_at: datetime | None = None
+
+
+class TurnMessage(BaseModel):
+    turn_index: int
+    role: Literal["user", "assistant"]
+    content: str
+    aborted: bool = False
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class MemorySnippet(BaseModel):
+    memory_id: str
+    content: str
+    event_date: str | None = None
+    raw_cosine: float = 0.0
+    score: float = 0.0
+
+
+class TimeDeltaInfo(BaseModel):
+    elapsed_seconds: float = 0.0
+    gap_bucket: str = "continuous"
+    local_time_of_day: str = "afternoon"
+    cross_day: bool = False
+    mood_decayed_from: str | None = None
+
+
+class PreGateResult(BaseModel):
+    passed: bool
+    sanitized_input: str
+    triggered_rules: list[str] = Field(default_factory=list)
+    deflect_in_character: bool = False
+    truncated: bool = False
+
+
+class RouterDecision(BaseModel):
+    execution_path: ExecutionPath = "fast_path"
+    intent: str = "casual_chat"
+    escalated_by: str = "default"
+    need_episodic_rag: bool = False
+    need_lorebook: bool = True
+
+
+class StreamingGateMetrics(BaseModel):
+    thought_chars: int = 0
+    expr_parsed: str | None = None
+    expr_fallback_used: bool = False
+    buffered_body_chars: int = 0
+    flushed_clean: bool = True
+    aborted_and_retried: bool = False
+    post_flush_violation: bool = False
+    replaced_output: str | None = None
+
+
+class PostGateMetrics(BaseModel):
+    passed: bool = True
+    retries: int = 0
+    violations: list[str] = Field(default_factory=list)
+    used_fallback: bool = False
+    used_moderation_fallback: bool = False
+
+
+class CacheMetrics(BaseModel):
+    prompt_tokens: int = 0
+    prompt_cache_hit_tokens: int = 0
+    prompt_cache_miss_tokens: int = 0
+    completion_tokens: int = 0
+
+
+class LatencyMetrics(BaseModel):
+    total: int = 0
+    layer1: int = 0
+    layer2: int = 0
+    layer3: int = 0
+    layer4_sync: int = 0
+    raw_ttft_ms: int = 0
+    visible_ttft_ms: int = 0
+
+
+class TurnTrace(BaseModel):
+    trace_id: str
+    session_id: str
+    character_id: str
+    turn_index: int
+    timestamp: datetime = Field(default_factory=utc_now)
+    user_input: str
+    execution_path: ExecutionPath = "fast_path"
+    aborted: bool = False
+    state_snapshot: dict[str, Any] = Field(default_factory=dict)
+    system_prompt_hash: str = ""
+    history_turn_ids: list[int] = Field(default_factory=list)
+    ephemeral_tail: str = ""
+    time_delta: TimeDeltaInfo = Field(default_factory=TimeDeltaInfo)
+    pre_gate: dict[str, Any] = Field(default_factory=dict)
+    router_decision: dict[str, Any] = Field(default_factory=dict)
+    lorebook_hits: list[str] = Field(default_factory=list)
+    inner_monologue: str = ""
+    streaming_buffer_gate: StreamingGateMetrics = Field(default_factory=StreamingGateMetrics)
+    post_gate: PostGateMetrics = Field(default_factory=PostGateMetrics)
+    cache_metrics: CacheMetrics = Field(default_factory=CacheMetrics)
+    final_output: str
+    latency_ms: LatencyMetrics = Field(default_factory=LatencyMetrics)
+
+
+class LlmChunk(BaseModel):
+    delta: str = ""
+    usage: CacheMetrics | None = None
+
+
+class StreamEvent(BaseModel):
+    event: Literal[
+        "stage_update",
+        "thought_complete",
+        "expression",
+        "token",
+        "gate_retry",
+        "message_replace",
+        "trace_complete",
+        "error",
+    ]
+    data: dict[str, Any]
+
+
+class SessionAsyncEvent(BaseModel):
+    event_id: int
+    session_id: str
+    event: Literal["async_post_done", "eviction_done"]
+    data: dict[str, Any]
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class StateGateOutcome(BaseModel):
+    proposed_affection_delta: float
+    applied_affection_delta: float
+    affection_after: float
+    clamped_reason: str | None = None
+    stage_before: RelationshipStage
+    stage_after: RelationshipStage
+    demoted: bool = False
+    exempt_hourly_cap: bool = False
+
+
+class SessionSummary(BaseModel):
+    session_id: str
+    character_id: str
+    turn_count: int = 0
+    relationship_stage: RelationshipStage = "stranger"
+    affection: float = 0.0
+    mood: str = "neutral"
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)

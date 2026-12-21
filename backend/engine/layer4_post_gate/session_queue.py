@@ -1,0 +1,113 @@
+"""Per-session serial FIFO async queue for post-turn tasks & Block Eviction (v2.1).
+
+Guarantees:
+  - Single consumer per session -> zero out-of-order overwrites.
+  - LLM calls never hold DB locks.
+  - Ring buffer with monotonic event_id powers Channel B Last-Event-ID replay.
+  - Graceful shutdown drains in-flight jobs before closing SQLite.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections import deque
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from backend.engine.shared.models import SessionAsyncEvent
+
+AsyncJobFn = Callable[[], Awaitable[None]]
+
+
+@dataclass
+class _QueuedJob:
+    session_id: str
+    fn: AsyncJobFn
+
+
+class PerSessionAsyncQueue:
+    def __init__(self, *, max_events_per_session: int = 100) -> None:
+        self._queues: dict[str, asyncio.Queue[_QueuedJob | None]] = {}
+        self._workers: dict[str, asyncio.Task[None]] = {}
+        self._event_counter = 0
+        self._history: dict[str, deque[SessionAsyncEvent]] = {}
+        self._subscribers: dict[str, list[asyncio.Queue[SessionAsyncEvent]]] = {}
+        self._max_events = max_events_per_session
+        self._closing = False
+
+    def enqueue(self, session_id: str, job_fn: AsyncJobFn) -> None:
+        if self._closing:
+            return
+        if session_id not in self._queues:
+            self._queues[session_id] = asyncio.Queue()
+            self._workers[session_id] = asyncio.create_task(self._worker_loop(session_id))
+        self._queues[session_id].put_nowait(_QueuedJob(session_id=session_id, fn=job_fn))
+
+    async def _worker_loop(self, session_id: str) -> None:
+        queue = self._queues[session_id]
+        while True:
+            item = await queue.get()
+            try:
+                if item is None:
+                    return
+                await item.fn()
+            finally:
+                queue.task_done()
+
+    def publish_event(
+        self,
+        session_id: str,
+        event: Literal["async_post_done", "eviction_done"],
+        data: dict[str, Any],
+    ) -> SessionAsyncEvent:
+        self._event_counter += 1
+        evt = SessionAsyncEvent(
+            event_id=self._event_counter,
+            session_id=session_id,
+            event=event,
+            data=data,
+        )
+        buf = self._history.setdefault(session_id, deque(maxlen=self._max_events))
+        buf.append(evt)
+        for sub in list(self._subscribers.get(session_id, [])):
+            try:
+                sub.put_nowait(evt)
+            except asyncio.QueueFull:
+                pass
+        return evt
+
+    def get_events_since(self, session_id: str, last_event_id: int) -> list[SessionAsyncEvent]:
+        buf = self._history.get(session_id)
+        if not buf:
+            return []
+        return [e for e in buf if e.event_id > last_event_id]
+
+    def subscribe(self, session_id: str) -> asyncio.Queue[SessionAsyncEvent]:
+        sub: asyncio.Queue[SessionAsyncEvent] = asyncio.Queue(maxsize=64)
+        self._subscribers.setdefault(session_id, []).append(sub)
+        return sub
+
+    def unsubscribe(self, session_id: str, sub: asyncio.Queue[SessionAsyncEvent]) -> None:
+        subs = self._subscribers.get(session_id)
+        if subs and sub in subs:
+            subs.remove(sub)
+
+    async def drain_session(self, session_id: str, timeout: float = 15.0) -> None:
+        queue = self._queues.get(session_id)
+        if queue is None:
+            return
+        await asyncio.wait_for(queue.join(), timeout=timeout)
+
+    async def shutdown(self, timeout_seconds: float = 15.0) -> None:
+        self._closing = True
+        for queue in self._queues.values():
+            queue.put_nowait(None)
+        workers = list(self._workers.values())
+        if workers:
+            await asyncio.wait_for(
+                asyncio.gather(*workers, return_exceptions=True),
+                timeout=timeout_seconds,
+            )
+        self._queues.clear()
+        self._workers.clear()

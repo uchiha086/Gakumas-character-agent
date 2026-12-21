@@ -1,0 +1,149 @@
+"""Filesystem loader for configs/*.yaml, prompts/*.md, and characters/<id>/*.json."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from backend.engine.shared.config import GatesConfig, PipelineConfig, RuntimeConfig
+from backend.engine.shared.errors import CharacterNotFoundError, ConfigValidationError
+from backend.engine.shared.models import CharacterCard, CharacterState, Lorebook
+
+
+def load_dotenv_file(root: Path) -> Path | None:
+    """Minimal .env loader that never overrides existing environment variables."""
+    env_path = root / ".env"
+    if not env_path.exists():
+        return None
+    for raw in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = val
+    return env_path
+
+
+def _load_yaml(path: Path) -> dict[str, Any]:
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ConfigValidationError(f"Expected YAML mapping in {path}")
+    return data
+
+
+def _load_json(path: Path) -> dict[str, Any]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ConfigValidationError(f"Expected JSON object in {path}")
+    return data
+
+
+class FileSystemAssetProvider:
+    def __init__(
+        self,
+        root: Path,
+        *,
+        pipeline_overrides: dict[str, Any] | None = None,
+    ) -> None:
+        self.root = root
+        self._pipeline_overrides = pipeline_overrides or {}
+        self._config: RuntimeConfig = self._load_config()
+        self._prompts: dict[str, str] = self._load_prompts()
+        self._cards: dict[str, CharacterCard] = {}
+        self._lorebooks: dict[str, Lorebook] = {}
+        self._initial_states: dict[str, CharacterState] = {}
+        self._load_characters()
+
+    def _load_config(self) -> RuntimeConfig:
+        pipeline_raw = _load_yaml(self.root / "configs" / "pipeline.config.yaml")
+        for section, vals in self._pipeline_overrides.items():
+            if isinstance(vals, dict) and isinstance(pipeline_raw.get(section), dict):
+                pipeline_raw[section] = {**pipeline_raw[section], **vals}
+            else:
+                pipeline_raw[section] = vals
+        gates_raw = _load_yaml(self.root / "configs" / "gates.rules.yaml")
+        try:
+            return RuntimeConfig(
+                pipeline=PipelineConfig.from_raw(pipeline_raw),
+                gates=GatesConfig.from_raw(gates_raw),
+            )
+        except Exception as exc:
+            raise ConfigValidationError(f"Config validation failed: {exc}") from exc
+
+    def _load_prompts(self) -> dict[str, str]:
+        prompts_dir = self.root / "prompts"
+        loaded: dict[str, str] = {}
+        for path in sorted(prompts_dir.glob("*.md")):
+            loaded[path.stem] = path.read_text(encoding="utf-8")
+        return loaded
+
+    def _load_characters(self) -> None:
+        chars_dir = self.root / "characters"
+        cards: dict[str, CharacterCard] = {}
+        lores: dict[str, Lorebook] = {}
+        states: dict[str, CharacterState] = {}
+        if chars_dir.exists():
+            for entry in sorted(chars_dir.iterdir()):
+                if not entry.is_dir() or entry.name.startswith("."):
+                    continue
+                card_path = entry / "character_card.json"
+                lore_path = entry / "lorebook.json"
+                state_path = entry / "initial_state.json"
+                if not (card_path.exists() and lore_path.exists() and state_path.exists()):
+                    continue
+                card = CharacterCard.model_validate(_load_json(card_path))
+                lore = Lorebook.model_validate(_load_json(lore_path))
+                init_state = CharacterState.model_validate(_load_json(state_path))
+                cards[card.id] = card
+                lores[card.id] = lore
+                states[card.id] = init_state
+        self._cards = cards
+        self._lorebooks = lores
+        self._initial_states = states
+
+    def get_config(self) -> RuntimeConfig:
+        return self._config
+
+    def list_characters(self) -> list[CharacterCard]:
+        return list(self._cards.values())
+
+    def get_character_card(self, character_id: str) -> CharacterCard:
+        card = self._cards.get(character_id)
+        if card is None:
+            raise CharacterNotFoundError(f"Character '{character_id}' not found.")
+        return card
+
+    def get_lorebook(self, character_id: str) -> Lorebook:
+        lore = self._lorebooks.get(character_id)
+        if lore is None:
+            raise CharacterNotFoundError(f"Lorebook for '{character_id}' not found.")
+        return lore
+
+    def get_initial_state(self, character_id: str, session_id: str) -> CharacterState:
+        template = self._initial_states.get(character_id)
+        if template is None:
+            raise CharacterNotFoundError(f"Initial state for '{character_id}' not found.")
+        state = template.model_copy(deep=True)
+        state.session_id = session_id
+        return state
+
+    def get_prompt_template(self, name: str) -> str:
+        tpl = self._prompts.get(name)
+        if tpl is None:
+            raise ConfigValidationError(f"Prompt template '{name}.md' not found.")
+        return tpl
+
+    def reload(self) -> RuntimeConfig:
+        new_cfg = self._load_config()
+        new_prompts = self._load_prompts()
+        self._load_characters()
+        self._config = new_cfg
+        self._prompts = new_prompts
+        return new_cfg
