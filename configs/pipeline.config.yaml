@@ -1,33 +1,88 @@
-# 语言无关、角色无关的编排管线配置模板
+# 编排管线配置（角色无关；默认接入 DeepSeek API + 本地 Embedding + SQLite 零运维混合 RAG）
 
 pipeline:
   streaming_enabled: true
-  target_first_token_latency_ms: 2500
+  target_fast_path_ttft_ms: 1200
+  target_deep_path_ttft_ms: 2500
 
-# 模型分层路由（抽象槽位，落地时映射到具体供应商/本地模型）
+# LLM 供应商与模型分层槽位
+llm_provider:
+  name: "deepseek"
+  base_url: "https://api.deepseek.com"
+  api_key_env: "DEEPSEEK_API_KEY"
+  prefix_cache_ordering: true        # 强制 Static Prefix 在前、Dynamic Suffix 在后
+  request_timeout_seconds: 15
+
 models:
-  router: "fast_lightweight_model"
-  planner_and_tools: "strong_instruction_model"
-  dialogue_generator: "best_roleplay_model"
-  critic_gate: "fast_lightweight_model"
-  async_memory_extractor: "fast_lightweight_model"
+  router: "deepseek-chat"
+  planner_and_tools: "deepseek-chat" # 复杂剧情或离线评测可按需切换 "deepseek-reasoner"
+  dialogue_generator: "deepseek-chat"
+  critic_gate: "deepseek-chat"
+  async_memory_extractor: "deepseek-chat"
 
-# Layer 2: 上下文与混合 RAG 预算
+# 本地 Embedding 方案（补齐 DeepSeek 无官方 Embeddings API 的缺口）
+embeddings:
+  provider: "local_fastembed"        # 可插拔：后续可切换 siliconflow / openai / jina
+  model: "BAAI/bge-small-zh-v1.5"
+  dimensions: 512
+  api_fallback:
+    enabled: false
+    base_url: ""
+    api_key_env: ""
+    model: ""
+
+# 零运维单文件存储与混合 RAG 后端
+storage:
+  sqlite_path: "./data/agent.db"
+  wal_mode: true
+  vector_backend: "sqlite_numpy"     # 可插拔：后续可切换 qdrant / pgvector
+  fts_enabled: true
+
+# Layer 1: 快慢双通道分流
+routing:
+  default_path: "fast_path"
+  enable_rule_escalation: true
+  enable_router_llm_fallback: true
+  long_gap_escalation_hours: 12
+
+# Layer 1: Time-Delta Hook（时间流逝与时段感知）
+temporal_hook:
+  enabled: true
+  timezone: "Asia/Shanghai"
+  gap_buckets_minutes:
+    continuous: 30
+    short_break: 180
+    hours: 720
+    days: 4320
+  time_of_day_buckets:
+    late_night: [0, 5]
+    morning: [6, 11]
+    afternoon: [12, 17]
+    evening: [18, 23]
+
+# Layer 2: 上下文预算、三层记忆治理与混合 RAG
 context_budget:
   max_total_tokens: 6000
   short_term_window_turns: 12
   lorebook:
     max_entries: 3
     case_sensitive: false
+    respect_stage_gates: true        # 按 min_relationship_stage 和 required_flags 过滤
+  user_profile_slots:
+    max_slots: 12
+  milestones:
+    max_pinned: 6
   episodic_rag:
     top_k: 4
     min_similarity_threshold: 0.72   # 严格门禁：低于此阈值直接丢弃
+    default_ttl_days: 90
+    consolidation_interval_turns: 25
     scoring_weights:
       similarity: 0.60
       recency: 0.20
       importance: 0.20
 
-# Layer 3: 受限 Agent Loop 参数
+# Layer 3: 受限 Agent Loop 参数（Deep Path）
 agent_loop:
   max_steps: 2                       # 严格限制步数，避免对话延迟爆炸
   enable_inner_monologue: true
@@ -37,15 +92,43 @@ agent_loop:
     - "get_world_context"
     - "propose_state_delta"
 
-# Layer 4: 输出硬门禁与异步后处理
+# Layer 4: 确定性状态转移门禁（防好感度通胀）
+state_transition_gate:
+  affection_delta_clamp: [-3, 3]
+  cooldown_seconds: 120
+  max_positive_gain_per_hour: 6
+  stage_thresholds:
+    acquaintance:
+      min_affection: 15
+      min_turns: 3
+      required_flags: []
+    friend:
+      min_affection: 40
+      min_turns: 15
+      required_flags: []
+    close:
+      min_affection: 68
+      min_turns: 40
+      required_flags: []
+    intimate:
+      min_affection: 85
+      min_turns: 80
+      required_flags: []
+
+# Layer 4: 输出硬门禁与流式首句缓冲门禁
 post_gate:
   enable_deterministic_rules: true
-  enable_sync_critic: false          # 开启流式时建议关闭同步 Critic，改为异步纠偏
+  enable_sync_critic: false          # 开启流式时关闭同步 Critic，改为异步纠偏
   enable_async_ooc_review: true
   max_retries: 1                     # 最多重写 1 次，失败则走安全降级
   fallback_strategy: "clean_or_preset_line"
+  streaming_buffer_gate:
+    enabled: true
+    buffer_max_chars: 25
+    flush_delimiters: ["。", "！", "？", "…", "~", "，", "\n"]
 
 async_post_processing:
+  per_session_lock: true
   extract_memory_every_n_turns: 1
   summarize_when_window_exceeds_turns: 16
   persist_turn_trace: true

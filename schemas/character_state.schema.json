@@ -48,6 +48,21 @@
       "additionalProperties": true,
       "description": "Extensible key-value flags for story progression or quests."
     },
+    "last_interaction_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Timestamp of the previous user interaction used by the Time-Delta Hook."
+    },
+    "affection_gate_meta": {
+      "type": "object",
+      "description": "Deterministic anti-farming metadata enforced by the State Transition Gate.",
+      "properties": {
+        "recent_gain_in_window": { "type": "number", "default": 0 },
+        "window_started_at": { "type": "string", "format": "date-time" },
+        "last_affection_change_at": { "type": "string", "format": "date-time" },
+        "stage_unlocked_at": { "type": "string", "format": "date-time" }
+      }
+    },
     "updated_at": { "type": "string", "format": "date-time" }
   }
 }

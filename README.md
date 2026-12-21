@@ -1,27 +1,32 @@
 # Anime Character Agent Framework
 
-一个**与编程语言无关、与具体角色无关**的动漫角色对话智能体框架骨架。
-采用「**四层编排 + 前后硬门禁 + 混合 RAG + 受限 Agent Loop + 异步记忆落盘**」的通用 Agent 工程范式，专门针对角色扮演（Roleplay）场景的低延迟、防 OOC（不出戏）与长期记忆需求进行了裁剪。
+采用「**单标杆角色打穿 -> 抽离通用框架**」策略的动漫角色对话智能体项目。
+核心架构为「**四层编排 + 快慢双通道 + 硬门禁 + 三层记忆治理与混合 RAG + 受限 Agent Loop + 异步后处理**」，配套 **路线 B（核心引擎 + 双栏 Web 调试台）**。
+
+- **技术栈（已锁定）**：Python 3.12 + FastAPI + Pydantic v2 + SQLite (WAL/FTS5) + `numpy` + 本地 `fastembed` (`BAAI/bge-small-zh-v1.5`) + **DeepSeek API** + React / TypeScript / Vite / Tailwind CSS。
+- **架构约束**：`backend/engine/` 严禁硬编码角色逻辑；所有角色人设、世界书与阶梯规则均外置于 `characters/<character_id>/`。
 
 ## 核心文档
 
-- 完整架构与设计思路见：[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)
+- 架构蓝图与技术选型：[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)
+- 整体开发计划、API/SSE 契约与验收 KPI：[docs/DEVELOPMENT_PLAN.md](./docs/DEVELOPMENT_PLAN.md)
 
-## 目录结构
+## 当前目录结构
 
 ```text
 anime-character-agent/
 ├── README.md                          # 项目总览
 ├── docs/
-│   └── ARCHITECTURE.md                # 核心架构设计文档（分层编排、硬门禁、RAG、Agent Loop）
-├── schemas/                           # 语言无关的数据契约（JSON Schema）
+│   ├── ARCHITECTURE.md                # 核心架构设计文档（分层编排、硬门禁、RAG、DeepSeek 工程决策）
+│   └── DEVELOPMENT_PLAN.md            # 分阶段开发计划（Phase 0 ~ Phase 5、目录规划、API/SSE 契约、KPI）
+├── schemas/                           # 数据契约（JSON Schema）
 │   ├── character_card.schema.json     # 角色卡契约（人设、口癖、范例、禁忌）
-│   ├── character_state.schema.json    # 动态状态机契约（心情、好感度、场景、纠偏锚点）
-│   ├── memory_item.schema.json        # 情景记忆与世界书条目契约
-│   └── turn_trace.schema.json         # 单轮对话可观测性 Trace 契约
-├── configs/                           # 管线与硬门禁配置模板
-│   ├── pipeline.config.yaml           # 编排参数、Token 预算、RAG 阈值、Loop 步数上限
-│   └── gates.rules.yaml               # 确定性硬门禁规则（防注入、去 AI 味、格式/长度校验）
+│   ├── character_state.schema.json    # 动态状态机契约（心情、好感度、Time-Delta、防刷分元数据）
+│   ├── memory_item.schema.json        # 三层记忆（Profile/Milestone/Episodic）与阶梯世界书契约
+│   └── turn_trace.schema.json         # 单轮 Trace 契约（快慢通道、缓存命中、状态门禁、首句门禁）
+├── configs/                           # 管线与硬门禁配置
+│   ├── pipeline.config.yaml           # DeepSeek、本地向量、SQLite、快慢分流、记忆治理、状态门禁配置
+│   └── gates.rules.yaml               # 确定性规则（防注入、去 AI 味、升档触发词、流式首句缓冲）
 ├── prompts/                           # 角色无关的模块化 Prompt 模板
 │   ├── router.md                      # Layer 1：意图与情绪路由
 │   ├── inner_monologue.md             # Layer 3：隐藏内心独白与工具调用决策
@@ -32,17 +37,19 @@ anime-character-agent/
 │   ├── character_card.template.json
 │   ├── lorebook.template.json
 │   └── initial_state.template.json
-├── src/                               # 分层模块骨架与接口契约（暂不绑定具体语言）
-│   ├── layer1_perception/             # 感知、前置硬门禁、意图路由
-│   ├── layer2_context_rag/            # 混合 RAG 与上下文编排器
-│   ├── layer3_agent_loop/             # 受限 Agent Loop 与工具注册表
-│   ├── layer4_post_gate/              # 输出硬门禁、重试控制与异步落盘
-│   └── shared/                        # LLM 适配层、存储适配层、Trace 追踪器
-└── evals/                             # OOC、门禁与 RAG 评测集占位
+├── src/                               # 初始分层接口契约占位（后续落地至 backend/ 与 frontend/）
+│   ├── layer1_perception/             # 感知、前置硬门禁、Time-Delta、快慢路由
+│   ├── layer2_context_rag/            # 缓存友好编排器、三层记忆与混合 RAG
+│   ├── layer3_agent_loop/             # Fast 单次生成 / Deep 受限 Agent Loop
+│   ├── layer4_post_gate/              # 首句缓冲门禁、状态转移门禁与异步落盘
+│   └── shared/                        # LLM / Embedding / Vector / State / Trace 适配层
+└── evals/                             # OOC、门禁、RAG 与延迟评测集占位
 ```
 
-## 后续落地步骤建议
+## 下一步执行入口
 
-1. **选定实现语言**：基于 `schemas/` 和 `src/*/README.md` 中的接口契约，在 Python（FastAPI/Pydantic）或 TypeScript（Node/Zod）中落地代码。
-2. **填入第一个角色**：复制 `templates/` 下的模板，填写角色卡、世界书与初始状态。
-3. **接通最小闭环**：先跑通 `Layer 1 规则门禁 -> Layer 2 基础上下文 -> Layer 3 单步生成 -> Layer 4 规则门禁 + Trace 记录`，再逐步开启向量 RAG、工具调用、Critic 门禁和多模态（立绘/TTS）。
+详见 [docs/DEVELOPMENT_PLAN.md](./docs/DEVELOPMENT_PLAN.md)：
+1. **Phase 0**：选定首个标杆角色并填充 `characters/<benchmark_id>/`，建立 15~20 条黄金评测集，初始化 `backend/` 与 `frontend/` 脚手架。
+2. **Phase 1**：跑通 Fast Path 垂直切片（DeepSeek Prefix Cache + 流式首句缓冲门禁）与双栏调试台 v1。
+3. **Phase 2 ~ Phase 5**：依次补齐三层记忆与混合 RAG、Deep Path 受限 Agent Loop 与状态门禁、标杆角色精调过线、第二角色零改引擎验证。
+

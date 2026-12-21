@@ -32,3 +32,36 @@ post_gate:
     - "\\[ROUTER_DECISION\\]"
   expression_tag_regex: "^(?:\\[expr:([a-z_]+)\\]\\s*)?"
   on_violation: "retry_with_feedback"
+
+fast_path_escalation_triggers:
+  min_message_chars_for_deep_check: 60
+  long_gap_hours_threshold: 12
+  memory_recall_patterns:
+    - "还记得"
+    - "上次"
+    - "之前"
+    - "昨天"
+    - "前天"
+    - "约定"
+    - "答应过"
+    - "我喜欢"
+    - "我讨厌"
+    - "(?i)remember"
+    - "(?i)last time"
+  emotional_event_patterns:
+    - "难过"
+    - "伤心"
+    - "开心死"
+    - "崩溃"
+    - "生气"
+    - "喜欢你"
+    - "对不起"
+    - "分手"
+    - "吵架"
+    - "陪陪我"
+
+streaming_buffer_gate:
+  buffer_max_chars: 25
+  clause_delimiters: ["。", "！", "？", "…", "~", "，", "\n"]
+  abort_on_match: true
+

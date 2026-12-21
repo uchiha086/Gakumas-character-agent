@@ -2,9 +2,37 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://anime-character-agent.local/schemas/memory_item.schema.json",
   "title": "MemoryAndLoreSchemas",
-  "description": "Schemas for Episodic Memory (semantic RAG) and Lorebook entries (deterministic keyword/entity RAG).",
+  "description": "Schemas for 3-tier memory governance (User Profile Slots, Milestones, Episodic Memory) and stage-gated Lorebook entries.",
   "type": "object",
   "properties": {
+    "user_profile_slot": {
+      "type": "object",
+      "required": ["key", "value", "confidence", "updated_at"],
+      "properties": {
+        "key": { "type": "string", "description": "Canonical attribute key (e.g., user.favorite_drink, user.exam_status)." },
+        "value": { "type": "string", "description": "Latest authoritative value overwriting prior conflicting values." },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+        "updated_at": { "type": "string", "format": "date-time" },
+        "source_turn": { "type": "integer", "minimum": 0 },
+        "supersedes": {
+          "type": ["string", "null"],
+          "description": "Previous value overwritten by this slot update."
+        }
+      }
+    },
+    "milestone": {
+      "type": "object",
+      "required": ["id", "character_id", "title", "summary", "trigger_turn", "pinned", "created_at"],
+      "properties": {
+        "id": { "type": "string" },
+        "character_id": { "type": "string" },
+        "title": { "type": "string" },
+        "summary": { "type": "string", "description": "Permanent bonding event or major promise immune to forgetting." },
+        "trigger_turn": { "type": "integer", "minimum": 0 },
+        "pinned": { "type": "boolean", "default": true },
+        "created_at": { "type": "string", "format": "date-time" }
+      }
+    },
     "episodic_memory": {
       "type": "object",
       "required": ["id", "character_id", "content", "category", "importance", "created_at"],
@@ -24,6 +52,20 @@
           "description": "Used with similarity and recency decay for RAG ranking."
         },
         "entities": { "type": "array", "items": { "type": "string" } },
+        "status": {
+          "type": "string",
+          "enum": ["active", "consolidated", "expired"],
+          "default": "active"
+        },
+        "ttl_days": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "description": "Optional expiration TTL for short-lived episodic events; null means no expiry."
+        },
+        "consolidated_into_id": {
+          "type": ["string", "null"],
+          "description": "Target memory ID when merged during periodic consolidation."
+        },
         "created_at": { "type": "string", "format": "date-time" },
         "last_accessed_at": { "type": "string", "format": "date-time" }
       }
@@ -42,6 +84,18 @@
         },
         "content": { "type": "string" },
         "priority": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "min_relationship_stage": {
+          "type": "string",
+          "enum": ["stranger", "acquaintance", "friend", "close", "intimate"],
+          "default": "stranger",
+          "description": "Minimum relationship stage required to unlock this lore entry."
+        },
+        "required_flags": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "description": "Story/state custom_flags that must be truthy to unlock this entry."
+        },
         "enabled": { "type": "boolean", "default": true }
       }
     }

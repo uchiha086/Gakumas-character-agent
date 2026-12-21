@@ -12,6 +12,19 @@
     "turn_index": { "type": "integer" },
     "timestamp": { "type": "string", "format": "date-time" },
     "user_input": { "type": "string" },
+    "execution_path": {
+      "type": "string",
+      "enum": ["fast_path", "deep_path"],
+      "description": "Dual-lane execution path selected by Layer 1 routing."
+    },
+    "time_delta": {
+      "type": "object",
+      "properties": {
+        "elapsed_seconds": { "type": "number", "minimum": 0 },
+        "gap_bucket": { "type": "string" },
+        "local_time_of_day": { "type": "string" }
+      }
+    },
     "pre_gate": {
       "type": "object",
       "properties": {
@@ -56,6 +69,14 @@
         "tool_calls": { "type": "array", "items": { "type": "object" } }
       }
     },
+    "streaming_buffer_gate": {
+      "type": "object",
+      "properties": {
+        "buffered_chars": { "type": "integer", "minimum": 0 },
+        "flushed_clean": { "type": "boolean" },
+        "aborted_and_retried": { "type": "boolean" }
+      }
+    },
     "post_gate": {
       "type": "object",
       "properties": {
@@ -64,6 +85,26 @@
         "violations": { "type": "array", "items": { "type": "string" } },
         "critic_score": { "type": "number" },
         "used_fallback": { "type": "boolean" }
+      }
+    },
+    "state_gate": {
+      "type": "object",
+      "properties": {
+        "proposed_affection_delta": { "type": "number" },
+        "applied_affection_delta": { "type": "number" },
+        "clamped_reason": { "type": ["string", "null"] },
+        "stage_before": { "type": "string" },
+        "stage_after": { "type": "string" }
+      }
+    },
+    "cache_metrics": {
+      "type": "object",
+      "description": "DeepSeek prefix cache and token accounting metrics.",
+      "properties": {
+        "prompt_tokens": { "type": "integer", "minimum": 0 },
+        "prompt_cache_hit_tokens": { "type": "integer", "minimum": 0 },
+        "prompt_cache_miss_tokens": { "type": "integer", "minimum": 0 },
+        "completion_tokens": { "type": "integer", "minimum": 0 }
       }
     },
     "final_output": { "type": "string" },
