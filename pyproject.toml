@@ -35,6 +35,9 @@ backend = [
   "python-dotenv>=1.0",
   "jsonschema>=4.18",
 ]
+qq = [
+  "qq-botpy>=1.2",
+]
 
 [tool.setuptools]
 packages = []

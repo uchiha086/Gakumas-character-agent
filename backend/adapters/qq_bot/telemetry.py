@@ -1,0 +1,256 @@
+"""Real-time telemetry hub for QQ Bot calls, token/cache loss, queues, and safety alerts."""
+
+from __future__ import annotations
+
+import asyncio
+from collections import deque
+from datetime import datetime, timezone
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+InvocationKind = Literal["reply", "command", "overflow", "expired", "error"]
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class QQInvocationRecord(BaseModel):
+    event_id: int
+    timestamp: datetime = Field(default_factory=_utc_now)
+    channel_type: Literal["c2c", "group"]
+    session_id: str
+    group_openid: str = ""
+    actor_openid: str = ""
+    msg_id: str
+    character_id: str = ""
+    kind: InvocationKind = "reply"
+    user_input: str = ""
+    execution_path: str = ""
+    queue_wait_ms: float = 0.0
+    visible_ttft_ms: int = 0
+    total_ms: int = 0
+    prompt_tokens: int = 0
+    prompt_cache_hit_tokens: int = 0
+    prompt_cache_miss_tokens: int = 0
+    completion_tokens: int = 0
+    thought_chars: int = 0
+    thought_stripped: bool = False
+    expression: str = ""
+    lorebook_hits: list[str] = Field(default_factory=list)
+    gate_retries: int = 0
+    post_flush_replaced: bool = False
+    pre_gate_deflected: bool = False
+    qq_safety_blocked: bool = False
+    qq_safety_rule: str | None = None
+    reply_segments_count: int = 0
+    reply_preview: str = ""
+    error: str | None = None
+
+
+class QQSessionStatus(BaseModel):
+    session_id: str
+    channel_type: Literal["c2c", "group"]
+    group_openid: str = ""
+    actor_openid: str = ""
+    character_id: str = ""
+    queue_depth: int = 0
+    in_flight: bool = False
+    turn_count: int = 0
+    total_calls: int = 0
+    total_tokens: int = 0
+    cache_hit_tokens: int = 0
+    prompt_tokens: int = 0
+    overflow_count: int = 0
+    last_active_at: datetime = Field(default_factory=_utc_now)
+
+
+class QQAggregateStats(BaseModel):
+    total_calls: int = 0
+    c2c_calls: int = 0
+    group_calls: int = 0
+    command_calls: int = 0
+    overflow_count: int = 0
+    expired_count: int = 0
+    safety_block_count: int = 0
+    gate_retry_count: int = 0
+    post_flush_replace_count: int = 0
+    pre_gate_deflect_count: int = 0
+    error_count: int = 0
+    prompt_tokens: int = 0
+    prompt_cache_hit_tokens: int = 0
+    prompt_cache_miss_tokens: int = 0
+    completion_tokens: int = 0
+    cache_hit_rate: float = 0.0
+    avg_total_ms: float = 0.0
+    p95_total_ms: float = 0.0
+    avg_queue_wait_ms: float = 0.0
+    avg_visible_ttft_ms: float = 0.0
+    in_flight_sessions: int = 0
+    queued_messages: int = 0
+
+
+def _percentile(values: list[float], p: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    idx = int(round((len(ordered) - 1) * p))
+    return round(ordered[idx], 1)
+
+
+class QQTelemetryHub:
+    """In-memory bounded telemetry buffer with SSE fan-out."""
+
+    def __init__(self, *, max_records: int = 200) -> None:
+        self._records: deque[QQInvocationRecord] = deque(maxlen=max_records)
+        self._sessions: dict[str, QQSessionStatus] = {}
+        self._subscribers: list[asyncio.Queue[dict[str, Any]]] = []
+        self._counter = 0
+
+        # Cumulative counters (never lost when ring buffer rolls)
+        self._stats = QQAggregateStats()
+        self._latencies: deque[float] = deque(maxlen=500)
+        self._queue_waits: deque[float] = deque(maxlen=500)
+        self._ttfts: deque[float] = deque(maxlen=500)
+
+    def next_event_id(self) -> int:
+        self._counter += 1
+        return self._counter
+
+    def update_session_queue(
+        self,
+        *,
+        session_id: str,
+        channel_type: Literal["c2c", "group"],
+        group_openid: str,
+        actor_openid: str,
+        character_id: str,
+        queue_depth: int,
+        in_flight: bool,
+    ) -> None:
+        st = self._sessions.get(session_id)
+        if st is None:
+            st = QQSessionStatus(
+                session_id=session_id,
+                channel_type=channel_type,
+                group_openid=group_openid,
+                actor_openid=actor_openid,
+                character_id=character_id,
+            )
+            self._sessions[session_id] = st
+        st.character_id = character_id or st.character_id
+        st.queue_depth = max(0, queue_depth)
+        st.in_flight = in_flight
+        st.last_active_at = _utc_now()
+        self._broadcast({"type": "session_update", "session": st.model_dump(mode="json")})
+
+    def record(self, rec: QQInvocationRecord, *, turn_count: int | None = None) -> None:
+        self._records.append(rec)
+        s = self._stats
+        s.total_calls += 1
+        if rec.channel_type == "c2c":
+            s.c2c_calls += 1
+        else:
+            s.group_calls += 1
+
+        if rec.kind == "command":
+            s.command_calls += 1
+        elif rec.kind == "overflow":
+            s.overflow_count += 1
+        elif rec.kind == "expired":
+            s.expired_count += 1
+        elif rec.kind == "error":
+            s.error_count += 1
+
+        if rec.qq_safety_blocked:
+            s.safety_block_count += 1
+        if rec.gate_retries > 0:
+            s.gate_retry_count += rec.gate_retries
+        if rec.post_flush_replaced:
+            s.post_flush_replace_count += 1
+        if rec.pre_gate_deflected:
+            s.pre_gate_deflect_count += 1
+
+        s.prompt_tokens += rec.prompt_tokens
+        s.prompt_cache_hit_tokens += rec.prompt_cache_hit_tokens
+        s.prompt_cache_miss_tokens += rec.prompt_cache_miss_tokens
+        s.completion_tokens += rec.completion_tokens
+        s.cache_hit_rate = (
+            round(s.prompt_cache_hit_tokens / s.prompt_tokens, 4) if s.prompt_tokens > 0 else 0.0
+        )
+
+        if rec.kind == "reply":
+            self._latencies.append(float(rec.total_ms))
+            self._queue_waits.append(float(rec.queue_wait_ms))
+            self._ttfts.append(float(rec.visible_ttft_ms))
+            s.avg_total_ms = round(sum(self._latencies) / len(self._latencies), 1)
+            s.p95_total_ms = _percentile(list(self._latencies), 0.95)
+            s.avg_queue_wait_ms = round(sum(self._queue_waits) / len(self._queue_waits), 1)
+            s.avg_visible_ttft_ms = round(sum(self._ttfts) / len(self._ttfts), 1)
+
+        st = self._sessions.get(rec.session_id)
+        if st is None:
+            st = QQSessionStatus(
+                session_id=rec.session_id,
+                channel_type=rec.channel_type,
+                group_openid=rec.group_openid,
+                actor_openid=rec.actor_openid,
+                character_id=rec.character_id,
+            )
+            self._sessions[rec.session_id] = st
+        st.character_id = rec.character_id or st.character_id
+        st.total_calls += 1
+        st.prompt_tokens += rec.prompt_tokens
+        st.cache_hit_tokens += rec.prompt_cache_hit_tokens
+        st.total_tokens += rec.prompt_tokens + rec.completion_tokens
+        if rec.kind == "overflow":
+            st.overflow_count += 1
+        if turn_count is not None:
+            st.turn_count = turn_count
+        st.last_active_at = _utc_now()
+
+        self._broadcast(
+            {
+                "type": "invocation",
+                "record": rec.model_dump(mode="json"),
+                "stats": self.get_stats().model_dump(mode="json"),
+                "session": st.model_dump(mode="json"),
+            }
+        )
+
+    def get_stats(self) -> QQAggregateStats:
+        s = self._stats.model_copy()
+        s.in_flight_sessions = sum(1 for st in self._sessions.values() if st.in_flight)
+        s.queued_messages = sum(st.queue_depth for st in self._sessions.values())
+        return s
+
+    def get_snapshot(self, *, limit: int = 100) -> dict[str, Any]:
+        records = list(self._records)[-limit:]
+        records.reverse()
+        sessions = sorted(
+            self._sessions.values(),
+            key=lambda x: x.last_active_at,
+            reverse=True,
+        )
+        return {
+            "stats": self.get_stats().model_dump(mode="json"),
+            "sessions": [st.model_dump(mode="json") for st in sessions],
+            "records": [r.model_dump(mode="json") for r in records],
+        }
+
+    def subscribe(self) -> asyncio.Queue[dict[str, Any]]:
+        q: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=128)
+        self._subscribers.append(q)
+        return q
+
+    def unsubscribe(self, q: asyncio.Queue[dict[str, Any]]) -> None:
+        if q in self._subscribers:
+            self._subscribers.remove(q)
+
+    def _broadcast(self, payload: dict[str, Any]) -> None:
+        for sub in list(self._subscribers):
+            try:
+                sub.put_nowait(payload)
+            except asyncio.QueueFull:
+                pass

@@ -91,7 +91,10 @@ def create_app(
     else:
         api_key = os.environ.get(cfg.pipeline.llm_provider.api_key_env, "").strip()
         base_url = os.environ.get("DEEPSEEK_BASE_URL") or cfg.pipeline.llm_provider.base_url
-        resolved_llm = DeepSeekLLMClient(api_key=api_key, base_url=base_url)
+        resolved_llm = DeepSeekLLMClient(
+            api_key=api_key or "MISSING_DEEPSEEK_API_KEY",
+            base_url=base_url,
+        )
 
     orchestrator = TurnOrchestrator(assets=assets, store=store, llm_client=resolved_llm)
 
