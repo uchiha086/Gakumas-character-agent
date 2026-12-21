@@ -77,8 +77,8 @@ flowchart TD
    - 优先使用确定性规则（`fast_path_escalation_triggers`）和 **15ms 本地 `fastembed` 相似度预判**（**已移除无锚点定义的 `intent_anchor_threshold`**，直接计算与记忆库的 `memory_top1_threshold`；检索到的 Top-K 结果**直接透传 Layer 2 复用**，消除重复向量计算）。
    - 仅在长消息/指代不明的灰区调用 `prompts/router.md` 做 `execution_path` 判别与 `rag_query_rewrite`。
    - 通道分配：
-     - **`fast_path`**：日常寒暄、简短回应。直接走单次流式 `[expr:...]台词`，暂定 TTFT 目标 `< 1.5s`（待 Phase 0A Spike 实测标定）。
-     - **`deep_inline`**：情感互动、记忆回忆、戏内偏转、久别重逢。单次流式输出 `<thought>...</thought>[expr:...]台词`，暂定 TTFT 目标 `< 2.8s`（待 Spike 标定）。
+     - **`fast_path`**：日常寒暄、简短回应。直接走单次流式 `[expr:...]台词`，Phase 0A Spike 实测均值 visible `770ms`，标定 TTFT 目标 `< 1.2s`。
+     - **`deep_inline`**：情感互动、记忆回忆、戏内偏转、久别重逢。单次流式输出 `<thought>...</thought>[expr:...]台词`，Phase 0A Spike 热缓存均值 visible `518ms`，标定 TTFT 目标 `< 1.6s`。
      - **`deep_tool`（Phase 3+ 可选，`deep_tool_enabled: false` 默认关闭）**：仅在实测确认多跳记忆/冷门世界书查词确有必要时开启，只暴露只读 `search_memory` 与 `lookup_lore`（硬上限 `2` 步），暂定 TTFT 目标 `< 4.2s`。
 
 ---
@@ -96,12 +96,12 @@ flowchart TD
 
 #### 2.2 中文混合 RAG 工程细则
 
-1. **中文分词（每角色独立实例）**：入库与查询均通过**每角色独立的 `jieba.Tokenizer()` 实例**执行 `cut_for_search()` 后空格拼接存入 SQLite FTS5，并在初始化/热更新时将该角色 Lorebook 标题与 `triggers`（支持中文译名/日文原名/假名别名）加载至专属词典，彻底消除多角色全局词典污染。
+1. **中文分词（每角色独立实例）**：入库与查询均通过**每角色独立的 `jieba.Tokenizer()` 实例**执行 `cut_for_search()` 后空格拼接存入 SQLite FTS5，并在初始化/热更新时将该角色 Lorebook 标题与 `triggers`（支持中文译名/日文原名/假名别名）加载至专属词典，彻底消除多角色全局词典污染。**（Phase 0A Spike 发现：FTS5 查询构造须过滤“的/你/在/了/啊”等高频中文停用词，减少闲聊噪音命中。）**
 2. **BGE 模型官方指令前缀与异步化**：
    - `BAAI/bge-small-zh-v1.5` **Query 侧必须拼装** `"为这个句子生成表示以用于检索相关文章："`，**Document 侧不加前缀**。
    - `fastembed` 同步 ONNX 推理必须包入 `asyncio.to_thread()` 避免阻塞 FastAPI 事件循环；支持 `HF_ENDPOINT` 与 `local_cache_dir`。
 3. **两阶段尺度对齐检索（杜绝综合分抬过阈值）**：
-   - **第一阶段（准入门禁，纯相关性判定）**：仅当 `raw_cosine >= min_semantic_similarity`（暂定 `0.70`，**须在 Phase 0A 技术 Spike 实测标定**）或「BM25 精确命中且 `raw_cosine >= bm25_min_cosine_floor (0.55)`」时放行；严禁将 `recency` / `importance` 混入准入门禁。
+   - **第一阶段（准入门禁，纯相关性判定）**：仅当 `raw_cosine >= min_semantic_similarity`（**Phase 0A Spike 实测标定 `0.52`**）或「BM25 精确命中且 `raw_cosine >= bm25_min_cosine_floor (0.45)`」时放行；严禁将 `recency` / `importance` 混入准入门禁。
    - **第二阶段（RRF 融合重排）**：对准入集合计算 `RRF = 1/(60+rank_vec) + 1/(60+rank_bm25)`（归一化至 `[0, 1]`），再按 `0.60 * relevance_rrf + 0.20 * recency + 0.20 * importance` 排序取 Top-K（默认 ≤ 4）。
 4. **单进程硬约束**：使用进程内 `numpy` 向量矩阵阶段，FastAPI **必须以 `uvicorn --workers 1` 单进程运行**，避免多 worker 导致内存索引分裂；未来多实例部署时切换至 `VectorStore` 的 Qdrant / pgvector 后端。
 

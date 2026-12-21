@@ -20,6 +20,22 @@ spike = [
   "python-dotenv>=1.0",
   "pyyaml>=6.0",
 ]
+backend = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.30",
+  "pydantic>=2.9",
+  "openai>=1.50",
+  "aiosqlite>=0.20",
+  "jieba>=0.42",
+  "fastembed>=0.3",
+  "numpy>=1.26",
+  "pyyaml>=6.0",
+  "python-dotenv>=1.0",
+  "jsonschema>=4.18",
+]
+
+[tool.setuptools]
+packages = []
 
 [tool.ruff]
 line-length = 100
