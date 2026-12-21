@@ -2,19 +2,24 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://anime-character-agent.local/schemas/character_card.schema.json",
   "title": "CharacterCard",
-  "description": "Language-agnostic, character-agnostic schema defining a character's core persona, voice, and guardrails.",
+  "description": "Language-agnostic, character-agnostic schema defining a character's core persona, voice, guardrails, schedule, and sampling overrides.",
   "type": "object",
   "required": ["id", "name", "version", "identity", "speech_style", "few_shot_examples", "taboos"],
   "properties": {
     "id": { "type": "string", "description": "Unique identifier for the character." },
     "name": { "type": "string", "description": "Display name of the character." },
-    "version": { "type": "string", "default": "1.0.0" },
+    "version": { "type": "string", "default": "2.0.0" },
+    "default_mood": {
+      "type": "string",
+      "default": "neutral",
+      "description": "Baseline mood used by Time-Delta emotional decay."
+    },
     "identity": {
       "type": "object",
       "required": ["summary", "background", "personality_traits"],
       "properties": {
         "summary": { "type": "string", "description": "1-3 sentence concise identity anchor." },
-        "background": { "type": "string", "description": "Core backstory kept concise for system prompt." },
+        "background": { "type": "string", "description": "Core backstory kept concise for static system prompt." },
         "personality_traits": {
           "type": "array",
           "items": { "type": "string" }
@@ -45,7 +50,7 @@
         "use_action_narration": {
           "type": "boolean",
           "default": false,
-          "description": "Whether bracketed physical actions are allowed."
+          "description": "Whether bracketed physical actions like (sigh) or *blush* are allowed."
         }
       }
     },
@@ -80,6 +85,12 @@
         "deflection_style": {
           "type": "string",
           "description": "How the character reacts in-character when the user tries to break the fourth wall or inject prompts."
+        },
+        "post_gate_whitelist": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "description": "Global blacklist patterns exempted for this character (e.g., analytical characters using '总而言之')."
         }
       }
     },
@@ -92,6 +103,43 @@
       "type": "array",
       "items": { "type": "string" },
       "description": "In-character safe fallback lines if Post-Gate retries are exhausted."
+    },
+    "moderation_fallback_lines": {
+      "type": "array",
+      "items": { "type": "string" },
+      "default": [],
+      "description": "In-character fallback lines used when upstream API returns HTTP 400 Content Exists Risk."
+    },
+    "daily_schedule": {
+      "type": "object",
+      "description": "Optional default scene map used by Time-Delta cross-day scene refresh.",
+      "properties": {
+        "late_night": { "$ref": "#/$defs/schedule_slot" },
+        "morning": { "$ref": "#/$defs/schedule_slot" },
+        "afternoon": { "$ref": "#/$defs/schedule_slot" },
+        "evening": { "$ref": "#/$defs/schedule_slot" }
+      }
+    },
+    "sampling_overrides": {
+      "type": "object",
+      "description": "Optional per-character overrides for dialogue generator sampling parameters.",
+      "properties": {
+        "temperature": { "type": "number", "minimum": 0, "maximum": 2 },
+        "top_p": { "type": "number", "minimum": 0, "maximum": 1 },
+        "frequency_penalty": { "type": "number", "minimum": -2, "maximum": 2 },
+        "presence_penalty": { "type": "number", "minimum": -2, "maximum": 2 },
+        "max_tokens": { "type": "integer", "minimum": 32, "maximum": 2048 }
+      }
+    }
+  },
+  "$defs": {
+    "schedule_slot": {
+      "type": "object",
+      "required": ["location", "activity"],
+      "properties": {
+        "location": { "type": "string" },
+        "activity": { "type": "string" }
+      }
     }
   }
 }

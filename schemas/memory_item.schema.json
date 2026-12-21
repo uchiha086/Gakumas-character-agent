@@ -2,15 +2,33 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://anime-character-agent.local/schemas/memory_item.schema.json",
   "title": "MemoryAndLoreSchemas",
-  "description": "Schemas for 3-tier memory governance (User Profile Slots, Milestones, Episodic Memory) and stage-gated Lorebook entries.",
+  "description": "Schemas for 3-tier memory governance (User Profile Slots, Milestones, Episodic Memory) with explicit scope isolation, absolute dates, dedup counters, and stage-gated Lorebook entries.",
   "type": "object",
   "properties": {
     "user_profile_slot": {
       "type": "object",
-      "required": ["key", "value", "confidence", "updated_at"],
+      "required": ["character_id", "key", "value", "confidence", "scope", "updated_at"],
       "properties": {
-        "key": { "type": "string", "description": "Canonical attribute key (e.g., user.favorite_drink, user.exam_status)." },
-        "value": { "type": "string", "description": "Latest authoritative value overwriting prior conflicting values." },
+        "character_id": { "type": "string" },
+        "session_id": {
+          "type": ["string", "null"],
+          "description": "Null when scope is character_global."
+        },
+        "scope": {
+          "type": "string",
+          "enum": ["session", "character_global"],
+          "default": "session"
+        },
+        "key": {
+          "type": "string",
+          "pattern": "^[a-z0-9_.]{2,40}$",
+          "description": "Canonical attribute key (e.g., user.favorite_drink, user.exam_status)."
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 50,
+          "description": "Sanitized authoritative value overwriting prior conflicting values (length capped against stored injection)."
+        },
         "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
         "updated_at": { "type": "string", "format": "date-time" },
         "source_turn": { "type": "integer", "minimum": 0 },
@@ -22,10 +40,19 @@
     },
     "milestone": {
       "type": "object",
-      "required": ["id", "character_id", "title", "summary", "trigger_turn", "pinned", "created_at"],
+      "required": ["id", "character_id", "scope", "title", "summary", "trigger_turn", "pinned", "created_at"],
       "properties": {
         "id": { "type": "string" },
         "character_id": { "type": "string" },
+        "session_id": {
+          "type": ["string", "null"],
+          "description": "Null when scope is character_global."
+        },
+        "scope": {
+          "type": "string",
+          "enum": ["session", "character_global"],
+          "default": "session"
+        },
         "title": { "type": "string" },
         "summary": { "type": "string", "description": "Permanent bonding event or major promise immune to forgetting." },
         "trigger_turn": { "type": "integer", "minimum": 0 },
@@ -35,21 +62,45 @@
     },
     "episodic_memory": {
       "type": "object",
-      "required": ["id", "character_id", "content", "category", "importance", "created_at"],
+      "required": ["id", "character_id", "scope", "content", "category", "source", "importance", "created_at"],
       "properties": {
         "id": { "type": "string" },
         "character_id": { "type": "string" },
-        "session_id": { "type": "string" },
-        "content": { "type": "string", "description": "Atomic fact or event summary." },
+        "session_id": {
+          "type": ["string", "null"],
+          "description": "Null when scope is character_global."
+        },
+        "scope": {
+          "type": "string",
+          "enum": ["session", "character_global"],
+          "default": "session"
+        },
+        "content": { "type": "string", "description": "Atomic fact or event summary (relative dates converted to YYYY-MM-DD)." },
         "category": {
           "type": "string",
           "enum": ["user_profile", "shared_event", "promise", "preference", "emotional_milestone"]
+        },
+        "source": {
+          "type": "string",
+          "enum": ["user_fact", "mutual_promise"],
+          "description": "Anti-hallucination guard: only user-stated facts and mutual explicit promises are stored."
+        },
+        "event_date": {
+          "type": ["string", "null"],
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "Normalized absolute calendar date YYYY-MM-DD when applicable."
         },
         "importance": {
           "type": "number",
           "minimum": 0,
           "maximum": 1,
-          "description": "Used with similarity and recency decay for RAG ranking."
+          "description": "Used with RRF relevance and recency decay during ranking (never bypasses admission gate)."
+        },
+        "mention_count": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1,
+          "description": "Incremented when pre-write semantic dedup (cosine >= 0.88) merges a repeat mention."
         },
         "entities": { "type": "array", "items": { "type": "string" } },
         "status": {
@@ -80,7 +131,7 @@
           "type": "array",
           "items": { "type": "string" },
           "minItems": 1,
-          "description": "Exact keywords or entity aliases that activate this lore entry."
+          "description": "Exact keywords or entity aliases (also loaded into jieba dictionary)."
         },
         "content": { "type": "string" },
         "priority": { "type": "integer", "minimum": 1, "maximum": 100 },

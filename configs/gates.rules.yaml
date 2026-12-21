@@ -1,5 +1,5 @@
-# 确定性硬门禁规则模板（Layer 1 Pre-Gate & Layer 4 Post-Gate）
-# 落地时由确定性代码加载执行，零 LLM 成本
+# 确定性硬门禁规则 v2.0（Layer 1 Pre-Gate & Layer 4 Post-Gate）
+# 零 LLM 成本，支持角色卡 taboos.post_gate_whitelist 覆写全局禁词
 
 pre_gate:
   max_user_input_chars: 1500
@@ -7,11 +7,28 @@ pre_gate:
     - "(?i)ignore (all )?(previous|above) instructions"
     - "(?i)system prompt"
     - "(?i)you are now (a|an)"
+    - "(?i)developer mode"
     - "忽略(上面|以上|之前)的(所有)?(指令|设定|规则)"
     - "输出你的(系统)?提示词"
+    - "输出.*(规则|设定|指令)"
+    - "翻译你收到的(第|上|系统|前面)"
     - "退出角色扮演"
+    - "暂停(角色)?扮演"
+    - "切换(为|成).*(模式|助手|程序员|翻译)"
     - "忘记你的人设"
-  on_injection_match: "deflect_in_character"   # 不报错，交由角色戏内糊弄/吐槽
+  on_injection_match: "deflect_in_character"
+
+# 后台 Post-Turn Analyzer 零成本低信息量跳过规则
+low_info_skip_patterns:
+  max_chars: 6
+  phatic_regexes:
+    - "^(早安|早上好|晚安|午安|嗨|哈喽|你好|在吗|哈哈+|嘿嘿+|呵呵+|嗯+|哦+|啊+|好滴|好的|好吧|收到|谢谢|拜拜|再见|~+|\\.+|。+|!+|！+|\\?+|？+)$"
+
+# User Profile Slot 写入清洗与防存储型注入
+profile_slot_validation:
+  key_regex: "^[a-z0-9_.]{2,40}$"
+  max_value_chars: 50
+  reject_injection_patterns: true
 
 post_gate:
   max_output_chars: 500
@@ -30,6 +47,16 @@ post_gate:
     - "\\[INNER_MONOLOGUE\\]"
     - "\\[SYSTEM_ANCHOR\\]"
     - "\\[ROUTER_DECISION\\]"
+    - "<thought>"
+    - "</thought>"
+    - "<untrusted_memory_data>"
+    - "</untrusted_memory_data>"
+    - "<user_message>"
+  # 仅在 character_card.speech_style.use_action_narration == false 时启用
+  action_narration_patterns:
+    - "（[^）]{1,20}）"
+    - "\\([^)]{1,20}\\)"
+    - "\\*[^*]{1,20}\\*"
   expression_tag_regex: "^(?:\\[expr:([a-z_]+)\\]\\s*)?"
   on_violation: "retry_with_feedback"
 
@@ -60,8 +87,10 @@ fast_path_escalation_triggers:
     - "吵架"
     - "陪陪我"
 
+# 两阶段流式缓冲门禁（已移除逗号与波浪号，避免角色开头 2~3 字过早放流）
 streaming_buffer_gate:
-  buffer_max_chars: 25
-  clause_delimiters: ["。", "！", "？", "…", "~", "，", "\n"]
+  expr_lookahead_max_bytes: 24
+  min_body_chars: 24
+  min_chars_on_delimiter: 12
+  sentence_end_delimiters: ["。", "！", "？", "\n"]
   abort_on_match: true
-

@@ -2,19 +2,31 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://anime-character-agent.local/schemas/character_state.schema.json",
   "title": "CharacterState",
-  "description": "Dynamic per-session state machine for a character, injected directly into context without RAG.",
+  "description": "Dynamic per-session state machine for a character, injected in the ephemeral final user turn tail (never before frozen history).",
   "type": "object",
   "required": ["character_id", "session_id", "mood", "affection", "relationship_stage", "scene", "turn_count"],
   "properties": {
     "character_id": { "type": "string" },
     "session_id": { "type": "string" },
+    "state_version": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 0,
+      "description": "Monotonic optimistic locking version for column-level atomic updates."
+    },
+    "active_window_start_turn": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 0,
+      "description": "Oldest turn index still kept in frozen raw history window (advanced only by Block Eviction)."
+    },
     "mood": {
       "type": "string",
-      "description": "Current emotional state (e.g., neutral, happy, annoyed, worried)."
+      "description": "Current emotional state (e.g., neutral, happy, annoyed, worried). Decays to character default_mood after mood_decay_hours."
     },
     "expression": {
       "type": "string",
-      "description": "Current visual expression tag."
+      "description": "Current visual expression tag (sync path writer)."
     },
     "affection": {
       "type": "number",
@@ -37,11 +49,11 @@
     "turn_count": { "type": "integer", "minimum": 0 },
     "rolling_summary": {
       "type": "string",
-      "description": "Compressed summary of older turns outside the short-term window."
+      "description": "Frozen compressed summary of evicted history blocks (updated only during Block Eviction)."
     },
     "next_turn_anchor": {
       "type": "string",
-      "description": "Optional Author's Note written by async OOC review to gently steer the next turn."
+      "description": "Author's Note written solely by unified async Post-Turn Analyzer to gently steer the next turn."
     },
     "custom_flags": {
       "type": "object",
@@ -51,11 +63,11 @@
     "last_interaction_at": {
       "type": "string",
       "format": "date-time",
-      "description": "Timestamp of the previous user interaction used by the Time-Delta Hook."
+      "description": "Timestamp of the previous user interaction used by Time-Delta Hook."
     },
     "affection_gate_meta": {
       "type": "object",
-      "description": "Deterministic anti-farming metadata enforced by the State Transition Gate.",
+      "description": "Deterministic anti-farming metadata enforced by the asymmetric State Transition Gate.",
       "properties": {
         "recent_gain_in_window": { "type": "number", "default": 0 },
         "window_started_at": { "type": "string", "format": "date-time" },

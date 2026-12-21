@@ -1,55 +1,59 @@
-# Anime Character Agent Framework
+# Anime Character Agent Framework (v2.0)
 
-采用「**单标杆角色打穿 -> 抽离通用框架**」策略的动漫角色对话智能体项目。
-核心架构为「**四层编排 + 快慢双通道 + 硬门禁 + 三层记忆治理与混合 RAG + 受限 Agent Loop + 异步后处理**」，配套 **路线 B（核心引擎 + 双栏 Web 调试台）**。
+采用「**单标杆角色打穿 -> 抽离通用框架**」策略的动漫角色对话智能体项目（v2.0 已吸纳首轮 RFC 评审全部关键改进）。
 
-- **技术栈（已锁定）**：Python 3.12 + FastAPI + Pydantic v2 + SQLite (WAL/FTS5) + `numpy` + 本地 `fastembed` (`BAAI/bge-small-zh-v1.5`) + **DeepSeek API** + React / TypeScript / Vite / Tailwind CSS。
-- **架构约束**：`backend/engine/` 严禁硬编码角色逻辑；所有角色人设、世界书与阶梯规则均外置于 `characters/<character_id>/`。
+- **核心亮点（v2.0）**：
+  - **真正吃满 DeepSeek Prefix Cache**：Static System -> 冻结历史（Block Eviction）-> 动态回合尾部；
+  - **三通道低延迟编排**：`fast_path`（`< 1.2s`）/ `deep_inline`（单次流式 `<thought>`，`< 2.0s`）/ `deep_tool`（原生 Function Calling，`< 3.5s`）；
+  - **中文混合 RAG 闭环**：本地 `BAAI/bge-small-zh-v1.5`（Query 官方前缀 + `asyncio.to_thread`）+ `jieba` 分词 SQLite FTS5/BM25 + 纯余弦准入 + RRF 融合；
+  - **两阶段流式硬门禁 + 解耦双 SSE**：独立 `[expr:...]` 状态机、禁用逗号提前 flush、`message_replace` 尾句兜底、`/api/chat/stream` 与 `/api/sessions/{id}/events` 分离、DB 级细粒度锁与单写者所有权；
+  - **统一后台分析器 & 安全加固**：单次 `post_turn_analyzer` 合并记忆/状态/OOC、`<untrusted_memory_data>` 防存储型注入、非对称 `[-10, +3]` 状态门禁、绝对日期化与写入去重、HTTP 400 风控戏内降级。
+- **技术栈**：Python 3.12 + FastAPI + Pydantic v2 + SQLite (`aiosqlite`/WAL/FTS5) + `jieba` + `numpy` + 本地 `fastembed` + **DeepSeek API** + React / TypeScript / Vite / Tailwind CSS（**前置 Phase 0A CLI 技术 Spike**）。
 
 ## 核心文档
 
-- 架构蓝图与技术选型：[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)
-- 整体开发计划、API/SSE 契约与验收 KPI：[docs/DEVELOPMENT_PLAN.md](./docs/DEVELOPMENT_PLAN.md)
+- 架构蓝图（v2.0）：[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)
+- 开发计划、API/SSE 契约与 KPI（v2.0）：[docs/DEVELOPMENT_PLAN.md](./docs/DEVELOPMENT_PLAN.md)
+- 评测与标定说明（v2.0）：[evals/README.md](./evals/README.md)
 
 ## 当前目录结构
 
 ```text
 anime-character-agent/
-├── README.md                          # 项目总览
+├── README.md                          # 项目总览 (v2.0)
 ├── docs/
-│   ├── ARCHITECTURE.md                # 核心架构设计文档（分层编排、硬门禁、RAG、DeepSeek 工程决策）
-│   └── DEVELOPMENT_PLAN.md            # 分阶段开发计划（Phase 0 ~ Phase 5、目录规划、API/SSE 契约、KPI）
-├── schemas/                           # 数据契约（JSON Schema）
-│   ├── character_card.schema.json     # 角色卡契约（人设、口癖、范例、禁忌）
-│   ├── character_state.schema.json    # 动态状态机契约（心情、好感度、Time-Delta、防刷分元数据）
-│   ├── memory_item.schema.json        # 三层记忆（Profile/Milestone/Episodic）与阶梯世界书契约
-│   └── turn_trace.schema.json         # 单轮 Trace 契约（快慢通道、缓存命中、状态门禁、首句门禁）
-├── configs/                           # 管线与硬门禁配置
-│   ├── pipeline.config.yaml           # DeepSeek、本地向量、SQLite、快慢分流、记忆治理、状态门禁配置
-│   └── gates.rules.yaml               # 确定性规则（防注入、去 AI 味、升档触发词、流式首句缓冲）
-├── prompts/                           # 角色无关的模块化 Prompt 模板
-│   ├── router.md                      # Layer 1：意图与情绪路由
-│   ├── inner_monologue.md             # Layer 3：隐藏内心独白与工具调用决策
-│   ├── dialogue_generator.md          # Layer 3：最终角色台词生成
-│   ├── critic_gate.md                 # Layer 4：可选 OOC 质量评审门禁
-│   └── memory_extractor.md            # Layer 4：异步记忆抽取与状态结算
-├── templates/                         # 新增角色/世界观的空白模板
+│   ├── ARCHITECTURE.md                # v2.0 核心架构设计（缓存布局/三通道/双SSE/安全/单写者）
+│   └── DEVELOPMENT_PLAN.md            # v2.0 分阶段计划（Phase 0A Spike -> Phase 5）
+├── schemas/                           # JSON Schema 契约（含快照 Replay/scope/白名单）
+│   ├── character_card.schema.json     # 角色卡（含 default_mood/白名单/风控兜底/作息/采样覆写）
+│   ├── character_state.schema.json    # 状态机（含 state_version/水位线/Time-Delta/防刷分元数据）
+│   ├── memory_item.schema.json        # 三层记忆（scope/绝对日期/防幻觉/去重）与阶梯世界书
+│   └── turn_trace.schema.json         # Trace（三通道/state_snapshot/rendered_messages/缓存指标）
+├── configs/                           # 管线与硬门禁配置 (v2.0)
+│   ├── pipeline.config.yaml           # 采样参数/include_usage/jieba/BGE/Block Eviction/RRF/双SSE
+│   └── gates.rules.yaml               # 扩充防注入/低信息跳过/Profile清洗/旁白拦截/两阶段缓冲
+├── prompts/                           # 角色无关的模块化 Prompt 模板 (v2.0)
+│   ├── dialogue_generator.md          # Layer 3B：Section A 冻结静态前缀 + Section B 动态尾部
+│   ├── tool_planner.md                # Layer 3A：deep_tool 原生只读 Function Calling
+│   ├── router.md                      # Layer 1：仅灰区触发的 3 通道与指代改写路由
+│   ├── post_turn_analyzer.md          # Layer 4：统一异步分析（记忆/状态/OOC 唯一写者）
+│   └── critic_gate.md                 # 离线异构裁判（deepseek-reasoner + Rubric）/ 非流式 Critic
+├── templates/                         # 与 v2.0 Schema 对齐的新角色空白模板
 │   ├── character_card.template.json
 │   ├── lorebook.template.json
 │   └── initial_state.template.json
-├── src/                               # 初始分层接口契约占位（后续落地至 backend/ 与 frontend/）
-│   ├── layer1_perception/             # 感知、前置硬门禁、Time-Delta、快慢路由
-│   ├── layer2_context_rag/            # 缓存友好编排器、三层记忆与混合 RAG
-│   ├── layer3_agent_loop/             # Fast 单次生成 / Deep 受限 Agent Loop
-│   ├── layer4_post_gate/              # 首句缓冲门禁、状态转移门禁与异步落盘
-│   └── shared/                        # LLM / Embedding / Vector / State / Trace 适配层
-└── evals/                             # OOC、门禁、RAG 与延迟评测集占位
+├── src/                               # 语言无关分层设计规格文档（正式代码将落地于 backend/ 与 frontend/）
+│   ├── layer1_perception/
+│   ├── layer2_context_rag/
+│   ├── layer3_agent_loop/
+│   ├── layer4_post_gate/
+│   └── shared/
+└── evals/                             # 48~60 条黄金评测集说明与标定协议
 ```
 
 ## 下一步执行入口
 
 详见 [docs/DEVELOPMENT_PLAN.md](./docs/DEVELOPMENT_PLAN.md)：
-1. **Phase 0**：选定首个标杆角色并填充 `characters/<benchmark_id>/`，建立 15~20 条黄金评测集，初始化 `backend/` 与 `frontend/` 脚手架。
-2. **Phase 1**：跑通 Fast Path 垂直切片（DeepSeek Prefix Cache + 流式首句缓冲门禁）与双栏调试台 v1。
-3. **Phase 2 ~ Phase 5**：依次补齐三层记忆与混合 RAG、Deep Path 受限 Agent Loop 与状态门禁、标杆角色精调过线、第二角色零改引擎验证。
-
+1. **Phase 0A（1~2 天 Spike）**：用极简 CLI 脚本实测标杆角色在 `deepseek-chat` 上的语感、采样参数、Prefix Cache 真实命中率与 `bge-small-zh-v1.5` 相似度分布曲线。
+2. **Phase 0B**：定稿 `characters/<benchmark_id>/` 与 48~60 条黄金评测集，初始化 `backend/`（含 `jieba`）与 `frontend/`。
+3. **Phase 1 ~ Phase 5**：依次交付 `fast_path`/`deep_inline` 垂直切片与调试台 v1、中文混合 RAG 与三层记忆、`deep_tool` 与快照 Replay、异构裁判回归过线、第二角色零改引擎验证。

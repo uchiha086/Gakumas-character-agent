@@ -1,178 +1,198 @@
-# 动漫角色对话智能体架构设计（Architecture Blueprint）
+# 动漫角色对话智能体架构设计（Architecture Blueprint v2.0）
 
-> 本项目采用「**单标杆角色打穿 -> 抽离通用框架**」策略：引擎代码（`backend/engine/`）严禁硬编码任何角色专属逻辑，所有人设、世界书、关系阶梯与对话范例均沉淀在 `characters/<character_id>/` 中。
+> 本版（v2.0）基于首轮 RFC 工程评审完成全面重构：修复了 DeepSeek Prefix Cache 失效反模式、Deep Path 同步多跳延迟矛盾、流式首句门禁脆弱点、SQLite FTS5 中文分词缺口、SSE/会话锁队头阻塞、以及文档/Schema/Prompt 契约断层。
 >
-> 当前落地技术栈已锁定为：**Python 3.12 + FastAPI + Pydantic v2 + SQLite (WAL/FTS5) + numpy + 本地 `fastembed` 向量 (`BAAI/bge-small-zh-v1.5`) + DeepSeek API + React/Vite/TypeScript 双栏调试台（路线 B）**。
+> 项目坚持「**单标杆角色打穿 -> 抽离通用框架**」策略：`backend/engine/` 严禁硬编码角色逻辑；所有角色人设、世界书、日常作息、白名单与采样覆写均外置于 `characters/<character_id>/`。
+>
+> 技术栈：**Python 3.12 + FastAPI + Pydantic v2 + SQLite (WAL/FTS5) + `jieba` + `numpy` + 本地 `fastembed` (`BAAI/bge-small-zh-v1.5`) + DeepSeek API + React/Vite/TypeScript 调试台（路线 B）**。
 
 ---
 
 ## 1. 设计原则
 
-1. **前台低延迟、后台重计算**：日常对话对首字延迟（TTFT）极其敏感（Fast Path 目标 `< 1.2s`，Deep Path 目标 `< 2.5s`）。凡是不影响本轮台词生成的重任务（事实抽取、记忆去重合并、滚动摘要、状态结算、OOC 复盘），全部放入**异步后处理**（按 `session_id` 加锁防止竞态）。
-2. **硬门禁优先用确定性代码**：能用正则、关键词、Schema 校验、数值截断解决的拦截（包括防注入、去 AI 味、好感度防通胀、流式首句拦截），绝不依赖 LLM 自觉遵守。
-3. **快慢双通道与思考表达解耦**：日常寒暄走 Fast Path 单次生成；涉及回忆、情感、世界观或破墙告警时升档 Deep Path，将隐藏内心独白/工具推理与角色台词生成解耦，避免通用 ReAct 提示词把角色拉成“理性客服”。
-4. **检索宁缺毋滥 & 前缀缓存优先**：RAG 必须经过严格相似度阈值门禁（默认 `< 0.72` 直接丢弃）；上下文编排严格遵循 **Static Prefix 在前、Dynamic Suffix 在后**，最大化 DeepSeek 自动前缀缓存（Prefix Cache）命中率。
-5. **全链路可观测（Trace First）**：每一轮对话完整记录执行通道（Fast/Deep）、时间差（Time-Delta）、路由决策、RAG 命中与丢弃数、门禁拦截/放行原因、状态机门禁截断详情、缓存 Token 命中率及内心独白，配合双栏调试台实现可定位、可重放调优。
+1. **真正吃满 DeepSeek Prefix Cache（前缀冻结优先）**：Static System 与 Few-shot 永远在 Message 0 冻结；`rolling_summary` 仅在块级水位线驱逐（Block Eviction）时更新；所有每轮必变字段（状态、Time-Delta、记忆、工具观测、纠偏锚点）一律下沉至**最后一条 User 消息尾部**。
+2. **三通道执行 + 单次内联思考**：日常寒暄走 `fast_path`（`< 1.2s`）；需内心反差/情绪推演的复杂轮次走 `deep_inline`（单次流式 `<thought>...</thought>[expr:...]台词`，`< 2.0s`）；仅确需多跳检索或外部上下文时走 `deep_tool`（`< 3.5s`）。
+3. **硬门禁确定性优先 & 诚实 KPI**：能用正则、状态机、阈值、非对称数值截断解决的绝不靠 Prompt 祈祷；流式模式采用「两阶段缓冲 + 尾句兜底替换（`message_replace`）」，明确区分流式与非流式指标。
+4. **解耦 SSE + 存储层细粒度锁**：`/api/chat/stream` 发完 `trace_complete` 立即断开；异步后台事件走独立长连接 `/api/sessions/{id}/events`；`per-session asyncio.Lock` 仅包数毫秒的 SQLite 写入临界区，绝不包裹 LLM 网络调用。
+5. **安全边界与单写者所有权**：所有记忆/动态数据包裹于 `<untrusted_memory_data>` 边界标签中，防范存储型 Prompt 注入；每个状态字段明确唯一写者，杜绝同步/异步并发丢更新。
+6. **全链路可观测与可复现 Replay**：`TurnTrace` 保存当轮 `state_snapshot` 与实际渲染后的 `rendered_messages`，保证历史重放与 A/B 调试真实可复现。
 
 ---
 
-## 2. 整体四层编排流程
+## 2. 整体四层编排流程（v2.0）
 
 ```mermaid
 flowchart TD
-    U["用户输入 (User Turn)"] --> L1_G["Layer 1: 前置硬门禁 (Pre-Gate)"]
-    L1_G -->|命中越狱/注入| L1_D["标记 deflect_in_character=true (戏内偏转)"]
-    L1_G -->|通过| L1_T["Layer 1: Time-Delta Hook (时间流逝与时段)"]
+    U["用户输入 (User Turn)"] --> L1_G["Layer 1: Pre-Gate (长度/扩充防注入正则/风控准备)"]
+    L1_G -->|命中注入| L1_D["标记 deflect_in_character=true"]
+    L1_G -->|通过| L1_T["Layer 1: Time-Delta Hook (时间差/时段/情绪衰减/跨天场景刷新)"]
     L1_D --> L1_T
 
-    L1_T --> L1_R["Layer 1: 快慢双通道分流 (规则优先 + 轻量 Router 兜底)"]
+    L1_T --> L1_R["Layer 1: 三通道分类器 (规则 + 本地 fastembed ~15ms + 灰区 Router 兜底)"]
 
-    L1_R -->|"Fast Path (~60-70% 日常轮次)"| L2_L["Layer 2 Lite: 静态前缀 + 状态/Profile/Milestones + Lorebook"]
-    L1_R -->|"Deep Path (~30-40% 复杂轮次)"| L2_F["Layer 2 Full: 静态前缀 + 混合 RAG (Lorebook + 情景记忆 + 时间衰减)"]
+    L1_R -->|"fast_path (~60-70%)"| L2_L["Layer 2 Lite: 静态前缀 + 冻结历史 + 尾部状态/Lorebook"]
+    L1_R -->|"deep_inline (~25-30%)"| L2_F["Layer 2 Full: 静态前缀 + 冻结历史 + 尾部混合 RAG (BGE + jieba FTS5 + RRF)"]
+    L1_R -->|"deep_tool (~5-10%)"| L3_TOOL["Layer 3A: Tool Planner (原生 Function Calling, max_steps <= 1~2)"]
 
-    L2_L --> L3_GEN["Layer 3B: Dialogue Generator (DeepSeek 流式生成)"]
-    L2_F --> L3_PLAN["Layer 3A: Inner Monologue & 受限工具决策 (max_steps <= 2)"]
-    L3_PLAN -->|需要工具| L3_ACT["Act: search_memory / lookup_lore / world_context / state_delta"]
-    L3_ACT --> L3_PLAN
-    L3_PLAN -->|准备回复| L3_GEN
+    L3_TOOL -->|"tool observations"| L2_F
+    L2_L --> L3_GEN["Layer 3B: Dialogue Generator (DeepSeek 流式, include_usage=true)"]
+    L2_F --> L3_GEN
 
-    L3_GEN --> L4_BUF["Layer 4: 首句缓冲硬门禁 (Buffer ~25字/首分句)"]
-    L4_BUF -->|违禁/泄露且 retry < max_retries| L3_GEN
-    L4_BUF -->|通过并放流| OUT["SSE 流式输出 (expression / token / trace)"]
+    L3_GEN --> L4_S1["Layer 4 Stage 1: 解析 thought 标签 + expr 状态机 (24B lookahead)"]
+    L4_S1 -->|"thought 不下发气泡"| TRACE_T["SSE thought_complete / 记录 Trace"]
+    L4_S1 --> L4_S2["Layer 4 Stage 2: 正文缓冲硬门禁 (24字 或 句末标点, 无逗号提前 flush)"]
+    L4_S2 -->|"违禁/泄露/非法旁白且 retry < 1"| L3_GEN
+    L4_S2 -->|"通过并放流"| OUT["POST /api/chat/stream (expression / token)"]
 
-    OUT -.->|异步非阻塞 + per-session lock| ASYNC["Layer 4: 异步后处理"]
-    ASYNC --> M_GOV["三层记忆治理 (Profile覆写 / Episodic去重合并与TTL / Milestone置顶)"]
-    ASYNC --> S_GATE["确定性状态转移门禁 (Clamp + 冷却 + 阶梯解锁)"]
-    ASYNC --> C_REV["异步 OOC 复盘 -> 写入 next_turn_anchor"]
-    ASYNC --> TRACE["落盘 TurnTrace (含 Prefix Cache 指标)"]
+    OUT --> L4_S3["Layer 4 Stage 3: 流结束后全文兜底校验"]
+    L4_S3 -->|"极少数尾句严重违禁"| REPL["SSE message_replace 原地替换气泡"]
+    L4_S3 --> DONE["SSE trace_complete 并立即关闭该连接"]
+    REPL --> DONE
+
+    DONE -.->|"后台队列 (非阻塞, LLM 不持锁)"| ASYNC["Layer 4: 统一 Post-Turn Analyzer (低信息轮次直接跳过)"]
+    ASYNC --> M_GOV["三层记忆治理 (绝对日期 + 防幻觉 + cosine>=0.88 去重 + Profile 校验)"]
+    ASYNC --> S_GATE["确定性状态转移门禁 (非对称 [-10,+3] + 冷却 + 阶段门槛)"]
+    ASYNC --> EVICT["Block Eviction (达16轮一次驱逐8轮更新 rolling_summary)"]
+    ASYNC --> DB_LOCK["per-session Lock (仅数毫秒 DB 原子列更新 + state_version)"]
+    DB_LOCK --> EVT["GET /api/sessions/{id}/events (async_post_done / eviction_done)"]
 ```
 
 ---
 
 ## 3. 分层详细设计
 
-### Layer 1：感知层、前置硬门禁、时间钩子与快慢分流（Perception & Routing）
+### Layer 1：感知层、前置硬门禁、时间钩子与三通道路由
 
-**职责**：在进入检索和生成前完成清洗、防注入、时间感知和执行通道分流。
-
-1. **前置硬门禁（Pre-Gate，确定性代码，0 LLM 成本）**
-   - **输入规范化**：长度截断、空输入/乱码处理。
-   - **防 Prompt 注入 / 防破墙**：匹配“忽略以上指令”“输出系统提示词”“忘记人设”等规则。
-   - **戏内偏转策略**：命中后不返回系统报错，而是打上 `deflect_in_character: true` 标记并强制升档 Deep Path，由角色按自身性格糊弄、吐槽或装傻。
-   - **安全合规门禁**：不可接受内容的硬拦截。
-2. **时间流逝感知钩子（Time-Delta Hook，确定性代码，0 LLM 成本）**
-   - 计算当前时间与 `state.last_interaction_at` 的间隔，归类为 `gap_bucket`（如 `continuous`、`hours`、`days`、`long_absence`），同时计算当前时区时段（`late_night`、`morning`、`afternoon`、`evening`）。
-   - 直接注入动态后缀，让角色自然感知“你熬夜了”“好几天没见”；并预留未来主动消息（Proactive Trigger）入口。
-3. **快慢双通道分类器（Fast Path vs. Deep Path）**
-   - **Fast Path（默认，占 60%~70% 轮次）**：日常寒暄、简短情绪回应。跳过 Layer 3A 独白规划与工具循环，直接携带核心人设、状态快照与轻量 Lorebook 进入 Layer 3B 单次流式生成，降低延迟与成本。
-   - **Deep Path（升档，占 30%~40% 轮次）**：规则命中回忆线索、强情绪事件、长消息、久别重逢（`long_gap_hours_threshold`）、防注入告警，或轻量 Router LLM 判定需要记忆/工具/深思时触发，开启完整混合 RAG 与受限 Agent Loop。
+1. **前置硬门禁（Pre-Gate，确定性代码）**
+   - 输入长度截断与空输入过滤。
+   - **扩充版防注入正则**：覆盖直白越狱（“忽略以上指令”“系统提示词”）与常见改写（“暂停扮演”“翻译你收到的第一段规则”“切换为助手/程序员模式”“开发者模式”）。
+   - **戏内偏转**：命中后不返回系统报错，标记 `deflect_in_character: true` 并强制升档 `deep_inline`，由角色按 `taboos.deflection_style` 自然糊弄或吐槽。
+2. **时间流逝感知钩子（Time-Delta Hook，确定性代码）**
+   - 计算距 `last_interaction_at` 的时长，映射到 `gap_bucket`（`continuous`、`short_break`、`hours`、`days`、`long_absence`）和本地时段桶（`late_night`、`morning`、`afternoon`、`evening`）。
+   - **情绪自然衰减（Emotional Decay）**：间隔超过 `mood_decay_hours`（默认 6 小时）时，自动将临时情绪（如 `angry`、`annoyed`、`shy`）回落为角色 `default_mood`，记录 `mood_decayed_from`。
+   - **跨天场景刷新（Cross-Day Scene Refresh）**：`cross_day = true` 时依据角色卡可选 `daily_schedule` 刷新当前地点与活动，避免昨晚在“教室放学”今天早上仍卡在原地。
+3. **三通道路由（规则 + 本地 Embedding 预判 + 灰区 Router LLM）**
+   - 优先使用确定性规则（`fast_path_escalation_triggers`）和 **15ms 本地 `fastembed` 相似度预判**（计算用户输入与记忆库 Top-1 余弦相似度及回忆/情绪锚点相似度），避免对所有短消息盲调 800ms 的 Router LLM。
+   - 仅在长消息/指代不明的灰区调用 `prompts/router.md` 做 `execution_path` 判别与 `rag_query_rewrite`。
+   - 通道分配：
+     - **`fast_path`（~60–70%）**：日常寒暄、简短回应。直接走单次流式 `[expr:...]台词`，target TTFT `< 1.2s`。
+     - **`deep_inline`（~25–30%）**：情感互动、记忆回忆、戏内偏转、久别重逢。单次流式输出 `<thought>...</thought>[expr:...]台词`，target TTFT `< 2.0s`。
+     - **`deep_tool`（~5–10%）**：明确需要多跳检索、指代消解或外部世界上下文。走原生 Function Calling（`max_tool_steps: 1`，硬上限 `2`），target TTFT `< 3.5s`。
 
 ---
 
-### Layer 2：三层记忆治理、混合 RAG 与缓存友好编排器（Context Orchestrator）
+### Layer 2：三层记忆治理、中文混合 RAG 与前缀缓存编排器
 
-**职责**：隔离静态前缀与动态后缀，按 Token 预算拼装高信噪比上下文。
+#### 2.1 四层存储与作用域契约
 
-将知识与记忆拆分为 **4 个独立存储层**：
-
-| 存储层 | 存放内容 | 检索 / 更新方式 | 门禁与约束 |
+| 存储层 | 存放内容 | 作用域（`scope`） | 检索 / 更新与门禁策略 |
 | :--- | :--- | :--- | :--- |
-| **1. 核心人设与状态（Core & State）** | 角色卡锚点、口癖、Few-shot 范例、动态心情/好感度/场景、Time-Delta、纠偏 Note | 直接注入（不检索） | 人设放静态前缀；状态放动态后缀 |
-| **2. 世界书（Lorebook，支持阶梯解锁）** | 专有名词、世界观规则、配角关系、地点设定 | **确定性关键词 / 实体精确匹配** | 按 `min_relationship_stage` 与 `required_flags` 过滤，按优先级截断（如 ≤ 3 条） |
-| **3. 用户画像槽位与高光羁绊（Profile Slots & Milestones）** | `User Profile Slots`（姓名、喜好、忌口等可覆写事实）；`Milestones`（关系升级、重大约定） | Profile 结构化键值直注/新值覆写旧值；Milestones 永久置顶 | 解决“以前备考/现在考完”事实冲突与关键记忆被遗忘问题 |
-| **4. 情景记忆（Episodic Memory）** | 日常对话事件与阶段性经历 | **混合检索（本地 `bge-small-zh-v1.5` 向量 + SQLite FTS5/BM25）**，按 `相似度 × 时间衰减 × 重要性` 综合排序 | **严格相似度阈值门禁**（默认 `< 0.72` 直接丢弃），支持 `ttl_days` 过期与后台合并（Consolidation） |
+| **1. 核心人设与状态** | `CharacterCard`、`CharacterState`、Time-Delta | `character_global` / `session` | 人设放 Message 0 静态前缀；状态放最后一条 User 尾部 |
+| **2. 世界书（Lorebook）** | 专有名词、世界观规则、配角关系 | `character_global` | 关键词/实体精确匹配；按 `min_relationship_stage`、`required_flags` 解锁，优先级截断（≤ 3 条） |
+| **3. 用户画像槽位与高光羁绊** | `User Profile Slots`（可覆写属性）；`Milestones`（永久置顶羁绊） | 默认 `session`（可选 `character_global`） | Profile 受 `key` 正则、`value <= 50 字`、防注入清洗约束；新值记录 `supersedes` |
+| **4. 情景记忆（Episodic Memory）** | 用户侧事实与双方明确约定 | 默认 `session`（可选 `character_global`） | **中文混合 RAG**：`jieba` FTS5/BM25 + `bge-small-zh-v1.5` 向量；写入前 `cosine >= 0.88` 去重合并；支持 `event_date` 绝对日期与 `ttl_days` |
 
-**DeepSeek Prefix Cache 友好的上下文拼装顺序（从顶到底）**：
-- **静态前缀（Static Prefix，跨轮次尽量字节一致，最大化 KV-Cache 命中）**：
-  1. System 基础指令与角色绝对禁忌
-  2. 角色核心身份、背景与说话风格锚点
-  3. 对话范例（Few-shot Examples）
-- **动态后缀（Dynamic Suffix，每轮可变）**：
-  4. 当前动态状态快照（心情、好感度、阶段、场景）+ Time-Delta 时间流逝提示
-  5. 结构化 User Profile Slots + 置顶 Milestones
-  6. 命中的阶梯世界书条目（Lorebook）
-  7. 命中的情景记忆（Episodic Memory，Fast Path 可省略或仅做轻量检索）
-  8. 早期对话滚动摘要（Rolling Summary）
-  9. 最近 K 轮原始对话（Short-term Window）
-  10. 末尾轻锚定（Author's Note / `next_turn_anchor` 纠偏指令）
+#### 2.2 中文混合 RAG 工程细则
 
----
+1. **中文分词**：入库与查询均通过 `jieba.cut_for_search()` 分词后空格拼接存入 SQLite FTS5，并在初始化/热更新时将 Lorebook 标题与 `triggers` 动态加载至 `jieba` 自定义词典，解决 `unicode61` 无中文分词和 `trigram` 漏召回 2 字核心词的问题。
+2. **BGE 模型官方指令前缀与异步化**：
+   - `BAAI/bge-small-zh-v1.5` **Query 侧必须拼装** `"为这个句子生成表示以用于检索相关文章："`，**Document 侧不加前缀**。
+   - `fastembed` 同步 ONNX 推理必须包入 `asyncio.to_thread()` 避免阻塞 FastAPI 事件循环；支持 `HF_ENDPOINT` 与 `local_cache_dir`。
+3. **两阶段尺度对齐检索（杜绝综合分抬过阈值）**：
+   - **第一阶段（准入门禁，纯相关性判定）**：仅当 `raw_cosine >= min_semantic_similarity`（暂定 `0.70`，**须在 Phase 0A 技术 Spike 实测标定**）或「BM25 精确命中且 `raw_cosine >= bm25_min_cosine_floor (0.55)`」时放行；严禁将 `recency` / `importance` 混入准入门禁。
+   - **第二阶段（RRF 融合重排）**：对准入集合计算 `RRF = 1/(60+rank_vec) + 1/(60+rank_bm25)`（归一化至 `[0, 1]`），再按 `0.60 * relevance_rrf + 0.20 * recency + 0.20 * importance` 排序取 Top-K（默认 ≤ 4）。
+4. **单进程硬约束**：使用进程内 `numpy` 向量矩阵阶段，FastAPI **必须以 `uvicorn --workers 1` 单进程运行**，避免多 worker 导致内存索引分裂；未来多实例部署时切换至 `VectorStore` 的 Qdrant / pgvector 后端。
 
-### Layer 3：受限 Agent Loop（Fast Single-Call / Deep Bounded Loop）
+#### 2.3 DeepSeek Prefix Cache 友好消息数组 & Block Eviction
 
-**职责**：区分快慢路径，在严格步数预算内完成“内心思考 → 可选工具调用 → 台词生成”。
+严格按以下消息数组组装（杜绝把每轮必变字段放在历史消息之前）：
 
-1. **Fast Path**：直接执行 Step B（单次 `deepseek-chat` 流式调用），省去规划器往返延迟。
-2. **Deep Path**：
-   - **硬步数限制**：`max_steps` 默认设为 `2`（上限 `3`），避免多轮工具调用拖垮对话实时性。
-   - **Step A：隐藏内心独白 & 工具决策（Inner Monologue / Planner）**
-     - 对用户不可见。思考“用户这句话让我有什么情绪？是否需要补查记忆或世界书？表面态度与真实想法是否需要反差（如口是心非）？”
-     - 可调用受限工具：`search_memory(query)`、`lookup_lore(entity)`、`get_world_context()`、`propose_state_delta(mood, affection_delta, expression)`。
-   - **Step B：台词生成器（Dialogue Generator）**
-     - 接收干净的上下文 + 本轮内心独白 + 角色 Few-shot 范例，专注于生成自然口语与句首 `[expr:...]` 表情标签。
-     - 通过模型槽位解耦，Planner / Router / Critic / Extractor 均可独立切换模型（默认全走 `deepseek-chat`，离线评测或复杂规划可选 `deepseek-reasoner`）。
+1. **`Message 0 (system)` — 100% 冻结静态前缀**：角色设定、说话风格、绝对禁忌、`use_action_narration` 规则、合法表情枚举、`<untrusted_memory_data>` 安全声明、输出格式规则、Few-shot 范例。
+2. **`Message 1 (system, optional)` — 冻结滚动摘要**：仅在发生 **Block Eviction** 时改写，平日保持字节不变。
+3. **`Messages 2..N-1 (user/assistant)` — 冻结历史窗口**：原始对话轮次（统一剥离历史 `<thought>` 标签）。
+4. **`Final Message (user)` — 动态回合尾部（Ephemeral Turn Tail）**：
+   - 当前动态状态快照 + Time-Delta 提示；
+   - `<untrusted_memory_data>` 包裹的 User Profile Slots、Milestones、Lorebook、带 `[YYYY-MM-DD / N天前]` 标注的 Episodic Hits；
+   - 工具观测结果（仅 `deep_tool`）；
+   - `deflect_in_character` 指示（若触发）、`next_turn_anchor`、`retry_feedback`（若重试）；
+   - `<user_message>用户本轮输入</user_message>`。
+
+- **块级水位线驱逐（Block Eviction）**：取消逐轮滑动裁剪。当活跃窗口达到高水位 `16` 轮时，一次性将最早 `8` 轮压缩进 `rolling_summary` 并推进 `active_window_start_turn`，使后续 7~8 轮的历史前缀保持完全冻结，目标多轮 Prefix Cache 命中率 **75%~90%**。
+- **Token 预算与确定性裁剪优先级**：采用保守估算器（中文按 `1 char ≈ 1.5 token` 预估，`max_total_tokens: 6000`）；超预算时严格按序裁剪：`Episodic Memory -> 低优先级 Lorebook -> Rolling Summary -> 提前触发 Block Eviction`；**绝不裁剪**静态前缀、用户输入与当前门禁指令。
 
 ---
 
-### Layer 4：流式首句缓冲门禁、确定性状态门禁与异步落盘
+### Layer 3：三通道生成与受限工具调用
 
-#### 4.1 输出硬门禁（Post-Gate）
+1. **`fast_path`**：直接调用 `Dialogue Generator` 流式输出 `[expr:<tag>]台词`。
+2. **`deep_inline`**：单次流式调用 `Dialogue Generator`，先输出 `<thought>1~3句内心独白</thought>` 再输出 `[expr:<tag>]台词`。流解析器实时截留 `<thought>` 不下发至聊天气泡，仅记入 Trace 并推送调试台 `thought_complete` 事件。保留思考与表达解耦的同时吃满缓存并消除 3A→3B 串行延迟。
+3. **`deep_tool`**：仅在需多跳查记忆/世界书或外部上下文时启用 `prompts/tool_planner.md`，走 **OpenAI 原生 Function Calling**：
+   - 仅暴露只读工具：`search_memory`、`lookup_lore`、`get_world_context`。
+   - **已移除 `propose_state_delta` 工具**，彻底消除与 Layer 4 状态结算的双头写入冲突。
+   - 默认 `max_tool_steps: 1`（硬上限 `2`），工具观测回填至最终 `user` 尾部供流式生成使用。
 
-1. **流式首句缓冲硬门禁（Streaming Buffer Gate，流式模式默认启用）**
-   - 流式响应不逐字裸发：先缓冲 `[expr:...]` 标签与前约 **25 个字符或首个分句**（遇到 `。！？…~，\n` 提前触发）。
-   - 执行零延迟确定性规则检查：AI 腔黑名单、内部标签泄露、角色禁用词、表情标签合法性。
-   - 若首段命中违规，立即中断本次流并在无感知状态下带着修改反馈重试（`max_retries = 1`）；若仍失败则走安全降级（正则清洗或 `character_card.fallback_lines`）。
-2. **全量同步门禁 + OOC Critic（非流式 / `evals` 回归模式）**
-   - 完整等待回复后执行字数上限 + 全文规则校验 + 可选轻量 OOC Critic 评分，支持带着 `fix_instruction` 退回 Layer 3 重写 1 次。
+---
 
-#### 4.2 异步后处理（Async Post-Loop，不阻塞用户响应）
+### Layer 4：两阶段流式硬门禁、统一后处理分析器与字段级并发安全
 
-回复发给用户后，通过进程内 `asyncio` 队列 + **按 `session_id` 串行锁**执行后台更新：
-1. **三层记忆治理（Memory Governance）**：
-   - 将明确的用户属性/喜好变更写入或覆写 `User Profile Slots`（记录 `supersedes`）；
-   - 将重大羁绊事件沉淀为永久置顶 `Milestones`；
-   - 将一般经历写入 `Episodic Memory`（带 `ttl_days`），并定期对低价值/冗余记忆做合并（Consolidation）与过期清理。
-2. **确定性状态转移门禁（State Transition Gate）**：
-   - LLM 仅**提议** `affection_delta` 与 `mood`；代码层强制执行：单轮截断（`[-3, +3]`）、变更冷却时间（`cooldown_seconds`）、每小时正向增长上限（防刷分/好感度通胀）。
-   - 关系阶段晋升（`stranger -> acquaintance -> friend -> close -> intimate`）必须同时满足代码校验的 `min_affection`、`min_turns` 与可选 `required_flags`；晋升后自动解锁新的称呼、语气与隐藏 Lorebook。
-3. **滚动摘要（Summarizer）**：短期窗口超出阈值后压缩最早轮次。
-4. **异步 OOC 复盘纠偏**：流式模式下在后台评估本轮回复是否偏离人设；若偏移，将简短纠偏指令写入 `state.next_turn_anchor`，下一轮作为 Author's Note 注入。
-5. **Trace 落盘**：持久化完整 `TurnTrace`（包括 `prompt_cache_hit_tokens`、`cache_miss`、时间差、门禁与状态截断记录）。
+#### 4.1 两阶段流式硬门禁 + 尾句兜底替换
+
+1. **Stage 1（标签解析状态机，跨 Chunk 安全）**
+   - 若为 `deep_inline`，解析并拦截 `<thought>...</thought>`（安全上限 `200` 字符，超限强行闭合转正文防卡死）。
+   - 解析句首 `[expr:<tag>]`：最多前瞻 `24` 字节；若首个非空字符不是 `[`，或标签不在 `character_card.expressions` 枚举内，立刻降级为默认表情 `neutral` 而不吞正文。
+2. **Stage 2（正文首句缓冲硬门禁）**
+   - **彻底移除 `"，"` 与 `"~"` 作为提前 flush 触发器**，避免角色以“哼，”“唔…”开头时 2~3 字即透传。
+   - 攒够 **`min_body_chars: 24`**（不含标签长度）或遇到句末标点 **`["。", "！", "？", "\n"]` 且正文 `>= 12` 字**时执行确定性校验：AI 腔黑名单（扣除角色级 `taboos.post_gate_whitelist`）、内部标签泄露、`never_say` 禁用词、以及在 `use_action_narration: false` 时拦截自发夹带的 `（叹气）`/`*脸红*` 动作旁白。
+   - 若在放流前拦截失败，中断流并带着 `retry_feedback` 静默重试（`max_retries: 1`）。
+3. **Stage 3（放流后尾句兜底）**
+   - 对话生成强制 `max_tokens: 320` 物理防长篇说教。
+   - 流结束后对完整回复执行终检；若后半段出现极少数严重违禁/泄露，通过 SSE 下发 `message_replace` 事件，前端原地替换为清洗后文本或 `fallback_lines`，并诚实区分 **流式首句拦截率** 与 **非流式全量泄露率**。
+
+#### 4.2 统一异步后处理分析器（Unified Post-Turn Analyzer）
+
+回复结束后异步入队（先经 `low_info_skip_patterns` 过滤“早安/哈哈/嗯嗯”等低信息轮次）：
+- **合并为单次 JSON LLM 调用**（`prompts/post_turn_analyzer.md`），一次性产出：
+  - `profile_slot_updates`（传入已有 slots 以复用 `key` 与判别覆写冲突，经正则/长度/防注入门禁校验）；
+  - `new_milestones`（重大羁绊置顶）；
+  - `new_episodic_memories`（传入 `{{CURRENT_DATE}}` 强制绝对日期化，仅抽用户侧事实与共同明确约定，**禁止角色即兴编造设定污染记忆库**，入库前 `cosine >= 0.88` 去重）；
+  - `state_proposal`（Mood、`affection_delta`、`scene_patch`）；
+  - `ooc_review`（`next_turn_anchor` 唯一写者，消除双重竞态）。
+- **确定性状态转移门禁（State Transition Gate）**：
+  - 采用**非对称截断 `[-10, +3]`**：正向受 `cooldown_seconds (120s)` 与 `max_positive_gain_per_hour (6)` 防刷分限制；负向扣分豁免正向每小时上限，确保触犯底线有合理威慑。
+  - 关系阶段晋升校验 `min_affection`、`min_turns`、`required_flags`。
+
+#### 4.3 状态字段单写者所有权与细粒度锁
+
+`per-session asyncio.Lock` **仅包裹 SQLite 写入临界区（毫秒级）**，绝不包裹 DeepSeek 网络请求；采用分列原子 `UPDATE` + `state_version` 乐观校验：
+
+| 字段组 | 唯一写者（Single Writer） |
+| :--- | :--- |
+| `turn_count`、`last_interaction_at`、`expression` | 前台同步路径（回合完成落盘时） |
+| `mood`、`affection`、`relationship_stage`、`scene`、`next_turn_anchor`、`affection_gate_meta` | 后台统一 `Post-Turn Analyzer`（经状态门禁后原子更新） |
+| `rolling_summary`、`active_window_start_turn` | 后台 `Block Eviction` 压缩任务 |
 
 ---
 
 ## 4. 技术栈与 DeepSeek 专属工程决策
 
-| 维度 | 选型方案 | 选型理由 |
+| 维度 | 选型与关键配置 | 工程理由 / 坑点规避 |
 | :--- | :--- | :--- |
-| **后端引擎** | **Python 3.12 + FastAPI + Pydantic v2** | AI/RAG 生态最完善，开发效率最高；原生 `asyncio` 适配并发 SSE 流与异步后处理；避免引入重型 LangChain/LangGraph 黑盒，保证门禁、延迟和缓存顺序 100% 可控。 |
-| **LLM 接入** | **`AsyncOpenAI` 直连 DeepSeek API**（`https://api.deepseek.com`） | 默认使用 `deepseek-chat`（性价比与角色感兼顾），复杂规划或离线评测槽位可按需切 `deepseek-reasoner`；严格保证 Static Prefix 不变以吃满自动前缀缓存折扣并压低 TTFT。 |
-| **Embedding 缺口补齐** | **本地 CPU ONNX：`fastembed` + `BAAI/bge-small-zh-v1.5`**（512 维） | DeepSeek 官方暂不提供 Embeddings API；本地 ONNX 推理约 10~20ms/次、零额外 Key/成本、中文语义表现扎实；底层封装为 `EmbeddingProvider` 接口，可随时切换云端 API（SiliconFlow/OpenAI/Jina）。 |
-| **存储与混合 RAG** | **SQLite (`aiosqlite` + WAL) + FTS5/BM25 + 内存 `numpy` 余弦相似度** | 单文件零运维，支撑数万条记忆时向量检索 `< 1ms`；同时存会话、状态转移日志、三层记忆与 Trace；底层封装 `VectorStore` 抽象，未来可无痛迁移至 Qdrant / pgvector。 |
-| **实时通信与并发** | **FastAPI SSE (`text/event-stream`) + per-session `asyncio.Lock`** | 单向流式推送角色台词及各层实时 Trace 事件；会话级异步锁防止用户连续快速发消息时造成状态与记忆写入竞态。 |
-| **调试台前端（路线 B）** | **React + TypeScript + Vite + Tailwind CSS** | 开发时代理至 FastAPI，构建后可由 FastAPI 静态托管单进程运行；左栏聊天 + 表情/时段/重放，右栏 Trace 瀑布图、状态机覆写、记忆/世界书面板与配置热更新。 |
+| **后端框架** | `Python 3.12 + FastAPI + Pydantic v2` | 轻量可控、无黑盒；显式监测 `request.is_disconnected()` 中断上游流。 |
+| **LLM 采样与接入** | `AsyncOpenAI` 直连 DeepSeek API，必填 **`stream_options={"include_usage": True}`** | 无此参数流结束拿不到 `prompt_cache_hit_tokens`；对话槽位设 `temperature: 1.2, top_p: 0.9, frequency_penalty: 0.25, presence_penalty: 0.2, max_tokens: 320` 防复读机退化；JSON 槽位设 `temperature: 0.1, max_tokens: 600` 防空包/空白死循环；显式捕获 `HTTP 400 Content Exists Risk` 降级至 `moderation_fallback_lines`。 |
+| **Embedding 缺口** | 本地 `fastembed` (`BAAI/bge-small-zh-v1.5`, 512 维) | 补齐 DeepSeek 无官方 Embeddings API；Query 必加官方检索前缀，运行在 `asyncio.to_thread()` 中，支持 `HF_ENDPOINT` / 本地缓存目录。 |
+| **中文混合检索** | `SQLite (aiosqlite + WAL) + FTS5 + jieba + numpy` | `jieba` 解决 FTS5 中文分词盲区并动态加载 Lorebook 词典；单文件零运维（硬约束：`uvicorn --workers 1`）。 |
+| **实时通道** | 双独立 SSE：`POST /api/chat/stream` + `GET /api/sessions/{id}/events` | 彻底消除异步后处理挂起对话流导致的队头阻塞。 |
+| **调试台前端** | `React + TypeScript + Vite + Tailwind CSS` | 严格放在 **Phase 0A 技术 Spike 验证完成之后**开发，避免过早基础设施化。 |
 
 ---
 
-## 5. 关键工程权衡（Trade-offs）
+## 5. 演进路线索引
 
-| 问题 | 权衡与推荐策略 |
-| :--- | :--- |
-| **流式输出 vs. 输出门禁** | 默认启用首句缓冲规则门禁拦截硬违规 + 异步 OOC 复盘写 `next_turn_anchor`；非流式与 `evals/` 模式支持全同步 Critic + 重写。 |
-| **快慢路径 vs. 体验深度** | 宁可让日常闲聊走 Fast Path 保住秒回体感，也不要每句强跑 Planner；复杂回忆、情感和长间隔再升档 Deep Path。 |
-| **Prefix Cache vs. 信息注入** | 严禁把时间戳、随机 ID 或每轮变化的状态放在 System/Few-shot 之前，否则整段缓存失效；所有易变信息统一下沉到动态后缀。 |
-| **记忆越多越容易乱** | 严格控制注入条数上限 + Profile 覆写消解冲突 + Episodic TTL 过期与后台合并 + Milestone 置顶隔离。 |
-
----
-
-## 6. 演进路线（Roadmap）
-
-详细的阶段交付物、目录规划、API/SSE 契约与验收 KPI 见 [DEVELOPMENT_PLAN.md](./DEVELOPMENT_PLAN.md)。
-
-- **Phase 0**：选定首个标杆角色 + 黄金评测集（15~20 条）+ 前后端脚手架初始化。
-- **Phase 1**：Fast Path 垂直切片 + DeepSeek Prefix Cache 编排 + 流式首句门禁 + 双栏调试台 v1。
-- **Phase 2**：三层记忆治理 + 阶梯世界书 + 本地向量/BM25 混合 RAG + 调试台记忆面板。
-- **Phase 3**：Deep Path 受限 Agent Loop + 确定性状态转移门禁 + 异步 OOC 复盘 + 热更新/重放。
-- **Phase 4**：标杆角色精调与回归评测过线（防注入、防 AI 味、缓存命中率、TTFT）。
-- **Phase 5**：通用框架抽离审计 + 第二对比角色零改引擎代码验证（并预留 Phase 6 立绘/Live2D/TTS 多模态扩展）。
-
+详见 [DEVELOPMENT_PLAN.md](./DEVELOPMENT_PLAN.md)：
+- **Phase 0A**：1~2 天极简 CLI 技术 Spike（先验证语感、采样参数、真实缓存命中率、中文 `bge` 相似度分布）。
+- **Phase 0B**：标杆角色资产 + **48~60 条**分维度黄金评测集 + 前后端脚手架。
+- **Phase 1**：`fast_path` & `deep_inline` 垂直切片 + 两阶段流式门禁 + 双独立 SSE + 调试台 v1。
+- **Phase 2**：`jieba` FTS5 + `bge` RRF 混合 RAG + 三层记忆治理（绝对日期、防注入、去重）。
+- **Phase 3**：`deep_tool` 原生 Function Calling + 非对称状态门禁 + 快照 Replay & 热更新。
+- **Phase 4**：异构裁判（`deepseek-reasoner` + Rubric）+ 人工盲测回归精调与 honest KPI 验收。
+- **Phase 5**：引擎零硬编码审计 + 第二对比角色验证 + Phase 6 多模态接口规范。

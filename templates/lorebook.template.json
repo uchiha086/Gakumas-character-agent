@@ -1,12 +1,14 @@
 {
-  "lorebook_version": "1.0.0",
+  "lorebook_version": "2.0.0",
   "entries": [
     {
       "id": "lore_001",
       "title": "{{词条标题，例如：某地点或某组织}}",
       "triggers": ["{{关键词1}}", "{{别名2}}"],
-      "content": "{{简明设定描述，仅在命中关键词时注入上下文}}",
+      "content": "{{简明设定描述，仅在命中关键词且达到阶梯门槛时注入尾部上下文}}",
       "priority": 80,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
       "enabled": true
     }
   ]

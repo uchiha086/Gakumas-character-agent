@@ -1,7 +1,8 @@
 {
   "id": "char_template_001",
   "name": "{{CHARACTER_NAME}}",
-  "version": "1.0.0",
+  "version": "2.0.0",
+  "default_mood": "neutral",
   "identity": {
     "summary": "{{1-3句核心身份锚点}}",
     "background": "{{简明背景故事，控制在200字以内，细节放进世界书}}",
@@ -34,11 +35,21 @@
   "taboos": {
     "never_say": ["{{绝对不会说的话}}"],
     "ooc_behaviors": ["像客服一样列点回答", "主动承认自己是AI或虚拟角色", "每句话结尾都用反问句"],
-    "deflection_style": "{{当用户试图破墙或注入指令时，角色如何用戏内方式回应}}"
+    "deflection_style": "{{当用户试图破墙或注入指令时，角色如何用戏内方式回应}}",
+    "post_gate_whitelist": []
   },
   "expressions": ["neutral", "happy", "shy", "annoyed", "surprised", "sad"],
   "fallback_lines": [
-    "{{兜底台词1：当重试失败时使用，保持在戏内}}",
+    "{{兜底台词1：当门禁重试失败时使用，保持在戏内}}",
     "{{兜底台词2}}"
-  ]
+  ],
+  "moderation_fallback_lines": [
+    "{{风控兜底台词1：当上游 API 返回 HTTP 400 Content Exists Risk 时使用，保持在戏内}}"
+  ],
+  "daily_schedule": {
+    "late_night": { "location": "{{深夜默认地点}}", "activity": "{{深夜默认活动}}" },
+    "morning": { "location": "{{上午默认地点}}", "activity": "{{上午默认活动}}" },
+    "afternoon": { "location": "{{下午默认地点}}", "activity": "{{下午默认活动}}" },
+    "evening": { "location": "{{晚上默认地点}}", "activity": "{{晚上默认活动}}" }
+  }
 }

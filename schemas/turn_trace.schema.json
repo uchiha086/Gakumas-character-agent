@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://anime-character-agent.local/schemas/turn_trace.schema.json",
   "title": "TurnTrace",
-  "description": "End-to-end observability record for a single conversation turn.",
+  "description": "End-to-end observability and faithful Replay record for a single conversation turn.",
   "type": "object",
   "required": ["trace_id", "session_id", "character_id", "turn_index", "user_input", "final_output", "latency_ms"],
   "properties": {
@@ -14,15 +14,38 @@
     "user_input": { "type": "string" },
     "execution_path": {
       "type": "string",
-      "enum": ["fast_path", "deep_path"],
-      "description": "Dual-lane execution path selected by Layer 1 routing."
+      "enum": ["fast_path", "deep_inline", "deep_tool"],
+      "description": "3-lane execution path selected by Layer 1 routing."
+    },
+    "aborted": {
+      "type": "boolean",
+      "default": false,
+      "description": "True when client disconnected or cancelled mid-stream."
+    },
+    "state_snapshot": {
+      "type": "object",
+      "description": "Pre-turn CharacterState snapshot enabling faithful historical Replay and A/B testing."
+    },
+    "rendered_messages": {
+      "type": "array",
+      "description": "Exact message array sent to DeepSeek for debugging Prefix Cache layout and Replay.",
+      "items": {
+        "type": "object",
+        "required": ["role", "content"],
+        "properties": {
+          "role": { "type": "string" },
+          "content": { "type": "string" }
+        }
+      }
     },
     "time_delta": {
       "type": "object",
       "properties": {
         "elapsed_seconds": { "type": "number", "minimum": 0 },
         "gap_bucket": { "type": "string" },
-        "local_time_of_day": { "type": "string" }
+        "local_time_of_day": { "type": "string" },
+        "cross_day": { "type": "boolean", "default": false },
+        "mood_decayed_from": { "type": ["string", "null"] }
       }
     },
     "pre_gate": {
@@ -41,19 +64,25 @@
         "need_episodic_rag": { "type": "boolean" },
         "need_lorebook": { "type": "boolean" },
         "allow_tool_loop": { "type": "boolean" },
-        "use_critic_gate": { "type": "boolean" }
+        "use_critic_gate": { "type": "boolean" },
+        "escalated_by": { "type": "string", "description": "rule | local_embedding | router_llm | pre_gate | default" }
       }
     },
     "rag_retrieval": {
       "type": "object",
       "properties": {
         "lorebook_hits": { "type": "array", "items": { "type": "string" } },
+        "bm25_hits": { "type": "array", "items": { "type": "string" } },
+        "embedding_top1_cosine": { "type": "number" },
+        "fusion_method": { "type": "string", "default": "rrf" },
         "episodic_hits": {
           "type": "array",
           "items": {
             "type": "object",
             "properties": {
               "memory_id": { "type": "string" },
+              "raw_cosine": { "type": "number" },
+              "bm25_rank": { "type": ["integer", "null"] },
               "score": { "type": "number" }
             }
           }
@@ -72,9 +101,14 @@
     "streaming_buffer_gate": {
       "type": "object",
       "properties": {
-        "buffered_chars": { "type": "integer", "minimum": 0 },
+        "thought_chars": { "type": "integer", "minimum": 0 },
+        "expr_parsed": { "type": ["string", "null"] },
+        "expr_fallback_used": { "type": "boolean", "default": false },
+        "buffered_body_chars": { "type": "integer", "minimum": 0 },
         "flushed_clean": { "type": "boolean" },
-        "aborted_and_retried": { "type": "boolean" }
+        "aborted_and_retried": { "type": "boolean" },
+        "post_flush_violation": { "type": "boolean", "default": false },
+        "replaced_output": { "type": ["string", "null"] }
       }
     },
     "post_gate": {
@@ -84,7 +118,8 @@
         "retries": { "type": "integer" },
         "violations": { "type": "array", "items": { "type": "string" } },
         "critic_score": { "type": "number" },
-        "used_fallback": { "type": "boolean" }
+        "used_fallback": { "type": "boolean" },
+        "used_moderation_fallback": { "type": "boolean", "default": false }
       }
     },
     "state_gate": {
@@ -99,7 +134,7 @@
     },
     "cache_metrics": {
       "type": "object",
-      "description": "DeepSeek prefix cache and token accounting metrics.",
+      "description": "DeepSeek prefix cache and token accounting metrics (requires stream_options.include_usage=true).",
       "properties": {
         "prompt_tokens": { "type": "integer", "minimum": 0 },
         "prompt_cache_hit_tokens": { "type": "integer", "minimum": 0 },

@@ -1,54 +1,86 @@
-# 编排管线配置（角色无关；默认接入 DeepSeek API + 本地 Embedding + SQLite 零运维混合 RAG）
+# 编排管线配置 v2.0（角色无关；DeepSeek + 本地 fastembed + SQLite/FTS5/jieba + 真正吃满 Prefix Cache）
 
 pipeline:
   streaming_enabled: true
   target_fast_path_ttft_ms: 1200
-  target_deep_path_ttft_ms: 2500
+  target_deep_inline_ttft_ms: 2000
+  target_deep_tool_ttft_ms: 3500
 
 # LLM 供应商与模型分层槽位
 llm_provider:
   name: "deepseek"
   base_url: "https://api.deepseek.com"
   api_key_env: "DEEPSEEK_API_KEY"
-  prefix_cache_ordering: true        # 强制 Static Prefix 在前、Dynamic Suffix 在后
+  prefix_cache_ordering: true        # Static System -> Frozen Summary/History -> Ephemeral Final User Tail
+  stream_options_include_usage: true # 必填：否则流式结束无法获取 prompt_cache_hit_tokens
+  moderation_fallback_enabled: true  # 捕获 HTTP 400 Content Exists Risk 走戏内降级
   request_timeout_seconds: 15
+
+# 各槽位采样参数（防止复读机退化与 JSON 空白死循环）
+sampling:
+  dialogue_generator:
+    temperature: 1.2                 # 可在 Phase 0A Technical Spike 实测 1.0 / 1.2 / 1.3
+    top_p: 0.9
+    frequency_penalty: 0.25
+    presence_penalty: 0.20
+    max_tokens: 320                  # 物理防止长篇大论说教
+  json_slots:
+    temperature: 0.1
+    top_p: 0.95
+    max_tokens: 600                  # 防止 DeepSeek json_object 模式偶发空白死循环
+    enforce_json_object: true
+    empty_response_fallback: true
 
 models:
   router: "deepseek-chat"
-  planner_and_tools: "deepseek-chat" # 复杂剧情或离线评测可按需切换 "deepseek-reasoner"
+  planner_and_tools: "deepseek-chat"
   dialogue_generator: "deepseek-chat"
   critic_gate: "deepseek-chat"
-  async_memory_extractor: "deepseek-chat"
+  post_turn_analyzer: "deepseek-chat"      # 统一异步后处理（记忆 + 状态 + OOC 复盘）
+  offline_eval_judge: "deepseek-reasoner"  # 异构裁判消除自评偏差
 
 # 本地 Embedding 方案（补齐 DeepSeek 无官方 Embeddings API 的缺口）
 embeddings:
-  provider: "local_fastembed"        # 可插拔：后续可切换 siliconflow / openai / jina
+  provider: "local_fastembed"
   model: "BAAI/bge-small-zh-v1.5"
   dimensions: 512
+  query_instruction_prefix: "为这个句子生成表示以用于检索相关文章："
+  document_instruction_prefix: ""
+  run_in_threadpool: true            # 必须包入 asyncio.to_thread() 防阻塞事件循环
+  local_cache_dir: "./data/models"   # 国内环境可配合 HF_ENDPOINT 环境变量预下载
   api_fallback:
     enabled: false
     base_url: ""
     api_key_env: ""
     model: ""
 
-# 零运维单文件存储与混合 RAG 后端
+# 零运维单文件存储与中文混合 RAG 后端
 storage:
   sqlite_path: "./data/agent.db"
   wal_mode: true
-  vector_backend: "sqlite_numpy"     # 可插拔：后续可切换 qdrant / pgvector
+  vector_backend: "sqlite_numpy"
+  single_worker_only: true           # 硬约束：内存 numpy 索引阶段必须 uvicorn --workers 1
   fts_enabled: true
+  chinese_tokenizer: "jieba"
+  load_lorebook_to_jieba_dict: true
 
-# Layer 1: 快慢双通道分流
+# Layer 1: 三通道路由（fast_path / deep_inline / deep_tool）
 routing:
   default_path: "fast_path"
   enable_rule_escalation: true
-  enable_router_llm_fallback: true
+  local_embedding_escalation:
+    enabled: true                    # 用 ~15ms 本地向量预判替代大部分 800ms Router LLM
+    intent_anchor_threshold: 0.72    # 待 Phase 0A Spike 实测标定
+    memory_top1_threshold: 0.70      # 待 Phase 0A Spike 实测标定
+  router_llm_gray_zone_only: true
   long_gap_escalation_hours: 12
 
-# Layer 1: Time-Delta Hook（时间流逝与时段感知）
+# Layer 1: Time-Delta Hook（时间流逝、情绪衰减与跨天场景刷新）
 temporal_hook:
   enabled: true
   timezone: "Asia/Shanghai"
+  mood_decay_hours: 6                # 超过此间隔情绪自动回落至 character_card.default_mood
+  cross_day_scene_refresh: true      # 跨天时结合 character_card.daily_schedule 刷新场景
   gap_buckets_minutes:
     continuous: 30
     short_break: 180
@@ -60,43 +92,59 @@ temporal_hook:
     afternoon: [12, 17]
     evening: [18, 23]
 
-# Layer 2: 上下文预算、三层记忆治理与混合 RAG
+# Layer 2: 上下文预算、Block Eviction、三层记忆治理与混合 RAG
 context_budget:
   max_total_tokens: 6000
-  short_term_window_turns: 12
+  token_estimator: "conservative_cjk_1.5"
+  truncation_priority:
+    - "episodic_memory"
+    - "lorebook_low_priority"
+    - "rolling_summary"
+    - "early_block_eviction"
+  short_term_window_high_watermark: 16   # Block Eviction 高水位线（替代逐轮滑窗保缓存）
+  evict_batch_turns: 8                   # 触发时一次批量压入滚动摘要的轮数
+  memory_scope_default: "session"        # session | character_global
   lorebook:
     max_entries: 3
     case_sensitive: false
-    respect_stage_gates: true        # 按 min_relationship_stage 和 required_flags 过滤
+    respect_stage_gates: true
   user_profile_slots:
     max_slots: 12
+    max_value_chars: 50                  # 防存储型 Prompt 注入
   milestones:
     max_pinned: 6
   episodic_rag:
     top_k: 4
-    min_similarity_threshold: 0.72   # 严格门禁：低于此阈值直接丢弃
+    min_semantic_similarity: 0.70        # 纯余弦准入门禁（待 Phase 0A Spike 实测标定）
+    bm25_min_cosine_floor: 0.55          # BM25 精确命中仍须过纯语义底线防噪音
+    fusion_method: "rrf"                 # RRF 解决 BM25 负数无界与 Cosine 尺度不对齐
+    rrf_k: 60
+    dedup_cosine_threshold: 0.88         # 写入前查重：>=0.88 仅刷新 mention_count/last_accessed_at
     default_ttl_days: 90
     consolidation_interval_turns: 25
     scoring_weights:
-      similarity: 0.60
+      relevance_rrf: 0.60
       recency: 0.20
       importance: 0.20
 
-# Layer 3: 受限 Agent Loop 参数（Deep Path）
+# Layer 3: 三通道执行参数
 agent_loop:
-  max_steps: 2                       # 严格限制步数，避免对话延迟爆炸
-  enable_inner_monologue: true
+  deep_inline_thought_max_chars: 200     # <thought> 标签安全上限，超限强制转正文
+  deep_tool_max_steps: 1                 # 默认 1 步工具调用
+  deep_tool_hard_cap: 2                  # 硬上限 2 步
+  use_native_function_calling: true
   allowed_tools:
     - "search_memory"
     - "lookup_lore"
     - "get_world_context"
-    - "propose_state_delta"
+    # 已移除 propose_state_delta，消除与 Layer 4 的双头状态写入冲突
 
-# Layer 4: 确定性状态转移门禁（防好感度通胀）
+# Layer 4: 确定性非对称状态转移门禁
 state_transition_gate:
-  affection_delta_clamp: [-3, 3]
+  affection_delta_clamp: [-10, 3]        # 非对称限幅：正向防刷分，负向保留合理底线威慑
   cooldown_seconds: 120
   max_positive_gain_per_hour: 6
+  negative_exempt_from_hourly_cap: true
   stage_thresholds:
     acquaintance:
       min_affection: 15
@@ -115,20 +163,25 @@ state_transition_gate:
       min_turns: 80
       required_flags: []
 
-# Layer 4: 输出硬门禁与流式首句缓冲门禁
+# Layer 4: 两阶段流式硬门禁 + 尾句兜底替换
 post_gate:
   enable_deterministic_rules: true
-  enable_sync_critic: false          # 开启流式时关闭同步 Critic，改为异步纠偏
-  enable_async_ooc_review: true
-  max_retries: 1                     # 最多重写 1 次，失败则走安全降级
+  enable_sync_critic: false              # 流式模式关闭同步 Critic，非流式/Eval 模式按需开启
+  enable_async_ooc_review: true          # 已并入统一 post_turn_analyzer
+  max_retries: 1
   fallback_strategy: "clean_or_preset_line"
   streaming_buffer_gate:
     enabled: true
-    buffer_max_chars: 25
-    flush_delimiters: ["。", "！", "？", "…", "~", "，", "\n"]
+    expr_lookahead_max_bytes: 24         # Stage 1 独立解析 [expr:...] 状态机
+    min_body_chars: 24                   # Stage 2 正文字数阈值（不含标签长度）
+    min_chars_on_delimiter: 12
+    sentence_end_delimiters: ["。", "！", "？", "\n"]  # 已移除逗号与波浪号防过早 flush
+    emit_message_replace_on_tail_violation: true       # Stage 3 尾句严重违禁原地替换
+    enforce_action_narration_flag: true
 
 async_post_processing:
-  per_session_lock: true
-  extract_memory_every_n_turns: 1
-  summarize_when_window_exceeds_turns: 16
+  unified_post_turn_analyzer: true       # 单次 JSON 调用合并记忆/状态/OOC 复盘
+  skip_low_info_turns: true              # 跳过早安/哈哈/嗯嗯等低信息量轮次
+  db_only_session_lock: true             # 锁仅包毫秒级 DB 原子写入，绝不包 LLM I/O
+  events_sse_channel: "/api/sessions/{session_id}/events"
   persist_turn_trace: true
