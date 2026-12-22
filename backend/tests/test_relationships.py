@@ -358,6 +358,33 @@ def test_signature_phrase_triggers_and_zero_casual_fp() -> None:
     assert "上语法课" in assembled.messages[0]["content"]
 
 
+def test_ascii_word_boundary_aliases_and_peeled_tonkatsu() -> None:
+    from backend.engine.layer2_context_rag.lorebook import LorebookRetriever
+
+    assets = FileSystemAssetProvider(REPO_ROOT)
+    cfg = assets.get_config()
+    card = assets.list_characters()[0]
+    state = assets.get_initial_state(card.id, "s_ascii")
+    pack = assets.get_relationships(card.id)
+    lore = assets.get_lorebook(card.id)
+    rel_ret = RelationshipRetriever(cfg.pipeline.context_budget.relationships)
+    lore_ret = LorebookRetriever(cfg.pipeline.context_budget.lorebook)
+
+    # Pinyin/code abbreviations match cleanly inside Chinese text
+    assert [e.id for e in rel_ret.retrieve(pack=pack, state=state, query="你觉得lly怎么样")] == ["rel_リーリヤ"]
+    assert [e.id for e in rel_ret.retrieve(pack=pack, state=state, query="聊聊tmr")] == ["rel_手毬"]
+
+    # Word boundary prevents false matches inside ordinary English words
+    assert rel_ret.retrieve(pack=pack, state=state, query="lmao that was funny") == []
+    assert rel_ret.retrieve(pack=pack, state=state, query="please check my resume") == []
+
+    # Peeled-tonkatsu hits both canon relationships AND lore_peeled_tonkatsu
+    katsu_rels = {e.id for e in rel_ret.retrieve(pack=pack, state=state, query="你会吃去炸衣猪排饭吗")}
+    assert {"rel_咲季", "rel_手毬"}.issubset(katsu_rels)
+    katsu_lore = {e.id for e in lore_ret.retrieve(lorebook=lore, state=state, query="你会吃去炸衣猪排饭吗")}
+    assert "lore_peeled_tonkatsu" in katsu_lore
+
+
 def test_kotone_relationships_pack_invariants() -> None:
     rel_path = REPO_ROOT / "characters" / "fujita_kotone" / "relationships.json"
     if not rel_path.exists():

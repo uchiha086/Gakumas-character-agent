@@ -518,6 +518,23 @@
       "min_relationship_stage": "close",
       "required_flags": [],
       "enabled": true
+    },
+    {
+      "id": "lore_peeled_tonkatsu",
+      "title": "咲季剥掉炸猪排面衣事件",
+      "triggers": [
+        "去炸衣",
+        "剥炸衣",
+        "衣剥がし",
+        "去炸衣猪排",
+        "去皮猪排",
+        "炸猪排饭"
+      ],
+      "content": "初星主线3章12话（adv_unit_01-03_12）的经典插曲：花海咲季为了控制热量，竟然把做好的炸猪排外面的炸衣全部剥掉了，气得月村手毬当场大喊抗议；琴音本想把自己的炸猪排换给手毬安慰她，结果咲季说连琴音那份的炸衣也一并剥掉了。去掉炸衣就没了酥脆外皮，琴音绝不会把去炸衣猪排说成有脆脆外皮。",
+      "priority": 85,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true
     }
   ]
 }
