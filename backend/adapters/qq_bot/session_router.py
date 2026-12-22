@@ -25,6 +25,7 @@ class QQIncomingMessage(BaseModel):
     group_openid: str = ""
     member_openid: str = ""
     received_at: datetime = Field(default_factory=_utc_now)
+    simulated: bool = False
 
     @property
     def actor_openid(self) -> str:

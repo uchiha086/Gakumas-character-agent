@@ -113,6 +113,7 @@ class QQBotBridge:
         self.tokenizer = tokenizer
         self.orchestrator = orchestrator
         self.sender = sender
+        self._sim_sender = NoopReplySender()
         self.bindings = bindings or QQBindingStore(
             default_character_id=config.default_character_id,
             bindings_file=config.bindings_file,
@@ -273,6 +274,32 @@ class QQBotBridge:
         )
         return elapsed > self.config.passive_reply_ttl_seconds
 
+    async def _safe_send(self, msg: QQIncomingMessage, text: str, msg_seq: int) -> bool:
+        """Send via the real sender, or the capture sender for console-simulated messages.
+
+        Send failures (e.g. platform 404 invalid group_id) are recorded and swallowed
+        so they can never kill the session worker or raise into console endpoints.
+        """
+        sender = self._sim_sender if msg.simulated else self.sender
+        try:
+            await sender.send_reply(msg, text, msg_seq)
+            return True
+        except Exception as exc:
+            self.telemetry.record(
+                QQInvocationRecord(
+                    event_id=self.telemetry.next_event_id(),
+                    channel_type=msg.channel_type,
+                    session_id=build_session_id(msg, self.config.group_session_scope),
+                    group_openid=msg.group_openid,
+                    actor_openid=msg.actor_openid,
+                    msg_id=msg.msg_id,
+                    kind="error",
+                    reply_preview=text[:120],
+                    error=f"send_reply_failed: {exc}",
+                )
+            )
+            return False
+
     async def handle_incoming(self, msg: QQIncomingMessage) -> None:
         """Non-blocking entrypoint called from botpy event handlers or simulator."""
         if self._closing:
@@ -294,8 +321,11 @@ class QQBotBridge:
         if cmd is not None:
             reply_text = await self._execute_command(session_id, cmd.name, cmd.arg)
             if not self._is_expired(msg):
-                for seq, seg in split_qq_segments(reply_text, self.config.max_segment_chars):
-                    await self.sender.send_reply(msg, seg, seq)
+                cmd_seq = 0
+                for _, seg in split_qq_segments(reply_text, self.config.max_segment_chars):
+                    cmd_seq += 1
+                    if not await self._safe_send(msg, seg, cmd_seq):
+                        break
             self.telemetry.record(
                 QQInvocationRecord(
                     event_id=self.telemetry.next_event_id(),
@@ -321,7 +351,7 @@ class QQBotBridge:
         queue = self._queues[session_id]
         if queue.full():
             if not self._is_expired(msg):
-                await self.sender.send_reply(msg, self.config.queue_full_reply_text, 1)
+                await self._safe_send(msg, self.config.queue_full_reply_text, 1)
             self.telemetry.record(
                 QQInvocationRecord(
                     event_id=self.telemetry.next_event_id(),
@@ -358,6 +388,19 @@ class QQBotBridge:
                 if item is None:
                     return
                 await self._process_item(item)
+            except Exception as exc:
+                # Last-resort guard: one failed turn must never kill the session worker
+                self.telemetry.record(
+                    QQInvocationRecord(
+                        event_id=self.telemetry.next_event_id(),
+                        channel_type=item.msg.channel_type if item else "c2c",
+                        session_id=session_id,
+                        msg_id=item.msg.msg_id if item else "",
+                        kind="error",
+                        user_input=item.clean_text if item else "",
+                        error=f"worker_loop: {exc}",
+                    )
+                )
             finally:
                 queue.task_done()
 
@@ -510,12 +553,14 @@ class QQBotBridge:
                 if sent_count == 0 and not mid_send_expired:
                     # All bubbles sanitized to empty -> fall back to the cleaned full reply
                     for _, seg in split_qq_segments(clean_reply, self.config.max_segment_chars):
+                        if not await self._safe_send(msg, seg, sent_count + 1):
+                            break
                         sent_count += 1
-                        await self.sender.send_reply(msg, seg, sent_count)
             else:
                 for _, seg in split_qq_segments(clean_reply, self.config.max_segment_chars):
+                    if not await self._safe_send(msg, seg, sent_count + 1):
+                        break
                     sent_count += 1
-                    await self.sender.send_reply(msg, seg, sent_count)
 
             turn_count = trace_obj.turn_index if trace_obj else None
             self.telemetry.record(
@@ -590,7 +635,7 @@ class QQBotBridge:
                 )
             )
             if not self._is_expired(msg):
-                await self.sender.send_reply(msg, self.config.busy_reply_text, 1)
+                await self._safe_send(msg, self.config.busy_reply_text, 1)
         finally:
             self._in_flight.discard(session_id)
             self._update_queue_telemetry(session_id, msg, char_id)
@@ -617,8 +662,9 @@ class QQBotBridge:
                 if self._is_expired(msg):
                     return sent, True
             for _, seg in split_qq_segments(text, self.config.max_segment_chars):
+                if not await self._safe_send(msg, seg, sent + 1):
+                    return sent, False
                 sent += 1
-                await self.sender.send_reply(msg, seg, sent)
             first_send = False
         return sent, False
 

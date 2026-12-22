@@ -1330,6 +1330,7 @@ def create_qq_console_app(
                 user_openid=req.actor_openid if req.channel_type == "c2c" else "",
                 group_openid=req.group_openid if req.channel_type == "group" else "",
                 member_openid=req.actor_openid if req.channel_type == "group" else "",
+                simulated=True,
             )
             await bridge.handle_incoming(incoming)
             msg_ids.append(mid)

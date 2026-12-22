@@ -921,3 +921,235 @@ async def test_bridge_sends_bubbles_separately_with_delays_and_switch(
         await orch4.shutdown()
     finally:
         await store.close()
+
+
+class RaisingReplySender:
+    """Simulates the official QQ API rejecting a send (e.g. 404 invalid group_id)."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, int]] = []
+
+    async def send_reply(self, msg: QQIncomingMessage, text: str, msg_seq: int) -> None:
+        self.calls.append((msg.msg_id, msg_seq))
+        raise RuntimeError("qq api 404: invalid group_id")
+
+
+@pytest.mark.asyncio
+async def test_simulated_messages_never_reach_real_sender() -> None:
+    """Console simulator traffic (demo openids) must be captured, not sent to QQ API."""
+    assets = FileSystemAssetProvider(REPO_ROOT)
+    store = SQLiteSessionStore(":memory:")
+    await store.initialize()
+    try:
+        char_id = assets.list_characters()[0].id
+        orch = TurnOrchestrator(assets=assets, store=store, llm_client=ScriptedLLMClient())
+        sender = RaisingReplySender()
+        cfg = QQBotConfig(default_character_id=char_id, bindings_file="")
+        bridge = QQBotBridge(
+            config=cfg,
+            assets=assets,
+            store=store,
+            orchestrator=orch,
+            sender=sender,
+            bindings=QQBindingStore(default_character_id=char_id, bindings_file=None),
+        )
+        await bridge.handle_incoming(
+            QQIncomingMessage(
+                channel_type="group",
+                msg_id="sim_x1",
+                content="<@!bot> 早安",
+                group_openid="grp_demo_001",
+                member_openid="usr_demo_001",
+                simulated=True,
+            )
+        )
+        await bridge.handle_incoming(
+            QQIncomingMessage(
+                channel_type="c2c",
+                msg_id="sim_x2",
+                content="/help",
+                user_openid="usr_demo_001",
+                simulated=True,
+            )
+        )
+        await bridge.drain_all()
+        assert sender.calls == []
+        recs = bridge.telemetry.get_snapshot()["records"]
+        assert any(
+            r["msg_id"] == "sim_x1" and r["kind"] == "reply" and r["reply_segments_count"] >= 1
+            for r in recs
+        )
+        assert any(r["msg_id"] == "sim_x2" and r["kind"] == "command" for r in recs)
+        await bridge.shutdown()
+        await orch.shutdown()
+    finally:
+        await store.close()
+
+
+@pytest.mark.asyncio
+async def test_send_failures_keep_worker_alive_and_never_raise_into_callers() -> None:
+    """API send failures must not kill the session worker nor raise into endpoints."""
+    assets = FileSystemAssetProvider(REPO_ROOT)
+    store = SQLiteSessionStore(":memory:")
+    await store.initialize()
+    try:
+        char_id = assets.list_characters()[0].id
+        orch = TurnOrchestrator(
+            assets=assets, store=store, llm_client=SlowScriptedLLMClient(delay=0.15)
+        )
+        sender = RaisingReplySender()
+        cfg = QQBotConfig(default_character_id=char_id, bindings_file="", max_queue_depth=1)
+        bridge = QQBotBridge(
+            config=cfg,
+            assets=assets,
+            store=store,
+            orchestrator=orch,
+            sender=sender,
+            bindings=QQBindingStore(default_character_id=char_id, bindings_file=None),
+        )
+
+        def grp(mid: str) -> QQIncomingMessage:
+            return QQIncomingMessage(
+                channel_type="group",
+                msg_id=mid,
+                content="<@!bot> 你好",
+                group_openid="g_fail",
+                member_openid="m_fail",
+            )
+
+        # A occupies the worker, B fills the depth-1 queue, C overflows:
+        # the overflow reply send fails but handle_incoming must not raise.
+        await bridge.handle_incoming(grp("qa"))
+        await asyncio.sleep(0.02)
+        await bridge.handle_incoming(grp("qb"))
+        await bridge.handle_incoming(grp("qc"))
+        await bridge.drain_all()
+        assert bridge.telemetry.get_stats().overflow_count >= 1
+        recs = bridge.telemetry.get_snapshot()["records"]
+        reply_ids = {r["msg_id"] for r in recs if r["kind"] == "reply"}
+        assert {"qa", "qb"} <= reply_ids
+        assert any(
+            r["kind"] == "error" and "send_reply_failed" in (r["error"] or "") for r in recs
+        )
+
+        # Worker survived the failures: a later message is still processed.
+        await bridge.handle_incoming(grp("qd"))
+        await bridge.drain_all()
+        reply_ids2 = {
+            r["msg_id"] for r in bridge.telemetry.get_snapshot()["records"] if r["kind"] == "reply"
+        }
+        assert "qd" in reply_ids2
+        await bridge.shutdown()
+        await orch.shutdown()
+    finally:
+        await store.close()
+
+
+@pytest.mark.asyncio
+async def test_botpy_registers_parser_for_non_at_group_events(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """botpy lacks a GROUP_MESSAGE_CREATE parser; without registration every plain
+    group message logs '_parser unknown event'. Guard the adapter-side registration."""
+    pytest.importorskip("botpy")
+    import botpy.connection as botpy_connection
+    from backend.adapters.qq_bot.botpy_client import create_botpy_client
+
+    monkeypatch.chdir(tmp_path)  # keep botpy file log handlers out of the repo
+    assets = FileSystemAssetProvider(REPO_ROOT)
+    store = SQLiteSessionStore(":memory:")
+    await store.initialize()
+    try:
+        char_id = assets.list_characters()[0].id
+        orch = TurnOrchestrator(assets=assets, store=store, llm_client=ScriptedLLMClient())
+        bridge = QQBotBridge(
+            config=QQBotConfig(default_character_id=char_id, bindings_file=""),
+            assets=assets,
+            store=store,
+            orchestrator=orch,
+            sender=NoopReplySender(),
+            bindings=QQBindingStore(default_character_id=char_id, bindings_file=None),
+        )
+        client = create_botpy_client(QQBotConfig(default_character_id=char_id), bridge)
+        assert hasattr(botpy_connection.ConnectionState, "parse_group_message_create")
+        assert hasattr(client, "on_group_message_create")
+        await orch.shutdown()
+    finally:
+        await store.close()
+
+
+def test_group_content_mentions_bot_detection() -> None:
+    from backend.adapters.qq_bot.botpy_client import group_content_mentions_bot
+
+    f = group_content_mentions_bot
+    assert f("<@!999> 今晚吃什么宝宝", "999", "藤田ことね") is True
+    assert f("你好 <@!999> 在吗", "999", "藤田ことね") is True
+    assert f("@藤田ことね 今晚吃什么宝宝", "999", "藤田ことね") is True
+    # Leading @ placeholder with unverifiable target still counts (markup variants)
+    assert f("<@!12345> 早安", "999", "藤田ことね") is True
+    # Plain group chatter and mid-text @ of others must stay ignored
+    assert f("今晚吃什么宝宝", "999", "藤田ことね") is False
+    assert f("大家看 <@!12345> 的说法", "999", "藤田ことね") is False
+    assert f("", "999", "藤田ことね") is False
+
+
+@pytest.mark.asyncio
+async def test_full_reception_group_event_forwards_mentions_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """@-messages delivered as GROUP_MESSAGE_CREATE must reach the bridge exactly once;
+    plain chatter is ignored and duplicate at/full events are deduped."""
+    pytest.importorskip("botpy")
+    from types import SimpleNamespace
+
+    from backend.adapters.qq_bot.botpy_client import create_botpy_client
+
+    monkeypatch.chdir(tmp_path)
+    assets = FileSystemAssetProvider(REPO_ROOT)
+    store = SQLiteSessionStore(":memory:")
+    await store.initialize()
+    try:
+        char_id = assets.list_characters()[0].id
+        orch = TurnOrchestrator(assets=assets, store=store, llm_client=ScriptedLLMClient())
+        sender = NoopReplySender()
+        bridge = QQBotBridge(
+            config=QQBotConfig(default_character_id=char_id, bindings_file=""),
+            assets=assets,
+            store=store,
+            orchestrator=orch,
+            sender=sender,
+            bindings=QQBindingStore(default_character_id=char_id, bindings_file=None),
+        )
+        client = create_botpy_client(QQBotConfig(default_character_id=char_id), bridge)
+        monkeypatch.setattr(
+            type(client),
+            "robot",
+            property(lambda self: SimpleNamespace(id=999, name="藤田ことね")),
+            raising=False,
+        )
+
+        def gmsg(mid: str, content: str) -> Any:
+            return SimpleNamespace(
+                id=mid,
+                content=content,
+                group_openid="g_real",
+                author=SimpleNamespace(member_openid="m_real"),
+            )
+
+        await client.on_group_message_create(gmsg("gm1", "<@!999> 今晚吃什么宝宝"))
+        await client.on_group_message_create(gmsg("gm2", "今天天气不错啊"))
+        # Same message id via the at-event must not produce a second turn
+        await client.on_group_at_message_create(gmsg("gm1", "<@!999> 今晚吃什么宝宝"))
+        # Let the fire-and-forget handle_incoming tasks enqueue before draining
+        await asyncio.sleep(0.05)
+        await bridge.drain_all()
+        recs = bridge.telemetry.get_snapshot()["records"]
+        reply_recs = [r for r in recs if r["kind"] == "reply"]
+        assert len(reply_recs) == 1
+        assert reply_recs[0]["msg_id"] == "gm1"
+        assert reply_recs[0]["session_id"] == "qq_grp_g_real_m_real"
+        assert not any(r["msg_id"] == "gm2" for r in recs)
+        await bridge.shutdown()
+        await orch.shutdown()
+    finally:
+        await store.close()
