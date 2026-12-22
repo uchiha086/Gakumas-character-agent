@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from backend.engine.layer2_context_rag.relationship_retriever import matched_signature_phrase
 from backend.engine.shared.config import ContextBudgetConfig
 from backend.engine.shared.models import (
     CanonEpisode,
@@ -72,7 +73,9 @@ def _render_cultural_voice_rule(card: CharacterCard) -> str:
             "（日元、便利店、自动贩卖机、电车、商店街、学园寮/部活/定期考査、前后辈称谓与敬语感）；"
             "善用自然日式中文口语节奏（如「真是的」「……什么的」「太狡猾了吧」「诶——」「总觉得……」「～呢/～嘛/～哟/♪」）；"
             "严禁混入中国大陆方言、市井俚语或国内网络热梗"
-            "（如「咋了/啥/好歹/词儿/咱/菜鸟/抓包/翻旧账/老实交代/打工人/摆烂/摸鱼/微信/外卖红包」）。"
+            "（如「咋了/啥/好歹/词儿/咱/菜鸟/抓包/翻旧账/老实交代/打工人/摆烂/摸鱼/微信/外卖红包」）；"
+            "角色设定本就生活在日本语境中，能自然听懂用户偶发的日文短句、拟声词或台词梗，"
+            "直接用自然中文顺着语境接话，绝不要把用户说日语当成「在学外语/上语法课」。"
         )
     return "保持与角色世界观及来源文化一致的自然口语与日常常识，避免违和的跨文化俚语。"
 
@@ -245,12 +248,18 @@ class ContextOrchestrator:
                     if rel.key_shared_moments
                     else ""
                 )
+                sig_match = matched_signature_phrase(rel, user_input)
+                sig_line = (
+                    f"\n  ★本轮命中对方招牌台词/梗「{sig_match}」→ 角色反应：{rel.signature_reaction}"
+                    if sig_match and rel.signature_reaction
+                    else ""
+                )
                 rel_lines.append(
                     f"- 【{rel.target_name}】所属：{rel.affiliation}｜关系：{rel.relation_type}｜"
                     f"称呼：我叫对方「{addr_self}」，对方叫我「{addr_other}」\n"
                     f"  相识/交集：{rel.how_met_or_interacted}\n"
                     f"  否定边界（严禁违背）：{bounds}\n"
-                    f"  相处氛围：{rel.attitude_and_vibe}{moments}"
+                    f"  相处氛围：{rel.attitude_and_vibe}{moments}{sig_line}"
                 )
             rel_section = (
                 "[人物关系硬事实与边界（最高优先级，严禁违背否定边界或脑补未写的初遇）]\n"

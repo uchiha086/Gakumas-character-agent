@@ -46,6 +46,15 @@
           "type": "array",
           "items": { "type": "string", "minLength": 1 }
         },
+        "signature_phrases": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 2 },
+          "default": []
+        },
+        "signature_reaction": {
+          "type": "string",
+          "default": ""
+        },
         "affiliation": { "type": "string", "minLength": 1 },
         "relation_type": { "type": "string", "minLength": 1 },
         "address_forms": {
