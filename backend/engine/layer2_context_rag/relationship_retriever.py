@@ -1,11 +1,16 @@
 """Layer 2 pure-engine Structured Relationship Retriever & canon-hit filter.
 
-Matches target_name and >=2-char aliases independently of Lorebook max_entries,
-respects stage/flag gates, and filters unrelated dramatic canon episodes when the
-user asks a relationship-origin or familiarity question.
+Features:
+  - CJK Simplified/Traditional/Japanese Kanji normalization so queries match
+    regardless of glyph variant (e.g. "美铃" <-> "美鈴", "筱泽" <-> "篠澤").
+  - Exact matching over target_name and >=2-char aliases independently of Lorebook.
+  - Lightweight 2-char surname fuzzy fallback for typos / homophone nicknames.
+  - Stage/flag gating and canon-hit filtering on relationship-origin queries.
 """
 
 from __future__ import annotations
+
+import re
 
 from backend.engine.shared.config import RelationshipsBudgetConfig
 from backend.engine.shared.models import (
@@ -18,6 +23,93 @@ from backend.engine.shared.models import (
 
 _STAGE_RANK = {stage: idx for idx, stage in enumerate(STAGE_ORDER)}
 
+# Common JP/Traditional Kanji -> Simplified Chinese normalization for robust matching
+_CJK_NORM_TABLE = str.maketrans(
+    {
+        "鈴": "铃",
+        "澤": "泽",
+        "広": "广",
+        "廣": "广",
+        "雲": "云",
+        "會": "会",
+        "長": "长",
+        "學": "学",
+        "園": "园",
+        "撫": "抚",
+        "藍": "蓝",
+        "輩": "辈",
+        "醬": "酱",
+        "實": "实",
+        "実": "实",
+        "櫻": "樱",
+        "桜": "樱",
+        "國": "国",
+        "島": "岛",
+        "愛": "爱",
+        "華": "华",
+        "麗": "丽",
+        "優": "优",
+        "陽": "阳",
+        "風": "风",
+        "東": "东",
+        "龍": "龙",
+        "亞": "亚",
+        "紗": "纱",
+        "凜": "凛",
+        "蒼": "苍",
+        "蓮": "莲",
+        "響": "响",
+        "遙": "遥",
+        "結": "结",
+        "繪": "绘",
+        "織": "织",
+        "眞": "真",
+        "來": "来",
+        "師": "师",
+        "車": "车",
+        "電": "电",
+        "葉": "叶",
+        "門": "门",
+        "開": "开",
+        "關": "关",
+        "問": "问",
+        "間": "间",
+        "飛": "飞",
+        "鳥": "鸟",
+        "鳴": "鸣",
+        "銀": "银",
+        "鐵": "铁",
+        "鏡": "镜",
+        "聲": "声",
+        "聽": "听",
+        "語": "语",
+        "話": "话",
+        "說": "说",
+        "讀": "读",
+        "見": "见",
+        "觀": "观",
+        "親": "亲",
+        "覺": "觉",
+        "頭": "头",
+        "顔": "颜",
+        "題": "题",
+        "飯": "饭",
+        "館": "馆",
+        "駅": "站",
+        "姫": "姬",
+        "倉": "仓",
+        "篠": "筱",
+        "緒": "绪",
+    }
+)
+
+_CJK_SURNAME_RE = re.compile(r"^[\u4e00-\u9fff]{2}")
+
+
+def _normalize_text(text: str, *, case_sensitive: bool = False) -> str:
+    norm = text.translate(_CJK_NORM_TABLE)
+    return norm if case_sensitive else norm.lower()
+
 
 def _candidate_terms(entry: RelationshipEntry) -> list[str]:
     raw_terms = [entry.target_name, *entry.aliases]
@@ -25,12 +117,31 @@ def _candidate_terms(entry: RelationshipEntry) -> list[str]:
     seen: set[str] = set()
     for t in raw_terms:
         s = t.strip()
-        # Guard against 1-char false substring hits (e.g. "燕" matching "燕子", "广" matching "广场")
         if len(s) < 2 or s in seen:
             continue
         seen.add(s)
         terms.append(s)
     return terms
+
+
+def _is_eligible(entry: RelationshipEntry, state: CharacterState, respect_stage_gates: bool) -> bool:
+    if not entry.enabled:
+        return False
+    if respect_stage_gates:
+        current_stage_rank = _STAGE_RANK.get(state.relationship_stage, 0)
+        req_rank = _STAGE_RANK.get(entry.min_relationship_stage, 0)
+        if current_stage_rank < req_rank:
+            return False
+        if any(not bool(state.custom_flags.get(flag)) for flag in entry.required_flags):
+            return False
+    return True
+
+
+def _extract_surname(target_name: str) -> str:
+    norm = _normalize_text(target_name.strip(), case_sensitive=False)
+    if len(norm) >= 3 and _CJK_SURNAME_RE.match(norm):
+        return norm[:2]
+    return ""
 
 
 class RelationshipRetriever:
@@ -50,23 +161,14 @@ class RelationshipRetriever:
         if not self._config.enabled or not pack.entries or not query.strip():
             return []
 
-        haystack = query if self._config.case_sensitive else query.lower()
-        current_stage_rank = _STAGE_RANK.get(state.relationship_stage, 0)
-
+        haystack = _normalize_text(query, case_sensitive=self._config.case_sensitive)
         hits: list[tuple[int, int, str, RelationshipEntry]] = []
         for entry in pack.entries:
-            if not entry.enabled:
+            if not _is_eligible(entry, state, self._config.respect_stage_gates):
                 continue
-            if self._config.respect_stage_gates:
-                req_rank = _STAGE_RANK.get(entry.min_relationship_stage, 0)
-                if current_stage_rank < req_rank:
-                    continue
-                if any(not bool(state.custom_flags.get(flag)) for flag in entry.required_flags):
-                    continue
-
             best_len = 0
             for term in _candidate_terms(entry):
-                needle = term if self._config.case_sensitive else term.lower()
+                needle = _normalize_text(term, case_sensitive=self._config.case_sensitive)
                 if needle in haystack and len(needle) > best_len:
                     best_len = len(needle)
             if best_len > 0:
@@ -74,6 +176,39 @@ class RelationshipRetriever:
 
         hits.sort(key=lambda item: (-item[0], -item[1], item[2]))
         return [item[3] for item in hits[: self._config.max_entries]]
+
+    def retrieve_with_hints(
+        self,
+        *,
+        pack: RelationshipsPack,
+        state: CharacterState,
+        query: str,
+    ) -> tuple[list[RelationshipEntry], list[RelationshipEntry]]:
+        """Return (exact_hits, fuzzy_surname_hints) with CJK normalization."""
+        exact_hits = self.retrieve(pack=pack, state=state, query=query)
+        if not self._config.enabled or not pack.entries or not query.strip():
+            return exact_hits, []
+
+        remaining = self._config.max_entries - len(exact_hits)
+        if remaining <= 0:
+            return exact_hits, []
+
+        haystack = _normalize_text(query, case_sensitive=self._config.case_sensitive)
+        exact_ids = {e.id for e in exact_hits}
+        covered_surnames = {sn for e in exact_hits if (sn := _extract_surname(e.target_name))}
+
+        fuzzy: list[tuple[int, str, RelationshipEntry]] = []
+        for entry in pack.entries:
+            if entry.id in exact_ids or not _is_eligible(entry, state, self._config.respect_stage_gates):
+                continue
+            surname = _extract_surname(entry.target_name)
+            if not surname or surname in covered_surnames:
+                continue
+            if surname in haystack:
+                fuzzy.append((entry.priority, entry.id, entry))
+
+        fuzzy.sort(key=lambda item: (-item[0], item[1]))
+        return exact_hits, [item[2] for item in fuzzy[:remaining]]
 
 
 def filter_canon_hits_for_relationship_query(
@@ -89,13 +224,16 @@ def filter_canon_hits_for_relationship_query(
     match_terms: set[str] = set()
     for rel in rel_hits:
         for term in _candidate_terms(rel):
-            match_terms.add(term.lower())
+            match_terms.add(_normalize_text(term, case_sensitive=False))
     if not match_terms:
         return canon_hits
 
     filtered: list[CanonEpisode] = []
     for ep in canon_hits:
-        blob = " ".join([ep.title, ep.summary, *ep.participants, *ep.entities]).lower()
+        blob = _normalize_text(
+            " ".join([ep.title, ep.summary, *ep.participants, *ep.entities]),
+            case_sensitive=False,
+        )
         if any(t in blob for t in match_terms):
             filtered.append(ep)
             if len(filtered) >= max_supporting:

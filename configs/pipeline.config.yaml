@@ -175,7 +175,7 @@ group_chat:
 output_bubbles:
   enabled: true
   max_bubbles: 3
-  min_split_chars: 28
+  min_split_chars: 36
   base_delay_ms: 420
   per_char_delay_ms: 28
   max_delay_ms: 1400

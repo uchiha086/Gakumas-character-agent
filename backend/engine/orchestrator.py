@@ -360,13 +360,12 @@ class TurnOrchestrator:
             else []
         )
         lore_titles = [e.title for e in lore_hits]
-        rel_hits: list[RelationshipEntry] = (
-            self._relationships.retrieve(
+        rel_hits: list[RelationshipEntry] = []
+        fuzzy_rel_hits: list[RelationshipEntry] = []
+        if not pre_res.deflect_in_character and route.intent != "meta_attack":
+            rel_hits, fuzzy_rel_hits = self._relationships.retrieve_with_hints(
                 pack=relationships_pack, state=working_state, query=query
             )
-            if not pre_res.deflect_in_character and route.intent != "meta_attack"
-            else []
-        )
         profile_slots: list[UserProfileSlot] = []
         milestones: list[Milestone] = []
         if self._mem is not None:
@@ -377,7 +376,7 @@ class TurnOrchestrator:
         episodic_hits: list[MemorySnippet] = []
         rag_metrics = RagRetrievalMetrics(
             lorebook_hits=lore_titles,
-            relationship_hits=[r.target_name for r in rel_hits],
+            relationship_hits=[r.target_name for r in (*rel_hits, *fuzzy_rel_hits)],
             embedding_top1_cosine=round(top1_cosine or 0.0, 4),
         )
         want_canon = (
@@ -429,8 +428,10 @@ class TurnOrchestrator:
                 query=query,
                 precomputed_query_vector=query_vector,
             )
-            if rel_hits and re.search(cfg.gates.relationship_origin_question, query):
-                canon_hits = filter_canon_hits_for_relationship_query(canon_hits, rel_hits)
+            if (rel_hits or fuzzy_rel_hits) and re.search(cfg.gates.relationship_origin_question, query):
+                canon_hits = filter_canon_hits_for_relationship_query(
+                    canon_hits, [*rel_hits, *fuzzy_rel_hits]
+                )
                 kept_ids = {ep.id for ep in canon_hits}
                 canon_hit_traces = [tr for tr in canon_hit_traces if tr.episode_id in kept_ids]
             rag_metrics.canon_story_hits = canon_hit_traces
@@ -470,6 +471,7 @@ class TurnOrchestrator:
                 time_delta=td_info, time_delta_text=td_text, execution_path=route.execution_path,
                 lorebook_hits=lore_hits, episodic_hits=episodic_hits, canon_hits=canon_hits,
                 relationship_hits=rel_hits,
+                fuzzy_relationship_hits=fuzzy_rel_hits,
                 style_hits=style_hits, group_context=group_context,
                 speaker_policy=speaker_policy,
                 max_recent_group_messages=cfg.pipeline.group_chat.max_recent_group_messages,
