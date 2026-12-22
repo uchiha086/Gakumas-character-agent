@@ -232,9 +232,14 @@ class StreamingBufferGate:
                     m = _EXPR_TAG_RE.match(candidate)
                     if m and m.group(1) in self._allowed_exprs:
                         self._emit_expr(m.group(1), False, out)
-                    else:
+                        self._body_buf += s[close_idx + 1 :].lstrip()
+                    elif candidate.lower().startswith("[expr:"):
                         self._emit_expr("neutral", True, out)
-                    self._body_buf += s[close_idx + 1 :].lstrip()
+                        self._body_buf += s[close_idx + 1 :].lstrip()
+                    else:
+                        # Ordinary leading bracket text (e.g. "[套餐A]挺划算的"): keep verbatim!
+                        self._emit_expr("neutral", True, out)
+                        self._body_buf += s
                     self._expr_buf = ""
                     self._stage = "buffer"
                     continue

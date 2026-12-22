@@ -70,8 +70,8 @@ def _render_output_language_rule(card: CharacterCard) -> str:
 def _render_cultural_voice_rule(card: CharacterCard) -> str:
     if card.source_culture == "ja" and card.output_language == "zh":
         return (
-            "保持纯正日本动画/轻小说官方中文化口语感与日本日常常识"
-            "（日元、便利店、自动贩卖机、电车、商店街、学园寮/部活/定期考査、前后辈称谓与敬语感）；"
+            "保持纯正日本动画/轻小说官方中文化口语感与角色所处日系日常常识"
+            "（日元、便利店、自动贩卖机、电车、商店街、前后辈或上下级称谓与敬语感）；"
             "善用自然日式中文口语节奏（如「真是的」「……什么的」「太狡猾了吧」「诶——」「总觉得……」「～呢/～嘛/～哟/♪」）；"
             "严禁混入中国大陆方言、市井俚语或国内网络热梗"
             "（如「咋了/啥/好歹/词儿/咱/菜鸟/抓包/翻旧账/老实交代/打工人/摆烂/摸鱼/微信/外卖红包」）；"
@@ -317,7 +317,7 @@ class ContextOrchestrator:
                 f"[群聊模式与最近对话流（{grp_title}严禁混淆不同发言人）]\n"
                 "群聊社交姿态：公开群聊面向群友/粉丝，保持角色平时的亲和力与活泼接话感，"
                 "不要套用私聊初见的警惕防备或审问口吻（勿连环反问「你问这个干嘛/是不是听到了什么」）；"
-                "除非当前发言人明确是专属搭档/制作人，否则按普通群友自然互动。\n"
+                "除非当前发言人明确是角色的专属搭档或亲密对象，否则按普通群友自然互动。\n"
                 f"{group_body}\n\n"
             )
             spk = group_context.speaker_name or "群友"
@@ -420,8 +420,24 @@ class ContextOrchestrator:
         cur_style = list(style_hits or [])
         cur_mem = list(episodic_hits)
         cur_tools = list(observations or [])
+        cur_profiles = list(profile_slots or [])
+        cur_milestones = list(milestones or [])
+        cur_rel = list(relationship_hits or [])
+        cur_fuzzy_rel = list(fuzzy_relationship_hits or [])
+        cur_group = (
+            group_context.model_copy(
+                update={"recent_messages": list(group_context.recent_messages[-max_recent_group_messages:])}
+            )
+            if group_context is not None
+            else None
+        )
         trimmed: list[str] = []
         max_tokens = self._budget.max_total_tokens
+
+        # Hoist invariant prefix + history token counts out of the trimming loop (O(N) once!)
+        fixed_tokens = sum(estimate_tokens_cjk_v21(m["content"]) for m in frozen_prefix) + sum(
+            estimate_tokens_cjk_v21(m["content"]) for m in history_msgs
+        )
 
         def _build_and_count() -> tuple[str, int]:
             tail_str = self.build_ephemeral_tail(
@@ -433,30 +449,28 @@ class ContextOrchestrator:
                 episodic_hits=cur_mem,
                 deflect_in_character=deflect_in_character,
                 next_turn_anchor=next_turn_anchor,
-                profile_slots=profile_slots,
-                milestones=milestones,
-                relationship_hits=relationship_hits,
-                fuzzy_relationship_hits=fuzzy_relationship_hits,
+                profile_slots=cur_profiles,
+                milestones=cur_milestones,
+                relationship_hits=cur_rel,
+                fuzzy_relationship_hits=cur_fuzzy_rel,
                 canon_hits=cur_canon,
                 style_hits=cur_style,
                 voice_plan=voice_plan,
-                group_context=group_context,
+                group_context=cur_group,
                 max_recent_group_messages=max_recent_group_messages,
                 retry_feedback=retry_feedback,
                 observations=cur_tools,
                 now=now,
             )
-            total = sum(estimate_tokens_cjk_v21(m["content"]) for m in frozen_prefix)
-            total += sum(estimate_tokens_cjk_v21(m["content"]) for m in history_msgs)
-            total += estimate_tokens_cjk_v21(tail_str)
-            return tail_str, total
+            return tail_str, fixed_tokens + estimate_tokens_cjk_v21(tail_str)
 
         tail, est_tokens = _build_and_count()
         while est_tokens > max_tokens and cur_tools:
             cur_tools.pop()
             trimmed.append("tool_observation")
             tail, est_tokens = _build_and_count()
-        # Routine truncation order: episodic_memory -> lorebook_low_priority (NEVER rolling_summary!)
+        # Routine truncation order: episodic_memory -> canon -> style -> lore -> group -> rel -> milestones -> profiles
+        # (NEVER cut frozen rolling_summary!)
         while est_tokens > max_tokens and cur_mem:
             dropped = cur_mem.pop()
             trimmed.append(f"episodic:{dropped.memory_id}")
@@ -473,6 +487,39 @@ class ContextOrchestrator:
             dropped_lore = cur_lore.pop()
             trimmed.append(f"lore:{dropped_lore.id}")
             tail, est_tokens = _build_and_count()
+        while est_tokens > max_tokens and cur_group is not None and cur_group.recent_messages:
+            cur_group.recent_messages.pop(0)
+            trimmed.append("group_msg:oldest")
+            tail, est_tokens = _build_and_count()
+        while est_tokens > max_tokens and cur_fuzzy_rel:
+            dropped_frel = cur_fuzzy_rel.pop()
+            trimmed.append(f"fuzzy_rel:{dropped_frel.id}")
+            tail, est_tokens = _build_and_count()
+        while est_tokens > max_tokens and cur_rel:
+            dropped_rel = cur_rel.pop()
+            trimmed.append(f"rel:{dropped_rel.id}")
+            tail, est_tokens = _build_and_count()
+        while est_tokens > max_tokens and cur_milestones:
+            dropped_ms = cur_milestones.pop()
+            trimmed.append(f"milestone:{dropped_ms.id}")
+            tail, est_tokens = _build_and_count()
+        while est_tokens > max_tokens and cur_profiles:
+            dropped_prof = cur_profiles.pop()
+            trimmed.append(f"profile:{dropped_prof.key}")
+            tail, est_tokens = _build_and_count()
+        if est_tokens > max_tokens and fixed_tokens < max_tokens:
+            # Final hard safety cap: truncate non-user-message prefix of tail while preserving <user_message>
+            marker = "<user_message>"
+            marker_idx = tail.rfind(marker)
+            user_block = tail[marker_idx:] if marker_idx != -1 else tail
+            avail_tokens = max(0, max_tokens - fixed_tokens - estimate_tokens_cjk_v21(user_block) - 12)
+            if marker_idx > 0 and avail_tokens > 0:
+                keep_chars = max(0, int(avail_tokens / 0.85))
+                tail = tail[:keep_chars].rstrip() + "\n…\n\n" + user_block
+            else:
+                tail = user_block
+            est_tokens = fixed_tokens + estimate_tokens_cjk_v21(tail)
+            trimmed.append("tail:hard_cap")
 
         messages = [*frozen_prefix, *history_msgs, {"role": "user", "content": tail}]
         return AssembledPrompt(

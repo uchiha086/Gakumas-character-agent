@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from backend.engine.shared.config import VoiceGuidanceConfig
 from backend.engine.shared.models import (
+    AudienceRegister,
     CharacterState,
     GroupContext,
     RelationshipEntry,
@@ -23,24 +24,28 @@ def _infer_audience_key(
     *,
     group_context: GroupContext | None,
     relationship_hits: list[RelationshipEntry],
-    available_keys: set[str],
+    registers: dict[str, AudienceRegister],
 ) -> str:
+    if not registers:
+        return ""
     if group_context is not None and group_context.mode == "group":
-        if group_context.speaker_name and "制作人" in group_context.speaker_name and "producer" in available_keys:
-            return "producer"
-        if "group_public" in available_keys:
+        speaker = group_context.speaker_name or ""
+        if speaker:
+            for reg_key, reg in registers.items():
+                if reg.match_speaker_keywords and any(k in speaker for k in reg.match_speaker_keywords):
+                    return reg_key
+        if "group_public" in registers:
             return "group_public"
     for rel in relationship_hits:
         rel_blob = f"{rel.relation_type} {rel.affiliation}"
-        if any(k in rel_blob for k in ("前辈", "会长", "副会长", "老师", "寮长", "书记")) and "senpais" in available_keys:
-            return "senpais"
-        if any(k in rel_blob for k in ("家人", "妹", "弟")) and "family" in available_keys:
-            return "family"
-        if any(k in rel_blob for k in ("同班", "队友", "同学")) and "peers" in available_keys:
-            return "peers"
-    if "producer" in available_keys:
-        return "producer"
-    return next(iter(available_keys), "producer")
+        for reg_key, reg in registers.items():
+            if reg.match_relation_keywords and any(k in rel_blob for k in reg.match_relation_keywords):
+                return reg_key
+    # Default to the first register declaring speaker keywords (primary counterpart), else first key
+    for reg_key, reg in registers.items():
+        if reg.match_speaker_keywords:
+            return reg_key
+    return next(iter(registers))
 
 
 def _format_director_cue(policy: VoicePolicy) -> str:
@@ -137,7 +142,7 @@ class VoiceGuidanceEngine:
         aud_key = _infer_audience_key(
             group_context=group_context,
             relationship_hits=rel_list,
-            available_keys=set(pack.audience_registers.keys()),
+            registers=pack.audience_registers,
         )
         aud_reg = pack.audience_registers.get(aud_key)
         aud_cue = aud_reg.style_cue if aud_reg is not None else ""

@@ -49,7 +49,7 @@ def test_per_character_jieba_isolation_and_stopword_filtering() -> None:
 async def test_layer1_vector_reuse_and_three_tier_injection() -> None:
     assets = FileSystemAssetProvider(REPO_ROOT)
     tok = PerCharacterJiebaTokenizer()
-    card = assets.list_characters()[0]
+    card = assets.get_character_card("fujita_kotone")
     lore = assets.get_lorebook(card.id)
     tok.load_character_terms(card.id, [e.title for e in lore.entries] + [t for e in lore.entries for t in e.triggers])
 
@@ -117,7 +117,7 @@ async def test_post_turn_analyzer_governance_dedup_flags_ttl_and_consolidation()
         },
     )
     cfg = assets.get_config()
-    card = assets.list_characters()[0]
+    card = assets.get_character_card("fujita_kotone")
     lore = assets.get_lorebook(card.id)
     store = SQLiteSessionStore(":memory:", tokenizer=PerCharacterJiebaTokenizer())
     await store.initialize()
@@ -249,7 +249,7 @@ async def test_real_bge_eval_rag_retrieval_24_queries() -> None:
 
     assets = FileSystemAssetProvider(REPO_ROOT)
     cfg = assets.get_config()
-    card = assets.list_characters()[0]
+    card = assets.get_character_card("fujita_kotone")
     lore = assets.get_lorebook(card.id)
 
     tok = PerCharacterJiebaTokenizer()

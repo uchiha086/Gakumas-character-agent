@@ -87,6 +87,16 @@
         "sample_endings": {
           "type": "array",
           "items": { "type": "string" }
+        },
+        "match_speaker_keywords": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": []
+        },
+        "match_relation_keywords": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": []
         }
       }
     },

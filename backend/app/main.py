@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import uuid
 from collections.abc import AsyncIterator
@@ -253,8 +254,8 @@ def create_app(
                     await style_store.ensure_indexed(card.id)
                     await voice_store.ensure_indexed(card.id)
             except Exception:
-                # Allow server boot even if model download is unavailable offline
-                pass
+                # Allow server boot even if model download is unavailable offline, but log visibly
+                logging.getLogger(__name__).warning("startup_warmup_failed", exc_info=True)
         try:
             yield
         finally:
@@ -331,7 +332,7 @@ def create_app(
         except SessionNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-        if req.session_id in orchestrator._active_sessions:
+        if orchestrator.is_session_active(req.session_id):
             raise HTTPException(
                 status_code=409,
                 detail=f"Session '{req.session_id}' already has an active turn.",
@@ -403,6 +404,12 @@ def create_app(
             await store.get_state(session_id)
         except SessionNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+        if orchestrator.is_session_active(session_id):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Session '{session_id}' already has an active turn.",
+            )
 
         disconnected = asyncio.Event()
 

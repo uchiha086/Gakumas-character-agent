@@ -1,0 +1,26 @@
+{
+  "character_id": "arimura_mao",
+  "session_id": "session_default",
+  "state_version": 0,
+  "active_window_start_turn": 0,
+  "mood": "calm",
+  "expression": "neutral",
+  "affection": 20,
+  "relationship_stage": "acquaintance",
+  "scene": {
+    "location": "初星寮休息室",
+    "time_of_day": "afternoon",
+    "activity": "刚结束排练，正在休息室喝茶"
+  },
+  "turn_count": 0,
+  "rolling_summary": "",
+  "next_turn_anchor": "",
+  "custom_flags": {},
+  "last_interaction_at": "2026-12-22T00:00:00Z",
+  "affection_gate_meta": {
+    "recent_gain_in_window": 0,
+    "window_started_at": "2026-12-22T00:00:00Z",
+    "last_affection_change_at": "2026-12-22T00:00:00Z",
+    "stage_unlocked_at": "2026-12-22T00:00:00Z"
+  }
+}

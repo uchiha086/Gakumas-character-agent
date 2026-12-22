@@ -10,6 +10,7 @@ Guarantees:
 from __future__ import annotations
 
 import asyncio
+import time
 from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -31,7 +32,8 @@ class PerSessionAsyncQueue:
     def __init__(self, *, max_events_per_session: int = 100) -> None:
         self._queues: dict[str, asyncio.Queue[_QueuedJob | None]] = {}
         self._workers: dict[str, asyncio.Task[None]] = {}
-        self._event_counter = 0
+        # Epoch-millisecond scaled counter stays strictly monotonic across server restarts
+        self._event_counter = int(time.time() * 1000) * 1000
         self._history: dict[str, deque[SessionAsyncEvent]] = {}
         self._subscribers: dict[str, list[asyncio.Queue[SessionAsyncEvent]]] = {}
         self._max_events = max_events_per_session

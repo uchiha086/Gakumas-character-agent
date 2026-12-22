@@ -22,7 +22,7 @@ async def test_time_delta_sync_commit_on_low_info_and_consume_once_anchor() -> N
     try:
         llm = ScriptedLLMClient()
         orch = TurnOrchestrator(assets=assets, store=store, llm_client=llm)
-        char_id = assets.list_characters()[0].id
+        char_id = assets.get_character_card("fujita_kotone").id
         init = assets.get_initial_state(char_id, "s_td")
         init.mood = "annoyed"
         init.last_interaction_at = datetime(2026, 12, 21, 15, 0, tzinfo=timezone.utc)
@@ -87,7 +87,7 @@ async def test_disconnect_pre_flush_discards_turn() -> None:
     await store.initialize()
     try:
         orch = TurnOrchestrator(assets=assets, store=store, llm_client=ScriptedLLMClient())
-        char_id = assets.list_characters()[0].id
+        char_id = assets.get_character_card("fujita_kotone").id
         await store.create_session(assets.get_initial_state(char_id, "s_disc"))
 
         async def always_disc() -> bool:
@@ -112,7 +112,7 @@ def test_state_transition_gate_asymmetric_and_hysteresis() -> None:
     assets = FileSystemAssetProvider(REPO_ROOT)
     cfg = assets.get_config()
     gate = StateTransitionGate(cfg)
-    char_id = assets.list_characters()[0].id
+    char_id = assets.get_character_card("fujita_kotone").id
 
     st = assets.get_initial_state(char_id, "s_gate")
     st.affection = 40.0

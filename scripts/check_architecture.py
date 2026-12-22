@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import json
 import sys
 from pathlib import Path
 
@@ -137,6 +138,41 @@ def _discover_character_ids(characters_dir: Path) -> set[str]:
     }
 
 
+def _discover_character_names(characters_dir: Path) -> set[str]:
+    names: set[str] = set()
+    if not characters_dir.exists():
+        return names
+    for entry in characters_dir.iterdir():
+        card_path = entry / "character_card.json"
+        if entry.is_dir() and not entry.name.startswith(".") and card_path.exists():
+            try:
+                data = json.loads(card_path.read_text(encoding="utf-8"))
+                name = str(data.get("name", "")).strip()
+                if len(name) >= 2:
+                    names.add(name)
+            except Exception:
+                continue
+    return names
+
+
+def check_prompts_decontamination(prompts_dir: Path, characters_dir: Path) -> list[str]:
+    if not prompts_dir.exists():
+        return []
+    forbidden = _discover_character_ids(characters_dir) | _discover_character_names(characters_dir)
+    if not forbidden:
+        return []
+    violations: list[str] = []
+    for md_file in sorted(prompts_dir.glob("*.md")):
+        text = md_file.read_text(encoding="utf-8")
+        rel_label = str(md_file.relative_to(ROOT))
+        for term in sorted(forbidden):
+            if term in text:
+                violations.append(
+                    f"{rel_label}: hardcoded character id/name '{term}' inside generic prompts/"
+                )
+    return violations
+
+
 def check_backend_ast(backend_engine_dir: Path, characters_dir: Path) -> tuple[list[str], int]:
     """Validate all Python files under backend/engine/. Returns (violations, files_checked)."""
     if not backend_engine_dir.exists():
@@ -145,7 +181,7 @@ def check_backend_ast(backend_engine_dir: Path, characters_dir: Path) -> tuple[l
     if not py_files:
         return [], 0
 
-    character_ids = _discover_character_ids(characters_dir)
+    character_tokens = _discover_character_ids(characters_dir) | _discover_character_names(characters_dir)
     violations: list[str] = []
     for py_file in py_files:
         rel_parts = py_file.relative_to(backend_engine_dir).parts
@@ -157,7 +193,7 @@ def check_backend_ast(backend_engine_dir: Path, characters_dir: Path) -> tuple[l
                 source=source,
                 rel_label=rel_label,
                 current_layer=current_layer,
-                character_ids=character_ids,
+                character_ids=character_tokens,
             )
         )
     return violations, len(py_files)
@@ -198,6 +234,13 @@ def run_self_test() -> int:
             "layer2_context_rag",
             'DEFAULT_CHAR = "demo_char"\n',
             {"demo_char"},
+            True,
+        ),
+        (
+            "invalid_hardcoded_char_name",
+            "layer2_context_rag",
+            'GREETING = "示例角色"\n',
+            {"demo_char", "示例角色"},
             True,
         ),
     ]
@@ -260,6 +303,12 @@ def run_checks() -> int:
         errors.extend(ast_violations)
     else:
         print(f"[PASS] backend/engine/ AST boundary check ({checked_count} files)")
+
+    prompt_violations = check_prompts_decontamination(ROOT / "prompts", CHARACTERS_DIR)
+    if prompt_violations:
+        errors.extend(prompt_violations)
+    else:
+        print("[PASS] prompts/ character-decontamination check")
 
     if errors:
         print("\nArchitecture check failed:", file=sys.stderr)

@@ -216,6 +216,8 @@ class AudienceRegister(BaseModel):
     median_chars: float = 20.0
     style_cue: str = ""
     sample_endings: list[str] = Field(default_factory=list)
+    match_speaker_keywords: list[str] = Field(default_factory=list)
+    match_relation_keywords: list[str] = Field(default_factory=list)
 
 
 class VoiceFingerprint(BaseModel):
@@ -232,7 +234,7 @@ class VoicePolicy(BaseModel):
     label: str
     trigger_keywords: list[str] = Field(default_factory=list)
     situation_summary: str = ""
-    audience_default: str = "producer"
+    audience_default: str = ""
     target_sentences: str = "1~2句短句"
     target_chars_range: list[int] = Field(default_factory=lambda: [8, 42])
     acting_beats: list[str] = Field(default_factory=list)
@@ -259,7 +261,7 @@ class VoiceModelPack(BaseModel):
 
 class VoiceGuidancePlan(BaseModel):
     policy: VoicePolicy
-    audience_key: str = "producer"
+    audience_key: str = ""
     audience_cue: str = ""
     director_cue: str = ""
     demo_pairs: list[VoiceDialoguePair] = Field(default_factory=list)
@@ -355,7 +357,7 @@ EpisodicCategory = Literal[
     "user_profile", "shared_event", "promise", "preference", "emotional_milestone"
 ]
 EpisodicSource = Literal["user_fact", "mutual_promise"]
-EpisodicStatus = Literal["active", "consolidated", "expired"]
+EpisodicStatus = Literal["active", "consolidated", "expired", "forgotten"]
 
 
 class UserProfileSlot(BaseModel):
@@ -423,6 +425,7 @@ class RagRetrievalMetrics(BaseModel):
     style_exemplar_hits: list[StyleHitTrace] = Field(default_factory=list)
     voice_policy_id: str = ""
     style_rewritten: bool = False
+    style_rewrite_error: str = ""
 
 
 class ProfileSlotUpdateProposal(BaseModel):
@@ -463,8 +466,15 @@ class OocReviewProposal(BaseModel):
     next_turn_anchor: str = ""
 
 
+class ForgetProposal(BaseModel):
+    target: str
+    evidence: str = ""
+
+
 class PostTurnAnalysisResult(BaseModel):
     profile_slot_updates: list[ProfileSlotUpdateProposal] = Field(default_factory=list)
+    forget_profile_keys: list[ForgetProposal] = Field(default_factory=list)
+    forget_memories: list[ForgetProposal] = Field(default_factory=list)
     new_milestones: list[MilestoneProposal] = Field(default_factory=list)
     new_episodic_memories: list[EpisodicMemoryProposal] = Field(default_factory=list)
     state_proposal: StateProposal = Field(default_factory=StateProposal)
