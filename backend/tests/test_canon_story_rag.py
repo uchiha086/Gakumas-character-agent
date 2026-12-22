@@ -278,3 +278,17 @@ async def test_canon_rag_real_bge_recall_and_casual_zero_fp() -> None:
         query="今天天气真不错呀",
     )
     assert cas_hits == []
+
+
+def test_post_closure_full_455_canon_coverage() -> None:
+    canon_path = REPO_ROOT / "characters" / "fujita_kotone" / "canon_episodes.json"
+    if not canon_path.exists():
+        pytest.skip("fujita_kotone canon_episodes.json missing")
+    import json
+
+    data = json.loads(canon_path.read_text(encoding="utf-8"))
+    assert data["split_policy"] == "all"
+    assert len(data["episodes"]) >= 455
+    story_ids = {ep["story_id"] for ep in data["episodes"]}
+    for required in ("adv_dear_fktn_018", "adv_dear_fktn_021", "adv_dear_fktn_037"):
+        assert required in story_ids, f"missing required canon episode {required}"

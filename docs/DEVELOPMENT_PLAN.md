@@ -224,10 +224,10 @@ anime-character-agent/
   - 新增第 2 个风格反差较大的角色（测试 `post_gate_whitelist` 与独立 `jieba.Tokenizer()` 隔离），**零改 `backend/engine/` 代码**跑通对话与评测。
   - 制定 Phase 6 多模态扩展契约（`expression` -> 差分立绘 / Live2D / VRM；流式 TTS **必须在音频送出前完成句级门禁**，不得依赖 `message_replace` 撤回已播放语音）。
 
-### 项目闭环后全量知识库合库（Post-Phase 5 Closure）
-- **前提条件**：Phase 4（`evals/` 异构裁判盲测）与 Phase 5（第二对比角色验证）全部测试完成并项目闭环归档。
+### 项目闭环后全量知识库合库（Post-Closure — 已完成）
+- **前提条件**：Phase 4（`evals/` 异构裁判盲测）及 Option B 单角色闭环评测（[P45_CLOSURE_EVAL_REPORT.md](P45_CLOSURE_EVAL_REPORT.md)）已全部归档过线。
 - **动作**：运行 `python scripts/distill_canon_episodes.py --mode episodes --splits train,dev,blind`（同步更新 `split_policy: "all"`），将原本严格隔离给评估的 `dev`（108 话）与 `blind`（76 话）剧情一并合入生产只读知识库 `characters/fujita_kotone/canon_episodes.json`，实现 **455 话（18,346 句）100% 全量原作剧情运行时覆盖**。
-- **说明**：他人提及琴音但本人未出场的 **99 话**始终仅作为角色侧写（`corpus/fujita_kotone/behavior/third_party_profile.jsonl`，`is_character_known: false`），不混入角色本人已知剧情库。
+- **说明**：他人提及琴音但本人未出场的 **99 话**始终仅作为角色侧写（`corpus/fujita_kotone/behavior/third_party_profile.jsonl`，`is_character_known: false`），不混入角色本人已知剧情库；`voice_model.json` / `style_exemplars.json` / `relationships.json` / `lorebook.json` 仍维持 `train_only` 校验。
 
 ---
 

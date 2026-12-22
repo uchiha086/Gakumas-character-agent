@@ -42,6 +42,7 @@ from backend.adapters.embedding_provider import FastEmbedProvider
 from backend.adapters.jieba_tokenizer import PerCharacterJiebaTokenizer
 from backend.adapters.sqlite_store import SQLiteSessionStore
 from backend.adapters.style_store import InMemoryStyleStore
+from backend.adapters.voice_model_store import InMemoryVoiceModelStore
 from backend.engine.orchestrator import TurnOrchestrator
 from backend.engine.replay import ReplayMismatch, ReplayRequest, ReplayUnavailable
 from backend.engine.shared.errors import (
@@ -162,6 +163,9 @@ def _load_all_jieba_terms(
         style_pack = assets.get_style_exemplars(card.id)
         for ex in style_pack.exemplars:
             terms.extend(ex.trigger_keywords)
+        voice_pack = assets.get_voice_model(card.id)
+        for pol in voice_pack.policies:
+            terms.extend(pol.trigger_keywords)
         tokenizer.load_character_terms(card.id, terms)
 
 
@@ -172,6 +176,7 @@ def create_app(
     llm_client: LLMClientProtocol | None = None,
     embedding_provider: EmbeddingProviderProtocol | None = None,
     warmup_embeddings: bool | None = None,
+    enable_style_rewrite: bool | None = None,
     pipeline_overrides: dict[str, Any] | None = None,
 ) -> FastAPI:
     load_dotenv_file(root)
@@ -212,6 +217,18 @@ def create_app(
         tokenizer=tokenizer,
         cache_dir=root / cfg.pipeline.embeddings.local_cache_dir,
     )
+    voice_store = InMemoryVoiceModelStore(
+        assets=assets,
+        embedding_provider=resolved_embed,
+        tokenizer=tokenizer,
+        cache_dir=root / cfg.pipeline.embeddings.local_cache_dir,
+    )
+    # Keep legacy single-call mock-LLM tests 100% deterministic unless explicitly enabled
+    rewrite_override = (
+        enable_style_rewrite
+        if enable_style_rewrite is not None
+        else (False if llm_client is not None else None)
+    )
 
     orchestrator = TurnOrchestrator(
         assets=assets,
@@ -221,6 +238,8 @@ def create_app(
         embedding_provider=resolved_embed,
         canon_store=canon_store,
         style_store=style_store,
+        voice_store=voice_store,
+        style_rewrite_override=rewrite_override,
     )
 
     @asynccontextmanager
@@ -232,6 +251,7 @@ def create_app(
                 for card in assets.list_characters():
                     await canon_store.ensure_indexed(card.id)
                     await style_store.ensure_indexed(card.id)
+                    await voice_store.ensure_indexed(card.id)
             except Exception:
                 # Allow server boot even if model download is unavailable offline
                 pass
@@ -513,6 +533,7 @@ def create_app(
             _load_all_jieba_terms(assets, tokenizer)
             canon_store.reload_all()
             style_store.reload_all()
+            voice_store.reload_all()
         except ConfigValidationError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {

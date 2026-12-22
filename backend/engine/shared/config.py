@@ -188,6 +188,19 @@ class StyleExemplarRagConfig(BaseModel):
     rrf_k: int = Field(default=60, ge=1)
 
 
+class VoiceGuidanceConfig(BaseModel):
+    enabled: bool = True
+    style_rewrite_enabled: bool = True
+    min_semantic_similarity: float = Field(default=0.42, ge=0.0, le=1.0)
+    lexical_min_cosine_floor: float = Field(default=0.34, ge=0.0, le=1.0)
+    rrf_k: int = Field(default=60, ge=1)
+    max_demo_pairs: int = Field(default=3, ge=1, le=6)
+    rewrite_temperature: float = Field(default=0.90, ge=0.0, le=2.0)
+    rewrite_max_tokens: int = Field(default=160, ge=64, le=600)
+    rewrite_timeout_seconds: float = Field(default=12.0, gt=0.0)
+    skip_rewrite_under_chars: int = Field(default=0, ge=0)
+
+
 class GroupChatConfig(BaseModel):
     enabled: bool = True
     reply_threshold: float = Field(default=0.55, ge=0.0, le=1.0)
@@ -228,6 +241,7 @@ class ContextBudgetConfig(BaseModel):
     episodic_rag: EpisodicRagConfig = Field(default_factory=EpisodicRagConfig)
     canon_story_rag: CanonStoryRagConfig = Field(default_factory=CanonStoryRagConfig)
     style_exemplar_rag: StyleExemplarRagConfig = Field(default_factory=StyleExemplarRagConfig)
+    voice_guidance: VoiceGuidanceConfig = Field(default_factory=VoiceGuidanceConfig)
 
 
 class AgentLoopConfig(BaseModel):

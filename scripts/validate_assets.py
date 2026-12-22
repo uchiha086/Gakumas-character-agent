@@ -29,6 +29,7 @@ PROMPT_REQUIRED_MARKERS: dict[str, tuple[str, ...]] = {
     "post_turn_analyzer.md": ("{{CURRENT_DATE}}", "{{RECENT_TURNS_CONTEXT}}", "profile_slot_updates", "flag_updates", "ooc_review"),
     "router.md": ("fast_path", "deep_inline", "deep_tool"),
     "critic_gate.md": ("persona_voice", "anti_ai_cliche", "memory_consistency", "boundary_safety"),
+    "voice_rewriter.md": ("{{CHARACTER_NAME}}", "{{BRAIN_DRAFT}}", "{{DIRECTOR_CUE}}"),
 }
 
 
@@ -130,6 +131,7 @@ def validate_templates_and_characters(
         canon_val = validators.get("canon_episode.schema.json")
         rel_val = validators.get("relationships.schema.json")
         style_val = validators.get("style_exemplars.schema.json")
+        voice_val = validators.get("voice_model.schema.json")
         for entry in sorted(CHARACTERS_DIR.iterdir()):
             if entry.is_dir() and not entry.name.startswith("."):
                 char_packs += 1
@@ -161,6 +163,14 @@ def validate_templates_and_characters(
                         _load_json(style_path),
                         style_val,
                         f"characters/{entry.name}/style_exemplars.json",
+                        errors,
+                    )
+                voice_path = entry / "voice_model.json"
+                if voice_val and voice_path.exists():
+                    _validate_instance(
+                        _load_json(voice_path),
+                        voice_val,
+                        f"characters/{entry.name}/voice_model.json",
                         errors,
                     )
     print(f"[INFO] Checked templates + {char_packs} character pack(s)")
@@ -376,23 +386,39 @@ def validate_corpora(
                 if raw.strip() and (obj := json.loads(raw)).get("split") == "blind"
             }
             if blind_story_ids:
+                canon_is_all = False
+                char_dir = CHARACTERS_DIR / entry.name
+                canon_path = char_dir / "canon_episodes.json"
+                if canon_path.exists():
+                    try:
+                        canon_is_all = _load_json(canon_path).get("split_policy") == "all"
+                    except Exception:
+                        canon_is_all = False
+
                 targets: list[Path] = []
                 derived_dir = entry / "derived"
                 if derived_dir.exists():
-                    targets.extend(sorted(derived_dir.glob("*.jsonl")))
-                char_dir = CHARACTERS_DIR / entry.name
+                    for dp in sorted(derived_dir.glob("*.jsonl")):
+                        if canon_is_all and dp.name == "canon_episodes_distilled.jsonl":
+                            continue
+                        targets.append(dp)
                 if char_dir.exists():
-                    targets.extend(
-                        p
-                        for p in (
-                            char_dir / "character_card.json",
-                            char_dir / "lorebook.json",
-                            char_dir / "relationships.json",
-                            char_dir / "canon_episodes.json",
-                            char_dir / "style_exemplars.json",
-                        )
-                        if p.exists()
-                    )
+                    for p in (
+                        char_dir / "character_card.json",
+                        char_dir / "lorebook.json",
+                        char_dir / "relationships.json",
+                        char_dir / "canon_episodes.json",
+                        char_dir / "style_exemplars.json",
+                        char_dir / "voice_model.json",
+                    ):
+                        if not p.exists():
+                            continue
+                        try:
+                            if _load_json(p).get("split_policy") == "all":
+                                continue
+                        except Exception:
+                            pass
+                        targets.append(p)
                 for target in targets:
                     text = target.read_text(encoding="utf-8")
                     leaked = sorted(sid for sid in blind_story_ids if sid in text)

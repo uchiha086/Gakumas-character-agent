@@ -25,6 +25,9 @@ from backend.adapters.deepseek_client import DeepSeekLLMClient
 from backend.adapters.embedding_provider import FastEmbedProvider
 from backend.adapters.jieba_tokenizer import PerCharacterJiebaTokenizer
 from backend.adapters.sqlite_store import SQLiteSessionStore
+from backend.adapters.style_store import InMemoryStyleStore
+from backend.adapters.voice_model_store import InMemoryVoiceModelStore
+from backend.app.main import _load_all_jieba_terms
 from backend.engine.orchestrator import TurnOrchestrator
 from backend.engine.shared.models import EpisodicMemory
 
@@ -255,6 +258,7 @@ def _build_aggregate_summary(results: list[dict[str, Any]]) -> dict[str, Any]:
     residual_narration = 0
     jp_drift = 0
     missing_expr = 0
+    style_rewritten_turns = 0
     tic_totals: Counter[str] = Counter()
     max_consec: Counter[str] = Counter()
 
@@ -288,6 +292,8 @@ def _build_aggregate_summary(results: list[dict[str, Any]]) -> dict[str, Any]:
                 jp_drift += 1
             if not t.get("has_expr_tag"):
                 missing_expr += 1
+            if t.get("style_rewritten"):
+                style_rewritten_turns += 1
 
             out = str(t.get("final_output", ""))
             hit_now: set[str] = set()
@@ -345,6 +351,10 @@ def _build_aggregate_summary(results: list[dict[str, Any]]) -> dict[str, Any]:
             "residual_action_narration": residual_narration,
             "jp_drift_turns": jp_drift,
             "missing_expr_turns": missing_expr,
+            "style_rewritten_turns": style_rewritten_turns,
+            "style_rewrite_rate": (
+                round(style_rewritten_turns / total_turns, 4) if total_turns else 0.0
+            ),
         },
         "catchphrase_audit": {
             name: {
@@ -455,26 +465,39 @@ async def run_live(
     )
 
     tokenizer = PerCharacterJiebaTokenizer()
+    _load_all_jieba_terms(assets, tokenizer)
     cid = "fujita_kotone"
     card = assets.get_character_card(cid)
-    lore = assets.get_lorebook(cid)
     pack = assets.get_canon_episodes(cid)
-    terms: list[str] = []
-    for entry in lore.entries:
-        terms.extend([entry.title, *entry.triggers])
-    for ep in pack.episodes:
-        terms.extend([ep.title, *ep.entities, *ep.keywords, *ep.participants])
-    tokenizer.load_character_terms(cid, terms)
+    tokenizer.load_character_terms(
+        cid,
+        [t for ep in pack.episodes for t in (ep.title, *ep.entities, *ep.keywords, *ep.participants)],
+    )
 
     embed = FastEmbedProvider(cfg.pipeline.embeddings, base_dir=ROOT)
     await embed.warmup()
+    cache_dir = ROOT / cfg.pipeline.embeddings.local_cache_dir
     canon_store = InMemoryCanonStore(
         assets=assets,
         embedding_provider=embed,
         tokenizer=tokenizer,
-        cache_dir=ROOT / cfg.pipeline.embeddings.local_cache_dir,
+        cache_dir=cache_dir,
+    )
+    style_store = InMemoryStyleStore(
+        assets=assets,
+        embedding_provider=embed,
+        tokenizer=tokenizer,
+        cache_dir=cache_dir,
+    )
+    voice_store = InMemoryVoiceModelStore(
+        assets=assets,
+        embedding_provider=embed,
+        tokenizer=tokenizer,
+        cache_dir=cache_dir,
     )
     await canon_store.ensure_indexed(cid)
+    await style_store.ensure_indexed(cid)
+    await voice_store.ensure_indexed(cid)
 
     cliches_re = [re.compile(p) for p in cfg.gates.post_gate.forbidden_ai_cliches]
     leaks_re = [re.compile(p) for p in cfg.gates.post_gate.forbidden_internal_leaks]
@@ -508,6 +531,8 @@ async def run_live(
                 memory_store=sqlite_store,
                 embedding_provider=embed,
                 canon_store=canon_store,
+                style_store=style_store,
+                voice_store=voice_store,
             )
             try:
                 state = assets.get_initial_state(cid, session_id)
@@ -616,6 +641,8 @@ async def run_live(
                             "episodic_hit_ids": [h["memory_id"] for h in rag.get("episodic_hits", [])],
                             "canon_hit_ids": [h["episode_id"] for h in rag.get("canon_story_hits", [])],
                             "canon_hit_titles": [h.get("title", "") for h in rag.get("canon_story_hits", [])],
+                            "style_rewritten": bool(rag.get("style_rewritten", False)),
+                            "voice_policy_id": str(rag.get("voice_policy_id", "")),
                         }
                     )
 
