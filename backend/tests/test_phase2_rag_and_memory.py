@@ -83,10 +83,11 @@ async def test_layer1_vector_reuse_and_three_tier_injection() -> None:
         events = [e async for e in orch.run_turn_stream(session_id="s_rag", user_input="晚上去吃拉面吧", now=now)]
         await orch.async_queue.drain_session("s_rag")
 
-        # Layer 1 must compute query embedding EXACTLY ONCE and reuse in Layer 2!
+        # Layer 2 must compute query embedding EXACTLY ONCE and reuse across retrievers!
         assert embed.query_calls == 1
         trace = [e.data for e in events if e.event == "trace_complete"][0]
-        assert trace["router_decision"]["escalated_by"] == "local_embedding"
+        assert trace["execution_path"] == "fast_path"
+        assert trace["router_decision"]["escalated_by"] in ("default", "rule")
         assert trace["rag_retrieval"]["episodic_hits"][0]["memory_id"] == "m_ramen"
         # Tail must wrap memory with [YYYY-MM-DD / N天前] inside <untrusted_memory_data>
         tail = llm.recorded_messages[0][-1]["content"]

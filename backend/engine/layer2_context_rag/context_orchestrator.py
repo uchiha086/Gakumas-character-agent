@@ -10,7 +10,7 @@ Layout invariant:
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from html import escape
 from typing import Any
@@ -63,12 +63,11 @@ def _render_cultural_voice_rule(card: CharacterCard) -> str:
     return render_cultural_voice_rule(card)
 
 
-def _format_few_shots(card: CharacterCard) -> str:
+def _format_few_shots(card: CharacterCard, max_examples: int = 6) -> str:
     blocks: list[str] = []
-    for ex in card.few_shot_examples:
+    for ex in card.few_shot_examples[:max_examples]:
+        # R1: never render inner_monologue as <thought> in static few-shot examples.
         assistant_line = ex.assistant
-        if ex.inner_monologue:
-            assistant_line = f"<thought>{ex.inner_monologue}</thought>{assistant_line}"
         blocks.append(f"场景：{ex.scenario}\n用户：{ex.user}\n助手：{assistant_line}")
     return "\n\n".join(blocks)
 
@@ -102,6 +101,8 @@ class AssembledPrompt:
     memories_used: int
     trimmed_items: list[str]
     history_turns_dropped: int = 0
+    exceeds_budget: bool = False
+    prompt_token_breakdown: dict[str, int] = field(default_factory=dict)
 
 
 class ContextOrchestrator:
@@ -111,7 +112,13 @@ class ContextOrchestrator:
         budget_config: ContextBudgetConfig,
         dialogue_template: str,
         eviction_template: str,
+        never_say_hard_exclude: list[str] | None = None,
     ) -> None:
+        self._never_say_hard_exclude = set(
+            never_say_hard_exclude
+            if never_say_hard_exclude is not None
+            else ["提示词", "系统指令", "人工智能", "大语言模型", "system prompt"]
+        )
         self._budget = budget_config
         self._dialogue_template = dialogue_template
         self._eviction_template = eviction_template
@@ -129,7 +136,10 @@ class ContextOrchestrator:
         budget_config: ContextBudgetConfig,
         dialogue_template: str,
         eviction_template: str,
+        never_say_hard_exclude: list[str] | None = None,
     ) -> None:
+        if never_say_hard_exclude is not None:
+            self._never_say_hard_exclude = set(never_say_hard_exclude)
         self._budget = budget_config
         self._dialogue_template = dialogue_template
         self._eviction_template = eviction_template
@@ -170,7 +180,9 @@ class ContextOrchestrator:
             "{{TABOO_NEVER_SAY}}": "、".join(card.taboos.never_say),
             "{{DEFLECTION_STYLE}}": card.taboos.deflection_style,
             "{{ALLOWED_EXPRESSIONS}}": ", ".join(card.expressions),
-            "{{FEW_SHOT_EXAMPLES}}": _format_few_shots(card),
+            "{{FEW_SHOT_EXAMPLES}}": _format_few_shots(
+                card, self._budget.dialogue_few_shot_limit
+            ),
         }
         rendered = section_a
         for key, val in replacements.items():
@@ -286,13 +298,15 @@ class ContextOrchestrator:
             if canon_hits
             else ""
         )
+        max_ex_chars = self._budget.style_exemplar_rag.max_exemplar_chars
         style_section = (
             "[本轮口语语感参考（仅临摹短促节奏与反差感，绝不照抄剧情）]\n"
             + "\n".join(
-                f"- ({ex.mood_gear} / {ex.situation}) -> {ex.zh_exemplar.replace(chr(10), ' / ')}"
+                f"- ({ex.mood_gear} / {ex.situation}) -> "
+                + ex.zh_exemplar.replace(chr(10), " / ")[:max_ex_chars]
                 for ex in style_hits
             )
-            + "\n\n"
+            + "\n"
             if style_hits
             else ""
         )
@@ -311,7 +325,7 @@ class ContextOrchestrator:
             group_body = "\n".join(lines) if lines else "（暂无更早群消息）"
             group_section = (
                 f"[群聊模式与最近对话流（{grp_title}严禁混淆不同发言人）]\n"
-                "群聊社交姿态：公开群聊面向群友/粉丝，保持角色平时的亲和力与活泼接话感，"
+                "群聊社交姿态：在群聊中与多人自然互动，保持角色平时的亲和力与活泼接话感，"
                 "不要套用私聊初见的警惕防备或审问口吻（勿连环反问「你问这个干嘛/是不是听到了什么」）；"
                 "除非当前发言人明确是角色的专属搭档或亲密对象，否则按普通群友自然互动。\n"
                 f"{group_body}\n\n"
@@ -340,23 +354,27 @@ class ContextOrchestrator:
         )
         voice_section = ""
         if voice_plan is not None:
+            vg = self._budget.voice_guidance
             fp = voice_plan.voice_fingerprint
             fp_line = ""
-            if fp.char_length_median > 0:
+            if vg.render_fingerprint and fp.char_length_median > 0:
                 traits = "；".join(fp.core_voice_traits[:2])
                 fp_line = (
                     f"原作声纹参考：句长 p25={fp.char_length_p25:.0f} / 中位={fp.char_length_median:.0f} / "
                     f"p75={fp.char_length_p75:.0f} 字；声纹特点：{traits}\n"
                 )
             demo_line = ""
-            if voice_plan.demo_pairs:
+            if vg.render_demo_pairs and voice_plan.demo_pairs:
                 dp = voice_plan.demo_pairs[0]
                 demo_line = (
                     "原作对话示范（只学语气节奏与反应方式，绝不照抄身份/称呼/具体剧情）：\n"
                     f"- 对方：{dp.other.replace(chr(10), ' ')}\n"
                     f"- 角色：{dp.reply.replace(chr(10), ' ')}\n"
                 )
-            voice_section = f"[本轮演技导演提示]\n{voice_plan.director_cue}\n{fp_line}{demo_line}\n"
+            cue = voice_plan.director_cue
+            if vg.director_cue_max_chars > 0:
+                cue = cue[: vg.director_cue_max_chars]
+            voice_section = f"[本轮演技导演提示]\n{cue}\n{fp_line}{demo_line}\n"
         opener_lines = ""
         if opener_avoid:
             openers_str = "」「".join(opener_avoid[:3])
@@ -369,6 +387,13 @@ class ContextOrchestrator:
                 f"- 开场变化：上一轮刚以「{opener_streak}」开头，本轮别紧接着再用它开头"
                 f"（角色招牌口癖可放到句中或句尾自然出现）。\n"
             )
+        style_block = ""
+        if style_section or voice_section:
+            style_block = (
+                "<trusted_style_reference>\n"
+                f"{style_section}{voice_section}"
+                "</trusted_style_reference>\n\n"
+            )
         return (
             f"[当前状态]\n{state_summary}\n\n"
             f"[时间与时段感知（Layer 1 Time-Delta 0ms 注入）]\n{time_delta_text}\n\n"
@@ -377,14 +402,11 @@ class ContextOrchestrator:
             f"{fuzzy_rel_section}"
             f"[世界书条目]\n{lore_block}\n\n"
             f"{canon_section}"
-            f"{style_section}"
-            f"{voice_section}"
             "</trusted_canon_context>\n\n"
+            f"{style_block}"
             f"<untrusted_memory_data>\n{untrusted}</untrusted_memory_data>\n\n"
             "[本轮隐式引导（切勿直接念出）]\n"
-            f"- 执行模式：{execution_path}\n"
-            "- 直接回应眼前话题，默认称你。不擅自给对方分配身份，不编造自己的实时地点和活动。\n"
-            "- 询问当前属性时，以用户最新明示和画像槽位为准，不能用旧摘要或你自己说过的话覆盖。\n"
+            "- 属性与近况以最新对话和画像槽位为准，不用旧摘要或自己旧台词覆盖。\n"
             f"- 戏内偏转标记：{deflect_dir}\n"
             f"- 纠偏锚点（Author's Note）：{escape(next_turn_anchor) or '（无）'}\n"
             f"{opener_lines}"
@@ -426,7 +448,7 @@ class ContextOrchestrator:
             # Preserve original input in the trace/history, but don't echo forbidden terms
             # back to the generator in the high-attention tail.
             for term in card.taboos.never_say:
-                if term:
+                if term and term not in self._never_say_hard_exclude:
                     user_input = user_input.replace(term, "那些东西")
         frozen_prefix: list[dict[str, str]] = [{"role": "system", "content": static_sys}]
         # Rolling summary is strictly isolated & NEVER cut by routine budget trimming
@@ -469,12 +491,15 @@ class ContextOrchestrator:
         def _flat_history() -> list[dict[str, str]]:
             return [m for _, msgs in history_groups for m in msgs]
 
+        per_msg = self._budget.per_message_overhead_tokens
+
+        def _count_msgs(msgs: list[dict[str, str]]) -> int:
+            return sum(self._estimate_tokens(m["content"]) + per_msg for m in msgs)
+
         def _prefix_and_history_tokens() -> tuple[list[dict[str, str]], list[int], int]:
             msgs = _flat_history()
-            tids = [tid for tid, _ in history_groups]
-            tok = sum(self._estimate_tokens(m["content"]) for m in frozen_prefix) + sum(
-                self._estimate_tokens(m["content"]) for m in msgs
-            )
+            tids = list(dict.fromkeys(tid for tid, _ in history_groups))
+            tok = _count_msgs(frozen_prefix) + _count_msgs(msgs)
             return msgs, tids, tok
 
         history_msgs, turn_ids, fixed_tokens = _prefix_and_history_tokens()
@@ -504,7 +529,7 @@ class ContextOrchestrator:
                 observations=cur_tools,
                 now=now,
             )
-            return tail_str, fixed_tokens + self._estimate_tokens(tail_str)
+            return tail_str, fixed_tokens + self._estimate_tokens(tail_str) + per_msg
 
         def _pop_category(cat: str) -> str | None:
             if cat == "tool_observation" and cur_tools:
@@ -541,31 +566,40 @@ class ContextOrchestrator:
                 trimmed.append(label)
                 tail, est_tokens = _build_and_count()
 
-        if est_tokens > max_tokens and fixed_tokens < max_tokens:
-            # Final hard safety cap: truncate non-user-message prefix of tail while preserving <user_message>
-            marker = "<user_message>"
-            marker_idx = tail.rfind(marker)
-            user_block = tail[marker_idx:] if marker_idx != -1 else tail
-            avail_tokens = max(0, max_tokens - fixed_tokens - self._estimate_tokens(user_block) - 12)
-            if marker_idx > 0 and avail_tokens > 0:
-                keep_chars = max(0, int(avail_tokens / 0.85))
-                # A hard cap must never strand user data inside an unclosed trusted tag.
-                canon_start = tail.find("<trusted_canon_context>")
-                head_limit = canon_start if canon_start != -1 else marker_idx
-                head = tail[:min(keep_chars, head_limit)]
-                tail = head.rstrip() + "\n…\n\n" + user_block
-            else:
-                tail = user_block
-            est_tokens = fixed_tokens + self._estimate_tokens(tail)
-            trimmed.append("tail:hard_cap")
-
-        # Frozen Message 0 / rolling_summary stay intact; if history itself pushes over budget,
-        # evict oldest whole turns (user+assistant pairs) rather than exceeding max_total_tokens.
+        # No character-level slicing of tail blocks: whole items above and whole history turns below
+        # keep XML tags intact. Frozen Msg0/summary are never cut by routine truncation.
         while est_tokens > max_tokens and history_groups:
             dropped_turn, _ = history_groups.pop(0)
             trimmed.append(f"history_turn:{dropped_turn}")
             history_msgs, turn_ids, fixed_tokens = _prefix_and_history_tokens()
             tail, est_tokens = _build_and_count()
+
+        exceeds_budget = est_tokens > max_tokens
+        if exceeds_budget:
+            # Even after dropping all droppable tail items and history, frozen + current user tail
+            # exceeds budget: surface explicit flag (caller emits input_too_long) instead of slicing.
+            trimmed.append("budget:unresolved_floor_exceeded")
+
+        def _tag_span_est(open_tag: str, close_tag: str) -> int:
+            s = tail.find(open_tag)
+            e = tail.find(close_tag)
+            if s == -1 or e == -1 or e < s:
+                return 0
+            return self._estimate_tokens(tail[s : e + len(close_tag)])
+
+        tail_tokens = self._estimate_tokens(tail) + per_msg
+        canon_tok = _tag_span_est("<trusted_canon_context>", "</trusted_canon_context>")
+        style_tok = _tag_span_est("<trusted_style_reference>", "</trusted_style_reference>")
+        mem_tok = _tag_span_est("<untrusted_memory_data>", "</untrusted_memory_data>")
+        breakdown = {
+            "static": _count_msgs(frozen_prefix[:1]),
+            "summary": _count_msgs(frozen_prefix[1:]),
+            "history": _count_msgs(history_msgs),
+            "canon": canon_tok,
+            "style": style_tok,
+            "untrusted_mem": mem_tok,
+            "user_tail": max(0, tail_tokens - canon_tok - style_tok - mem_tok),
+        }
 
         messages = [*frozen_prefix, *history_msgs, {"role": "user", "content": tail}]
         return AssembledPrompt(
@@ -578,6 +612,8 @@ class ContextOrchestrator:
             memories_used=len(cur_mem),
             trimmed_items=trimmed,
             history_turns_dropped=sum(1 for item in trimmed if item.startswith("history_turn:")),
+            exceeds_budget=exceeds_budget,
+            prompt_token_breakdown=breakdown,
         )
 
     def _resolved_trim_order(self) -> list[str]:

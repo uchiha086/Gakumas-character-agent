@@ -232,6 +232,7 @@ class TurnOrchestrator:
             budget_config=cfg.pipeline.context_budget,
             dialogue_template=assets.get_prompt_template("dialogue_generator"),
             eviction_template=assets.get_prompt_template("block_eviction_summarizer"),
+            never_say_hard_exclude=cfg.gates.post_gate.never_say_hard_exclude,
         )
         self._hybrid_rag: HybridEpisodicRetriever | None = (
             HybridEpisodicRetriever(
@@ -288,6 +289,7 @@ class TurnOrchestrator:
             budget_config=cfg.pipeline.context_budget,
             dialogue_template=self._assets.get_prompt_template("dialogue_generator"),
             eviction_template=self._assets.get_prompt_template("block_eviction_summarizer"),
+            never_say_hard_exclude=cfg.gates.post_gate.never_say_hard_exclude,
         )
         if self._hybrid_rag is not None:
             self._hybrid_rag.update_config(cfg.pipeline.context_budget.episodic_rag)
@@ -460,23 +462,11 @@ class TurnOrchestrator:
         if cfg.pipeline.temporal_hook.enabled:
             working_state.scene.time_of_day = td_info.local_time_of_day
 
-        # Layer 1 optional ~15ms local vector pre-escalation (computed ONCE, reused in Layer 2!)
+        # R1: no Layer 1 pre-embed / top1_cosine pre-escalation; single embed happens once in Layer 2.
+        pre_gate_done_ms = int((time.perf_counter() - t_l1) * 1000)
         query_vector: list[float] | None = None
         vec_candidates: list[tuple[EpisodicMemory, float]] | None = None
         top1_cosine: float | None = None
-        if (
-            self._mem is not None
-            and self._embed is not None
-            and cfg.pipeline.routing.local_embedding_escalation.enabled
-            and not pre_res.deflect_in_character
-            and not phatic
-        ):
-            query_vector = await self._embed.embed_query(pre_res.sanitized_input)
-            vec_candidates = await self._mem.search_episodic_vectors(
-                card.id, session_id, query_vector, top_k=30, now=current_time, speaker_id=owner
-            )
-            if vec_candidates:
-                top1_cosine = vec_candidates[0][1]
 
         # Layer 1 Group-Chat Reply Willingness Gate (only active in mode="group")
         willingness_payload: dict[str, Any] | None = None
@@ -514,16 +504,11 @@ class TurnOrchestrator:
             history = [m for m in history if m.speaker_id == owner]
         if phatic:
             route.need_episodic_rag = False
-        else:
-            route = await self._router.refine(
-                route, text=pre_res.sanitized_input, history=history, client=self._llm,
-                template=self._assets.get_prompt_template("router"),
-            )
         if route.execution_path == "deep_tool" and not isinstance(self._llm, ToolPlannerProtocol):
-            route.execution_path = "deep_inline"
+            route.execution_path = "fast_path"
             route.fallback_reason = "planner_unavailable"
         if route.execution_path == "deep_tool" and not cfg.pipeline.agent_loop.deep_tool_enabled:
-            route.execution_path = "deep_inline"
+            route.execution_path = "fast_path"
             route.fallback_reason = "deep_tool_disabled"
         query = route.rag_query_rewrite or pre_res.sanitized_input
         if query != pre_res.sanitized_input:
@@ -579,12 +564,15 @@ class TurnOrchestrator:
             relationship_hits=[r.target_name for r in (*rel_hits, *fuzzy_rel_hits)],
             embedding_top1_cosine=round(top1_cosine or 0.0, 4),
         )
+        canon_cfg = cfg.pipeline.context_budget.canon_story_rag
+        canon_intent_hit = bool(re.search(canon_cfg.canon_query_intent, query))
         want_canon = (
             self._canon_retriever is not None
-            and cfg.pipeline.context_budget.canon_story_rag.enabled
+            and canon_cfg.enabled
             and not pre_res.deflect_in_character
             and route.intent != "meta_attack"
             and not phatic
+            and (bool(lore_hits or rel_hits or fuzzy_rel_hits) or canon_intent_hit)
         )
         want_style = (
             self._style_retriever is not None
@@ -600,12 +588,15 @@ class TurnOrchestrator:
             and not pre_res.deflect_in_character
             and route.intent != "meta_attack"
         )
+        embed_ms = 0
         if (
             query_vector is None
             and self._embed is not None
             and (route.need_episodic_rag or want_canon or want_style or want_voice)
         ):
+            t_embed = time.perf_counter()
             query_vector = await self._embed.embed_query(query)
+            embed_ms = int((time.perf_counter() - t_embed) * 1000)
 
         # Run independent Layer 2 retrievers concurrently once query_vector is ready
         async def _run_episodic() -> tuple[list[MemorySnippet], RagRetrievalMetrics | None]:
@@ -662,10 +653,17 @@ class TurnOrchestrator:
                 precomputed_query_vector=query_vector,
             )
 
+        web_ms = 0
+
         async def _run_search() -> tuple[str, list[Any]]:
+            nonlocal web_ms
             if phatic or pre_res.deflect_in_character or route.intent == "meta_attack":
                 return "not_requested", []
-            return await lookup_public(pre_res.sanitized_input, cfg, self._web_search, current_time.date())
+            t_web = time.perf_counter()
+            try:
+                return await lookup_public(pre_res.sanitized_input, cfg, self._web_search, current_time.date())
+            finally:
+                web_ms = int((time.perf_counter() - t_web) * 1000)
 
         (
             (episodic_hits, hybrid_metrics),
@@ -750,6 +748,19 @@ class TurnOrchestrator:
             )
 
         assembled = assemble()
+        if assembled.exceeds_budget:
+            yield StreamEvent(
+                event="error",
+                data={
+                    "code": "input_too_long",
+                    "reason": "context_budget",
+                    "message": "当前输入与冻结前缀超出上下文预算，未截断发送",
+                },
+            )
+            return
+        long_form = bool(
+            re.search(cfg.pipeline.routing.long_form_request_regex, pre_res.sanitized_input)
+        )
         l2_ms = int((time.perf_counter() - t_l2) * 1000)
         yield StreamEvent(
             event="stage_update",
@@ -791,6 +802,7 @@ class TurnOrchestrator:
             pre_sanitized_input=pre_res.sanitized_input,
             group_context=group_context,
             rag_metrics=rag_metrics,
+            long_form=long_form,
         ):
             yield st_event
         if stage_outcome.discard_turn:
@@ -836,7 +848,9 @@ class TurnOrchestrator:
             sync_fields["next_turn_anchor_for_turn"] = None
 
         total_ms = int((time.perf_counter() - t_start) * 1000)
-        sampling = self._dialogue.build_sampling_params(pipeline=cfg.pipeline, card=card)
+        sampling = self._dialogue.build_sampling_params(
+            pipeline=cfg.pipeline, card=card, long_form=long_form
+        )
         model = cfg.pipeline.models.dialogue_generator
         trace = TurnTrace(
             group_context=group_context,
@@ -893,6 +907,15 @@ class TurnOrchestrator:
                 layer4_sync=0,
                 raw_ttft_ms=raw_ttft_ms,
                 visible_ttft_ms=visible_ttft_ms,
+                ttft_breakdown={
+                    "pre_gate_ms": pre_gate_done_ms,
+                    "embed_ms": embed_ms,
+                    "retrieval_ms": max(0, l2_ms - embed_ms - web_ms),
+                    "web_ms": web_ms,
+                    "upstream_ttft_ms": max(0, raw_ttft_ms - l1_ms - l2_ms),
+                    "expr_and_gate_buffer_ms": max(0, visible_ttft_ms - raw_ttft_ms),
+                },
+                prompt_token_breakdown=assembled.prompt_token_breakdown,
             ),
         )
         await self._store.commit_turn(

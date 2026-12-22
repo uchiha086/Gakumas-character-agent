@@ -38,6 +38,11 @@ class SamplingSlotConfig(BaseModel):
 
 class SamplingConfig(BaseModel):
     dialogue_generator: SamplingSlotConfig = Field(default_factory=SamplingSlotConfig)
+    dialogue_generator_long: SamplingSlotConfig = Field(
+        default_factory=lambda: SamplingSlotConfig(
+            temperature=1.1, top_p=0.9, frequency_penalty=0.2, presence_penalty=0.2, max_tokens=640
+        )
+    )
     json_slots: SamplingSlotConfig = Field(
         default_factory=lambda: SamplingSlotConfig(
             temperature=0.1,
@@ -100,11 +105,14 @@ class RoutingConfig(BaseModel):
     local_embedding_escalation: LocalEmbeddingEscalationConfig = Field(
         default_factory=LocalEmbeddingEscalationConfig
     )
-    router_llm_gray_zone_only: bool = True
+    # DEPRECATED (R1): foreground router LLM is removed; kept false for YAML back-compat only.
+    router_llm_gray_zone_only: bool = False
     min_message_chars_for_deep_check: int = Field(default=60, gt=0)
-    router_timeout_seconds: float = Field(default=2.0, gt=0)
-    router_max_tokens: int = Field(default=300, gt=0)
     long_gap_escalation_hours: float = 12.0
+    long_form_request_regex: str = (
+        r"(?:详细|仔细|展开|完整).{0,8}(?:讲|说|解释|分析|写|介绍)"
+        r"|写(?:一个|一段|个|几行)?(?:代码|脚本|函数|程序)|代码示例|详细步骤"
+    )
 
 
 class GapBucketsMinutesConfig(BaseModel):
@@ -179,11 +187,15 @@ class CanonStoryRagConfig(BaseModel):
     lexical_min_cosine_floor: float = Field(default=0.46, ge=0.0, le=1.0)
     rrf_k: int = Field(default=60, ge=1)
     respect_stage_gates: bool = True
+    canon_query_intent: str = (
+        r"剧情|那集|这一集|活动|台词|新曲|单曲|卡面|漫画|官方|原作|演唱会|演出|solo"
+    )
 
 
 class StyleExemplarRagConfig(BaseModel):
     enabled: bool = True
-    top_k: int = Field(default=3, ge=1, le=6)
+    top_k: int = Field(default=2, ge=1, le=6)
+    max_exemplar_chars: int = Field(default=60, ge=20, le=200)
     min_semantic_similarity: float = Field(default=0.45, ge=0.0, le=1.0)
     lexical_min_cosine_floor: float = Field(default=0.38, ge=0.0, le=1.0)
     rrf_k: int = Field(default=60, ge=1)
@@ -195,6 +207,9 @@ class StyleExemplarRagConfig(BaseModel):
 class VoiceGuidanceConfig(BaseModel):
     enabled: bool = True
     style_rewrite_enabled: bool = False
+    render_demo_pairs: bool = True
+    render_fingerprint: bool = True
+    director_cue_max_chars: int = Field(default=0, ge=0)
     min_semantic_similarity: float = Field(default=0.42, ge=0.0, le=1.0)
     lexical_min_cosine_floor: float = Field(default=0.34, ge=0.0, le=1.0)
     rrf_k: int = Field(default=60, ge=1)
@@ -233,6 +248,8 @@ class OutputBubblesConfig(BaseModel):
 
 class ContextBudgetConfig(BaseModel):
     max_total_tokens: int = 6000
+    per_message_overhead_tokens: int = Field(default=4, ge=0)
+    dialogue_few_shot_limit: int = Field(default=6, ge=1, le=10)
     token_estimator: str = "cjk_0.85_en_0.35"
     truncation_priority: list[str] = Field(
         default_factory=lambda: [
@@ -383,6 +400,8 @@ class ProfileSlotValidationRulesConfig(BaseModel):
 
 class PostGateRulesConfig(BaseModel):
     max_output_chars: int = 500
+    max_output_chars_long: int = 1200
+    never_say_hard_exclude: list[str] = Field(default_factory=list)
     forbidden_ai_cliches: list[str] = Field(default_factory=list)
     forbidden_internal_leaks: list[str] = Field(default_factory=list)
     action_narration_patterns: list[str] = Field(default_factory=list)

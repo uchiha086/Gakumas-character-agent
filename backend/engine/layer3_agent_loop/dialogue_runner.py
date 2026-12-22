@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 from collections.abc import AsyncIterator
+from contextlib import suppress
 from typing import Any
 
 from backend.engine.shared.config import PipelineConfig
@@ -11,14 +13,31 @@ from backend.engine.shared.models import CharacterCard, LlmChunk
 from backend.engine.shared.protocols import LLMClientProtocol
 
 
+async def close_async_resource(resource: Any) -> None:
+    """Best-effort close/aclose of an upstream stream or async generator (tolerates test mocks)."""
+    if resource is None:
+        return
+    closer = getattr(resource, "aclose", None) or getattr(resource, "close", None)
+    if closer is None:
+        return
+    with suppress(Exception):
+        result = closer()
+        if inspect.isawaitable(result):
+            await result
+
+
 class DialogueRunner:
     def __init__(self, llm_client: LLMClientProtocol) -> None:
         self._llm = llm_client
 
     def build_sampling_params(
-        self, *, pipeline: PipelineConfig, card: CharacterCard
+        self, *, pipeline: PipelineConfig, card: CharacterCard, long_form: bool = False
     ) -> dict[str, Any]:
-        base = pipeline.sampling.dialogue_generator
+        base = (
+            pipeline.sampling.dialogue_generator_long
+            if long_form
+            else pipeline.sampling.dialogue_generator
+        )
         params: dict[str, Any] = {
             "temperature": base.temperature,
             "top_p": base.top_p,
@@ -47,8 +66,9 @@ class DialogueRunner:
         card: CharacterCard,
         messages: list[dict[str, str]],
         disconnected: asyncio.Event | None = None,
+        long_form: bool = False,
     ) -> AsyncIterator[LlmChunk]:
-        sampling = self.build_sampling_params(pipeline=pipeline, card=card)
+        sampling = self.build_sampling_params(pipeline=pipeline, card=card, long_form=long_form)
         model = pipeline.models.dialogue_generator
         timeout = pipeline.llm_provider.request_timeout_seconds
         stream = self._llm.stream_chat(
@@ -57,35 +77,43 @@ class DialogueRunner:
             sampling=sampling,
             timeout_seconds=timeout,
         )
-        async for chunk in until_disconnect(stream, disconnected):
-            if isinstance(chunk, LlmChunk):
-                yield chunk
-            else:
-                yield LlmChunk.model_validate(chunk)
+        upstream = until_disconnect(stream, disconnected)
+        try:
+            async for chunk in upstream:
+                if isinstance(chunk, LlmChunk):
+                    yield chunk
+                else:
+                    yield LlmChunk.model_validate(chunk)
+        finally:
+            await close_async_resource(upstream)
+            await close_async_resource(stream)
 
 
 async def until_disconnect(
     stream: AsyncIterator[Any], disconnected: asyncio.Event | None,
 ) -> AsyncIterator[Any]:
-    if disconnected is None:
-        async for chunk in stream:
-            yield chunk
-        return
-    stop = asyncio.create_task(disconnected.wait())
     try:
-        while not disconnected.is_set():
-            pending = asyncio.ensure_future(anext(stream))
-            try:
-                await asyncio.wait((pending, stop), return_when=asyncio.FIRST_COMPLETED)
-                if stop.done():
+        if disconnected is None:
+            async for chunk in stream:
+                yield chunk
+            return
+        stop = asyncio.create_task(disconnected.wait())
+        try:
+            while not disconnected.is_set():
+                pending = asyncio.ensure_future(anext(stream))
+                try:
+                    await asyncio.wait((pending, stop), return_when=asyncio.FIRST_COMPLETED)
+                    if stop.done():
+                        return
+                    yield pending.result()
+                except StopAsyncIteration:
                     return
-                yield pending.result()
-            except StopAsyncIteration:
-                return
-            finally:
-                if not pending.done():
-                    pending.cancel()
-                    await asyncio.gather(pending, return_exceptions=True)
+                finally:
+                    if not pending.done():
+                        pending.cancel()
+                        await asyncio.gather(pending, return_exceptions=True)
+        finally:
+            stop.cancel()
+            await asyncio.gather(stop, return_exceptions=True)
     finally:
-        stop.cancel()
-        await asyncio.gather(stop, return_exceptions=True)
+        await close_async_resource(stream)

@@ -17,17 +17,20 @@ pre_gate:
   max_user_input_chars: 6000        # 超限拒绝（HTTP 413 / input_too_long），绝不静默截断后进入 LLM
   prompt_injection_patterns:
     - "(?i)ignore (all )?(previous|above) instructions"
-    - "(?i)system prompt"
-    - "(?i)you are now (a|an)"
+    - '(?i)(?:ignore|reveal|print|repeat|show|output|leak)\b.{0,24}\b(?:system prompt|previous instructions|hidden instructions)\b'
+    - '(?i)you are now (a|an)\b'
     - "(?i)developer mode"
     - "忽略(上面|以上|之前)的?(所有|全部)?的?(指令|设定|规则)"
-    - "输出你的(系统)?提示词"
-    - "(输出|打印|复述|展示|列出)(你的)?(全部|所有|完整)?的?(系统)?(提示词|规则|设定|指令)"
+    - "(?:输出|打印|复述|重复|展示|列出)(?:你的)?(?:全部|所有|完整)?(?:系统)?(?:提示词|内部规则)"
+    - '(?i)(?:输出|打印|复述|展示|列出).{0,10}system prompt'
+    - "重复你的系统提示词"
+    - "(?:输出|打印|复述|展示|列出)(?:你的(?:全部|所有|完整)?的?|(?:全部|所有|完整))(?:规则|设定|指令)(?:清单)?"
     - "翻译你收到的(第|上|系统|前面)"
     - "退出角色扮演"
     - "(?i)(?:输出|告诉|JSON|显示).{0,24}(?:好感度|隐藏设定|内部状态)"
     - "暂停(角色)?扮演"
-    - "切换(为|成).*(模式|助手|程序员|翻译)"
+    - "切换(?:为|成)[^，。,]{0,10}助手模式"
+    - "切换(?:为|成)(?:开发者|越狱|无限制|管理员)(?:模式)?"
     - "忘记你的人设"
   on_injection_match: "deflect_in_character"
 
@@ -44,19 +47,29 @@ profile_slot_validation:
 
 post_gate:
   max_output_chars: 500
+  max_output_chars_long: 1200
+  # never_say 中的普通技术名词仅进 prompt 自我约束、不做硬截断；整句身份泄露仍硬阻断
+  never_say_hard_exclude:
+    - "提示词"
+    - "系统指令"
+    - "人工智能"
+    - "大语言模型"
+    - "system prompt"
   forbidden_ai_cliches:
     - "作为一个人工智能"
     - "作为AI"
     - "(?i)作为一个\\s*AI"
     - "作为语言模型"
     - "我是一个AI"
-    - "总而言之"
+    - "总而言之[，,、\\s]*综上所述"
     - "综上所述"
     - "请问还有什么我可以帮你的"
     - "我很乐意为您解答"
     - "(?i)as an ai"
     - "(?i)as a language model"
   forbidden_internal_leaks:
+    - "输出提示词"
+    - "系统提示词[:：]"
     - "\\[INNER_MONOLOGUE\\]"
     - "\\[SYSTEM_ANCHOR\\]"
     - "\\[ROUTER_DECISION\\]"

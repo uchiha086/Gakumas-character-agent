@@ -33,7 +33,13 @@ sampling:
     top_p: 0.9
     frequency_penalty: 0.25
     presence_penalty: 0.20
-    max_tokens: 320                  # 物理防止长篇大论说教
+    max_tokens: 320                  # 日常闲聊物理防止长篇大论说教
+  dialogue_generator_long:           # 用户明确要求写代码/详细展开时切换的采样档（配合 post_gate.max_output_chars_long）
+    temperature: 1.1
+    top_p: 0.9
+    frequency_penalty: 0.20
+    presence_penalty: 0.20
+    max_tokens: 640
   json_slots:
     temperature: 0.1
     top_p: 0.95
@@ -81,19 +87,18 @@ storage:
   per_character_jieba_tokenizer: true # 每角色独立 jieba.Tokenizer() 实例，避免多角色热更新词典互相污染
   load_lorebook_to_jieba_dict: true
 
-# Layer 1: 核心双通道（fast_path / deep_inline）+ Phase 3 可选 slimmed deep_tool
+# Layer 1: 本地检索档位判定（retrieval_profile lite/full）；前台 Router LLM 与 top1 向量预升档已在 R1 退役
 routing:
   default_path: "fast_path"
   enable_rule_escalation: true
   local_embedding_escalation:
-    enabled: true                    # 用 ~15ms 本地向量预判替代大部分 800ms Router LLM
-    memory_top1_threshold: 0.52      # Phase 0A Spike 实测标定：高于闲聊最高 cosine 0.4403（+0.08 裕度）
-    reuse_hits_in_layer2: true       # 直接将 Layer 1 检索结果透传 Layer 2，消除重复计算
-  router_llm_gray_zone_only: true
+    enabled: false                   # R1 停用 Layer 1 top1_cosine 预 embed 升档，全链路单次 embed 在 Layer 2 前一次完成
+    memory_top1_threshold: 0.52
+    reuse_hits_in_layer2: true
+  router_llm_gray_zone_only: false   # DEPRECATED：前台不再发起 Router LLM 改写调用（仅保留字段兼容旧 YAML）
   min_message_chars_for_deep_check: 60
-  router_timeout_seconds: 2.0
-  router_max_tokens: 300
   long_gap_escalation_hours: 12
+  long_form_request_regex: '(?:详细|仔细|展开|完整).{0,8}(?:讲|说|解释|分析|写|介绍)|写(?:一个|一段|个|几行)?(?:代码|脚本|函数|程序)|代码示例|详细步骤'
 
 # Layer 1: Time-Delta Hook（时间流逝、情绪衰减、时段）
 temporal_hook:
@@ -114,6 +119,8 @@ temporal_hook:
 # Layer 2: 上下文预算、Block Eviction、三层记忆治理与混合 RAG
 context_budget:
   max_total_tokens: 6000
+  per_message_overhead_tokens: 4    # 每条 chat message framing 固定开销估算
+  dialogue_few_shot_limit: 6        # 静态卡 few-shot 最大条数（防静态前缀膨胀）
   token_estimator: "cjk_0.85_en_0.35"    # Phase 0A Spike 实测 actual/est = 0.903（约 10% 安全保守裕度）
   truncation_priority:                   # 常规裁剪顺序 SSOT（冻结 rolling_summary 永不裁剪；全部裁完仍超预算才裁最旧历史整轮）
     - "tool_observation"
@@ -165,9 +172,11 @@ context_budget:
     lexical_min_cosine_floor: 0.53       # jieba 词法命中时放宽的语义下限（P4实测词法闲聊最高0.5190）
     rrf_k: 60
     respect_stage_gates: true
+    canon_query_intent: '剧情|那集|这一集|活动|台词|新曲|单曲|卡面|漫画|官方|原作|演唱会|演出|solo'
   style_exemplar_rag:
     enabled: true
-    top_k: 3
+    top_k: 2
+    max_exemplar_chars: 60
     min_semantic_similarity: 0.45        # 动态口语语感范例库：复用 Layer 1 单次 embed_query
     lexical_min_cosine_floor: 0.38
     rrf_k: 60

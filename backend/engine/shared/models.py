@@ -512,6 +512,7 @@ class RouterDecision(BaseModel):
     escalated_by: str = "default"
     need_episodic_rag: bool = False
     need_lorebook: bool = True
+    retrieval_profile: Literal["lite", "full"] = "lite"
 
 
 class StreamingGateMetrics(BaseModel):
@@ -548,6 +549,8 @@ class LatencyMetrics(BaseModel):
     layer4_sync: int = 0
     raw_ttft_ms: int = 0
     visible_ttft_ms: int = 0
+    ttft_breakdown: dict[str, int] = Field(default_factory=dict)
+    prompt_token_breakdown: dict[str, int] = Field(default_factory=dict)
 
 
 class ToolCall(BaseModel):

@@ -31,8 +31,7 @@ class MockLLMClient:
         sampling: dict[str, Any],
         timeout_seconds: float,
     ) -> AsyncIterator[LlmChunk]:
-        tail = messages[-1]["content"]
-        is_deep = "执行模式：deep_inline" in tail
+        is_deep = False  # R1: unified single-stage non-thought generation format
         chunks = (
             [
                 "<thought>制作人突然这么认真，我得稳住表情。</thought>",

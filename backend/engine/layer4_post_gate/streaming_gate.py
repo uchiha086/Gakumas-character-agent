@@ -62,6 +62,7 @@ class StreamingBufferGate:
         card: CharacterCard,
         execution_path: ExecutionPath,
         hold_until_finish: bool = False,
+        long_form: bool = False,
     ) -> None:
         self._config = config
         self._card = card
@@ -79,13 +80,20 @@ class StreamingBufferGate:
         self._strip_fast_thought = config.pipeline.agent_loop.strip_unexpected_thought_in_fast_path
 
         whitelist = set(card.taboos.post_gate_whitelist)
-        cliches = _compile_with_whitelist(config.gates.post_gate.forbidden_ai_cliches, whitelist)
-        leaks = [re.compile(p) for p in config.gates.post_gate.forbidden_internal_leaks]
-        never_say = [re.compile(re.escape(p)) for p in card.taboos.never_say if p and p not in whitelist]
+        pg = config.gates.post_gate
+        cliches = _compile_with_whitelist(pg.forbidden_ai_cliches, whitelist)
+        leaks = [re.compile(p) for p in pg.forbidden_internal_leaks]
+        exclude_nouns = set(pg.never_say_hard_exclude)
+        never_say = [
+            re.compile(re.escape(p))
+            for p in card.taboos.never_say
+            if p and p not in whitelist and p not in exclude_nouns
+        ]
         narration: list[re.Pattern[str]] = []
         if sbg.enforce_action_narration_flag and not card.speech_style.use_action_narration:
-            narration = [re.compile(p) for p in config.gates.post_gate.action_narration_patterns]
+            narration = [re.compile(p) for p in pg.action_narration_patterns]
 
+        self._max_output_chars = pg.max_output_chars_long if long_form else pg.max_output_chars
         self._block_patterns = [*cliches, *leaks, *never_say, *narration]
 
         self._raw = ""
@@ -99,7 +107,10 @@ class StreamingBufferGate:
         self.result = StreamingGateResult()
 
     def _check_violations(self, text: str) -> list[str]:
-        return [p.pattern for p in self._block_patterns if p.search(text)]
+        found = [p.pattern for p in self._block_patterns if p.search(text)]
+        if self._max_output_chars > 0 and len(text) > self._max_output_chars:
+            found.append(f"output_over_max_chars:{self._max_output_chars}")
+        return found
 
     def _emit_expr(self, tag: str, fallback: bool, out: list[GateOutputEvent]) -> None:
         self.result.expr_parsed = tag

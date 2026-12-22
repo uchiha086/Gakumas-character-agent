@@ -98,6 +98,7 @@ async def run_dialogue_stage(
     pre_sanitized_input: str,
     group_context: GroupContext | None,
     rag_metrics: RagRetrievalMetrics,
+    long_form: bool = False,
 ) -> AsyncIterator[StreamEvent]:
     # Layer 3 + Layer 4 streaming gate with retry / moderation / fallback / disconnect handling
     vg_cfg = cfg.pipeline.context_budget.voice_guidance
@@ -157,12 +158,13 @@ async def run_dialogue_stage(
             gate = StreamingBufferGate(
                 config=cfg, card=card, execution_path=route.execution_path,
                 hold_until_finish=(route.intent == "meta_attack" or do_two_stage),
+                long_form=long_form,
             )
             emitted_any_token = False
             try:
                 async for chunk in dialogue_runner.stream_dialogue(
                     pipeline=cfg.pipeline, card=card, messages=assembled.messages,
-                    disconnected=disconnected,
+                    disconnected=disconnected, long_form=long_form,
                 ):
                     if is_disconnected is not None and await is_disconnected():
                         aborted = True

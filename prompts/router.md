@@ -1,4 +1,6 @@
-# Layer 1: Gray-Zone Intent & Query-Rewrite Router Prompt Template (v2.1)
+# Layer 1: Gray-Zone Intent & Query-Rewrite Router Prompt Template (v2.1 — DEPRECATED in R1)
+
+> **DEPRECATED (R1)**：前台聊天链路已改为纯本地检索档位判定（`LaneRouter.route`），不再调用 Router LLM。本文件仅为历史资产兼容保留，运行时不读取。
 
 > 本模板**仅在灰区触发**（规则未命中且本地 `fastembed` 预判不确定、或长消息存在复杂指代消解需求时），绝不对日常短消息盲调，以保住 `fast_path` 低 TTFT。
 > 调用参数由 `pipeline.config.yaml` 的 `routing` 与 `sampling.json_slots` 控制。

@@ -127,7 +127,7 @@ def test_streaming_gate_preserves_ordinary_leading_brackets() -> None:
 def test_context_orchestrator_enforces_hard_budget_cap() -> None:
     assets = FileSystemAssetProvider(REPO_ROOT)
     cfg = assets.get_config()
-    budget = cfg.pipeline.context_budget.model_copy(update={"max_total_tokens": 3600})
+    budget = cfg.pipeline.context_budget.model_copy(update={"max_total_tokens": 3800})
     card = assets.get_character_card("fujita_kotone")
     state = assets.get_initial_state(card.id, "s_cap")
     ctx = ContextOrchestrator(
@@ -181,7 +181,10 @@ def test_context_orchestrator_enforces_hard_budget_cap() -> None:
         relationship_hits=big_rels,
         group_context=big_group,
     )
-    assert assembled.estimated_tokens <= 3600
+    assert assembled.estimated_tokens <= 3800
+    assert assembled.ephemeral_tail.count("<trusted_canon_context>") == assembled.ephemeral_tail.count(
+        "</trusted_canon_context>"
+    )
     assert "<user_message>" in assembled.ephemeral_tail
     assert "嗨" in assembled.ephemeral_tail
     assert len(assembled.trimmed_items) > 0

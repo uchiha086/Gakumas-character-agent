@@ -505,6 +505,14 @@
         },
         "layer4_sync": {
           "type": "integer"
+        },
+        "ttft_breakdown": {
+          "type": "object",
+          "additionalProperties": { "type": "integer" }
+        },
+        "prompt_token_breakdown": {
+          "type": "object",
+          "additionalProperties": { "type": "integer" }
         }
       }
     }

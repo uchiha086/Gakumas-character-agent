@@ -56,6 +56,7 @@ class DeepSeekLLMClient:
         sampling: dict[str, Any],
         timeout_seconds: float,
     ) -> AsyncIterator[LlmChunk]:
+        stream: Any = None
         try:
             stream = await self._client.chat.completions.create(  # type: ignore[call-overload]
                 model=model,
@@ -97,6 +98,18 @@ class DeepSeekLLMClient:
             if _is_content_moderation_error(exc):
                 raise ContentModerationError(str(exc)) from exc
             raise
+        finally:
+            # Close upstream AsyncStream on early consumer exit/disconnect to avoid httpx pool leaks.
+            if stream is not None:
+                import inspect
+                from contextlib import suppress
+
+                closer = getattr(stream, "close", None) or getattr(stream, "aclose", None)
+                if closer is not None:
+                    with suppress(Exception):
+                        res = closer()
+                        if inspect.isawaitable(res):
+                            await res
 
     async def plan_tool(
         self, *, messages: list[dict[str, str]], tools: list[dict[str, Any]],
