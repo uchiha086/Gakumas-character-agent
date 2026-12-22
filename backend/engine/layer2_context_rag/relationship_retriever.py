@@ -104,11 +104,19 @@ _CJK_NORM_TABLE = str.maketrans(
 )
 
 _CJK_SURNAME_RE = re.compile(r"^[\u4e00-\u9fff]{2}")
+_ASCII_TERM_RE = re.compile(r"^[a-z0-9_-]+$", re.IGNORECASE)
 
 
 def _normalize_text(text: str, *, case_sensitive: bool = False) -> str:
     norm = text.translate(_CJK_NORM_TABLE)
     return norm if case_sensitive else norm.lower()
+
+
+def _term_matches(needle: str, haystack: str, *, case_sensitive: bool = False) -> bool:
+    if _ASCII_TERM_RE.match(needle):
+        flags = 0 if case_sensitive else re.IGNORECASE
+        return re.search(rf"(?<![a-z0-9]){re.escape(needle)}(?![a-z0-9])", haystack, flags) is not None
+    return needle in haystack
 
 
 def _candidate_terms(entry: RelationshipEntry) -> list[str]:
@@ -141,7 +149,7 @@ def matched_signature_phrase(
         if len(raw) < 2:
             continue
         needle = _normalize_text(raw, case_sensitive=case_sensitive)
-        if needle in haystack and len(needle) > best_len:
+        if _term_matches(needle, haystack, case_sensitive=case_sensitive) and len(needle) > best_len:
             best_len = len(needle)
             best_raw = raw
     return best_raw
@@ -192,7 +200,7 @@ class RelationshipRetriever:
             best_len = 0
             for term in _candidate_terms(entry):
                 needle = _normalize_text(term, case_sensitive=self._config.case_sensitive)
-                if needle in haystack and len(needle) > best_len:
+                if _term_matches(needle, haystack, case_sensitive=self._config.case_sensitive) and len(needle) > best_len:
                     best_len = len(needle)
             if best_len > 0:
                 hits.append((best_len, entry.priority, entry.id, entry))
@@ -257,7 +265,7 @@ def filter_canon_hits_for_relationship_query(
             " ".join([ep.title, ep.summary, *ep.participants, *ep.entities]),
             case_sensitive=False,
         )
-        if any(t in blob for t in match_terms):
+        if any(_term_matches(t, blob, case_sensitive=False) for t in match_terms):
             filtered.append(ep)
             if len(filtered) >= max_supporting:
                 break
