@@ -1,4 +1,4 @@
-"""Deterministic Layer 1 Time-Delta Hook (emotional decay + cross-day scene refresh).
+"""Deterministic Layer 1 Time-Delta Hook (emotional decay and local clock).
 
 All mutations produced here are returned as `sync_column_patch` so the foreground sync path
 commits them atomically to SQLite even when a turn triggers `low_info_skip`.
@@ -79,7 +79,7 @@ class TimeDeltaHook:
                     cross_day=False,
                     mood_decayed_from=None,
                 ),
-                {},
+                {"scene": {"time_of_day": tod}} if self._config.enabled else {},
             )
 
         prev = state.last_interaction_at
@@ -100,20 +100,8 @@ class TimeDeltaHook:
             mood_decayed_from = state.mood
             sync_patch["mood"] = card.default_mood
 
-        if self._config.cross_day_scene_refresh and cross_day:
-            slot = card.daily_schedule.get(tod)
-            if slot is not None:
-                sync_patch["scene"] = {
-                    "location": slot.location,
-                    "time_of_day": tod,
-                    "activity": slot.activity,
-                }
-            else:
-                sync_patch["scene"] = {
-                    "location": state.scene.location,
-                    "time_of_day": tod,
-                    "activity": state.scene.activity,
-                }
+        if state.scene.time_of_day != tod:
+            sync_patch["scene"] = {"time_of_day": tod}
 
         return (
             TimeDeltaInfo(

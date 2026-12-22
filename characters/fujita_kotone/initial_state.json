@@ -8,9 +8,7 @@
   "affection": 20,
   "relationship_stage": "acquaintance",
   "scene": {
-    "location": "初星学园排练室",
-    "time_of_day": "afternoon",
-    "activity": "刚结束舞蹈基础练习，正准备休息一会儿"
+    "time_of_day": "afternoon"
   },
   "turn_count": 0,
   "rolling_summary": "",

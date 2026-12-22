@@ -44,6 +44,7 @@ from backend.adapters.jieba_tokenizer import PerCharacterJiebaTokenizer
 from backend.adapters.sqlite_store import SQLiteSessionStore
 from backend.adapters.style_store import InMemoryStyleStore
 from backend.adapters.voice_model_store import InMemoryVoiceModelStore
+from backend.adapters.web_search import PublicSearch
 from backend.engine.orchestrator import TurnOrchestrator
 from backend.engine.replay import ReplayMismatch, ReplayRequest, ReplayUnavailable
 from backend.engine.shared.errors import (
@@ -58,7 +59,11 @@ from backend.engine.shared.models import (
     RelationshipStage,
     SceneState,
 )
-from backend.engine.shared.protocols import EmbeddingProviderProtocol, LLMClientProtocol
+from backend.engine.shared.protocols import (
+    EmbeddingProviderProtocol,
+    LLMClientProtocol,
+    WebSearchProtocol,
+)
 
 _STAGE_RANK = {stage: idx for idx, stage in enumerate(STAGE_ORDER)}
 
@@ -104,6 +109,7 @@ class CreateSessionRequest(BaseModel):
 
 
 class ChatStreamRequest(BaseModel):
+    incremental_bubbles: bool = False
     session_id: str
     user_input: str = Field(min_length=1)
     group_context: GroupContext | None = None
@@ -178,6 +184,7 @@ def create_app(
     embedding_provider: EmbeddingProviderProtocol | None = None,
     warmup_embeddings: bool | None = None,
     enable_style_rewrite: bool | None = None,
+    web_search: WebSearchProtocol | None = None,
     pipeline_overrides: dict[str, Any] | None = None,
 ) -> FastAPI:
     load_dotenv_file(root)
@@ -197,7 +204,8 @@ def create_app(
     else:
         api_key = os.environ.get(cfg.pipeline.llm_provider.api_key_env, "").strip()
         base_url = os.environ.get("DEEPSEEK_BASE_URL") or cfg.pipeline.llm_provider.base_url
-        resolved_llm = DeepSeekLLMClient(api_key=api_key, base_url=base_url)
+        resolved_llm = DeepSeekLLMClient(api_key=api_key, base_url=base_url,
+                                         max_retries=cfg.pipeline.llm_provider.max_retries)
 
     resolved_embed: EmbeddingProviderProtocol
     should_warmup = warmup_embeddings if warmup_embeddings is not None else (embedding_provider is None)
@@ -241,6 +249,7 @@ def create_app(
         style_store=style_store,
         voice_store=voice_store,
         style_rewrite_override=rewrite_override,
+        web_search=web_search if web_search is not None else (PublicSearch() if llm_client is None else None),
     )
 
     @asynccontextmanager
@@ -261,8 +270,12 @@ def create_app(
         finally:
             await orchestrator.shutdown()
             await store.close()
+            if llm_client is None and isinstance(resolved_llm, DeepSeekLLMClient):
+                await resolved_llm.close()
 
-    app = FastAPI(title="anime-character-agent", version="2.1.0", lifespan=lifespan)
+    app = FastAPI(title="Gakumas character chat", version="3.0.0", lifespan=lifespan)
+    reload_lock = asyncio.Lock()
+    replay_readers = 0
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -276,7 +289,7 @@ def create_app(
 
     @app.get("/api/health")
     async def health() -> dict[str, Any]:
-        return {"status": "ok", "version": "2.1.0", "single_worker_only": True}
+        return {"status": "ok", "version": app.version, "single_worker_only": True}
 
     @app.get("/api/characters")
     async def list_characters() -> list[dict[str, Any]]:
@@ -348,6 +361,10 @@ def create_app(
                     disconnected=disconnected,
                     group_context=req.group_context,
                 ):
+                    if req.incremental_bubbles and evt.event in ("token", "bubbles"):
+                        continue
+                    if not req.incremental_bubbles and evt.event in ("bubble_chunk", "bubble_end"):
+                        continue
                     yield _format_sse(evt.event, evt.data)
             except SessionConflictError as exc:
                 yield _format_sse("error", {"code": "conflict", "message": str(exc)})
@@ -399,7 +416,7 @@ def create_app(
         return StreamingResponse(event_gen(), media_type="text/event-stream")
 
     @app.post("/api/sessions/{session_id}/regenerate")
-    async def regenerate(session_id: str) -> StreamingResponse:
+    async def regenerate(session_id: str, incremental_bubbles: bool = False) -> StreamingResponse:
         try:
             await store.get_state(session_id)
         except SessionNotFoundError as exc:
@@ -418,6 +435,10 @@ def create_app(
                 async for evt in orchestrator.regenerate_last_turn(
                     session_id=session_id, disconnected=disconnected,
                 ):
+                    if incremental_bubbles and evt.event in ("token", "bubbles"):
+                        continue
+                    if not incremental_bubbles and evt.event in ("bubble_chunk", "bubble_end"):
+                        continue
                     yield _format_sse(evt.event, evt.data)
             except (SessionConflictError, asyncio.TimeoutError) as exc:
                 yield _format_sse("error", {"code": "conflict", "message": str(exc)})
@@ -490,16 +511,16 @@ def create_app(
         return [m.model_dump(mode="json") for m in msgs]
 
     @app.get("/api/sessions/{session_id}/memories")
-    async def get_memories(session_id: str) -> dict[str, Any]:
+    async def get_memories(session_id: str, speaker_id: str | None = None) -> dict[str, Any]:
         try:
             state = await store.get_state(session_id)
         except SessionNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         char_id = state.character_id
-        slots = await store.list_profile_slots(char_id, session_id)
-        milestones = await store.list_milestones(char_id, session_id)
+        slots = await store.list_profile_slots(char_id, session_id, speaker_id=speaker_id)
+        milestones = await store.list_milestones(char_id, session_id, speaker_id=speaker_id)
         episodic = await store.list_episodic_memories(
-            char_id, session_id, include_inactive=True
+            char_id, session_id, include_inactive=True, speaker_id=speaker_id
         )
         lore = assets.get_lorebook(char_id)
         cur_rank = _STAGE_RANK.get(state.relationship_stage, 0)
@@ -524,6 +545,8 @@ def create_app(
 
     @app.post("/api/chat/replay")
     async def replay(request: ReplayRequest) -> dict[str, Any]:
+        nonlocal replay_readers
+        replay_readers += 1
         try:
             return await orchestrator.replay(request)
         except LookupError as exc:
@@ -532,17 +555,29 @@ def create_app(
             raise HTTPException(409, detail=str(exc)) from exc
         except ReplayUnavailable as exc:
             raise HTTPException(502, detail=str(exc)) from exc
+        finally:
+            replay_readers -= 1
 
     @app.post("/api/config/reload")
     async def reload_config() -> dict[str, Any]:
-        try:
-            orchestrator.reload_config()
-            _load_all_jieba_terms(assets, tokenizer)
-            canon_store.reload_all()
-            style_store.reload_all()
-            voice_store.reload_all()
-        except ConfigValidationError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        async with reload_lock:
+            try:
+                await orchestrator.async_queue.drain_all(
+                    cfg.pipeline.async_post_processing.graceful_shutdown_timeout_seconds
+                )
+            except asyncio.TimeoutError as exc:
+                raise HTTPException(409, detail="后台任务尚未排空") from exc
+            # No await between checking readers and swapping assets on the single event loop.
+            if orchestrator.busy or replay_readers:
+                raise HTTPException(409, detail="对话、重放或后台任务正在进行，稍后再重载")
+            try:
+                orchestrator.reload_config()
+                _load_all_jieba_terms(assets, tokenizer)
+                canon_store.reload_all()
+                style_store.reload_all()
+                voice_store.reload_all()
+            except ConfigValidationError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {
             "reloaded": True,
             "characters": [c.id for c in assets.list_characters()],

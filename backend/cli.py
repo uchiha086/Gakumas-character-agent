@@ -13,6 +13,7 @@ from typing import Any
 from backend.adapters.asset_loader import FileSystemAssetProvider, load_dotenv_file
 from backend.adapters.deepseek_client import DeepSeekLLMClient
 from backend.adapters.sqlite_store import SQLiteSessionStore
+from backend.adapters.web_search import PublicSearch
 from backend.engine.orchestrator import TurnOrchestrator
 from backend.engine.shared.models import CacheMetrics, LlmChunk
 
@@ -138,9 +139,11 @@ async def _main_async(args: argparse.Namespace) -> int:
             await store.close()
             return 2
         base_url = os.environ.get("DEEPSEEK_BASE_URL") or cfg.pipeline.llm_provider.base_url
-        llm = DeepSeekLLMClient(api_key=api_key, base_url=base_url)
+        llm = DeepSeekLLMClient(api_key=api_key, base_url=base_url,
+                                max_retries=cfg.pipeline.llm_provider.max_retries)
 
-    orchestrator = TurnOrchestrator(assets=assets, store=store, llm_client=llm)
+    orchestrator = TurnOrchestrator(assets=assets, store=store, llm_client=llm,
+                                    web_search=None if args.mock else PublicSearch())
     session_id = args.session or "cli_default"
     try:
         await store.get_state(session_id)
@@ -176,6 +179,8 @@ async def _main_async(args: argparse.Namespace) -> int:
     finally:
         await orchestrator.shutdown()
         await store.close()
+        if isinstance(llm, DeepSeekLLMClient):
+            await llm.close()
     return 0
 
 

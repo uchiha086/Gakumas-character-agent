@@ -39,11 +39,9 @@
     },
     "scene": {
       "type": "object",
-      "required": ["location", "time_of_day"],
+      "required": ["time_of_day"],
       "properties": {
-        "location": { "type": "string" },
-        "time_of_day": { "type": "string" },
-        "activity": { "type": "string" }
+        "time_of_day": { "type": "string" }
       }
     },
     "turn_count": { "type": "integer", "minimum": 0 },

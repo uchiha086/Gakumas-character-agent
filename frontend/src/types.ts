@@ -26,9 +26,7 @@ export interface SessionSummary {
 }
 
 export interface SceneState {
-  location: string;
   time_of_day: string;
-  activity: string;
 }
 
 export interface AffectionGateMeta {
@@ -59,6 +57,7 @@ export interface CharacterState {
 }
 
 export interface TurnMessage {
+  speaker_id?: string;
   turn_index: number;
   role: "user" | "assistant";
   content: string;
@@ -168,6 +167,9 @@ export interface RagRetrievalMetrics {
 }
 
 export interface TurnTrace {
+  search_status?: string;
+  search_sources?: { title: string; url: string; snippet: string }[];
+  group_context?: GroupContext | null;
   trace_id: string;
   session_id: string;
   character_id: string;
@@ -224,6 +226,7 @@ export interface ReplayResult {
 }
 
 export interface UserProfileSlot {
+  speaker_id?: string;
   character_id: string;
   session_id: string | null;
   scope: "session" | "character_global";
@@ -236,6 +239,7 @@ export interface UserProfileSlot {
 }
 
 export interface MilestoneItem {
+  speaker_id?: string;
   id: string;
   title: string;
   summary: string;
@@ -245,6 +249,7 @@ export interface MilestoneItem {
 }
 
 export interface EpisodicMemoryItem {
+  speaker_id?: string;
   id: string;
   content: string;
   category: string;
@@ -253,7 +258,7 @@ export interface EpisodicMemoryItem {
   importance: number;
   mention_count: number;
   entities: string[];
-  status: "active" | "consolidated" | "expired";
+  status: "active" | "consolidated" | "expired" | "forgotten";
   ttl_days: number | null;
   consolidated_into_id: string | null;
   created_at: string;

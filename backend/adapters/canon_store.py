@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 from collections import Counter
 from pathlib import Path
 
@@ -61,6 +62,7 @@ class InMemoryCanonStore:
         self._ep_by_id: dict[str, dict[str, CanonEpisode]] = {}
         self._vectors: dict[str, np.ndarray] = {}
         self._doc_tokens: dict[str, list[set[str]]] = {}
+        self._idf: dict[str, dict[str, float]] = {}
         self._locks: dict[str, asyncio.Lock] = {}
 
     def _lock_for(self, character_id: str) -> asyncio.Lock:
@@ -84,6 +86,7 @@ class InMemoryCanonStore:
         self._ep_by_id.pop(character_id, None)
         self._vectors.pop(character_id, None)
         self._doc_tokens.pop(character_id, None)
+        self._idf.pop(character_id, None)
 
     def reload_all(self) -> None:
         self._packs.clear()
@@ -91,6 +94,7 @@ class InMemoryCanonStore:
         self._ep_by_id.clear()
         self._vectors.clear()
         self._doc_tokens.clear()
+        self._idf.clear()
 
     async def ensure_indexed(self, character_id: str) -> None:
         if character_id in self._episodes:
@@ -123,6 +127,10 @@ class InMemoryCanonStore:
                         toks.add(norm)
                 token_sets.append(toks)
             self._doc_tokens[character_id] = token_sets
+            df = Counter(t for tokens in token_sets for t in tokens)
+            self._idf[character_id] = {
+                t: math.log1p((len(active) - n + 0.5) / (n + 0.5)) for t, n in df.items()
+            }
 
             if self._embed is None:
                 self._vectors[character_id] = np.empty((0, 0), dtype=np.float32)
@@ -188,15 +196,16 @@ class InMemoryCanonStore:
             self._tokenizer.segment_for_fts(character_id, query_text, filter_stopwords=True)
         )
         q_lower = query_text.lower()
-        scores: Counter[str] = Counter()
+        idf = self._idf.get(character_id, {})
+        scores: dict[str, float] = {}
         for ep, dtoks in zip(active, doc_tokens, strict=True):
-            overlap = len(q_toks.intersection(dtoks))
+            overlap = sum(idf.get(t, 1.0) for t in q_toks.intersection(dtoks))
             entity_bonus = sum(
-                2
+                2 * idf.get(term.strip().lower(), 1.0)
                 for term in (*ep.entities, *ep.keywords, *ep.participants)
                 if len(term.strip()) >= 2 and term.strip().lower() in q_lower
             )
             total = overlap + entity_bonus
             if total > 0:
                 scores[ep.id] = total
-        return [ep_id for ep_id, _ in scores.most_common(top_k)]
+        return sorted(scores, key=lambda key: -scores[key])[:top_k]

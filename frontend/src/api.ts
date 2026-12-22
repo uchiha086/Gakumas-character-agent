@@ -92,6 +92,8 @@ export interface StreamHandlers {
   onThought?: (thought: string) => void;
   onExpression?: (data: { expression: string; mood?: string; time_delta?: Record<string, unknown> }) => void;
   onToken?: (delta: string) => void;
+  onBubbleChunk?: (index: number, delta: string) => void;
+  onBubbleEnd?: (index: number) => void;
   onGateRetry?: (data: Record<string, unknown>) => void;
   onMessageReplace?: (finalText: string, reason: string) => void;
   onBubbles?: (bubbles: OutputBubble[]) => void;
@@ -160,6 +162,12 @@ async function consumeSseResponse(
       case "token":
         handlers.onToken?.(String(parsed.delta ?? ""));
         break;
+      case "bubble_chunk":
+        handlers.onBubbleChunk?.(Number(parsed.index), String(parsed.delta ?? ""));
+        break;
+      case "bubble_end":
+        handlers.onBubbleEnd?.(Number(parsed.index));
+        break;
       case "gate_retry":
         handlers.onGateRetry?.(parsed);
         break;
@@ -218,6 +226,7 @@ export function streamTurn(
       body: JSON.stringify({
         session_id: sessionId,
         user_input: userInput,
+        incremental_bubbles: Boolean(handlers.onBubbleChunk),
         ...(groupContext ? { group_context: groupContext } : {}),
       }),
       signal,
@@ -232,7 +241,7 @@ export function streamRegenerate(
   signal: AbortSignal,
 ): Promise<void> {
   return consumeSseResponse(
-    `/api/sessions/${encodeURIComponent(sessionId)}/regenerate`,
+    `/api/sessions/${encodeURIComponent(sessionId)}/regenerate?incremental_bubbles=${Boolean(handlers.onBubbleChunk)}`,
     { method: "POST", signal },
     handlers,
   );

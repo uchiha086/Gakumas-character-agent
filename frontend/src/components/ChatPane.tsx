@@ -115,7 +115,7 @@ export function ChatPane({
             <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
               <Clock className="h-3 w-3" />
               <span>
-                {state?.scene.location || "-"} ({state?.scene.time_of_day || "-"})
+                {state?.scene.time_of_day || "-"}
               </span>
               <span>·</span>
               <span>
@@ -183,7 +183,7 @@ export function ChatPane({
             }
 
             const splitItems =
-              b.role === "assistant" && multiBubble && b.bubbles && b.bubbles.length > 1
+              b.role === "assistant" && multiBubble && b.bubbles && b.bubbles.length > 0
                 ? b.bubbles
                 : null;
 

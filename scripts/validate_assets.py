@@ -254,6 +254,10 @@ def validate_configs(errors: list[str]) -> None:
         "profile_slot_validation.key_regex",
         "post_gate.expression_tag_regex",
         "relationship_origin_question",
+        "shared_event",
+        "web_search_trigger",
+        "web_search_exclude",
+        "web_search_sensitive",
     ):
         pattern = _get_nested(gates, field)
         if not isinstance(pattern, str) or not pattern:
@@ -446,7 +450,7 @@ def main() -> int:
             print(f"- {err}", file=sys.stderr)
         return 1
 
-    print("[PASS] All schemas, templates, configs, and prompts satisfy v2.1 invariants.")
+    print("[PASS] All schemas, templates, configs, and prompts satisfy v3.0 invariants.")
     return 0
 
 

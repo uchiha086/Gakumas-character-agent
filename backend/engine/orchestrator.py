@@ -31,10 +31,11 @@ from backend.engine.layer2_context_rag.relationship_retriever import (
 )
 from backend.engine.layer2_context_rag.style_retriever import StyleExemplarRetriever
 from backend.engine.layer2_context_rag.voice_guidance import VoiceGuidanceEngine
-from backend.engine.layer3_agent_loop.dialogue_runner import DialogueRunner
+from backend.engine.layer2_context_rag.web_retriever import lookup_public
+from backend.engine.layer3_agent_loop.dialogue_runner import DialogueRunner, until_disconnect
 from backend.engine.layer3_agent_loop.tool_planner import plan_tools
 from backend.engine.layer3_agent_loop.voice_rewriter import build_rewrite_messages
-from backend.engine.layer4_post_gate.bubble_splitter import split_reply_bubbles
+from backend.engine.layer4_post_gate.bubble_splitter import BubbleStream
 from backend.engine.layer4_post_gate.post_turn_analyzer import PostTurnAnalyzer
 from backend.engine.layer4_post_gate.session_queue import PerSessionAsyncQueue
 from backend.engine.layer4_post_gate.streaming_gate import StreamingBufferGate
@@ -77,6 +78,7 @@ from backend.engine.shared.protocols import (
     StyleExemplarStoreProtocol,
     ToolPlannerProtocol,
     VoiceModelStoreProtocol,
+    WebSearchProtocol,
 )
 
 _EXPR_PREFIX_RE = re.compile(r"^\[expr:([a-z_]+)\]\s*")
@@ -106,6 +108,7 @@ class TurnOrchestrator:
         voice_store: VoiceModelStoreProtocol | None = None,
         style_rewrite_override: bool | None = None,
         async_queue: PerSessionAsyncQueue | None = None,
+        web_search: WebSearchProtocol | None = None,
     ) -> None:
         self._assets = assets
         self._store = store
@@ -117,7 +120,10 @@ class TurnOrchestrator:
         self._style_store = style_store
         self._voice_store = voice_store
         self._style_rewrite_override = style_rewrite_override
-        self.async_queue = async_queue or PerSessionAsyncQueue()
+        self._web_search = web_search
+        self.async_queue = async_queue or PerSessionAsyncQueue(
+            idle_seconds=assets.get_config().pipeline.async_post_processing.idle_worker_seconds
+        )
         self._active_sessions: set[str] = set()
 
         cfg = assets.get_config()
@@ -221,6 +227,10 @@ class TurnOrchestrator:
     def is_session_active(self, session_id: str) -> bool:
         return session_id in self._active_sessions
 
+    @property
+    def busy(self) -> bool:
+        return bool(self._active_sessions) or self.async_queue.busy
+
     async def shutdown(self) -> None:
         timeout = (
             self._assets.get_config().pipeline.async_post_processing.graceful_shutdown_timeout_seconds
@@ -268,6 +278,23 @@ class TurnOrchestrator:
         disconnected: asyncio.Event | None,
         group_context: GroupContext | None = None,
     ) -> AsyncIterator[StreamEvent]:
+        bubbles = BubbleStream(self._assets.get_config().pipeline.output_bubbles)
+        async for event in self._generate(
+            session_id=session_id, user_input=user_input, is_disconnected=is_disconnected,
+            now=now, disconnected=disconnected, group_context=group_context, bubbles=bubbles,
+        ):
+            if event.event == "token":
+                for part in bubbles.feed(str(event.data["delta"])):
+                    yield part
+            elif event.event == "message_replace":
+                bubbles.replace(str(event.data["final_text"]))
+            yield event
+
+    async def _generate(
+        self, *, session_id: str, user_input: str,
+        is_disconnected: Callable[[], Awaitable[bool]] | None, now: datetime | None,
+        disconnected: asyncio.Event | None, group_context: GroupContext | None, bubbles: BubbleStream,
+    ) -> AsyncIterator[StreamEvent]:
         t_start = time.perf_counter()
         current_time = self._time_delta.local_time(now or utc_now())
         cfg = self._assets.get_config()
@@ -276,6 +303,7 @@ class TurnOrchestrator:
         lorebook = self._assets.get_lorebook(state.character_id)
         relationships_pack = self._assets.get_relationships(state.character_id)
         pre_turn_snapshot = state.model_dump(mode="json")
+        owner = group_context.memory_owner if group_context else "default"
 
         # Layer 1: Pre-Gate, Time-Delta Hook, Lane Router
         t_l1 = time.perf_counter()
@@ -286,6 +314,9 @@ class TurnOrchestrator:
         )
         # Apply Time-Delta preview to working copy so prompt sees updated mood/scene immediately
         working_state = state.model_copy(deep=True)
+        if owner != "default":
+            working_state.rolling_summary = ""
+            working_state.next_turn_anchor = ""
         if "mood" in td_sync_patch:
             working_state.mood = td_sync_patch["mood"]
         if "scene" in td_sync_patch:
@@ -306,25 +337,27 @@ class TurnOrchestrator:
         ):
             query_vector = await self._embed.embed_query(pre_res.sanitized_input)
             vec_candidates = await self._mem.search_episodic_vectors(
-                card.id, session_id, query_vector, top_k=30, now=current_time
+                card.id, session_id, query_vector, top_k=30, now=current_time, speaker_id=owner
             )
             if vec_candidates:
                 top1_cosine = vec_candidates[0][1]
 
         # Layer 1 Group-Chat Reply Willingness Gate (only active in mode="group")
         willingness_payload: dict[str, Any] | None = None
+        quick_lore = None
+        quick_rel = None
         if group_context is not None and group_context.mode == "group":
             quick_lore = self._lorebook.retrieve(
                 lorebook=lorebook, state=working_state, query=pre_res.sanitized_input
             )
-            quick_rel = self._relationships.retrieve(
+            quick_rel = self._relationships.retrieve_with_hints(
                 pack=relationships_pack, state=working_state, query=pre_res.sanitized_input
             )
             decision = self._willingness.evaluate(
                 card=card,
                 text=pre_res.sanitized_input,
                 group_context=group_context,
-                lorebook_hit_count=len(quick_lore) + len(quick_rel),
+                lorebook_hit_count=len(quick_lore) + len(quick_rel[0]),
                 embedding_top1_cosine=top1_cosine,
                 now=current_time,
             )
@@ -341,10 +374,14 @@ class TurnOrchestrator:
         history = await self._store.get_messages(
             session_id, from_turn=working_state.active_window_start_turn
         )
-        route = await self._router.refine(
-            route, text=pre_res.sanitized_input, history=history, client=self._llm,
-            template=self._assets.get_prompt_template("router"),
-        )
+        history = [m for m in history if m.speaker_id == owner]
+        if phatic:
+            route.need_episodic_rag = False
+        else:
+            route = await self._router.refine(
+                route, text=pre_res.sanitized_input, history=history, client=self._llm,
+                template=self._assets.get_prompt_template("router"),
+            )
         if route.execution_path == "deep_tool" and not isinstance(self._llm, ToolPlannerProtocol):
             route.execution_path = "deep_inline"
             route.fallback_reason = "planner_unavailable"
@@ -378,25 +415,22 @@ class TurnOrchestrator:
 
         # Layer 2: Lorebook + 3-tier memory + Prefix-Cache context assembly
         t_l2 = time.perf_counter()
-        lore_hits = (
-            self._lorebook.retrieve(
-                lorebook=lorebook, state=working_state, query=query
-            )
-            if route.need_lorebook
-            else []
-        )
+        same_query = query == pre_res.sanitized_input
+        lore_hits = []
+        if route.need_lorebook:
+            lore_hits = quick_lore if same_query and quick_lore is not None else self._lorebook.retrieve(
+                lorebook=lorebook, state=working_state, query=query)
         lore_titles = [e.title for e in lore_hits]
         rel_hits: list[RelationshipEntry] = []
         fuzzy_rel_hits: list[RelationshipEntry] = []
         if not pre_res.deflect_in_character and route.intent != "meta_attack":
-            rel_hits, fuzzy_rel_hits = self._relationships.retrieve_with_hints(
-                pack=relationships_pack, state=working_state, query=query
-            )
+            rel_hits, fuzzy_rel_hits = (quick_rel if same_query and quick_rel is not None else
+                self._relationships.retrieve_with_hints(pack=relationships_pack, state=working_state, query=query))
         profile_slots: list[UserProfileSlot] = []
         milestones: list[Milestone] = []
         if self._mem is not None:
-            profile_slots = await self._mem.list_profile_slots(card.id, session_id)
-            milestones = [m for m in await self._mem.list_milestones(card.id, session_id)
+            profile_slots = await self._mem.list_profile_slots(card.id, session_id, speaker_id=owner)
+            milestones = [m for m in await self._mem.list_milestones(card.id, session_id, speaker_id=owner)
                           if m.pinned][:cfg.pipeline.context_budget.milestones.max_pinned]
 
         episodic_hits: list[MemorySnippet] = []
@@ -414,12 +448,14 @@ class TurnOrchestrator:
         )
         want_style = (
             self._style_retriever is not None
+            and not phatic
             and cfg.pipeline.context_budget.style_exemplar_rag.enabled
             and not pre_res.deflect_in_character
             and route.intent != "meta_attack"
         )
         want_voice = (
             self._voice_guidance is not None
+            and not phatic
             and cfg.pipeline.context_budget.voice_guidance.enabled
             and not pre_res.deflect_in_character
             and route.intent != "meta_attack"
@@ -442,9 +478,10 @@ class TurnOrchestrator:
                     lorebook_hits=lore_titles,
                     precomputed_query_vector=query_vector,
                     precomputed_vector_candidates=vec_candidates,
+                    speaker_id=owner,
                     now=current_time,
                 )
-            if self._episodic is not None and route.need_episodic_rag:
+            if self._episodic is not None and route.need_episodic_rag and owner == "default":
                 return (
                     await self._episodic.retrieve(
                         character_id=card.id,
@@ -495,18 +532,26 @@ class TurnOrchestrator:
                 precomputed_query_vector=query_vector,
             )
 
+        async def _run_search() -> tuple[str, list[Any]]:
+            if phatic or pre_res.deflect_in_character or route.intent == "meta_attack":
+                return "not_requested", []
+            return await lookup_public(pre_res.sanitized_input, cfg, self._web_search, current_time.date())
+
         (
             (episodic_hits, hybrid_metrics),
             (canon_hits, canon_hit_traces),
             (style_hits, style_hit_traces),
             voice_plan,
+            (search_status, search_sources),
         ) = await asyncio.gather(
             _run_episodic(),
             _run_canon(),
             _run_style(),
             _run_voice(),
+            _run_search(),
         )
         if hybrid_metrics is not None:
+            hybrid_metrics.relationship_hits = rag_metrics.relationship_hits
             rag_metrics = hybrid_metrics
         rag_metrics.canon_story_hits = canon_hit_traces
         rag_metrics.style_exemplar_hits = style_hit_traces
@@ -529,6 +574,17 @@ class TurnOrchestrator:
         if phatic:
             td_text += " | 寒暄不表明对方作息，不要猜测对方何时起床。"
         observations: list[str] = []
+        if search_status == "ok":
+            td_text += " | 已取得联网参考。先核对下方日期与主题，直接回答有依据的部分，不假称无法上网。"
+            observations.extend(f"[联网资料 {i}] {hit.title}：{hit.snippet}"
+                                for i, hit in enumerate(search_sources, 1))
+        elif search_status != "not_requested":
+            observations.append("当前无法核实实时信息；缺少城市或关键词就先询问，不编造结果。")
+        vg_cfg = cfg.pipeline.context_budget.voice_guidance
+        rewrite_enabled = (self._style_rewrite_override if self._style_rewrite_override is not None
+                           else vg_cfg.style_rewrite_enabled)
+        do_two_stage = (voice_plan is not None and rewrite_enabled and not phatic
+                        and search_status == "not_requested")
 
         def assemble(feedback: str = "") -> AssembledPrompt:
             return self._context.assemble(
@@ -537,7 +593,8 @@ class TurnOrchestrator:
                 lorebook_hits=lore_hits, episodic_hits=episodic_hits, canon_hits=canon_hits,
                 relationship_hits=rel_hits,
                 fuzzy_relationship_hits=fuzzy_rel_hits,
-                style_hits=style_hits, voice_plan=voice_plan, group_context=group_context,
+                style_hits=[] if do_two_stage else style_hits,
+                voice_plan=None if do_two_stage else voice_plan, group_context=group_context,
                 max_recent_group_messages=cfg.pipeline.group_chat.max_recent_group_messages,
                 deflect_in_character=pre_res.deflect_in_character or route.intent == "meta_attack",
                 next_turn_anchor=active_anchor, profile_slots=profile_slots, milestones=milestones,
@@ -579,9 +636,9 @@ class TurnOrchestrator:
                 if self._hybrid_rag is not None:
                     hits, _ = await self._hybrid_rag.retrieve_with_metrics(
                         character_id=card.id, session_id=session_id, query=term,
-                        top_k=limit, now=current_time,
+                        top_k=limit, now=current_time, speaker_id=owner,
                     )
-                elif self._episodic is not None:
+                elif self._episodic is not None and owner == "default":
                     hits = await self._episodic.retrieve(
                         character_id=card.id, session_id=session_id, query=term, top_k=limit
                     )
@@ -595,27 +652,16 @@ class TurnOrchestrator:
                 )
                 return [f"{e.title}: {e.content}" for e in entries]
 
-            agent_loop, observations = await plan_tools(
+            agent_loop, tool_observations = await plan_tools(
                 pipeline=cfg.pipeline, client=self._llm,
                 template=self._assets.get_prompt_template("tool_planner"),
                 character_name=card.name, context=assembled.messages[1:],
                 search_memory=search_memory, lookup_lore=lookup_lore,
             )
-            if observations:
+            if tool_observations:
+                observations.extend(tool_observations)
                 assembled = assemble()
 
-        vg_cfg = cfg.pipeline.context_budget.voice_guidance
-        rewrite_enabled = (
-            self._style_rewrite_override
-            if self._style_rewrite_override is not None
-            else vg_cfg.style_rewrite_enabled
-        )
-        do_two_stage = (
-            voice_plan is not None
-            and rewrite_enabled
-            and not pre_res.deflect_in_character
-            and route.intent != "meta_attack"
-        )
         stage1_clean_for_rewrite = False
 
         while attempt <= max_retries:
@@ -814,12 +860,13 @@ class TurnOrchestrator:
                         "presence_penalty": cfg.pipeline.sampling.dialogue_generator.presence_penalty,
                         "max_tokens": vg_cfg.rewrite_max_tokens,
                     }
-                    async for rw_chunk in self._llm.stream_chat(
+                    rewrite_stream = self._llm.stream_chat(
                         messages=rewrite_msgs,
                         model=cfg.pipeline.models.dialogue_generator,
                         sampling=rw_sampling,
                         timeout_seconds=vg_cfg.rewrite_timeout_seconds,
-                    ):
+                    )
+                    async for rw_chunk in until_disconnect(rewrite_stream, disconnected):
                         if disconnected is not None and disconnected.is_set():
                             aborted = True
                             break
@@ -861,6 +908,12 @@ class TurnOrchestrator:
                                 yield StreamEvent(event="token", data=ge.data)
                         if rw_gate.result.aborted_before_flush:
                             break
+                    if aborted or (disconnected is not None and disconnected.is_set()):
+                        if not rw_gate.result.flushed_any:
+                            return
+                        aborted = True
+                        final_body = rw_gate.result.flushed_body
+                        final_expr = rw_expr
                     if not aborted and not rw_gate.result.aborted_before_flush:
                         rw_fin, rw_res = rw_gate.finish()
                         for fe in rw_fin:
@@ -941,7 +994,9 @@ class TurnOrchestrator:
                 yield StreamEvent(event="token", data={"delta": final_body})
 
         l3_l4_ms = int((time.perf_counter() - t_l3) * 1000)
-        output_bubbles = split_reply_bubbles(final_body, cfg.pipeline.output_bubbles)
+        for end in bubbles.finish():
+            yield end
+        output_bubbles = bubbles.items()
         if not aborted and output_bubbles:
             yield StreamEvent(
                 event="bubbles",
@@ -966,6 +1021,12 @@ class TurnOrchestrator:
         sampling = self._dialogue.build_sampling_params(pipeline=cfg.pipeline, card=card)
         model = cfg.pipeline.models.dialogue_generator
         trace = TurnTrace(
+            group_context=group_context,
+            audience_key=voice_plan.audience_key if voice_plan else "",
+            audience_cue=voice_plan.audience_cue if voice_plan else "",
+            director_cue=voice_plan.director_cue if voice_plan else "",
+            search_status=search_status,
+            search_sources=search_sources,
             memory_journal=True,
             trace_id=f"tr_{uuid.uuid4().hex[:12]}",
             session_id=session_id,
@@ -1029,6 +1090,8 @@ class TurnOrchestrator:
                 final_output=final_body,
                 skipped_low_info=skipped_low_info,
                 skip_untrusted=route.intent == "meta_attack" or used_moderation_fallback,
+                speaker_id=owner,
+                speaker_name=group_context.speaker_name if group_context else "",
                 current_time=current_time,
             )
 
@@ -1045,12 +1108,14 @@ class TurnOrchestrator:
         final_output: str,
         skipped_low_info: bool,
         skip_untrusted: bool,
+        speaker_id: str,
+        speaker_name: str,
         current_time: datetime,
     ) -> None:
         current_date = current_time.strftime("%Y-%m-%d")
 
         async def _analyze() -> None:
-            if not skipped_low_info and not skip_untrusted and self._post_analyzer is not None:
+            if not skipped_low_info and not skip_untrusted and self._post_analyzer is not None and speaker_id != "anonymous:":
                 payload = await self._post_analyzer.analyze_and_apply(
                     session_id=session_id,
                     card=card,
@@ -1058,6 +1123,7 @@ class TurnOrchestrator:
                     turn_index=turn_index,
                     user_input=user_input,
                     final_output=final_output,
+                    speaker_id=speaker_id, speaker_name=speaker_name,
                     now=current_time,
                 )
             else:
@@ -1101,7 +1167,8 @@ class TurnOrchestrator:
                 and (self._pre_gate.is_low_info_turn(m.content)
                      or self._pre_gate.check(m.content).deflect_in_character)
             }
-            evicted_msgs = [m for m in evicted_msgs if m.turn_index not in omit_turns]
+            evicted_msgs = [m for m in evicted_msgs if m.turn_index not in omit_turns
+                            and m.speaker_id == "default"]
             for msg in evicted_msgs:
                 if msg.role != "user" or not resolved_dates(msg.content, current_time.date()):
                     continue
@@ -1185,6 +1252,7 @@ class TurnOrchestrator:
             await self._rollback(session_id, state.turn_count - 1)
             async for evt in self._run_turn_inner(
                 session_id=session_id, user_input=last_trace.user_input,
+                group_context=last_trace.group_context,
                 is_disconnected=is_disconnected, now=None, disconnected=disconnected,
             ):
                 yield evt

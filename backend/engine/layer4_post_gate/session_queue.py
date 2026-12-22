@@ -29,7 +29,9 @@ class _QueuedJob:
 
 
 class PerSessionAsyncQueue:
-    def __init__(self, *, max_events_per_session: int = 100) -> None:
+    def __init__(self, *, max_events_per_session: int = 100, idle_seconds: float = 600) -> None:
+        self._idle_seconds = idle_seconds
+        self._pending = 0
         self._queues: dict[str, asyncio.Queue[_QueuedJob | None]] = {}
         self._workers: dict[str, asyncio.Task[None]] = {}
         # Epoch-millisecond scaled counter stays strictly monotonic across server restarts
@@ -45,12 +47,27 @@ class PerSessionAsyncQueue:
         if session_id not in self._queues:
             self._queues[session_id] = asyncio.Queue()
             self._workers[session_id] = asyncio.create_task(self._worker_loop(session_id))
+        self._pending += 1
         self._queues[session_id].put_nowait(_QueuedJob(session_id, job_fn, turn_index))
+
+    @property
+    def busy(self) -> bool:
+        return self._pending > 0
 
     async def _worker_loop(self, session_id: str) -> None:
         queue = self._queues[session_id]
         while True:
-            item = await queue.get()
+            try:
+                item = await asyncio.wait_for(queue.get(), timeout=self._idle_seconds)
+            except asyncio.TimeoutError:
+                if not queue.empty():
+                    continue
+                if self._queues.get(session_id) is queue:
+                    self._queues.pop(session_id, None)
+                    self._workers.pop(session_id, None)
+                    if not self._subscribers.get(session_id):
+                        self.discard_history(session_id)
+                return
             try:
                 if item is None:
                     return
@@ -61,6 +78,8 @@ class PerSessionAsyncQueue:
                         "turn_index": item.turn_index, "error_type": type(exc).__name__,
                     })
             finally:
+                if item is not None:
+                    self._pending -= 1
                 queue.task_done()
 
     def publish_event(
@@ -100,6 +119,15 @@ class PerSessionAsyncQueue:
         subs = self._subscribers.get(session_id)
         if subs and sub in subs:
             subs.remove(sub)
+            if not subs:
+                self._subscribers.pop(session_id, None)
+                if session_id not in self._workers:
+                    self.discard_history(session_id)
+
+    async def drain_all(self, timeout: float) -> None:
+        queues = list(self._queues.values())
+        if queues:
+            await asyncio.wait_for(asyncio.gather(*(q.join() for q in queues)), timeout)
 
     async def drain_session(self, session_id: str, timeout: float = 15.0) -> None:
         queue = self._queues.get(session_id)

@@ -15,6 +15,7 @@ class PipelineTargetsConfig(BaseModel):
 
 
 class LLMProviderConfig(BaseModel):
+    max_retries: int = Field(default=2, ge=0, le=4)
     name: str = "deepseek"
     base_url: str = "https://api.deepseek.com"
     api_key_env: str = "DEEPSEEK_API_KEY"
@@ -116,7 +117,6 @@ class TemporalHookConfig(BaseModel):
     enabled: bool = True
     timezone: str = "Asia/Shanghai"
     mood_decay_hours: float = 6.0
-    cross_day_scene_refresh: bool = True
     gap_buckets_minutes: GapBucketsMinutesConfig = Field(default_factory=GapBucketsMinutesConfig)
     time_of_day_buckets: dict[str, list[int]] = Field(
         default_factory=lambda: {
@@ -190,7 +190,7 @@ class StyleExemplarRagConfig(BaseModel):
 
 class VoiceGuidanceConfig(BaseModel):
     enabled: bool = True
-    style_rewrite_enabled: bool = True
+    style_rewrite_enabled: bool = False
     min_semantic_similarity: float = Field(default=0.42, ge=0.0, le=1.0)
     lexical_min_cosine_floor: float = Field(default=0.34, ge=0.0, le=1.0)
     rrf_k: int = Field(default=60, ge=1)
@@ -300,6 +300,7 @@ class PostGateConfig(BaseModel):
 
 
 class AsyncPostProcessingConfig(BaseModel):
+    idle_worker_seconds: float = Field(default=600, gt=0)
     unified_post_turn_analyzer: bool = True
     per_session_serial_fifo_queue: bool = True
     recent_turns_context_window: int = 3
@@ -311,7 +312,16 @@ class AsyncPostProcessingConfig(BaseModel):
     persist_turn_trace: bool = True
 
 
+class WebSearchConfig(BaseModel):
+    enabled: bool = True
+    timeout_seconds: float = Field(default=5, gt=0)
+    max_results: int = Field(default=3, ge=1, le=5)
+    max_query_chars: int = Field(default=120, ge=1)
+    max_snippet_chars: int = Field(default=240, ge=32, le=500)
+
+
 class PipelineConfig(BaseModel):
+    web_search: WebSearchConfig = Field(default_factory=WebSearchConfig)
     pipeline: PipelineTargetsConfig = Field(default_factory=PipelineTargetsConfig)
     llm_provider: LLMProviderConfig = Field(default_factory=LLMProviderConfig)
     sampling: SamplingConfig = Field(default_factory=SamplingConfig)
@@ -370,6 +380,10 @@ class FastPathEscalationTriggersConfig(BaseModel):
 
 
 class GatesConfig(BaseModel):
+    shared_event: str = r"^(?:群公告|全群共享|群共享事件)[:：]"
+    web_search_trigger: str = r"联网查|搜一下|最新消息"
+    web_search_exclude: str = r"不要联网|别搜"
+    web_search_sensitive: str = r"\d{11}|@|://"
     memory_question: str = r"[？?]|还记得"
     relationship_origin_question: str = (
         r"怎么认识|咋认识|如何认识|怎么熟|熟不熟|关系怎么样|关系好不好|怎么相处|初次见面|第一次见|印象怎么样|是什么关系|同班|同事|一起共事"

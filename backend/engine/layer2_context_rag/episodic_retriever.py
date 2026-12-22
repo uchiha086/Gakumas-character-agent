@@ -55,6 +55,7 @@ class HybridEpisodicRetriever:
         precomputed_query_vector: list[float] | None = None,
         precomputed_vector_candidates: list[tuple[EpisodicMemory, float]] | None = None,
         now: datetime | None = None,
+        speaker_id: str = "default",
     ) -> tuple[list[MemorySnippet], RagRetrievalMetrics]:
         current = now or utc_now()
         limit = top_k if top_k is not None else self._config.top_k
@@ -66,13 +67,13 @@ class HybridEpisodicRetriever:
                 q_vec = await self._embed.embed_query(query)
             if q_vec:
                 vec_candidates = await self._store.search_episodic_vectors(
-                    character_id, session_id, q_vec, top_k=30, now=current
+                    character_id, session_id, q_vec, top_k=30, now=current, speaker_id=speaker_id
                 )
             else:
                 vec_candidates = []
 
         bm25_ids = await self._store.search_episodic_bm25(
-            character_id, session_id, query, top_k=10, now=current
+            character_id, session_id, query, top_k=10, now=current, speaker_id=speaker_id
         )
         bm25_rank_map = {mid: idx + 1 for idx, mid in enumerate(bm25_ids)}
         vec_rank_map = {mem.id: idx + 1 for idx, (mem, _) in enumerate(vec_candidates)}
@@ -89,7 +90,7 @@ class HybridEpisodicRetriever:
         admitted: list[tuple[float, MemorySnippet, RagHitTrace]] = []
         dropped = 0
         for mid, mem in mem_map.items():
-            if mem.expired_at(current):
+            if mem.expired_at(current) or not mem.visible_to(speaker_id):
                 continue
             raw_cos = cos_map[mid]
             bm_rank = bm25_rank_map.get(mid)

@@ -41,11 +41,7 @@ def _infer_audience_key(
         for reg_key, reg in registers.items():
             if reg.match_relation_keywords and any(k in rel_blob for k in reg.match_relation_keywords):
                 return reg_key
-    # Default to the first register declaring speaker keywords (primary counterpart), else first key
-    for reg_key, reg in registers.items():
-        if reg.match_speaker_keywords:
-            return reg_key
-    return next(iter(registers))
+    return "chat"
 
 
 def _format_director_cue(policy: VoicePolicy) -> str:
@@ -145,7 +141,7 @@ class VoiceGuidanceEngine:
             registers=pack.audience_registers,
         )
         aud_reg = pack.audience_registers.get(aud_key)
-        aud_cue = aud_reg.style_cue if aud_reg is not None else ""
+        aud_cue = aud_reg.style_cue if aud_reg is not None else "像朋友自然聊天，称「你」或省略称呼。"
 
         return VoiceGuidancePlan(
             policy=chosen,

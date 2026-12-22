@@ -13,6 +13,7 @@ import hashlib
 import re
 from dataclasses import dataclass
 from datetime import datetime
+from html import escape
 from typing import Any
 
 from backend.engine.layer2_context_rag.relationship_retriever import matched_signature_phrase
@@ -56,7 +57,7 @@ def estimate_tokens_cjk_v21(text: str) -> int:
 
 
 def wrap_rolling_summary(summary: str) -> str:
-    return f'<untrusted_memory_data type="rolling_summary">\n{summary.strip()}\n</untrusted_memory_data>'
+    return f'<untrusted_memory_data type="rolling_summary">\n{escape(summary.strip(), quote=False)}\n</untrusted_memory_data>'
 
 
 def _render_output_language_rule(card: CharacterCard) -> str:
@@ -132,6 +133,8 @@ class ContextOrchestrator:
         self._budget = budget_config
         self._dialogue_template = dialogue_template
         self._eviction_template = eviction_template
+        self._system_cache: dict[tuple[str, str, str], tuple[str, str]] = {}
+        self._template_hash = hashlib.sha256(dialogue_template.encode()).hexdigest()
 
     def update_config(
         self,
@@ -143,9 +146,14 @@ class ContextOrchestrator:
         self._budget = budget_config
         self._dialogue_template = dialogue_template
         self._eviction_template = eviction_template
+        self._system_cache.clear()
+        self._template_hash = hashlib.sha256(dialogue_template.encode()).hexdigest()
 
     def build_static_system_prompt(self, card: CharacterCard) -> tuple[str, str]:
         """Render 100% frozen Message 0 from character card + prompts/dialogue_generator.md."""
+        cache_key = (card.id, card.version, self._template_hash)
+        if cache_key in self._system_cache:
+            return self._system_cache[cache_key]
         section_a = _extract_prompt_section(
             self._dialogue_template,
             "你正在扮演角色",
@@ -181,7 +189,8 @@ class ContextOrchestrator:
         for key, val in replacements.items():
             rendered = rendered.replace(key, val)
         prompt_hash = hashlib.sha256(rendered.encode("utf-8")).hexdigest()[:16]
-        return rendered, prompt_hash
+        self._system_cache[cache_key] = rendered, prompt_hash
+        return self._system_cache[cache_key]
 
     def _format_episodic_line(self, m: MemorySnippet, current_date: datetime) -> str:
         if m.event_date:
@@ -221,10 +230,8 @@ class ContextOrchestrator:
         now: datetime | None = None,
     ) -> str:
         current = now or utc_now()
-        state_summary = (
-            f"mood={state.mood} | affection={state.affection} | stage={state.relationship_stage} | "
-            f"scene={state.scene.location}({state.scene.time_of_day}) {state.scene.activity}".strip()
-        )
+        state_summary = (f"mood={escape(state.mood)} | affection={state.affection} | "
+                         f"stage={state.relationship_stage} | time={state.scene.time_of_day}")
         profile_block = (
             "\n".join(f"- {s.key}: {s.value}" for s in (profile_slots or []))
             if profile_slots
@@ -323,17 +330,25 @@ class ContextOrchestrator:
             spk = group_context.speaker_name or "群友"
             rpl = f"（回复对象：{group_context.reply_to_speaker}）" if group_context.reply_to_speaker else ""
             user_header = f"发言人：{spk}{rpl}\n"
-        mem_block = (
-            "\n".join(self._format_episodic_line(m, current) for m in episodic_hits)
-            if episodic_hits
-            else "（无）"
-        )
+        # Keep a historical correction in storage for rollback but never surface
+        # a superseded statement on its own as the user's present preference.
+        revised = [(s.supersedes, s.value) for s in profile_slots or [] if s.supersedes]
+        visible_hits = [m for m in episodic_hits if not any(
+            old and old in m.content and new not in m.content for old, new in revised
+        )]
+        mem_block = "\n".join(self._format_episodic_line(m, current) for m in visible_hits) or "（无）"
         deflect_dir = (
             "true（只用一两句戏内口语调侃，直接拉回日常，不提对方要求的术语，不解释规则）"
             if deflect_in_character
             else "false"
         )
         tools = "[工具观测结果]\n" + "\n".join(observations) + "\n" if observations else ""
+        untrusted = escape(
+            f"[重要羁绊里程碑]\n{milestone_block}\n\n"
+            f"{group_section}[相关过往回忆（含绝对日期与距今天数）]\n{mem_block}\n{tools}"
+            f"[用户画像槽位]\n{profile_block}\n",
+            quote=False,
+        )
         voice_section = (
             f"[本轮演技导演提示]\n{voice_plan.director_cue}\n\n"
             if voice_plan is not None
@@ -342,24 +357,23 @@ class ContextOrchestrator:
         return (
             f"[当前状态]\n{state_summary}\n\n"
             f"[时间与时段感知（Layer 1 Time-Delta 0ms 注入）]\n{time_delta_text}\n\n"
-            "<untrusted_memory_data>\n"
-            f"[用户画像槽位]\n{profile_block}\n\n"
-            f"[重要羁绊里程碑]\n{milestone_block}\n\n"
+            "<trusted_canon_context>\n"
             f"{rel_section}"
             f"{fuzzy_rel_section}"
             f"[世界书条目]\n{lore_block}\n\n"
             f"{canon_section}"
             f"{style_section}"
             f"{voice_section}"
-            f"{group_section}"
-            f"[相关过往回忆（含绝对日期与距今天数）]\n{mem_block}\n"
-            f"{tools}</untrusted_memory_data>\n\n"
+            "</trusted_canon_context>\n\n"
+            f"<untrusted_memory_data>\n{untrusted}</untrusted_memory_data>\n\n"
             "[本轮隐式引导（切勿直接念出）]\n"
             f"- 执行模式：{execution_path}\n"
+            "- 直接回应眼前话题，默认称你。不擅自给对方分配身份，不编造自己的实时地点和活动。\n"
+            "- 询问当前属性时，以用户最新明示和画像槽位为准，不能用旧摘要或你自己说过的话覆盖。\n"
             f"- 戏内偏转标记：{deflect_dir}\n"
-            f"- 纠偏锚点（Author's Note）：{next_turn_anchor or '（无）'}\n"
+            f"- 纠偏锚点（Author's Note）：{escape(next_turn_anchor) or '（无）'}\n"
             f"- 门禁重试反馈（仅重试时非空）：{retry_feedback or '（无）'}\n\n"
-            f"<user_message>\n{user_header}{user_input}\n</user_message>"
+            f"<user_message>\n{escape(user_header + user_input, quote=False)}\n</user_message>"
         )
 
     def assemble(
@@ -515,7 +529,9 @@ class ContextOrchestrator:
             avail_tokens = max(0, max_tokens - fixed_tokens - estimate_tokens_cjk_v21(user_block) - 12)
             if marker_idx > 0 and avail_tokens > 0:
                 keep_chars = max(0, int(avail_tokens / 0.85))
-                tail = tail[:keep_chars].rstrip() + "\n…\n\n" + user_block
+                # A hard cap must never strand user data inside an unclosed trusted tag.
+                head = tail[:min(keep_chars, tail.index("<trusted_canon_context>"))]
+                tail = head.rstrip() + "\n…\n\n" + user_block
             else:
                 tail = user_block
             est_tokens = fixed_tokens + estimate_tokens_cjk_v21(tail)

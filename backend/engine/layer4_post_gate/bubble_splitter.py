@@ -5,7 +5,50 @@ from __future__ import annotations
 import re
 
 from backend.engine.shared.config import OutputBubblesConfig
-from backend.engine.shared.models import OutputBubble
+from backend.engine.shared.models import OutputBubble, StreamEvent
+
+
+class BubbleStream:
+    """Append-only display segments. Once a bubble ends it is never repartitioned."""
+
+    def __init__(self, config: OutputBubblesConfig) -> None:
+        self.config = config
+        self.parts: list[str] = []
+        self._ended = False
+
+    def feed(self, delta: str) -> list[StreamEvent]:
+        events: list[StreamEvent] = []
+        for section in re.findall(r"[^\n。！？!?]+|[\n。！？!?]", delta):
+            if section == "\n" and self.config.enabled and len(self.parts) < self.config.max_bubbles:
+                events.extend(self.finish())
+                continue
+            if not self.parts or self._ended:
+                if not section.strip():
+                    continue
+                self.parts.append("")
+                self._ended = False
+            self.parts[-1] += section
+            events.append(StreamEvent(event="bubble_chunk", data={
+                "index": len(self.parts) - 1, "delta": section,
+            }))
+            if (self.config.enabled and len(self.parts) < self.config.max_bubbles
+                    and len(self.parts[-1]) >= self.config.min_split_chars
+                    and section in "。！？!?"):
+                events.extend(self.finish())
+        return events
+
+    def finish(self) -> list[StreamEvent]:
+        if self._ended or not self.parts:
+            return []
+        self._ended = True
+        return [StreamEvent(event="bubble_end", data={"index": len(self.parts) - 1})]
+
+    def replace(self, text: str) -> None:
+        self.parts = [text] if text else []
+        self._ended = False
+
+    def items(self) -> list[OutputBubble]:
+        return [OutputBubble(text=part) for part in self.parts]
 
 _SENTENCE_END_RE = re.compile(r"(……|[！？。～~♪]+)")
 _END_PUNCT_RE = re.compile(r"(?:[！？。～~♪,，]|……)$")

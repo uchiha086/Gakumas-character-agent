@@ -86,6 +86,7 @@ CREATE INDEX IF NOT EXISTS idx_traces_session_turn
 CREATE TABLE IF NOT EXISTS user_profile_slots (
     character_id TEXT NOT NULL,
     session_id TEXT NOT NULL,
+    speaker_id TEXT NOT NULL DEFAULT 'default',
     scope TEXT NOT NULL DEFAULT 'session',
     key TEXT NOT NULL,
     value TEXT NOT NULL,
@@ -93,7 +94,7 @@ CREATE TABLE IF NOT EXISTS user_profile_slots (
     source_turn INTEGER NOT NULL DEFAULT 0,
     supersedes TEXT,
     updated_at TEXT NOT NULL,
-    PRIMARY KEY (character_id, session_id, key)
+    PRIMARY KEY (character_id, session_id, speaker_id, key)
 );
 
 CREATE TABLE IF NOT EXISTS milestones (
@@ -112,6 +113,7 @@ CREATE TABLE IF NOT EXISTS episodic_memories (
     id TEXT PRIMARY KEY,
     character_id TEXT NOT NULL,
     session_id TEXT NOT NULL,
+    speaker_id TEXT NOT NULL DEFAULT 'default',
     scope TEXT NOT NULL DEFAULT 'session',
     content TEXT NOT NULL,
     category TEXT NOT NULL,
@@ -155,10 +157,13 @@ _JOURNAL_FIELDS = {
     "episodic_memories": ("id", "mention_count,last_accessed_at,status,consolidated_into_id"),
 }
 
+_SCHEMA_VERSION = 1
+
 
 def _journal_schema() -> str:
     sql = ""
     for table, (key, fields) in _JOURNAL_FIELDS.items():
+        item = "json_array(NEW.speaker_id, NEW.key)" if table == "user_profile_slots" else f"NEW.{key}"
         previous = "json_array(" + ",".join("OLD." + f for f in fields.split(",")) + ")"
         for op, value in (("INSERT", "NULL"), ("UPDATE", previous)):
             sql += f"""
@@ -166,11 +171,74 @@ def _journal_schema() -> str:
             AFTER {op} ON {table} WHEN NEW.scope='session'
             BEGIN
                 INSERT INTO memory_undo(session_id, turn_index, kind, item, previous)
-                SELECT session_id, turn_index, '{table}', NEW.{key}, {value}
+                SELECT session_id, turn_index, '{table}', {item}, {value}
                 FROM memory_writer WHERE session_id=NEW.session_id;
             END;
             """
+    sql += """
+    CREATE TEMP TRIGGER IF NOT EXISTS journal_user_profile_slots_DELETE
+    AFTER DELETE ON user_profile_slots WHEN OLD.scope='session'
+    BEGIN
+        INSERT INTO memory_undo(session_id, turn_index, kind, item, previous)
+        SELECT session_id, turn_index, 'user_profile_slots_delete', OLD.key,
+               json_array(OLD.character_id, OLD.speaker_id, OLD.scope, OLD.value, OLD.confidence, OLD.source_turn, OLD.supersedes, OLD.updated_at)
+        FROM memory_writer WHERE session_id=OLD.session_id;
+    END;
+    """
     return sql
+
+
+async def _migrate_schema(conn: aiosqlite.Connection) -> None:
+    async with conn.execute("PRAGMA user_version") as cur:
+        row = await cur.fetchone()
+        version = int(row[0]) if row else 0
+    if version > _SCHEMA_VERSION:
+        raise RuntimeError("SQLite database is newer than this engine")
+    if version < 1:
+        async with conn.execute("PRAGMA table_info(user_profile_slots)") as cur:
+            cols = {str(r[1]) for r in await cur.fetchall()}
+        if cols and "speaker_id" not in cols:
+            await conn.executescript(
+                """
+                BEGIN IMMEDIATE;
+                CREATE TABLE user_profile_slots_v1 (
+                    character_id TEXT NOT NULL,
+                    session_id TEXT NOT NULL,
+                    speaker_id TEXT NOT NULL DEFAULT 'default',
+                    scope TEXT NOT NULL DEFAULT 'session',
+                    key TEXT NOT NULL,
+                    value TEXT NOT NULL,
+                    confidence REAL NOT NULL DEFAULT 0.8,
+                    source_turn INTEGER NOT NULL DEFAULT 0,
+                    supersedes TEXT,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (character_id, session_id, speaker_id, key)
+                );
+                INSERT INTO user_profile_slots_v1(
+                    character_id, session_id, speaker_id, scope, key, value,
+                    confidence, source_turn, supersedes, updated_at
+                )
+                SELECT character_id, session_id, 'default', scope, key, value,
+                       confidence, source_turn, supersedes, updated_at
+                FROM user_profile_slots;
+                DROP TABLE user_profile_slots;
+                ALTER TABLE user_profile_slots_v1 RENAME TO user_profile_slots;
+                """
+            )
+        async with conn.execute("PRAGMA table_info(episodic_memories)") as cur:
+            mcols = {str(r[1]) for r in await cur.fetchall()}
+        if mcols and "speaker_id" not in mcols:
+            await conn.execute(
+                "ALTER TABLE episodic_memories ADD COLUMN speaker_id TEXT NOT NULL DEFAULT 'default'"
+            )
+        await conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+    for table in ("messages", "milestones"):
+        columns = await conn.execute_fetchall(f"PRAGMA table_info({table})")
+        if not any(row[1] == "speaker_id" for row in columns):
+            await conn.execute(f"ALTER TABLE {table} ADD COLUMN speaker_id TEXT NOT NULL DEFAULT 'default'")
+    for table in ("user_profile_slots", "episodic_memories"):
+        await conn.execute(f"UPDATE {table} SET speaker_id='default' WHERE speaker_id='' AND scope='session'")
+    await conn.commit()
 
 _STATE_COLUMN_MAP: dict[str, tuple[str, bool]] = {
     # field_name -> (column_name, is_json)
@@ -228,10 +296,12 @@ def _blob_to_vec(blob: bytes) -> np.ndarray[Any, np.dtype[np.float32]]:
 
 
 def _row_to_episodic(row: aiosqlite.Row) -> EpisodicMemory:
+    row_keys = row.keys()
     return EpisodicMemory(
         id=row["id"],
         character_id=row["character_id"],
         session_id=row["session_id"],
+        speaker_id=row["speaker_id"] if "speaker_id" in row_keys else "",
         scope=row["scope"],
         content=row["content"],
         category=row["category"],
@@ -265,6 +335,8 @@ class SQLiteSessionStore:
         self._read_conn: aiosqlite.Connection | None = None
         self._locks: OrderedDict[str, asyncio.Lock] = OrderedDict()
         self._writer = asyncio.Lock()
+        self._batch_owner: asyncio.Task[Any] | None = None
+        self._batch_session: str | None = None
         self._cache_epoch = 0
         # Bounded LRU single-worker in-memory vector cache:
         # (char_id, session_id) -> (list[EpisodicMemory], normalized matrix (N, D) float32)
@@ -274,6 +346,11 @@ class SQLiteSessionStore:
 
     @asynccontextmanager
     async def _lock_for(self, session_id: str) -> AsyncIterator[None]:
+        if self._batch_owner is asyncio.current_task():
+            if session_id != self._batch_session:
+                raise RuntimeError("Cross-session write in memory batch")
+            yield
+            return
         lock = self._locks.get(session_id)
         if lock is None:
             lock = asyncio.Lock()
@@ -294,6 +371,29 @@ class SQLiteSessionStore:
                 raise
 
     @asynccontextmanager
+    async def batch_write(self, session_id: str) -> AsyncIterator[None]:
+        """Defer intermediate commits so multi-table post-turn updates commit atomically."""
+        async with self._lock_for(session_id):
+            if self._batch_owner is asyncio.current_task():
+                yield
+                return
+            conn = self._require_conn()
+            await conn.execute("BEGIN IMMEDIATE")
+            self._batch_owner = asyncio.current_task()
+            self._batch_session = session_id
+            try:
+                yield
+                await conn.commit()
+            finally:
+                self._batch_owner = None
+                self._batch_session = None
+                self._invalidate_vec_cache(None, session_id)
+
+    async def _maybe_commit(self, session_id: str) -> None:
+        if self._batch_owner is not asyncio.current_task():
+            await self._require_conn().commit()
+
+    @asynccontextmanager
     async def memory_turn(self, session_id: str, turn_index: int) -> AsyncIterator[None]:
         conn = self._require_conn()
         async with self._lock_for(session_id):
@@ -312,6 +412,8 @@ class SQLiteSessionStore:
         return self._conn
 
     def _require_read_conn(self) -> aiosqlite.Connection:
+        if self._batch_owner is asyncio.current_task():
+            return self._require_conn()
         if self._read_conn is not None:
             return self._read_conn
         return self._require_conn()
@@ -325,7 +427,14 @@ class SQLiteSessionStore:
         await conn.execute("PRAGMA foreign_keys = ON;")
         if self._wal_mode and is_file:
             await conn.execute("PRAGMA journal_mode = WAL;")
-        await conn.executescript(_SCHEMA_SQL + _journal_schema())
+        await conn.executescript(_SCHEMA_SQL)
+        try:
+            await _migrate_schema(conn)
+        except BaseException:
+            await conn.rollback()
+            await conn.close()
+            raise
+        await conn.executescript(_journal_schema())
         self._vec_cache.clear()
         await conn.commit()
         self._conn = conn
@@ -461,7 +570,14 @@ class SQLiteSessionStore:
     ) -> CharacterState:
         async with self._lock_for(session_id):
             await self._write_state(session_id, fields)
-            await self._require_conn().commit()
+            await self._maybe_commit(session_id)
+        if self._batch_owner is asyncio.current_task():
+            async with self._require_conn().execute(
+                "SELECT * FROM session_states WHERE session_id = ?", (session_id,)
+            ) as cur:
+                row = await cur.fetchone()
+            if row is not None:
+                return _row_to_state(row)
         return await self.get_state(session_id)
 
     async def _write_state(self, session_id: str, fields: dict[str, Any]) -> None:
@@ -496,7 +612,7 @@ class SQLiteSessionStore:
         conn = self._require_read_conn()
         async with conn.execute(
             """
-            SELECT turn_index, role, content, aborted, created_at
+            SELECT turn_index, role, content, aborted, created_at, speaker_id
             FROM messages
             WHERE session_id = ? AND turn_index >= ?
             ORDER BY turn_index ASC, id ASC
@@ -506,6 +622,7 @@ class SQLiteSessionStore:
             rows = await cur.fetchall()
         return [
             TurnMessage(
+                speaker_id=r["speaker_id"],
                 turn_index=r["turn_index"],
                 role=r["role"],
                 content=r["content"],
@@ -528,12 +645,13 @@ class SQLiteSessionStore:
             await self._insert_messages(session_id, turn_index, user_content, assistant_content, aborted)
             await self._require_conn().commit()
 
-    async def _insert_messages(self, sid: str, turn: int, user: str, assistant: str, aborted: bool) -> None:
+    async def _insert_messages(self, sid: str, turn: int, user: str, assistant: str, aborted: bool,
+                               speaker_id: str = "default") -> None:
         now = utc_now().isoformat()
         await self._require_conn().executemany(
-            "INSERT INTO messages(session_id, turn_index, role, content, aborted, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            [(sid, turn, role, text, int(aborted), now)
+            "INSERT INTO messages(session_id, turn_index, role, content, aborted, created_at, speaker_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [(sid, turn, role, text, int(aborted), now, speaker_id)
              for role, text in (("user", user), ("assistant", assistant))],
         )
 
@@ -555,7 +673,8 @@ class SQLiteSessionStore:
     ) -> None:
         async with self._lock_for(trace.session_id):
             await self._insert_messages(trace.session_id, trace.turn_index, trace.user_input,
-                                        assistant_content, trace.aborted)
+                                        assistant_content, trace.aborted,
+                                        trace.group_context.memory_owner if trace.group_context else "default")
             await self._write_state(trace.session_id, sync_fields)
             await self._insert_trace(trace)
             await self._require_conn().commit()
@@ -602,9 +721,26 @@ class SQLiteSessionStore:
         )
         for row in rows:
             table = row["kind"]
+            if table == "user_profile_slots_delete":
+                char_id, spk_id, scope, val, conf, src_turn, sup, upd_at = json.loads(row["previous"])
+                await conn.execute(
+                    """
+                    INSERT OR REPLACE INTO user_profile_slots(
+                        character_id, session_id, speaker_id, scope, key, value,
+                        confidence, source_turn, supersedes, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (char_id, session_id, spk_id or "default", scope, row["item"], val, conf, src_turn, sup, upd_at),
+                )
+                continue
             key, fields = _JOURNAL_FIELDS[table]
             where = f"WHERE session_id=? AND {key}=? AND scope='session'"
-            args = (session_id, row["item"])
+            args: tuple[Any, ...] = (session_id, row["item"])
+            if table == "user_profile_slots":
+                item = row["item"]
+                owner, slot = json.loads(item) if item.startswith("[") else ("default", item)
+                where += " AND speaker_id=?"
+                args = (session_id, slot, owner)
             if row["previous"] is None:
                 await conn.execute(f"DELETE FROM {table} {where}", args)
                 if table == "episodic_memories":
@@ -612,9 +748,32 @@ class SQLiteSessionStore:
                         "DELETE FROM episodic_fts WHERE session_id=? AND memory_id=?", args
                     )
             else:
+                prev_vals = json.loads(row["previous"])
                 setters = ",".join(f"{field}=?" for field in fields.split(","))
                 await conn.execute(f"UPDATE {table} SET {setters} {where}",
-                                   (*json.loads(row["previous"]), *args))
+                                   (*prev_vals, *args))
+                if table == "episodic_memories" and prev_vals[2] == "active":
+                    async with conn.execute(
+                        "SELECT id, character_id, session_id, content, entities_json FROM episodic_memories WHERE id=?",
+                        (row["item"],),
+                    ) as mcur:
+                        mrow = await mcur.fetchone()
+                    if mrow is not None:
+                        await conn.execute(
+                            "DELETE FROM episodic_fts WHERE session_id=? AND memory_id=?", args
+                        )
+                        ents = json.loads(mrow["entities_json"])
+                        fts_body = " ".join(
+                            self._segment_text(
+                                mrow["character_id"],
+                                f"{mrow['content']} {' '.join(ents)}",
+                                filter_stopwords=False,
+                            )
+                        )
+                        await conn.execute(
+                            "INSERT INTO episodic_fts(memory_id, character_id, session_id, body) VALUES (?, ?, ?, ?)",
+                            (mrow["id"], mrow["character_id"], mrow["session_id"], fts_body),
+                        )
         await conn.execute("DELETE FROM memory_undo WHERE session_id=? AND turn_index>?",
                            (session_id, target_turn))
 
@@ -723,9 +882,9 @@ class SQLiteSessionStore:
             async with conn.execute(
                 """
                 SELECT value, supersedes FROM user_profile_slots
-                WHERE character_id = ? AND session_id = ? AND key = ?
+                WHERE character_id = ? AND session_id = ? AND speaker_id = ? AND key = ?
                 """,
-                (slot.character_id, sid, slot.key),
+                (slot.character_id, sid, slot.speaker_id, slot.key),
             ) as cur:
                 existing = await cur.fetchone()
             if existing is not None:
@@ -733,10 +892,10 @@ class SQLiteSessionStore:
             await conn.execute(
                 """
                 INSERT INTO user_profile_slots(
-                    character_id, session_id, scope, key, value, confidence,
+                    character_id, session_id, speaker_id, scope, key, value, confidence,
                     source_turn, supersedes, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(character_id, session_id, key) DO UPDATE SET
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(character_id, session_id, speaker_id, key) DO UPDATE SET
                     value = excluded.value,
                     confidence = excluded.confidence,
                     source_turn = excluded.source_turn,
@@ -746,6 +905,7 @@ class SQLiteSessionStore:
                 (
                     slot.character_id,
                     sid,
+                    slot.speaker_id,
                     slot.scope,
                     slot.key,
                     slot.value,
@@ -755,28 +915,37 @@ class SQLiteSessionStore:
                     now_iso,
                 ),
             )
-            await conn.commit()
+            await self._maybe_commit(sid)
         return slot.model_copy(
             update={"supersedes": supersedes, "updated_at": datetime.fromisoformat(now_iso)}
         )
 
     async def list_profile_slots(
-        self, character_id: str, session_id: str
+        self, character_id: str, session_id: str, *, speaker_id: str | None = None
     ) -> list[UserProfileSlot]:
         conn = self._require_read_conn()
-        async with conn.execute(
+        if speaker_id is not None:
+            sql = """
+                SELECT * FROM user_profile_slots
+                WHERE character_id = ? AND (session_id = ? OR scope = 'character_global')
+                  AND (speaker_id = ? OR scope='character_global')
+                ORDER BY updated_at DESC
             """
-            SELECT * FROM user_profile_slots
-            WHERE character_id = ? AND (session_id = ? OR scope = 'character_global')
-            ORDER BY updated_at DESC
-            """,
-            (character_id, session_id),
-        ) as cur:
+            params: tuple[Any, ...] = (character_id, session_id, speaker_id)
+        else:
+            sql = """
+                SELECT * FROM user_profile_slots
+                WHERE character_id = ? AND (session_id = ? OR scope = 'character_global')
+                ORDER BY updated_at DESC
+            """
+            params = (character_id, session_id)
+        async with conn.execute(sql, params) as cur:
             rows = await cur.fetchall()
         return [
             UserProfileSlot(
                 character_id=r["character_id"],
                 session_id=r["session_id"] or None,
+                speaker_id=r["speaker_id"] if "speaker_id" in r.keys() else "",
                 scope=r["scope"],
                 key=r["key"],
                 value=r["value"],
@@ -796,8 +965,8 @@ class SQLiteSessionStore:
                 """
                 INSERT INTO milestones(
                     id, character_id, session_id, scope, title, summary,
-                    trigger_turn, pinned, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    trigger_turn, pinned, created_at, speaker_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     milestone.id,
@@ -809,37 +978,39 @@ class SQLiteSessionStore:
                     milestone.trigger_turn,
                     1 if milestone.pinned else 0,
                     milestone.created_at.isoformat(),
+                    milestone.speaker_id,
                 ),
             )
             # Keep at most max_pinned newest milestones pinned
             await conn.execute(
                 """
                 UPDATE milestones SET pinned = 0
-                WHERE character_id = ? AND session_id = ? AND pinned=1 AND id NOT IN (
+                WHERE character_id = ? AND session_id = ? AND speaker_id=? AND pinned=1 AND id NOT IN (
                     SELECT id FROM milestones
-                    WHERE character_id = ? AND session_id = ?
+                    WHERE character_id = ? AND session_id = ? AND speaker_id=?
                     ORDER BY created_at DESC LIMIT ?
                 )
                 """,
-                (milestone.character_id, sid, milestone.character_id, sid, max_pinned),
+                (milestone.character_id, sid, milestone.speaker_id,
+                 milestone.character_id, sid, milestone.speaker_id, max_pinned),
             )
-            await conn.commit()
+            await self._maybe_commit(sid)
         return milestone
 
     async def delete_profile_slot(
-        self, character_id: str, session_id: str, key: str
+        self, character_id: str, session_id: str, key: str, *, speaker_id: str = "default"
     ) -> bool:
         conn = self._require_conn()
         async with self._lock_for(session_id):
             cur = await conn.execute(
-                "DELETE FROM user_profile_slots WHERE character_id = ? AND session_id = ? AND key = ? AND scope = 'session'",
-                (character_id, session_id, key),
+                "DELETE FROM user_profile_slots WHERE character_id = ? AND session_id = ? AND speaker_id = ? AND key = ? AND scope = 'session'",
+                (character_id, session_id, speaker_id, key),
             )
-            await conn.commit()
+            await self._maybe_commit(session_id)
             return cur.rowcount > 0
 
     async def deactivate_episodic_memories(
-        self, character_id: str, session_id: str, query_text: str
+        self, character_id: str, session_id: str, query_text: str, *, speaker_id: str = "default"
     ) -> int:
         needle = query_text.strip()
         if not needle:
@@ -850,24 +1021,24 @@ class SQLiteSessionStore:
             for t in self._segment_text(character_id, needle, filter_stopwords=True)
             if len(t.replace('"', "")) >= 2
         ]
-        matched_ids: set[str] = set()
-        async with conn.execute(
-            """
-            SELECT id, content FROM episodic_memories
-            WHERE character_id = ? AND session_id = ? AND scope = 'session' AND status = 'active'
-            """,
-            (character_id, session_id),
-        ) as cur:
-            rows = await cur.fetchall()
-        for r in rows:
-            content = str(r["content"])
-            if needle in content or (tokens and all(tok in content for tok in tokens[:2])):
-                matched_ids.add(str(r["id"]))
-        if not matched_ids:
-            return 0
-        placeholders = ",".join("?" for _ in matched_ids)
-        ids_tuple = tuple(matched_ids)
         async with self._lock_for(session_id):
+            async with conn.execute(
+                """
+                SELECT id, content FROM episodic_memories
+                WHERE character_id = ? AND session_id = ? AND speaker_id = ? AND scope = 'session' AND status = 'active'
+                """,
+                (character_id, session_id, speaker_id),
+            ) as cur:
+                rows = await cur.fetchall()
+            matched_ids: set[str] = set()
+            for r in rows:
+                content = str(r["content"])
+                if needle in content or (tokens and all(tok in content for tok in tokens[:2])):
+                    matched_ids.add(str(r["id"]))
+            if not matched_ids:
+                return 0
+            placeholders = ",".join("?" for _ in matched_ids)
+            ids_tuple = tuple(matched_ids)
             await conn.execute(
                 f"UPDATE episodic_memories SET status = 'forgotten' WHERE id IN ({placeholders}) AND scope = 'session'",
                 ids_tuple,
@@ -876,23 +1047,26 @@ class SQLiteSessionStore:
                 f"DELETE FROM episodic_fts WHERE memory_id IN ({placeholders}) AND session_id = ?",
                 (*ids_tuple, session_id),
             )
-            await conn.commit()
+            await self._maybe_commit(session_id)
         self._invalidate_vec_cache(character_id, session_id)
         return len(matched_ids)
 
-    async def list_milestones(self, character_id: str, session_id: str) -> list[Milestone]:
+    async def list_milestones(self, character_id: str, session_id: str, *,
+                              speaker_id: str | None = None) -> list[Milestone]:
         conn = self._require_read_conn()
         async with conn.execute(
             """
             SELECT * FROM milestones
             WHERE character_id = ? AND (session_id = ? OR scope = 'character_global')
+            AND (? IS NULL OR speaker_id=? OR scope='character_global')
             ORDER BY pinned DESC, created_at DESC
             """,
-            (character_id, session_id),
+            (character_id, session_id, speaker_id, speaker_id),
         ) as cur:
             rows = await cur.fetchall()
         return [
             Milestone(
+                speaker_id=r["speaker_id"],
                 id=r["id"],
                 character_id=r["character_id"],
                 session_id=r["session_id"] or None,
@@ -923,15 +1097,16 @@ class SQLiteSessionStore:
             await conn.execute(
                 """
                 INSERT INTO episodic_memories(
-                    id, character_id, session_id, scope, content, category, source,
+                    id, character_id, session_id, speaker_id, scope, content, category, source,
                     event_date, importance, mention_count, entities_json, status,
                     ttl_days, consolidated_into_id, embedding_blob, created_at, last_accessed_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     memory.id,
                     memory.character_id,
                     sid,
+                    memory.speaker_id,
                     memory.scope,
                     memory.content,
                     memory.category,
@@ -952,7 +1127,7 @@ class SQLiteSessionStore:
                 "INSERT INTO episodic_fts(memory_id, character_id, session_id, body) VALUES (?, ?, ?, ?)",
                 (memory.id, memory.character_id, sid, fts_body),
             )
-            await conn.commit()
+            await self._maybe_commit(sid)
         self._invalidate_vec_cache(memory.character_id, sid)
         return memory
 
@@ -970,7 +1145,7 @@ class SQLiteSessionStore:
                 """,
                 (ts, memory_id, session_id),
             )
-            await conn.commit()
+            await self._maybe_commit(session_id)
         self._invalidate_vec_cache(None, session_id)
 
     async def list_episodic_memories(
@@ -979,6 +1154,7 @@ class SQLiteSessionStore:
         session_id: str,
         *,
         include_inactive: bool = False,
+        speaker_id: str | None = None,
     ) -> list[EpisodicMemory]:
         conn = self._require_read_conn()
         if include_inactive:
@@ -997,14 +1173,17 @@ class SQLiteSessionStore:
         async with conn.execute(sql, (character_id, session_id)) as cur:
             rows = await cur.fetchall()
         now = utc_now()
-        return [m for m in map(_row_to_episodic, rows) if include_inactive or not m.expired_at(now)]
+        return [m for m in map(_row_to_episodic, rows)
+                if (include_inactive or not m.expired_at(now)) and
+                (speaker_id is None or m.visible_to(speaker_id))]
 
     async def _load_vec_entries(
         self, character_id: str, session_id: str
     ) -> tuple[list[EpisodicMemory], np.ndarray[Any, np.dtype[np.float32]]]:
         key = (character_id, session_id)
         epoch = self._cache_epoch
-        cached = self._vec_cache.get(key)
+        in_batch = self._batch_owner is asyncio.current_task()
+        cached = None if in_batch else self._vec_cache.get(key)
         if cached is not None:
             self._vec_cache.move_to_end(key)
             return cached
@@ -1032,7 +1211,7 @@ class SQLiteSessionStore:
         else:
             mat = np.zeros((0, 0), dtype=np.float32)
         bundle = (mems, mat)
-        if epoch == self._cache_epoch:
+        if not in_batch and epoch == self._cache_epoch:
             self._vec_cache[key] = bundle
             while len(self._vec_cache) > self._max_cached_sessions:
                 self._vec_cache.popitem(last=False)
@@ -1047,6 +1226,7 @@ class SQLiteSessionStore:
         top_k: int = 20,
         now: datetime | None = None,
         private_only: bool = False,
+        speaker_id: str = "default",
     ) -> list[tuple[EpisodicMemory, float]]:
         mems, mat = await self._load_vec_entries(character_id, session_id)
         if not mems or mat.size == 0 or not query_vector:
@@ -1062,7 +1242,9 @@ class SQLiteSessionStore:
         current = now or utc_now()
         scored: list[tuple[EpisodicMemory, float]] = []
         for idx, mem in enumerate(mems):
-            if mem.expired_at(current) or (private_only and mem.scope != "session"):
+            if mem.expired_at(current) or not mem.visible_to(speaker_id):
+                continue
+            if private_only and (mem.scope != "session" or mem.speaker_id != speaker_id):
                 continue
             scored.append((mem, float(sims[idx])))
         scored.sort(key=lambda item: item[1], reverse=True)
@@ -1076,6 +1258,7 @@ class SQLiteSessionStore:
         *,
         top_k: int = 10,
         now: datetime | None = None,
+        speaker_id: str = "default",
     ) -> list[str]:
         tokens = self._segment_text(character_id, query_text, filter_stopwords=True)
         safe = [t.replace('"', "") for t in tokens if t.replace('"', "")]
@@ -1092,12 +1275,13 @@ class SQLiteSessionStore:
                 WHERE episodic_fts MATCH ?
                   AND f.character_id = ?
                   AND (f.session_id = ? OR m.scope = 'character_global')
+                  AND (m.scope='character_global' OR m.speaker_id=? OR (m.speaker_id='*' AND ?!='default'))
                   AND m.status = 'active'
                   AND (m.ttl_days IS NULL OR julianday(m.created_at)+m.ttl_days > julianday(?))
                 ORDER BY bm25(episodic_fts)
                 LIMIT ?
                 """,
-                (fts_query, character_id, session_id, (now or utc_now()).isoformat(), top_k),
+                (fts_query, character_id, session_id, speaker_id, speaker_id, (now or utc_now()).isoformat(), top_k),
             ) as cur:
                 rows = await cur.fetchall()
             return [str(r["memory_id"]) for r in rows]
@@ -1130,7 +1314,7 @@ class SQLiteSessionStore:
                 f"UPDATE episodic_memories SET status = 'expired' WHERE id IN ({placeholders})",
                 expired_ids,
             )
-            await conn.commit()
+            await self._maybe_commit(session_id)
         self._invalidate_vec_cache(None, "")
         return len(expired_ids)
 
@@ -1164,6 +1348,8 @@ class SQLiteSessionStore:
             for j in range(i + 1, n):
                 if j in removed:
                     continue
+                if mems[keep_idx[j]].speaker_id != target_mem.speaker_id:
+                    continue
                 if float(sim_mat[i, j]) >= min_cosine:
                     removed.add(j)
                     merged_pairs.append((mems[keep_idx[j]].id, target_mem.id))
@@ -1184,6 +1370,6 @@ class SQLiteSessionStore:
                     "UPDATE episodic_memories SET mention_count = mention_count + 1 WHERE id = ?",
                     (target_id,),
                 )
-            await conn.commit()
+            await self._maybe_commit(session_id)
         self._invalidate_vec_cache(character_id, session_id)
         return len(merged_pairs)

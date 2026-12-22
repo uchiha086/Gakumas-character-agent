@@ -57,14 +57,14 @@ class DialogueRunner:
             sampling=sampling,
             timeout_seconds=timeout,
         )
-        async for chunk in _until_disconnect(stream, disconnected):
+        async for chunk in until_disconnect(stream, disconnected):
             if isinstance(chunk, LlmChunk):
                 yield chunk
             else:
                 yield LlmChunk.model_validate(chunk)
 
 
-async def _until_disconnect(
+async def until_disconnect(
     stream: AsyncIterator[Any], disconnected: asyncio.Event | None,
 ) -> AsyncIterator[Any]:
     if disconnected is None:
