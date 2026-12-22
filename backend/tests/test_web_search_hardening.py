@@ -75,3 +75,21 @@ async def test_lookup_public_reports_client_error_distinctly() -> None:
     )
     assert status == "client_error"
     assert hits == []
+
+
+@pytest.mark.asyncio
+async def test_lookup_public_strips_leading_address_term_before_search() -> None:
+    # "宝宝南京…" must not geocode as city "宝宝南京" (wttr.in fuzzy-matches it to a random village).
+    cfg = FileSystemAssetProvider(REPO_ROOT).get_config()
+    seen: list[str] = []
+
+    class CapturingProvider:
+        async def search(self, query: str, *, limit: int) -> list[SearchHit]:
+            seen.append(query)
+            return [SearchHit(title="t", url="https://example.com", snippet="s")]
+
+    status, _ = await lookup_public(
+        "宝宝南京今天天气怎么样", cfg, CapturingProvider(), date(2026, 12, 23)
+    )
+    assert status == "ok"
+    assert seen and seen[0].startswith("南京")
