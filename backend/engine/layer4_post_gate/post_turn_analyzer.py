@@ -28,12 +28,14 @@ from backend.engine.layer4_post_gate.streaming_gate import (
 from backend.engine.shared.config import RuntimeConfig
 from backend.engine.shared.dates import resolved_dates
 from backend.engine.shared.models import (
+    STAGE_ORDER,
     CharacterCard,
     CharacterState,
     EpisodicMemory,
     Lorebook,
     Milestone,
     PostTurnAnalysisResult,
+    SpeakerPolicy,
     TurnMessage,
     UserProfileSlot,
     utc_now,
@@ -172,6 +174,7 @@ class PostTurnAnalyzer:
         user_input: str,
         final_output: str,
         now: datetime | None = None,
+        speaker_policy: SpeakerPolicy | None = None,
     ) -> dict[str, Any]:
         current = TimeDeltaHook(self._config.pipeline.temporal_hook).local_time(now or utc_now())
         current_date = current.strftime("%Y-%m-%d")
@@ -222,6 +225,7 @@ class PostTurnAnalyzer:
             turn_index=turn_index,
             analysis=analysis,
             now=current,
+            speaker_policy=speaker_policy,
         )
 
     async def apply_analysis(
@@ -233,103 +237,117 @@ class PostTurnAnalyzer:
         turn_index: int,
         analysis: PostTurnAnalysisResult,
         now: datetime | None = None,
+        speaker_policy: SpeakerPolicy | None = None,
     ) -> dict[str, Any]:
         """Apply parsed analysis deterministically (directly testable without LLM)."""
         current = now or utc_now()
         cfg = self._config
         state = await self._store.get_state(session_id)
+        allow_ltm = speaker_policy is None or speaker_policy.allow_long_term_memory
+        rel_locked = speaker_policy is not None and speaker_policy.lock_relationship
+        allow_milestones = (
+            speaker_policy is None
+            or (not speaker_policy.lock_relationship and speaker_policy.allow_new_milestones)
+        )
+        allow_flags = (
+            speaker_policy is None
+            or (not speaker_policy.lock_relationship and speaker_policy.allow_flag_updates)
+        )
 
         # 1. Profile slots (validated: key regex, <=50 chars, anti-injection, supersedes)
         accepted_slots: list[dict[str, Any]] = []
         rejected_slots: list[dict[str, Any]] = []
-        max_slots = cfg.pipeline.context_budget.user_profile_slots.max_slots
-        existing_keys = {s.key for s in await self._mem.list_profile_slots(card.id, session_id)}
-        for upd in analysis.profile_slot_updates:
-            ok, reason = validate_profile_slot(upd.key, upd.value, cfg)
-            if not ok:
-                rejected_slots.append({"key": upd.key, "reason": reason})
-                continue
-            if upd.key not in existing_keys and len(existing_keys) >= max_slots:
-                rejected_slots.append({"key": upd.key, "reason": "max_slots"})
-                continue
-            saved = await self._mem.upsert_profile_slot(
-                UserProfileSlot(
-                    character_id=card.id,
-                    session_id=session_id,
-                    scope="session",
-                    key=upd.key,
-                    value=upd.value,
-                    confidence=upd.confidence,
-                    source_turn=turn_index,
-                    supersedes=upd.supersedes,
-                    updated_at=current,
+        if allow_ltm:
+            max_slots = cfg.pipeline.context_budget.user_profile_slots.max_slots
+            existing_keys = {s.key for s in await self._mem.list_profile_slots(card.id, session_id)}
+            for upd in analysis.profile_slot_updates:
+                ok, reason = validate_profile_slot(upd.key, upd.value, cfg)
+                if not ok:
+                    rejected_slots.append({"key": upd.key, "reason": reason})
+                    continue
+                if upd.key not in existing_keys and len(existing_keys) >= max_slots:
+                    rejected_slots.append({"key": upd.key, "reason": "max_slots"})
+                    continue
+                saved = await self._mem.upsert_profile_slot(
+                    UserProfileSlot(
+                        character_id=card.id,
+                        session_id=session_id,
+                        scope="session",
+                        key=upd.key,
+                        value=upd.value,
+                        confidence=upd.confidence,
+                        source_turn=turn_index,
+                        supersedes=upd.supersedes,
+                        updated_at=current,
+                    )
                 )
-            )
-            existing_keys.add(saved.key)
-            accepted_slots.append(
-                {"key": saved.key, "value": saved.value, "supersedes": saved.supersedes}
-            )
+                existing_keys.add(saved.key)
+                accepted_slots.append(
+                    {"key": saved.key, "value": saved.value, "supersedes": saved.supersedes}
+                )
 
         # 2. Milestones (pinned, max_pinned: 6)
         max_pinned = cfg.pipeline.context_budget.milestones.max_pinned
         added_milestones: list[str] = []
-        for mp in analysis.new_milestones:
-            ms = await self._mem.add_milestone(
-                Milestone(
-                    id=f"ms_{uuid.uuid4().hex[:10]}",
-                    character_id=card.id,
-                    session_id=session_id,
-                    scope="session",
-                    title=mp.title,
-                    summary=mp.summary,
-                    trigger_turn=turn_index,
-                    pinned=True,
-                    created_at=current,
-                ),
-                max_pinned=max_pinned,
-            )
-            added_milestones.append(ms.title)
+        if allow_milestones:
+            for mp in analysis.new_milestones:
+                ms = await self._mem.add_milestone(
+                    Milestone(
+                        id=f"ms_{uuid.uuid4().hex[:10]}",
+                        character_id=card.id,
+                        session_id=session_id,
+                        scope="session",
+                        title=mp.title,
+                        summary=mp.summary,
+                        trigger_turn=turn_index,
+                        pinned=True,
+                        created_at=current,
+                    ),
+                    max_pinned=max_pinned,
+                )
+                added_milestones.append(ms.title)
 
         # 3. Episodic memories (embed with empty doc prefix + cosine >= 0.88 pre-write dedup)
         rag_cfg = cfg.pipeline.context_budget.episodic_rag
         dedup_thr = rag_cfg.dedup_cosine_threshold
         new_mem_ids: list[str] = []
         deduped_ids: list[str] = []
-        proposals = [
-            p
-            for p in analysis.new_episodic_memories
-            if p.content.strip() and p.source in ("user_fact", "mutual_promise")
-        ]
-        if proposals and self._embed is not None:
-            vectors = await self._embed.embed_documents([p.content.strip() for p in proposals])
-            for prop, vec in zip(proposals, vectors, strict=False):
-                # Check pre-write dedup against existing active memories
-                nearest = await self._mem.search_episodic_vectors(
-                    card.id, session_id, vec, top_k=1, now=current, private_only=True
-                )
-                if nearest and nearest[0][1] >= dedup_thr:
-                    target_id = nearest[0][0].id
-                    await self._mem.touch_episodic_memory(session_id, target_id, now=current)
-                    deduped_ids.append(target_id)
-                    continue
-                ttl = prop.ttl_days if prop.ttl_days is not None else rag_cfg.default_ttl_days
-                mem = EpisodicMemory(
-                    id=f"mem_{uuid.uuid4().hex[:10]}",
-                    character_id=card.id,
-                    session_id=session_id,
-                    scope="session",
-                    content=prop.content.strip(),
-                    category=prop.category,
-                    source=prop.source,
-                    event_date=prop.event_date,
-                    importance=min(1.0, max(0.0, prop.importance)),
-                    entities=prop.entities,
-                    ttl_days=ttl,
-                    created_at=current,
-                    last_accessed_at=current,
-                )
-                await self._mem.add_episodic_memory(mem, vec)
-                new_mem_ids.append(mem.id)
+        if allow_ltm:
+            proposals = [
+                p
+                for p in analysis.new_episodic_memories
+                if p.content.strip() and p.source in ("user_fact", "mutual_promise")
+            ]
+            if proposals and self._embed is not None:
+                vectors = await self._embed.embed_documents([p.content.strip() for p in proposals])
+                for prop, vec in zip(proposals, vectors, strict=False):
+                    # Check pre-write dedup against existing active memories
+                    nearest = await self._mem.search_episodic_vectors(
+                        card.id, session_id, vec, top_k=1, now=current, private_only=True
+                    )
+                    if nearest and nearest[0][1] >= dedup_thr:
+                        target_id = nearest[0][0].id
+                        await self._mem.touch_episodic_memory(session_id, target_id, now=current)
+                        deduped_ids.append(target_id)
+                        continue
+                    ttl = prop.ttl_days if prop.ttl_days is not None else rag_cfg.default_ttl_days
+                    mem = EpisodicMemory(
+                        id=f"mem_{uuid.uuid4().hex[:10]}",
+                        character_id=card.id,
+                        session_id=session_id,
+                        scope="session",
+                        content=prop.content.strip(),
+                        category=prop.category,
+                        source=prop.source,
+                        event_date=prop.event_date,
+                        importance=min(1.0, max(0.0, prop.importance)),
+                        entities=prop.entities,
+                        ttl_days=ttl,
+                        created_at=current,
+                        last_accessed_at=current,
+                    )
+                    await self._mem.add_episodic_memory(mem, vec)
+                    new_mem_ids.append(mem.id)
 
         # 4. State Transition Gate (asymmetric + rolling 1-hour window + dynamic flag allowlist)
         meta = state.affection_gate_meta.model_copy(deep=True)
@@ -344,19 +362,47 @@ class PostTurnAnalyzer:
         applied_flags: dict[str, Any] = {}
         rejected_flags: list[str] = []
         new_flags = dict(state.custom_flags)
-        for fk, fv in analysis.state_proposal.flag_updates.items():
-            if fk in allowed_flags:
-                new_flags[fk] = fv
-                applied_flags[fk] = fv
-            else:
-                rejected_flags.append(fk)
+        if allow_flags:
+            for fk, fv in analysis.state_proposal.flag_updates.items():
+                if fk in allowed_flags:
+                    new_flags[fk] = fv
+                    applied_flags[fk] = fv
+                else:
+                    rejected_flags.append(fk)
+        else:
+            rejected_flags.extend(analysis.state_proposal.flag_updates.keys())
         working_state.custom_flags = new_flags
 
+        effective_delta = 0.0 if rel_locked else analysis.state_proposal.affection_delta
         gate_outcome = self._state_gate.evaluate_affection(
             state=working_state,
-            proposed_delta=analysis.state_proposal.affection_delta,
+            proposed_delta=effective_delta,
             now=current,
         )
+        if rel_locked and speaker_policy is not None:
+            clamped_aff = gate_outcome.affection_after
+            clamped_stage = gate_outcome.stage_after
+            reason = gate_outcome.clamped_reason
+            if speaker_policy.max_affection is not None and clamped_aff > speaker_policy.max_affection:
+                clamped_aff = speaker_policy.max_affection
+            if speaker_policy.max_stage is not None:
+                if STAGE_ORDER.index(clamped_stage) > STAGE_ORDER.index(speaker_policy.max_stage):
+                    clamped_stage = speaker_policy.max_stage
+            if (
+                analysis.state_proposal.affection_delta != 0
+                or clamped_aff != gate_outcome.affection_after
+                or clamped_stage != gate_outcome.stage_after
+            ):
+                reason = "speaker_relationship_locked"
+            gate_outcome = gate_outcome.model_copy(
+                update={
+                    "proposed_affection_delta": analysis.state_proposal.affection_delta,
+                    "applied_affection_delta": 0.0,
+                    "affection_after": clamped_aff,
+                    "stage_after": clamped_stage,
+                    "clamped_reason": reason,
+                }
+            )
         if gate_outcome.applied_affection_delta != 0:
             meta.last_affection_change_at = current
             if gate_outcome.applied_affection_delta > 0:
@@ -395,6 +441,7 @@ class PostTurnAnalyzer:
         return {
             "turn_index": turn_index,
             "skipped_low_info": False,
+            "relationship_locked": rel_locked,
             "profile_updates": accepted_slots,
             "profile_rejected": rejected_slots,
             "new_milestones": added_milestones,

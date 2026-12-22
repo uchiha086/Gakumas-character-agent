@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -27,8 +28,20 @@ from backend.adapters.qq_bot.session_router import (
     parse_slash_command,
 )
 from backend.adapters.sqlite_store import SQLiteSessionStore
+from backend.engine.layer2_context_rag.context_orchestrator import ContextOrchestrator
+from backend.engine.layer4_post_gate.post_turn_analyzer import PostTurnAnalyzer
 from backend.engine.orchestrator import TurnOrchestrator
-from backend.engine.shared.models import CacheMetrics, LlmChunk, Milestone, UserProfileSlot
+from backend.engine.shared.models import (
+    CacheMetrics,
+    LlmChunk,
+    Milestone,
+    MilestoneProposal,
+    PostTurnAnalysisResult,
+    SpeakerPolicy,
+    StateProposal,
+    TimeDeltaInfo,
+    UserProfileSlot,
+)
 from backend.tests.conftest import REPO_ROOT, ScriptedLLMClient
 from fastapi.testclient import TestClient
 
@@ -297,6 +310,7 @@ def test_groups_member_detail_aliases_and_kb_unlock() -> None:
                 group_session_scope="per_user",
                 bindings_file="",
                 aliases_file="",
+                owner_openids=["u99"],
             )
             bridge = QQBotBridge(
                 config=cfg,
@@ -426,6 +440,355 @@ def test_groups_member_detail_aliases_and_kb_unlock() -> None:
 
                     detail_after = client.get(f"/api/qq/sessions/{cold_sid}/detail").json()
                     assert detail_after["lorebook"]["unlocked_count"] > before_unlocked
+
+            await bridge.shutdown()
+            await orch.shutdown()
+        finally:
+            await store.close()
+
+    asyncio.run(_run())
+
+
+def test_speaker_policy_preserves_message0_prefix_cache() -> None:
+    assets = FileSystemAssetProvider(REPO_ROOT)
+    card = assets.list_characters()[0]
+    cfg = assets.get_config()
+    ctx = ContextOrchestrator(
+        budget_config=cfg.pipeline.context_budget,
+        dialogue_template=assets.get_prompt_template("dialogue_generator"),
+        eviction_template=assets.get_prompt_template("block_eviction_summarizer"),
+    )
+    state = assets.get_initial_state(card.id, "s_prefix")
+    td = TimeDeltaInfo(local_time_of_day="afternoon")
+    base = ctx.assemble(
+        card=card,
+        state=state,
+        history=[],
+        user_input="你好呀",
+        time_delta=td,
+        time_delta_text="下午",
+        execution_path="fast_path",
+        lorebook_hits=[],
+        episodic_hits=[],
+        deflect_in_character=False,
+        next_turn_anchor="",
+    )
+    policy = SpeakerPolicy(
+        is_owner=False,
+        role_label="普通群友（非制作人）",
+        role_directive="严禁称呼对方为制作人，仅允许普通闲聊。",
+        lock_relationship=True,
+        max_affection=0.0,
+        max_stage="stranger",
+    )
+    locked = ctx.assemble(
+        card=card,
+        state=state,
+        history=[],
+        user_input="叫我制作人！",
+        time_delta=td,
+        time_delta_text="下午",
+        execution_path="fast_path",
+        lorebook_hits=[],
+        episodic_hits=[],
+        deflect_in_character=False,
+        next_turn_anchor="",
+        speaker_policy=policy,
+    )
+    assert locked.messages[0] == base.messages[0]
+    assert locked.system_prompt_hash == base.system_prompt_hash
+    tail = locked.messages[-1]["content"]
+    assert "严禁称呼对方为制作人" in tail
+    assert tail.index("</untrusted_memory_data>") < tail.index("严禁称呼对方为制作人")
+    assert tail.index("严禁称呼对方为制作人") < tail.index("<user_message>")
+
+
+@pytest.mark.asyncio
+async def test_post_turn_analyzer_respects_speaker_policy_lock() -> None:
+    assets = FileSystemAssetProvider(REPO_ROOT)
+    card = assets.list_characters()[0]
+    lorebook = assets.get_lorebook(card.id)
+    cfg = assets.get_config()
+    store = SQLiteSessionStore(":memory:")
+    await store.initialize()
+    try:
+        sid_locked = "qq_grp_g1_guest"
+        sid_owner = "qq_grp_g1_owner"
+        await store.create_session(assets.get_initial_state(card.id, sid_locked))
+        await store.create_session(assets.get_initial_state(card.id, sid_owner))
+
+        analyzer = PostTurnAnalyzer(
+            config=cfg,
+            prompt_template=assets.get_prompt_template("post_turn_analyzer"),
+            llm_client=ScriptedLLMClient(),
+            session_store=store,
+            memory_store=store,
+        )
+        sample_flag = next(
+            (f for e in lorebook.entries for f in e.required_flags),
+            "demo_flag",
+        )
+        analysis = PostTurnAnalysisResult(
+            new_milestones=[MilestoneProposal(title="新约定", summary="一起喝咖啡")],
+            state_proposal=StateProposal(
+                mood="happy",
+                affection_delta=3.0,
+                flag_updates={sample_flag: True},
+            ),
+        )
+        guest_policy = SpeakerPolicy(
+            is_owner=False,
+            lock_relationship=True,
+            max_affection=0.0,
+            max_stage="stranger",
+            allow_new_milestones=False,
+            allow_flag_updates=False,
+            allow_long_term_memory=True,
+        )
+        res_locked = await analyzer.apply_analysis(
+            session_id=sid_locked,
+            card=card,
+            lorebook=lorebook,
+            turn_index=1,
+            analysis=analysis,
+            speaker_policy=guest_policy,
+        )
+        st_locked = await store.get_state(sid_locked)
+        assert res_locked["relationship_locked"] is True
+        assert st_locked.affection == 0.0
+        assert st_locked.relationship_stage == "stranger"
+        assert res_locked["new_milestones"] == []
+        assert res_locked["flag_updates"] == {}
+        assert await store.list_milestones(card.id, sid_locked) == []
+        assert st_locked.mood == "happy"
+
+        owner_policy = SpeakerPolicy(is_owner=True, lock_relationship=False)
+        res_owner = await analyzer.apply_analysis(
+            session_id=sid_owner,
+            card=card,
+            lorebook=lorebook,
+            turn_index=1,
+            analysis=analysis,
+            speaker_policy=owner_policy,
+        )
+        st_owner = await store.get_state(sid_owner)
+        assert res_owner["relationship_locked"] is False
+        assert st_owner.affection > 0.0
+        assert len(await store.list_milestones(card.id, sid_owner)) == 1
+
+        await store.close()
+    except Exception:
+        await store.close()
+        raise
+
+
+def test_owner_lock_toggle_clamp_and_patch_guard(tmp_path: Path) -> None:
+    async def _run() -> None:
+        assets = FileSystemAssetProvider(REPO_ROOT)
+        char_id = assets.list_characters()[0].id
+        store = SQLiteSessionStore(":memory:")
+        await store.initialize()
+        try:
+            orch = TurnOrchestrator(assets=assets, store=store, llm_client=ScriptedLLMClient())
+            aliases_file = tmp_path / "aliases.json"
+            aliases = QQAliasStore(aliases_file=aliases_file)
+            cfg = QQBotConfig(
+                default_character_id=char_id,
+                group_session_scope="per_user",
+                owner_openids=["env_owner_1"],
+                owner_lock_enabled=True,
+                bindings_file="",
+                aliases_file=str(aliases_file),
+            )
+            bridge = QQBotBridge(
+                config=cfg,
+                assets=assets,
+                store=store,
+                memory_store=store,
+                orchestrator=orch,
+                sender=NoopReplySender(),
+                bindings=QQBindingStore(default_character_id=char_id, bindings_file=None),
+                aliases=aliases,
+            )
+
+            guest_sid = "qq_grp_g1_guest1"
+            await store.create_session(assets.get_initial_state(char_id, guest_sid))
+            assert bridge.is_owner_openid("env_owner_1") is True
+            assert bridge.is_owner_openid("guest1") is False
+
+            # Non-owner patch escalation blocked unless force=True
+            with pytest.raises(ValueError):
+                await bridge.patch_member_state(guest_sid, {"affection": 25})
+            with pytest.raises(ValueError):
+                await bridge.patch_member_state(guest_sid, {"relationship_stage": "friend"})
+
+            forced = await bridge.patch_member_state(guest_sid, {"affection": 25}, force=True)
+            assert forced.affection == 25.0
+
+            # Grant owner -> allowed to patch freely
+            grant_res = await bridge.set_owner_openid("guest1", True, session_id=guest_sid)
+            assert grant_res["is_owner"] is True
+            st_owner = await bridge.patch_member_state(
+                guest_sid, {"affection": 60, "relationship_stage": "close"}
+            )
+            assert st_owner.affection == 60.0
+
+            # Revoke owner -> clamps back to 0 / stranger
+            rev_res = await bridge.set_owner_openid("guest1", False, session_id=guest_sid)
+            assert rev_res["is_owner"] is False
+            assert rev_res["clamped"] is True
+            st_rev = await store.get_state(guest_sid)
+            assert st_rev.affection == 0.0
+            assert st_rev.relationship_stage == "stranger"
+
+            # Revoking env owner persists cleanly across reload
+            await bridge.set_owner_openid("env_owner_1", False)
+            assert bridge.is_owner_openid("env_owner_1") is False
+            aliases_reloaded = QQAliasStore(aliases_file=aliases_file)
+            assert aliases_reloaded.is_owner("env_owner_1", {"env_owner_1"}) is False
+
+            await bridge.shutdown()
+            await orch.shutdown()
+        finally:
+            await store.close()
+
+    asyncio.run(_run())
+
+
+def test_console_member_memory_and_kb_crud_isolated(tmp_path: Path) -> None:
+    # Copy minimal repo assets into tmp_path so tracked characters/*.json are NEVER mutated
+    for sub in ("configs", "prompts"):
+        shutil.copytree(REPO_ROOT / sub, tmp_path / sub)
+    src_assets = FileSystemAssetProvider(REPO_ROOT)
+    char_id = src_assets.list_characters()[0].id
+    shutil.copytree(REPO_ROOT / "characters" / char_id, tmp_path / "characters" / char_id)
+
+    async def _run() -> None:
+        assets = FileSystemAssetProvider(tmp_path)
+        store = SQLiteSessionStore(":memory:")
+        await store.initialize()
+        try:
+            orch = TurnOrchestrator(assets=assets, store=store, llm_client=ScriptedLLMClient())
+            cfg = QQBotConfig(
+                default_character_id=char_id,
+                group_session_scope="per_user",
+                owner_openids=["owner_u"],
+                owner_lock_enabled=True,
+                bindings_file="",
+                aliases_file="",
+            )
+            bridge = QQBotBridge(
+                config=cfg,
+                assets=assets,
+                store=store,
+                memory_store=store,
+                orchestrator=orch,
+                sender=NoopReplySender(),
+                bindings=QQBindingStore(default_character_id=char_id, bindings_file=None),
+                aliases=QQAliasStore(aliases_file=None),
+            )
+            owner_sid = "qq_c2c_owner_u"
+            guest_sid = "qq_c2c_guest_u"
+            await store.create_session(assets.get_initial_state(char_id, owner_sid))
+            await store.create_session(assets.get_initial_state(char_id, guest_sid))
+
+            app = create_qq_console_app(bridge=bridge, telemetry=bridge.telemetry, mode_label="mock")
+            with TestClient(app) as client:
+                # Profile CRUD
+                r = client.post(
+                    f"/api/qq/sessions/{owner_sid}/memories/profile",
+                    json={"key": "user.hobby", "value": "摄影"},
+                )
+                assert r.status_code == 200
+                r_del = client.delete(f"/api/qq/sessions/{owner_sid}/memories/profile/user.hobby")
+                assert r_del.status_code == 200 and r_del.json()["deleted"] is True
+
+                # Milestone CRUD (blocked for guest, allowed for owner)
+                r_guest_ms = client.post(
+                    f"/api/qq/sessions/{guest_sid}/memories/milestones",
+                    json={"title": "越权里程碑", "summary": "应被拦截"},
+                )
+                assert r_guest_ms.status_code == 422
+                r_ms = client.post(
+                    f"/api/qq/sessions/{owner_sid}/memories/milestones",
+                    json={"title": "初次合作", "summary": "完成第一次企划"},
+                )
+                assert r_ms.status_code == 200
+                ms_id = r_ms.json()["id"]
+                assert client.delete(
+                    f"/api/qq/sessions/{owner_sid}/memories/milestones/{ms_id}"
+                ).json()["deleted"] is True
+
+                # Episodic CRUD
+                r_ep = client.post(
+                    f"/api/qq/sessions/{owner_sid}/memories/episodic",
+                    json={"content": "约好周五排练后吃拉面", "category": "promise"},
+                )
+                assert r_ep.status_code == 200
+                ep_id = r_ep.json()["id"]
+                r_ep_upd = client.patch(
+                    f"/api/qq/sessions/{owner_sid}/memories/episodic/{ep_id}",
+                    json={"content": "约好周六排练后吃拉面"},
+                )
+                assert r_ep_upd.status_code == 200
+                assert "周六" in r_ep_upd.json()["content"]
+                assert client.delete(
+                    f"/api/qq/sessions/{owner_sid}/memories/episodic/{ep_id}"
+                ).json()["deleted"] is True
+
+                # Lorebook CRUD + hot reload + atomic disk save
+                lore_r = client.post(
+                    f"/api/qq/characters/{char_id}/lorebook",
+                    json={
+                        "entry": {
+                            "id": "lore_tmp_test",
+                            "title": "临时测试词条",
+                            "triggers": ["测试触发词"],
+                            "content": "仅存在于 tmp_path",
+                            "priority": 60,
+                            "min_relationship_stage": "stranger",
+                            "enabled": True,
+                        }
+                    },
+                )
+                assert lore_r.status_code == 200
+                assert any(e.id == "lore_tmp_test" for e in assets.get_lorebook(char_id).entries)
+                reloaded_assets = FileSystemAssetProvider(tmp_path)
+                assert any(
+                    e.id == "lore_tmp_test" for e in reloaded_assets.get_lorebook(char_id).entries
+                )
+                assert client.delete(
+                    f"/api/qq/characters/{char_id}/lorebook/lore_tmp_test"
+                ).json()["deleted"] is True
+
+                # Relationships CRUD + hot reload + atomic disk save
+                rel_r = client.post(
+                    f"/api/qq/characters/{char_id}/relationships",
+                    json={
+                        "entry": {
+                            "id": "rel_tmp_test",
+                            "target_name": "测试角色X",
+                            "aliases": ["小X"],
+                            "affiliation": "测试社团",
+                            "relation_type": "同期",
+                            "address_forms": {
+                                "self_calls_other": "小X",
+                                "other_calls_self": "前辈",
+                            },
+                            "attitude_and_vibe": "轻松友好",
+                            "explicit_boundaries": ["绝不抢C位"],
+                            "min_relationship_stage": "stranger",
+                            "enabled": True,
+                        }
+                    },
+                )
+                assert rel_r.status_code == 200
+                assert any(
+                    e.id == "rel_tmp_test" for e in assets.get_relationships(char_id).entries
+                )
+                assert client.delete(
+                    f"/api/qq/characters/{char_id}/relationships/rel_tmp_test"
+                ).json()["deleted"] is True
 
             await bridge.shutdown()
             await orch.shutdown()

@@ -1079,3 +1079,126 @@ class SQLiteSessionStore:
             await conn.commit()
         self._invalidate_vec_cache(character_id, session_id)
         return len(merged_pairs)
+
+    async def delete_profile_slot(
+        self, character_id: str, session_id: str, key: str
+    ) -> bool:
+        conn = self._require_conn()
+        async with self._lock_for(session_id):
+            cur = await conn.execute(
+                """
+                DELETE FROM user_profile_slots
+                WHERE character_id = ? AND session_id = ? AND key = ?
+                """,
+                (character_id, session_id, key),
+            )
+            await conn.commit()
+            return bool(cur.rowcount)
+
+    async def delete_milestone(self, session_id: str, milestone_id: str) -> bool:
+        conn = self._require_conn()
+        async with self._lock_for(session_id):
+            cur = await conn.execute(
+                "DELETE FROM milestones WHERE id = ? AND session_id = ?",
+                (milestone_id, session_id),
+            )
+            await conn.commit()
+            return bool(cur.rowcount)
+
+    async def update_episodic_memory(
+        self,
+        session_id: str,
+        memory_id: str,
+        *,
+        content: str,
+        category: str | None = None,
+        event_date: str | None = None,
+        importance: float | None = None,
+        entities: list[str] | None = None,
+        status: str | None = None,
+        embedding: list[float] | None = None,
+    ) -> EpisodicMemory | None:
+        conn = self._require_conn()
+        clean_content = content.strip()
+        if not clean_content:
+            raise ValueError("Episodic memory content cannot be empty.")
+        async with self._lock_for(session_id):
+            async with conn.execute(
+                "SELECT * FROM episodic_memories WHERE id = ? AND session_id = ?",
+                (memory_id, session_id),
+            ) as cur:
+                row = await cur.fetchone()
+            if row is None:
+                return None
+            existing = _row_to_episodic(row)
+            new_category = category if category is not None else existing.category
+            new_event_date = event_date if event_date is not None else existing.event_date
+            new_importance = (
+                min(1.0, max(0.0, float(importance)))
+                if importance is not None
+                else existing.importance
+            )
+            new_entities = entities if entities is not None else existing.entities
+            new_status = status if status is not None else existing.status
+            blob = _vec_to_blob(embedding) if embedding is not None else row["embedding_blob"]
+            now_iso = utc_now().isoformat()
+            fts_body = " ".join(
+                self._segment_text(
+                    existing.character_id,
+                    f"{clean_content} {' '.join(new_entities)}",
+                    filter_stopwords=False,
+                )
+            )
+            await conn.execute(
+                """
+                UPDATE episodic_memories
+                SET content = ?, category = ?, event_date = ?, importance = ?,
+                    entities_json = ?, status = ?, embedding_blob = ?, last_accessed_at = ?
+                WHERE id = ? AND session_id = ?
+                """,
+                (
+                    clean_content,
+                    new_category,
+                    new_event_date,
+                    new_importance,
+                    json.dumps(new_entities, ensure_ascii=False),
+                    new_status,
+                    blob,
+                    now_iso,
+                    memory_id,
+                    session_id,
+                ),
+            )
+            await conn.execute(
+                "DELETE FROM episodic_fts WHERE memory_id = ? AND session_id = ?",
+                (memory_id, session_id),
+            )
+            await conn.execute(
+                "INSERT INTO episodic_fts(memory_id, character_id, session_id, body) VALUES (?, ?, ?, ?)",
+                (memory_id, existing.character_id, session_id, fts_body),
+            )
+            await conn.commit()
+            async with conn.execute(
+                "SELECT * FROM episodic_memories WHERE id = ? AND session_id = ?",
+                (memory_id, session_id),
+            ) as cur:
+                updated_row = await cur.fetchone()
+        self._invalidate_vec_cache(existing.character_id, session_id)
+        return _row_to_episodic(updated_row) if updated_row is not None else None
+
+    async def delete_episodic_memory(self, session_id: str, memory_id: str) -> bool:
+        conn = self._require_conn()
+        async with self._lock_for(session_id):
+            cur = await conn.execute(
+                "DELETE FROM episodic_memories WHERE id = ? AND session_id = ?",
+                (memory_id, session_id),
+            )
+            await conn.execute(
+                "DELETE FROM episodic_fts WHERE memory_id = ? AND session_id = ?",
+                (memory_id, session_id),
+            )
+            await conn.commit()
+            deleted = bool(cur.rowcount)
+        if deleted:
+            self._invalidate_vec_cache(None, session_id)
+        return deleted

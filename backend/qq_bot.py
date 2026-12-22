@@ -89,6 +89,7 @@ async def _main_async(args: argparse.Namespace) -> int:
     await store.initialize()
 
     llm: Any
+    embed_provider: FastEmbedProvider | None = None
     orchestrator: TurnOrchestrator
     if args.mock:
         llm = MockLLMClient()
@@ -103,6 +104,7 @@ async def _main_async(args: argparse.Namespace) -> int:
         base_url = os.environ.get("DEEPSEEK_BASE_URL") or pipe_cfg.llm_provider.base_url
         llm = DeepSeekLLMClient(api_key=api_key, base_url=base_url)
         embed = FastEmbedProvider(pipe_cfg.embeddings, base_dir=REPO_ROOT)
+        embed_provider = embed
         canon_store = InMemoryCanonStore(
             assets=assets,
             embedding_provider=embed,
@@ -143,6 +145,8 @@ async def _main_async(args: argparse.Namespace) -> int:
         memory_store=store,
         orchestrator=orchestrator,
         sender=sender,
+        embedding_provider=embed_provider,
+        tokenizer=tokenizer,
     )
 
     tasks: list[asyncio.Task[Any]] = []

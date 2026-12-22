@@ -20,6 +20,11 @@ Copy-Item .env.example .env
 - `DEEPSEEK_API_KEY`（真实对话必填）
 - `QQ_BOT_APPID` 与 `QQ_BOT_SECRET`（从 [QQ 开放平台](https://q.qq.com/) 机器人后台获取）
 - 可选：`QQ_SAFETY_WORDS_FILE`（纯文本路径，每行一个敏感词，支持 `re:正则表达式`，`#` 注释；可在控制台一键热重载）
+- 可选（推荐开启）：唯一制作人身份锁
+  - `QQ_OWNER_LOCK_ENABLED=true`（默认开启；非 Owner 用户从 Prompt 动态尾部 + Layer 4 状态门禁双层锁死为纯聊天模式，严禁被称呼为制作人，也无法推进好感、阶段、里程碑或 Flag）
+  - `QQ_OWNER_OPENIDS=openid1,openid2`（支持填多个 `user_openid` / `member_openid`，也可直接在控制台「群聊与成员状态」一键设为制作人，持久化于 `data/qq_aliases.json`）
+  - `QQ_OWNER_ROLE_TITLE=制作人`
+  - `QQ_NON_OWNER_LONG_TERM_MEMORY=true`（是否允许为非制作人记录普通闲聊的轻量记忆；无论真假，里程碑/好感/关系阶段始终锁定）
 
 ## 3. 启动命令
 

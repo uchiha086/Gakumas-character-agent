@@ -52,6 +52,16 @@ def _load_json(path: Path) -> dict[str, Any]:
     return data
 
 
+def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(f"{path.suffix}.tmp")
+    tmp.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    os.replace(tmp, path)
+
+
 class FileSystemAssetProvider:
     def __init__(
         self,
@@ -191,6 +201,28 @@ class FileSystemAssetProvider:
         if tpl is None:
             raise ConfigValidationError(f"Prompt template '{name}.md' not found.")
         return tpl
+
+    def save_lorebook(self, character_id: str, lorebook: Lorebook) -> Lorebook:
+        if character_id not in self._cards:
+            raise CharacterNotFoundError(f"Character '{character_id}' not found.")
+        validated = Lorebook.model_validate(lorebook.model_dump(mode="json"))
+        char_dir = self.root / "characters" / character_id
+        _atomic_write_json(char_dir / "lorebook.json", validated.model_dump(mode="json"))
+        self._lorebooks[character_id] = validated
+        return validated
+
+    def save_relationships(
+        self, character_id: str, pack: RelationshipsPack
+    ) -> RelationshipsPack:
+        if character_id not in self._cards:
+            raise CharacterNotFoundError(f"Character '{character_id}' not found.")
+        validated = RelationshipsPack.model_validate(pack.model_dump(mode="json"))
+        char_dir = self.root / "characters" / character_id
+        _atomic_write_json(
+            char_dir / "relationships.json", validated.model_dump(mode="json")
+        )
+        self._relationships[character_id] = validated
+        return validated
 
     def reload(self) -> RuntimeConfig:
         new_cfg = self._load_config()

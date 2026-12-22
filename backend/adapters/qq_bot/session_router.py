@@ -61,13 +61,15 @@ def parse_session_id(
 
 
 class QQAliasStore:
-    """Stores readable local aliases for groups/members and exact session routing metadata."""
+    """Stores readable local aliases, exact session routing metadata, and owner OpenIDs."""
 
     def __init__(self, aliases_file: str | Path | None = None) -> None:
         self._path = Path(aliases_file) if aliases_file else None
         self._groups: dict[str, str] = {}
         self._members: dict[str, str] = {}
         self._session_meta: dict[str, dict[str, str]] = {}
+        self._owner_openids: set[str] = set()
+        self._revoked_env_owners: set[str] = set()
         self._load()
 
     def _load(self) -> None:
@@ -86,6 +88,14 @@ class QQAliasStore:
                         for k, v in raw["session_meta"].items()
                         if isinstance(v, dict)
                     }
+                if isinstance(raw.get("owner_openids"), list):
+                    self._owner_openids = {
+                        str(x).strip() for x in raw["owner_openids"] if str(x).strip()
+                    }
+                if isinstance(raw.get("revoked_env_owners"), list):
+                    self._revoked_env_owners = {
+                        str(x).strip() for x in raw["revoked_env_owners"] if str(x).strip()
+                    }
         except Exception:
             pass
 
@@ -97,8 +107,40 @@ class QQAliasStore:
             "groups": self._groups,
             "members": self._members,
             "session_meta": self._session_meta,
+            "owner_openids": sorted(self._owner_openids),
+            "revoked_env_owners": sorted(self._revoked_env_owners),
         }
         self._path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def get_owner_openids(self) -> list[str]:
+        return sorted(self._owner_openids)
+
+    def get_revoked_env_owners(self) -> list[str]:
+        return sorted(self._revoked_env_owners)
+
+    def is_owner(self, actor_openid: str, env_owners: set[str] | None = None) -> bool:
+        aid = actor_openid.strip()
+        if not aid:
+            return False
+        if aid in self._owner_openids:
+            return True
+        return bool(env_owners and aid in env_owners and aid not in self._revoked_env_owners)
+
+    def set_owner(
+        self, actor_openid: str, is_owner: bool, *, env_owners: set[str] | None = None
+    ) -> list[str]:
+        aid = actor_openid.strip()
+        if not aid:
+            return self.get_owner_openids()
+        if is_owner:
+            self._owner_openids.add(aid)
+            self._revoked_env_owners.discard(aid)
+        else:
+            self._owner_openids.discard(aid)
+            if env_owners and aid in env_owners:
+                self._revoked_env_owners.add(aid)
+        self._save()
+        return self.get_owner_openids()
 
     def set_alias(self, kind: Literal["group", "member"], openid: str, alias: str) -> None:
         clean = alias.strip()

@@ -46,6 +46,39 @@ class AliasRequest(BaseModel):
 
 class PatchStateBody(BaseModel):
     updates: dict[str, Any] = Field(default_factory=dict)
+    force: bool = False
+
+
+class OwnerToggleRequest(BaseModel):
+    actor_openid: str = Field(min_length=1)
+    is_owner: bool
+    session_id: str | None = None
+
+
+class ProfileSlotBody(BaseModel):
+    key: str = Field(min_length=1)
+    value: str = Field(min_length=1)
+    confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+
+
+class MilestoneBody(BaseModel):
+    title: str = Field(min_length=1)
+    summary: str = Field(min_length=1)
+    pinned: bool = True
+    force: bool = False
+
+
+class EpisodicMemoryBody(BaseModel):
+    content: str = Field(min_length=1)
+    category: str = "shared_event"
+    event_date: str | None = None
+    importance: float = Field(default=0.7, ge=0.0, le=1.0)
+    entities: list[str] = Field(default_factory=list)
+    status: str | None = None
+
+
+class KBEntryBody(BaseModel):
+    entry: dict[str, Any] = Field(default_factory=dict)
 
 
 def _sse_pack(payload: dict[str, Any]) -> str:
@@ -81,6 +114,14 @@ _CONSOLE_HTML = """<!doctype html>
   .badge.danger { background: rgba(239,68,68,.18); color: #f87171; }
   .badge.info { background: rgba(99,102,241,.2); color: #a5b4fc; }
   .badge.pink { background: rgba(236,72,153,.2); color: #f472b6; }
+  .badge.gold { background: rgba(245,158,11,.24); color: #fde68a; border: 1px solid rgba(245,158,11,.45); }
+  .lock-banner { background: rgba(245,158,11,.12); border: 1px solid rgba(245,158,11,.35); color: #fcd34d; border-radius: 8px; padding: 7px 10px; font-size: 11px; margin-top: 8px; }
+  .owner-banner { background: rgba(236,72,153,.12); border: 1px solid rgba(236,72,153,.35); color: #f9a8d4; border-radius: 8px; padding: 7px 10px; font-size: 11px; margin-top: 8px; }
+  .edit-box { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin-top: 8px; }
+  .edit-box.full { grid-column: 1 / -1; }
+  button.danger { background: rgba(239,68,68,.16); border-color: rgba(239,68,68,.4); color: #fca5a5; }
+  button.gold { background: rgba(245,158,11,.2); border-color: rgba(245,158,11,.5); color: #fde68a; font-weight: 600; }
+  .toast { position: fixed; right: 18px; bottom: 18px; background: var(--panel); border: 1px solid var(--accent); color: var(--text); padding: 9px 14px; border-radius: 10px; font-size: 12px; z-index: 99; box-shadow: 0 8px 24px rgba(0,0,0,.35); }
   .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   button, select, input, textarea { font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: 12px; }
   button { cursor: pointer; }
@@ -142,6 +183,7 @@ _CONSOLE_HTML = """<!doctype html>
     <button class="tab-btn" id="tab-btn-kb" onclick="switchTab('kb')">知识库与记忆</button>
   </div>
   <div class="row">
+    <span id="ownerLockBadge" class="badge gold">制作人锁: -</span>
     <span id="metaInfo" class="badge">scope: -</span>
     <button class="sm" onclick="reloadSafety()">重载词表</button>
     <button class="sm" onclick="document.documentElement.classList.toggle('light')">亮/暗</button>
@@ -366,14 +408,35 @@ function renderLiveSessions() {
   }).join('');
 }
 
+function toast(msg, isErr) {
+  const old = document.getElementById('qqToast');
+  if (old) old.remove();
+  const el = document.createElement('div');
+  el.id = 'qqToast';
+  el.className = 'toast';
+  el.style.borderColor = isErr ? 'var(--danger)' : 'var(--ok)';
+  el.textContent = msg;
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 3200);
+}
+
+function splitCsv(s) {
+  return String(s || '').split(/[,，\n]/).map(x => x.trim()).filter(Boolean);
+}
+
 function memberCardHtml(m) {
   const name = m.member_alias || shortId(m.actor_openid || m.session_id);
   const aff = Math.max(0, Math.min(100, Number(m.affection || 0)));
   const sel = m.session_id === selectedSid ? 'sel' : '';
+  const roleTitle = extra.owner_role_title || '制作人';
+  const roleBadge = m.is_owner
+    ? `<span class="badge gold">★ 唯一${esc(roleTitle)}</span>`
+    : (m.relationship_locked ? `<span class="badge">🔒 仅聊天</span>` : '');
   return `<div class="member-card ${sel}" onclick="selectMember('${esc(m.session_id)}', true)">
     <div class="meta">
       <div class="row">
         <b style="color:var(--text)">${esc(name)}</b>
+        ${roleBadge}
         <span class="badge pink">好感 ${aff.toFixed(1)}</span>
         <span class="badge info">${esc(m.relationship_stage)}</span>
       </div>
@@ -437,13 +500,22 @@ function renderMemberDetail() {
 
   const mName = d.member_alias || shortId(d.actor_openid || d.session_id);
   const gName = d.group_openid ? (d.group_alias || shortId(d.group_openid)) : '私聊';
+  const roleTitle = d.owner_role_title || extra.owner_role_title || '制作人';
+  const isOwner = !!d.is_owner;
+  const locked = !!d.relationship_locked;
   titleEl.textContent = `${gName} / ${mName}`;
   const charOpts = (extra.characters || []).map(c =>
     `<option value="${esc(c.id)}" ${c.id===d.character.id?'selected':''}>${esc(c.name)}</option>`).join('');
+  const ownerBtn = d.actor_openid
+    ? (isOwner
+      ? `<button class="sm" onclick="toggleOwner('${esc(d.actor_openid)}', false, '${esc(d.session_id)}')">取消${esc(roleTitle)}</button>`
+      : `<button class="gold sm" onclick="toggleOwner('${esc(d.actor_openid)}', true, '${esc(d.session_id)}')">★ 设为唯一${esc(roleTitle)}</button>`)
+    : '';
   actEl.innerHTML = `
+    ${ownerBtn}
     <select onchange="switchChar('${esc(d.session_id)}', this.value)">${charOpts}</select>
     <button class="sm" onclick="editAlias('member','${esc(d.actor_openid)}','${esc(d.member_alias)}')">备注成员</button>
-    <button class="sm" onclick="switchTab('kb')">看知识库/记忆</button>
+    <button class="sm" onclick="switchTab('kb')">编辑知识库/记忆</button>
     <button class="sm" onclick="resetSess('${esc(d.session_id)}')">重置</button>
   `;
 
@@ -454,10 +526,17 @@ function renderMemberDetail() {
     ? d.recent_messages.map(m => `<div class="bubble ${esc(m.role)}"><b>${m.role==='user'?'Ta':esc(d.character.name)}：</b>${esc(m.content)}</div>`).join('')
     : '<div style="color:var(--muted);font-size:12px;">暂无聊天记录</div>';
 
+  const identityBanner = isOwner
+    ? `<div class="owner-banner">★ 已锁定为 <b>${esc(d.character.name)}</b> 的唯一${esc(roleTitle)}（Owner: <code>${esc(d.actor_openid)}</code>），可正常发展好感、关系阶段与里程碑。</div>`
+    : (locked
+      ? `<div class="lock-banner">🔒 非${esc(roleTitle)}已锁死为「纯聊天模式」：对话中严禁称呼 Ta 为「${esc(roleTitle)}」，代码层禁止提升好感、阶段、里程碑或建立新关系。</div>`
+      : '');
+
   bodyEl.innerHTML = `
     <div class="item">
       <div class="meta">
         <div class="row">
+          ${isOwner ? `<span class="badge gold">★ 唯一${esc(roleTitle)}</span>` : (locked ? `<span class="badge warn">🔒 仅聊天</span>` : '')}
           <span class="badge pink" style="font-size:12px;">好感度 ${aff.toFixed(1)} / 100</span>
           <span class="badge info">${esc(st.relationship_stage)}</span>
           <span class="badge">mood:${esc(st.mood)}</span>
@@ -467,6 +546,34 @@ function renderMemberDetail() {
         <span>本小时已涨 +${Number(gateMeta.recent_gain_in_window || 0).toFixed(1)}</span>
       </div>
       <div class="bar aff" style="height:8px;margin-top:8px;"><div style="width:${aff}%"></div></div>
+      ${identityBanner}
+      <div class="edit-box">
+        <div class="section-title" style="margin-top:0;">直接修改成员好感度与关系状态</div>
+        <div class="form-grid">
+          <label>好感度 (0-100)
+            <div class="row" style="flex-wrap:nowrap;">
+              <input id="ovAffRange" type="range" min="0" max="100" step="1" value="${aff}" style="flex:1;padding:0;" oninput="document.getElementById('ovAff').value=this.value"/>
+              <input id="ovAff" type="number" min="0" max="100" step="1" value="${aff}" style="width:72px;" oninput="document.getElementById('ovAffRange').value=this.value"/>
+            </div>
+          </label>
+          <label>关系阶段<select id="ovStage">${['stranger','acquaintance','friend','close','intimate'].map(s=>`<option value="${s}" ${s===st.relationship_stage?'selected':''}>${s}</option>`).join('')}</select></label>
+          <label>心情 mood<input id="ovMood" value="${esc(st.mood)}"/></label>
+          <label>表情 expression<select id="ovExpr">${(d.character.expressions||['neutral']).map(e=>`<option value="${esc(e)}" ${e===st.expression?'selected':''}>${esc(e)}</option>`).join('')}</select></label>
+        </div>
+        <details style="margin-top:6px;">
+          <summary>高级：custom_flags (JSON)</summary>
+          <textarea id="ovFlags" rows="2" style="width:100%;margin-top:4px;">${esc(JSON.stringify(st.custom_flags || {}))}</textarea>
+        </details>
+        <div class="row" style="margin-top:8px;justify-content:space-between;">
+          <label class="row" style="font-size:11px;color:var(--muted);cursor:pointer;">
+            ${locked ? `<input type="checkbox" id="ovForce"/> 强制覆写（忽略${esc(roleTitle)}锁定）` : ''}
+          </label>
+          <div class="row">
+            <span id="ovMsg" style="font-size:11px;color:var(--muted);"></span>
+            <button class="primary sm" onclick="saveOverride('${esc(d.session_id)}')">保存状态并刷新解锁</button>
+          </div>
+        </div>
+      </div>
       <div class="txt" style="color:var(--muted);font-size:11px;margin-top:8px;">
         场景：${esc(st.scene?.location || '-')} (${esc(st.scene?.time_of_day || '-')}) · ${esc(st.scene?.activity || '-')}
         <br/>记忆数：Profile ${d.memories.profile_slots.length} · Milestone ${d.memories.milestones.length} · Episodic ${d.memories.episodic_memories.length}
@@ -474,22 +581,6 @@ function renderMemberDetail() {
         ${st.next_turn_anchor ? `<br/>Consume-Once 锚点：${esc(st.next_turn_anchor)}` : ''}
       </div>
       ${st.rolling_summary ? `<details><summary>滚动摘要 rolling_summary</summary><pre>${esc(st.rolling_summary)}</pre></details>` : ''}
-      <details style="margin-top:8px;">
-        <summary><b>调试覆写（修改好感度 / 阶段 / 心情 / Flag）</b></summary>
-        <div class="form-grid" style="margin-top:8px;">
-          <label>好感度 (0-100)<input id="ovAff" type="number" min="0" max="100" step="1" value="${aff}"/></label>
-          <label>关系阶段<select id="ovStage">${['stranger','acquaintance','friend','close','intimate'].map(s=>`<option value="${s}" ${s===st.relationship_stage?'selected':''}>${s}</option>`).join('')}</select></label>
-          <label>心情 mood<input id="ovMood" value="${esc(st.mood)}"/></label>
-          <label>表情 expression<select id="ovExpr">${(d.character.expressions||['neutral']).map(e=>`<option value="${esc(e)}" ${e===st.expression?'selected':''}>${esc(e)}</option>`).join('')}</select></label>
-        </div>
-        <label style="display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--muted);margin-top:8px;">custom_flags (JSON)
-          <textarea id="ovFlags" rows="2">${esc(JSON.stringify(st.custom_flags || {}))}</textarea>
-        </label>
-        <div class="row" style="margin-top:8px;justify-content:flex-end;">
-          <span id="ovMsg" style="font-size:11px;color:var(--muted);"></span>
-          <button class="primary sm" onclick="saveOverride('${esc(d.session_id)}')">保存覆写并刷新解锁</button>
-        </div>
-      </details>
     </div>
     <div class="section-title">最近对话记录（${d.recent_messages.length} 条）</div>
     <div style="display:flex;flex-direction:column;gap:6px;">${msgsHtml}</div>
@@ -500,34 +591,65 @@ function renderKB() {
   const d = memberDetail;
   const el = document.getElementById('kbContainer');
   if (!d) { el.innerHTML = '<div style="color:var(--muted);font-size:12px;">请先选择或触发一个会话。</div>'; return; }
+  const roleTitle = d.owner_role_title || extra.owner_role_title || '制作人';
+  const locked = !!d.relationship_locked;
   document.getElementById('kbStageBadge').textContent =
-    `${d.character.name} · 好感 ${Number(d.state.affection).toFixed(1)} · ${d.state.relationship_stage} · 世界书 ${d.lorebook.unlocked_count}/${d.lorebook.total_count}`;
+    `${d.character.name} · ${d.is_owner?'★ 唯一'+roleTitle:'🔒 仅聊天'} · 好感 ${Number(d.state.affection).toFixed(1)} · ${d.state.relationship_stage} · 世界书 ${d.lorebook.unlocked_count}/${d.lorebook.total_count}`;
 
   const slotsHtml = d.memories.profile_slots.length
-    ? d.memories.profile_slots.map(s => `<div class="item ok"><b>${esc(s.key)}</b>：${esc(s.value)} <span class="badge">conf ${s.confidence}</span></div>`).join('')
+    ? d.memories.profile_slots.map((s,i) => `<div class="item ok">
+        <div class="meta">
+          <span><b>${esc(s.key)}</b>：${esc(s.value)} <span class="badge">conf ${s.confidence}</span></span>
+          <div class="row">
+            <button class="sm" onclick="prefillProfile(${i})">编辑</button>
+            <button class="danger sm" onclick="delProfile('${esc(s.key)}')">删</button>
+          </div>
+        </div>
+      </div>`).join('')
     : '<div style="color:var(--muted);font-size:12px;">暂无用户画像槽位</div>';
+
   const msHtml = d.memories.milestones.length
-    ? d.memories.milestones.map(m => `<div class="item ok"><b>${esc(m.title)}</b><div class="txt">${esc(m.summary)}</div></div>`).join('')
+    ? d.memories.milestones.map(m => `<div class="item ok">
+        <div class="meta"><b>${esc(m.title)}</b><button class="danger sm" onclick="delMilestone('${esc(m.id)}')">删</button></div>
+        <div class="txt">${esc(m.summary)}</div>
+      </div>`).join('')
     : '<div style="color:var(--muted);font-size:12px;">暂无羁绊里程碑</div>';
+
   const epHtml = d.memories.episodic_memories.length
-    ? d.memories.episodic_memories.map(e => `<div class="item">
-        <div class="meta"><span class="badge">${esc(e.category)}</span><span>${esc(e.event_date||'-')} · imp ${e.importance} · ${esc(e.status)}</span></div>
+    ? d.memories.episodic_memories.map((e,i) => `<div class="item">
+        <div class="meta">
+          <div class="row"><span class="badge">${esc(e.category)}</span><span>${esc(e.event_date||'-')} · imp ${e.importance} · ${esc(e.status)}</span></div>
+          <div class="row">
+            <button class="sm" onclick="prefillEpisodic(${i})">编辑</button>
+            <button class="danger sm" onclick="delEpisodic('${esc(e.id)}')">删</button>
+          </div>
+        </div>
         <div class="txt">${esc(e.content)}</div>
       </div>`).join('')
     : '<div style="color:var(--muted);font-size:12px;">暂无情景记忆</div>';
 
-  const loreHtml = d.lorebook.entries.map(l => `<div class="item ${l.unlocked?'ok':'locked'}">
+  const loreHtml = d.lorebook.entries.map((l,i) => `<div class="item ${l.unlocked?'ok':'locked'}">
       <div class="meta">
-        <b>${esc(l.title)}</b>
-        <span class="badge ${l.unlocked?'ok':'warn'}">${l.unlocked?'已解锁':'未解锁: '+esc(l.lock_reason)}</span>
+        <b>${esc(l.title)} <span style="color:var(--muted);font-size:10px;">(${esc(l.id)})</span></b>
+        <div class="row">
+          <span class="badge ${l.unlocked?'ok':'warn'}">${l.unlocked?'已解锁':'未解锁: '+esc(l.lock_reason)}</span>
+          <button class="sm" onclick="prefillLore(${i})">编辑</button>
+          <button class="danger sm" onclick="delLore('${esc(l.id)}')">删</button>
+        </div>
       </div>
       <div class="txt">${esc(l.content)}</div>
-      <div style="color:var(--muted);font-size:10px;margin-top:4px;">triggers: ${esc((l.triggers||[]).join(', '))}</div>
+      <div style="color:var(--muted);font-size:10px;margin-top:4px;">triggers: ${esc((l.triggers||[]).join(', '))} · prio ${l.priority}</div>
     </div>`).join('');
 
   const kb = d.knowledge_base;
-  const relHtml = kb.relationships.map(r => `<div class="item">
-      <div class="meta"><b>${esc(r.target_name)}</b><span class="badge info">${esc(r.relation_type)}</span></div>
+  const relHtml = kb.relationships.map((r,i) => `<div class="item">
+      <div class="meta">
+        <div><b>${esc(r.target_name)}</b> <span style="color:var(--muted);font-size:10px;">(${esc(r.id)})</span> <span class="badge info">${esc(r.relation_type)}</span></div>
+        <div class="row">
+          <button class="sm" onclick="prefillRel(${i})">编辑</button>
+          <button class="danger sm" onclick="delRel('${esc(r.id)}')">删</button>
+        </div>
+      </div>
       <div class="txt" style="font-size:11px;">${esc(r.attitude_and_vibe)}</div>
     </div>`).join('') || '<div style="color:var(--muted);font-size:12px;">无匹配关系条目</div>';
   const canonHtml = kb.canon_episodes.map(c => `<div class="item">
@@ -543,30 +665,110 @@ function renderKB() {
     ? `<details style="margin-bottom:8px;"><summary>最近一轮实际召回 RAG 命中详情</summary><pre>${esc(JSON.stringify(kb.last_turn_rag_hits, null, 2))}</pre></details>`
     : '';
 
+  const stageOpts = ['stranger','acquaintance','friend','close','intimate'].map(s=>`<option value="${s}">${s}</option>`).join('');
+
   el.innerHTML = `
     <section class="card">
-      <div class="card-head"><span>该成员三层记忆（私有）</span></div>
-      <div class="card-body scroll" style="max-height:600px;">
+      <div class="card-head"><span>该成员三层记忆（私有 · 可增删改）</span></div>
+      <div class="card-body scroll" style="max-height:760px;">
         ${ragHits}
-        <div class="section-title">用户画像槽位 (${d.memories.profile_slots.length})</div>${slotsHtml}
-        <div class="section-title">羁绊里程碑 (${d.memories.milestones.length})</div>${msHtml}
-        <div class="section-title">情景记忆 (${d.memories.episodic_memories.length})</div>${epHtml}
+        <div class="section-title">用户画像槽位 (${d.memories.profile_slots.length})</div>
+        <div class="edit-box" style="margin-bottom:8px;">
+          <div class="form-grid">
+            <label>Key<input id="pfKey" placeholder="如 favorite_food"/></label>
+            <label>Value (≤50字)<input id="pfVal" placeholder="如 拉面"/></label>
+          </div>
+          <div class="row" style="margin-top:6px;justify-content:flex-end;">
+            <button class="primary sm" onclick="saveProfile()">保存画像</button>
+          </div>
+        </div>
+        ${slotsHtml}
+
+        <div class="section-title">羁绊里程碑 (${d.memories.milestones.length})</div>
+        <div class="edit-box" style="margin-bottom:8px;">
+          ${locked ? `<div style="font-size:10px;color:#fcd34d;margin-bottom:4px;">🔒 非${esc(roleTitle)}默认禁止新增里程碑</div>` : ''}
+          <div class="form-grid">
+            <label>标题<input id="msTitle" placeholder="里程碑标题"/></label>
+            <label>摘要<input id="msSum" placeholder="简短记录"/></label>
+          </div>
+          <div class="row" style="margin-top:6px;justify-content:space-between;">
+            <label class="row" style="font-size:10px;color:var(--muted);">${locked?'<input type="checkbox" id="msForce"/> 强制':''}</label>
+            <button class="primary sm" onclick="saveMilestone()">新增里程碑</button>
+          </div>
+        </div>
+        ${msHtml}
+
+        <div class="section-title">情景记忆 (${d.memories.episodic_memories.length})</div>
+        <div class="edit-box" style="margin-bottom:8px;">
+          <input type="hidden" id="epId"/>
+          <textarea id="epContent" rows="2" style="width:100%;" placeholder="记忆内容…"></textarea>
+          <div class="form-grid" style="margin-top:6px;">
+            <label>类别<select id="epCat"><option value="shared_event">shared_event</option><option value="promise">promise</option><option value="preference">preference</option><option value="user_profile">user_profile</option><option value="emotional_milestone">emotional_milestone</option></select></label>
+            <label>日期 (YYYY-MM-DD)<input id="epDate" placeholder="可选"/></label>
+          </div>
+          <div class="row" style="margin-top:6px;justify-content:space-between;">
+            <button class="sm" onclick="clearEpForm()">清空</button>
+            <button class="primary sm" onclick="saveEpisodic()">保存情景记忆</button>
+          </div>
+        </div>
+        ${epHtml}
       </div>
     </section>
+
     <section class="card">
-      <div class="card-head"><span>世界书 Lorebook（按当前成员阶段实时解锁）</span><span class="badge ok">${d.lorebook.unlocked_count}/${d.lorebook.total_count}</span></div>
-      <div class="card-body scroll" style="max-height:600px;">${loreHtml}</div>
+      <div class="card-head"><span>世界书 Lorebook（热生效）</span><span class="badge ok">${d.lorebook.unlocked_count}/${d.lorebook.total_count}</span></div>
+      <div class="card-body scroll" style="max-height:760px;">
+        <div class="edit-box" style="margin-bottom:8px;">
+          <div class="form-grid">
+            <label>ID（留空自动生成）<input id="lrId" placeholder="lore_xxx"/></label>
+            <label>标题<input id="lrTitle" placeholder="词条标题"/></label>
+            <label>触发词（逗号分隔）<input id="lrTrig" placeholder="词1, 词2"/></label>
+            <label>最低阶段<select id="lrStage">${stageOpts}</select></label>
+            <label>优先级<input id="lrPrio" type="number" value="50"/></label>
+            <label style="flex-direction:row;align-items:center;gap:6px;padding-top:14px;"><input id="lrEnabled" type="checkbox" checked/> 启用</label>
+          </div>
+          <textarea id="lrContent" rows="2" style="width:100%;margin-top:6px;" placeholder="世界书内容…"></textarea>
+          <div class="row" style="margin-top:6px;justify-content:space-between;">
+            <button class="sm" onclick="clearLoreForm()">新建/清空</button>
+            <button class="primary sm" onclick="saveLore()">保存并热重载</button>
+          </div>
+        </div>
+        ${loreHtml}
+      </div>
     </section>
+
     <section class="card">
-      <div class="card-head"><span>关系图谱 Relationships</span><span class="badge info">${kb.relationships_total}</span></div>
-      <div class="card-body scroll" style="max-height:600px;">${relHtml}</div>
+      <div class="card-head"><span>关系图谱 Relationships（热生效）</span><span class="badge info">${kb.relationships_total}</span></div>
+      <div class="card-body scroll" style="max-height:760px;">
+        <div class="edit-box" style="margin-bottom:8px;">
+          <div class="form-grid">
+            <label>ID（留空自动生成）<input id="rlId" placeholder="rel_xxx"/></label>
+            <label>对象名称<input id="rlName" placeholder="如 月村手毬"/></label>
+            <label>别名（逗号分隔）<input id="rlAliases" placeholder="手毬, てまり"/></label>
+            <label>所属/团体<input id="rlAff" placeholder="初星学园"/></label>
+            <label>关系类型<input id="rlType" placeholder="同期/好友/劲敌"/></label>
+            <label>最低阶段<select id="rlStage">${stageOpts}</select></label>
+            <label>我叫对方<input id="rlSelfCall" placeholder="手毬"/></label>
+            <label>对方叫我<input id="rlOtherCall" placeholder="琴音"/></label>
+          </div>
+          <textarea id="rlVibe" rows="2" style="width:100%;margin-top:6px;" placeholder="相处氛围描述…"></textarea>
+          <textarea id="rlMet" rows="2" style="width:100%;margin-top:6px;" placeholder="相识/交集背景…"></textarea>
+          <textarea id="rlBounds" rows="2" style="width:100%;margin-top:6px;" placeholder="否定边界（每行或逗号分隔）…"></textarea>
+          <div class="row" style="margin-top:6px;justify-content:space-between;">
+            <button class="sm" onclick="clearRelForm()">新建/清空</button>
+            <button class="primary sm" onclick="saveRel()">保存并热重载</button>
+          </div>
+        </div>
+        ${relHtml}
+      </div>
     </section>
+
     <section class="card">
-      <div class="card-head"><span>原作剧情库 Canon Episodes</span><span class="badge info">${kb.canon_episodes_total}</span></div>
+      <div class="card-head"><span>原作剧情库 Canon Episodes（只读）</span><span class="badge info">${kb.canon_episodes_total}</span></div>
       <div class="card-body scroll" style="max-height:600px;">${canonHtml}</div>
     </section>
     <section class="card">
-      <div class="card-head"><span>动态风格样例库 Style Exemplars</span><span class="badge pink">${kb.style_exemplars_total}</span></div>
+      <div class="card-head"><span>动态风格样例库 Style Exemplars（只读）</span><span class="badge pink">${kb.style_exemplars_total}</span></div>
       <div class="card-body scroll" style="max-height:600px;">${styleHtml}</div>
     </section>
   `;
@@ -579,6 +781,13 @@ async function loadSnapshot() {
   liveSessions = {};
   (data.sessions || []).forEach(s => liveSessions[s.session_id] = s);
   extra = data.extra || extra;
+  const ownerBadge = document.getElementById('ownerLockBadge');
+  if (ownerBadge) {
+    const cnt = (extra.owner_openids || []).length;
+    const t = extra.owner_role_title || '制作人';
+    ownerBadge.textContent = extra.owner_lock_enabled ? `${t}锁: ON (${cnt} 位)` : `${t}锁: OFF`;
+    ownerBadge.className = extra.owner_lock_enabled ? 'badge gold' : 'badge';
+  }
   document.getElementById('metaInfo').textContent =
     `scope: ${extra.group_session_scope} | max_queue: ${extra.max_queue_depth} | ttl: ${extra.passive_reply_ttl_seconds}s | safety: ${extra.safety_rule_count}`;
   renderKPIs(); renderFeed(); renderLiveSessions();
@@ -618,28 +827,235 @@ async function editAlias(kind, openid, current) {
   if (selectedSid) await loadMemberDetail(selectedSid);
 }
 
+async function toggleOwner(actorOpenid, isOwner, sid) {
+  const roleTitle = extra.owner_role_title || '制作人';
+  const msg = isOwner
+    ? `确认将 ${actorOpenid} 设为唯一${roleTitle}（Owner）？`
+    : `确认取消 ${actorOpenid} 的${roleTitle}身份？取消后该会话好感与关系阶段将锁回 0 / stranger。`;
+  if (!window.confirm(msg)) return;
+  const resp = await fetch('/api/qq/owners', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({actor_openid: actorOpenid, is_owner: isOwner, session_id: sid || null})
+  });
+  if (resp.ok) {
+    toast(isOwner ? `已设为唯一${roleTitle}` : `已取消${roleTitle}身份并锁定为纯聊天`);
+    await loadSnapshot();
+    await loadGroups();
+    if (selectedSid) await loadMemberDetail(selectedSid);
+  } else {
+    const err = await resp.json().catch(() => ({detail: resp.status}));
+    toast('操作失败: ' + (err.detail || resp.status), true);
+  }
+}
+
 async function saveOverride(sid) {
   const msgEl = document.getElementById('ovMsg');
   let flags = {};
-  try { flags = JSON.parse(document.getElementById('ovFlags').value || '{}'); }
+  const flagsEl = document.getElementById('ovFlags');
+  try { flags = JSON.parse((flagsEl && flagsEl.value) || '{}'); }
   catch { msgEl.textContent = 'custom_flags JSON 格式错误'; return; }
+  const forceEl = document.getElementById('ovForce');
   const resp = await fetch(`/api/qq/sessions/${encodeURIComponent(sid)}/state`, {
     method: 'PATCH', headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({updates: {
-      affection: Number(document.getElementById('ovAff').value),
-      relationship_stage: document.getElementById('ovStage').value,
-      mood: document.getElementById('ovMood').value,
-      expression: document.getElementById('ovExpr').value,
-      custom_flags: flags
-    }})
+    body: JSON.stringify({
+      force: !!(forceEl && forceEl.checked),
+      updates: {
+        affection: Number(document.getElementById('ovAff').value),
+        relationship_stage: document.getElementById('ovStage').value,
+        mood: document.getElementById('ovMood').value,
+        expression: document.getElementById('ovExpr').value,
+        custom_flags: flags
+      }
+    })
   });
   if (resp.ok) {
     msgEl.textContent = '已保存并更新解锁状态';
+    toast('成员状态已保存');
     await loadGroups();
     await loadMemberDetail(sid);
   } else {
-    msgEl.textContent = '保存失败: ' + resp.status;
+    const err = await resp.json().catch(() => ({detail: resp.status}));
+    msgEl.textContent = '保存失败: ' + (err.detail || resp.status);
+    toast(err.detail || ('保存失败: ' + resp.status), true);
   }
+}
+
+function prefillProfile(idx) {
+  const s = memberDetail?.memories?.profile_slots?.[idx];
+  if (!s) return;
+  document.getElementById('pfKey').value = s.key;
+  document.getElementById('pfVal').value = s.value;
+}
+async function saveProfile() {
+  if (!selectedSid) return;
+  const key = document.getElementById('pfKey').value.trim();
+  const value = document.getElementById('pfVal').value.trim();
+  const r = await fetch(`/api/qq/sessions/${encodeURIComponent(selectedSid)}/memories/profile`, {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({key, value})
+  });
+  if (r.ok) { toast('画像已保存'); await loadMemberDetail(selectedSid); }
+  else { toast((await r.json().catch(()=>({}))).detail || '保存失败', true); }
+}
+async function delProfile(key) {
+  if (!selectedSid) return;
+  const r = await fetch(`/api/qq/sessions/${encodeURIComponent(selectedSid)}/memories/profile/${encodeURIComponent(key)}`, {method:'DELETE'});
+  if (r.ok) { toast('画像已删除'); await loadMemberDetail(selectedSid); }
+}
+
+async function saveMilestone() {
+  if (!selectedSid) return;
+  const f = document.getElementById('msForce');
+  const r = await fetch(`/api/qq/sessions/${encodeURIComponent(selectedSid)}/memories/milestones`, {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({
+      title: document.getElementById('msTitle').value.trim(),
+      summary: document.getElementById('msSum').value.trim(),
+      force: !!(f && f.checked)
+    })
+  });
+  if (r.ok) { toast('里程碑已新增'); await loadMemberDetail(selectedSid); }
+  else { toast((await r.json().catch(()=>({}))).detail || '新增失败', true); }
+}
+async function delMilestone(id) {
+  if (!selectedSid) return;
+  const r = await fetch(`/api/qq/sessions/${encodeURIComponent(selectedSid)}/memories/milestones/${encodeURIComponent(id)}`, {method:'DELETE'});
+  if (r.ok) { toast('里程碑已删除'); await loadMemberDetail(selectedSid); }
+}
+
+function prefillEpisodic(idx) {
+  const e = memberDetail?.memories?.episodic_memories?.[idx];
+  if (!e) return;
+  document.getElementById('epId').value = e.id;
+  document.getElementById('epContent').value = e.content;
+  document.getElementById('epCat').value = e.category || 'shared_event';
+  document.getElementById('epDate').value = e.event_date || '';
+}
+function clearEpForm() {
+  document.getElementById('epId').value = '';
+  document.getElementById('epContent').value = '';
+  document.getElementById('epCat').value = 'shared_event';
+  document.getElementById('epDate').value = '';
+}
+async function saveEpisodic() {
+  if (!selectedSid) return;
+  const id = document.getElementById('epId').value.trim();
+  const payload = {
+    content: document.getElementById('epContent').value.trim(),
+    category: document.getElementById('epCat').value.trim() || 'shared_event',
+    event_date: document.getElementById('epDate').value.trim() || null,
+  };
+  const url = id
+    ? `/api/qq/sessions/${encodeURIComponent(selectedSid)}/memories/episodic/${encodeURIComponent(id)}`
+    : `/api/qq/sessions/${encodeURIComponent(selectedSid)}/memories/episodic`;
+  const r = await fetch(url, {
+    method: id ? 'PATCH' : 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify(payload)
+  });
+  if (r.ok) { toast('情景记忆已保存'); await loadMemberDetail(selectedSid); }
+  else { toast((await r.json().catch(()=>({}))).detail || '保存失败', true); }
+}
+async function delEpisodic(id) {
+  if (!selectedSid) return;
+  const r = await fetch(`/api/qq/sessions/${encodeURIComponent(selectedSid)}/memories/episodic/${encodeURIComponent(id)}`, {method:'DELETE'});
+  if (r.ok) { toast('情景记忆已删除'); await loadMemberDetail(selectedSid); }
+}
+
+function prefillLore(idx) {
+  const l = memberDetail?.lorebook?.entries?.[idx];
+  if (!l) return;
+  document.getElementById('lrId').value = l.id;
+  document.getElementById('lrTitle').value = l.title;
+  document.getElementById('lrTrig').value = (l.triggers || []).join(', ');
+  document.getElementById('lrStage').value = l.min_relationship_stage || 'stranger';
+  document.getElementById('lrPrio').value = l.priority ?? 50;
+  document.getElementById('lrEnabled').checked = l.enabled !== false;
+  document.getElementById('lrContent').value = l.content;
+}
+function clearLoreForm() {
+  document.getElementById('lrId').value = '';
+  document.getElementById('lrTitle').value = '';
+  document.getElementById('lrTrig').value = '';
+  document.getElementById('lrStage').value = 'stranger';
+  document.getElementById('lrPrio').value = '50';
+  document.getElementById('lrEnabled').checked = true;
+  document.getElementById('lrContent').value = '';
+}
+async function saveLore() {
+  if (!memberDetail) return;
+  const cid = memberDetail.character.id;
+  const entry = {
+    id: document.getElementById('lrId').value.trim(),
+    title: document.getElementById('lrTitle').value.trim(),
+    triggers: splitCsv(document.getElementById('lrTrig').value),
+    min_relationship_stage: document.getElementById('lrStage').value,
+    priority: Number(document.getElementById('lrPrio').value || 50),
+    enabled: document.getElementById('lrEnabled').checked,
+    content: document.getElementById('lrContent').value.trim(),
+  };
+  const r = await fetch(`/api/qq/characters/${encodeURIComponent(cid)}/lorebook`, {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({entry})
+  });
+  if (r.ok) { toast('世界书已保存并热重载'); await loadMemberDetail(selectedSid); }
+  else { toast((await r.json().catch(()=>({}))).detail || '保存失败', true); }
+}
+async function delLore(id) {
+  if (!memberDetail || !window.confirm(`确认删除世界书词条 ${id}？`)) return;
+  const cid = memberDetail.character.id;
+  const r = await fetch(`/api/qq/characters/${encodeURIComponent(cid)}/lorebook/${encodeURIComponent(id)}`, {method:'DELETE'});
+  if (r.ok) { toast('世界书词条已删除并热重载'); await loadMemberDetail(selectedSid); }
+}
+
+function prefillRel(idx) {
+  const x = memberDetail?.knowledge_base?.relationships?.[idx];
+  if (!x) return;
+  document.getElementById('rlId').value = x.id;
+  document.getElementById('rlName').value = x.target_name;
+  document.getElementById('rlAliases').value = (x.aliases || []).join(', ');
+  document.getElementById('rlAff').value = x.affiliation || '';
+  document.getElementById('rlType').value = x.relation_type || '';
+  document.getElementById('rlStage').value = x.min_relationship_stage || 'stranger';
+  document.getElementById('rlSelfCall').value = x.address_forms?.self_calls_other || '';
+  document.getElementById('rlOtherCall').value = x.address_forms?.other_calls_self || '';
+  document.getElementById('rlVibe').value = x.attitude_and_vibe || '';
+  document.getElementById('rlMet').value = x.how_met_or_interacted || '';
+  document.getElementById('rlBounds').value = (x.explicit_boundaries || []).join('\n');
+}
+function clearRelForm() {
+  ['rlId','rlName','rlAliases','rlAff','rlType','rlSelfCall','rlOtherCall','rlVibe','rlMet','rlBounds'].forEach(k => document.getElementById(k).value = '');
+  document.getElementById('rlStage').value = 'stranger';
+}
+async function saveRel() {
+  if (!memberDetail) return;
+  const cid = memberDetail.character.id;
+  const entry = {
+    id: document.getElementById('rlId').value.trim(),
+    target_name: document.getElementById('rlName').value.trim(),
+    aliases: splitCsv(document.getElementById('rlAliases').value),
+    affiliation: document.getElementById('rlAff').value.trim(),
+    relation_type: document.getElementById('rlType').value.trim(),
+    min_relationship_stage: document.getElementById('rlStage').value,
+    address_forms: {
+      self_calls_other: document.getElementById('rlSelfCall').value.trim(),
+      other_calls_self: document.getElementById('rlOtherCall').value.trim(),
+    },
+    attitude_and_vibe: document.getElementById('rlVibe').value.trim(),
+    how_met_or_interacted: document.getElementById('rlMet').value.trim(),
+    explicit_boundaries: splitCsv(document.getElementById('rlBounds').value),
+  };
+  const r = await fetch(`/api/qq/characters/${encodeURIComponent(cid)}/relationships`, {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({entry})
+  });
+  if (r.ok) { toast('关系条目已保存并热重载'); await loadMemberDetail(selectedSid); }
+  else { toast((await r.json().catch(()=>({}))).detail || '保存失败', true); }
+}
+async function delRel(id) {
+  if (!memberDetail || !window.confirm(`确认删除关系条目 ${id}？`)) return;
+  const cid = memberDetail.character.id;
+  const r = await fetch(`/api/qq/characters/${encodeURIComponent(cid)}/relationships/${encodeURIComponent(id)}`, {method:'DELETE'});
+  if (r.ok) { toast('关系条目已删除并热重载'); await loadMemberDetail(selectedSid); }
 }
 
 async function simulate(burst) {
@@ -743,12 +1159,139 @@ def create_qq_console_app(
     @app.patch("/api/qq/sessions/{session_id}/state")
     async def patch_session_state(session_id: str, body: PatchStateBody) -> dict[str, Any]:
         try:
-            updated = await bridge.patch_member_state(session_id, body.updates)
+            updated = await bridge.patch_member_state(
+                session_id, body.updates, force=body.force
+            )
         except SessionNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return updated.model_dump(mode="json")
+
+    @app.post("/api/qq/owners")
+    async def set_owner(req: OwnerToggleRequest) -> dict[str, Any]:
+        try:
+            return await bridge.set_owner_openid(
+                req.actor_openid, req.is_owner, session_id=req.session_id
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/qq/sessions/{session_id}/memories/profile")
+    async def upsert_profile(session_id: str, body: ProfileSlotBody) -> dict[str, Any]:
+        try:
+            slot = await bridge.upsert_member_profile_slot(
+                session_id, key=body.key, value=body.value, confidence=body.confidence
+            )
+        except SessionNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return slot.model_dump(mode="json")
+
+    @app.delete("/api/qq/sessions/{session_id}/memories/profile/{key}")
+    async def delete_profile(session_id: str, key: str) -> dict[str, Any]:
+        try:
+            deleted = await bridge.delete_member_profile_slot(session_id, key)
+        except SessionNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"deleted": deleted, "key": key}
+
+    @app.post("/api/qq/sessions/{session_id}/memories/milestones")
+    async def add_milestone(session_id: str, body: MilestoneBody) -> dict[str, Any]:
+        try:
+            ms = await bridge.add_member_milestone(
+                session_id,
+                title=body.title,
+                summary=body.summary,
+                pinned=body.pinned,
+                force=body.force,
+            )
+        except SessionNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return ms.model_dump(mode="json")
+
+    @app.delete("/api/qq/sessions/{session_id}/memories/milestones/{milestone_id}")
+    async def delete_milestone(session_id: str, milestone_id: str) -> dict[str, Any]:
+        deleted = await bridge.delete_member_milestone(session_id, milestone_id)
+        return {"deleted": deleted, "milestone_id": milestone_id}
+
+    @app.post("/api/qq/sessions/{session_id}/memories/episodic")
+    async def add_episodic(session_id: str, body: EpisodicMemoryBody) -> dict[str, Any]:
+        try:
+            mem = await bridge.add_member_episodic_memory(
+                session_id,
+                content=body.content,
+                category=body.category,
+                event_date=body.event_date,
+                importance=body.importance,
+                entities=body.entities,
+            )
+        except SessionNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return mem.model_dump(mode="json")
+
+    @app.patch("/api/qq/sessions/{session_id}/memories/episodic/{memory_id}")
+    async def update_episodic(
+        session_id: str, memory_id: str, body: EpisodicMemoryBody
+    ) -> dict[str, Any]:
+        try:
+            mem = await bridge.update_member_episodic_memory(
+                session_id,
+                memory_id,
+                content=body.content,
+                category=body.category,
+                event_date=body.event_date,
+                importance=body.importance,
+                entities=body.entities,
+                status=body.status,
+            )
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if mem is None:
+            raise HTTPException(status_code=404, detail="Episodic memory not found.")
+        return mem.model_dump(mode="json")
+
+    @app.delete("/api/qq/sessions/{session_id}/memories/episodic/{memory_id}")
+    async def delete_episodic(session_id: str, memory_id: str) -> dict[str, Any]:
+        deleted = await bridge.delete_member_episodic_memory(session_id, memory_id)
+        return {"deleted": deleted, "memory_id": memory_id}
+
+    @app.post("/api/qq/characters/{character_id}/lorebook")
+    async def upsert_lore(character_id: str, body: KBEntryBody) -> dict[str, Any]:
+        try:
+            entry = bridge.upsert_lorebook_entry(character_id, body.entry)
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return entry.model_dump(mode="json")
+
+    @app.delete("/api/qq/characters/{character_id}/lorebook/{entry_id}")
+    async def delete_lore(character_id: str, entry_id: str) -> dict[str, Any]:
+        try:
+            deleted = bridge.delete_lorebook_entry(character_id, entry_id)
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"deleted": deleted, "entry_id": entry_id}
+
+    @app.post("/api/qq/characters/{character_id}/relationships")
+    async def upsert_relationship(character_id: str, body: KBEntryBody) -> dict[str, Any]:
+        try:
+            entry = bridge.upsert_relationship_entry(character_id, body.entry)
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return entry.model_dump(mode="json")
+
+    @app.delete("/api/qq/characters/{character_id}/relationships/{entry_id}")
+    async def delete_relationship(character_id: str, entry_id: str) -> dict[str, Any]:
+        try:
+            deleted = bridge.delete_relationship_entry(character_id, entry_id)
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"deleted": deleted, "entry_id": entry_id}
 
     @app.post("/api/qq/aliases")
     async def set_alias(req: AliasRequest) -> dict[str, Any]:

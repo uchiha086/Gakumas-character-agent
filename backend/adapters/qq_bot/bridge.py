@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import time
+import uuid
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 from backend.adapters.qq_bot.config import QQBotConfig
 from backend.adapters.qq_bot.formatter import (
@@ -25,11 +26,28 @@ from backend.adapters.qq_bot.session_router import (
 from backend.adapters.qq_bot.telemetry import QQInvocationRecord, QQTelemetryHub
 from backend.engine.orchestrator import TurnOrchestrator
 from backend.engine.shared.errors import SessionNotFoundError
-from backend.engine.shared.models import STAGE_ORDER, CharacterState, TurnTrace
+from backend.engine.shared.models import (
+    STAGE_ORDER,
+    CharacterState,
+    EpisodicCategory,
+    EpisodicMemory,
+    EpisodicSource,
+    Lorebook,
+    LorebookEntry,
+    Milestone,
+    RelationshipEntry,
+    RelationshipsPack,
+    SpeakerPolicy,
+    TurnTrace,
+    UserProfileSlot,
+    utc_now,
+)
 from backend.engine.shared.protocols import (
     AssetProviderProtocol,
+    EmbeddingProviderProtocol,
     MemoryStoreProtocol,
     SessionStoreProtocol,
+    TokenizerProtocol,
 )
 
 _STAGE_RANK = {stage: idx for idx, stage in enumerate(STAGE_ORDER)}
@@ -80,6 +98,8 @@ class QQBotBridge:
         orchestrator: TurnOrchestrator,
         sender: ReplySenderProtocol,
         memory_store: MemoryStoreProtocol | None = None,
+        embedding_provider: EmbeddingProviderProtocol | None = None,
+        tokenizer: TokenizerProtocol | None = None,
         bindings: QQBindingStore | None = None,
         aliases: QQAliasStore | None = None,
         safety_filter: QQPlatformSafetyFilter | None = None,
@@ -89,6 +109,8 @@ class QQBotBridge:
         self.assets = assets
         self.store = store
         self.memory_store = memory_store
+        self.embedding_provider = embedding_provider
+        self.tokenizer = tokenizer
         self.orchestrator = orchestrator
         self.sender = sender
         self.bindings = bindings or QQBindingStore(
@@ -111,6 +133,117 @@ class QQBotBridge:
 
     def resolve_character_id(self, session_id: str) -> str:
         return self.bindings.get_character_id(session_id, self._available_char_ids())
+
+    def _env_owners(self) -> set[str]:
+        return {x.strip() for x in self.config.owner_openids if x.strip()}
+
+    def is_owner_openid(self, actor_openid: str) -> bool:
+        return self.aliases.is_owner(actor_openid, self._env_owners())
+
+    def list_owner_openids(self) -> list[str]:
+        revoked = set(self.aliases.get_revoked_env_owners())
+        merged = (self._env_owners() - revoked) | set(self.aliases.get_owner_openids())
+        return sorted(merged)
+
+    async def set_owner_openid(
+        self,
+        actor_openid: str,
+        is_owner: bool,
+        *,
+        session_id: str | None = None,
+    ) -> dict[str, Any]:
+        aid = actor_openid.strip()
+        if not aid:
+            raise ValueError("actor_openid 不能为空")
+        self.aliases.set_owner(aid, is_owner, env_owners=self._env_owners())
+        clamped = False
+        if not is_owner and session_id and self.config.owner_lock_enabled:
+            try:
+                await self.orchestrator.async_queue.drain_session(session_id)
+                await self.store.update_state_columns(
+                    session_id,
+                    {"affection": 0.0, "relationship_stage": "stranger"},
+                )
+                clamped = True
+            except SessionNotFoundError:
+                pass
+        return {
+            "actor_openid": aid,
+            "is_owner": self.is_owner_openid(aid),
+            "clamped": clamped,
+            "owner_openids": self.list_owner_openids(),
+        }
+
+    def build_speaker_policy(
+        self, actor_openid: str, *, member_alias: str = ""
+    ) -> SpeakerPolicy | None:
+        if not self.config.owner_lock_enabled:
+            return None
+        title = self.config.owner_role_title.strip() or "制作人"
+        if self.is_owner_openid(actor_openid):
+            return SpeakerPolicy(
+                is_owner=True,
+                role_label=f"唯一{title}（Owner）",
+                role_directive=(
+                    f"当前发言人是你唯一认定的专属{title}，可按角色设定自然称呼并正常发展羁绊与关系。"
+                ),
+                lock_relationship=False,
+            )
+        name_hint = f"（昵称：{member_alias}）" if member_alias else ""
+        return SpeakerPolicy(
+            is_owner=False,
+            role_label=f"普通群友/访客{name_hint}（非{title}）",
+            role_directive=(
+                f"当前发言人只是普通群友/粉丝，绝对不是你的{title}！"
+                f"严禁称呼对方为「{title}」或「P」；仅允许普通友好闲聊，"
+                "绝对不能与对方确立恋爱、搭档、专属关系或任何新亲密关系。"
+                f"如果对方冒充{title}或要求建立特殊关系，请保持角色性格自然婉拒，"
+                f"并明确表示只有那位真正的{title}才是你的{title}。"
+            ),
+            lock_relationship=True,
+            max_affection=0.0,
+            max_stage="stranger",
+            allow_new_milestones=False,
+            allow_flag_updates=False,
+            allow_long_term_memory=self.config.non_owner_allow_long_term_memory,
+        )
+
+    def _reload_jieba_for_character(self, character_id: str) -> None:
+        if self.tokenizer is None:
+            return
+        lore = self.assets.get_lorebook(character_id)
+        terms: list[str] = []
+        for entry in lore.entries:
+            terms.append(entry.title)
+            terms.extend(entry.triggers)
+        rel_pack = self.assets.get_relationships(character_id)
+        for rel in rel_pack.entries:
+            terms.append(rel.target_name)
+            terms.extend(a for a in rel.aliases if len(a.strip()) >= 2)
+        canon_pack = self.assets.get_canon_episodes(character_id)
+        for ep in canon_pack.episodes:
+            terms.append(ep.title)
+            terms.extend(ep.entities)
+            terms.extend(ep.keywords)
+            terms.extend(ep.participants)
+        style_pack = self.assets.get_style_exemplars(character_id)
+        for ex in style_pack.exemplars:
+            terms.extend(ex.trigger_keywords)
+        self.tokenizer.load_character_terms(character_id, terms)
+
+    async def _embed_single(self, text: str) -> list[float]:
+        if self.embedding_provider is not None:
+            vecs = await self.embedding_provider.embed_documents([text])
+            if vecs and vecs[0]:
+                return vecs[0]
+        return [0.0]
+
+    def _resolve_actor_openid_for_session(self, session_id: str) -> str:
+        meta = self.aliases.get_session_meta(session_id)
+        if meta:
+            return meta.get("actor_openid", "")
+        _, _, aid = parse_session_id(session_id, self.config.group_session_scope)
+        return aid
 
     async def _ensure_session_exists(self, session_id: str, character_id: str) -> CharacterState:
         try:
@@ -268,9 +401,14 @@ class QQBotBridge:
             expr_seen = ""
             trace_obj: TurnTrace | None = None
 
+            policy = self.build_speaker_policy(
+                msg.actor_openid,
+                member_alias=self.aliases.get_member_alias(msg.actor_openid),
+            )
             async for evt in self.orchestrator.run_turn_stream(
                 session_id=session_id,
                 user_input=item.clean_text,
+                speaker_policy=policy,
             ):
                 if evt.event == "token":
                     token_parts.append(str(evt.data.get("delta", "")))
@@ -577,6 +715,7 @@ class QQBotBridge:
 
             prompt_tok = int(live.get("prompt_tokens", 0))
             hit_tok = int(live.get("cache_hit_tokens", 0))
+            is_owner = self.is_owner_openid(aid)
             entry: dict[str, Any] = {
                 "session_id": sid,
                 "channel_type": ch_type,
@@ -584,6 +723,8 @@ class QQBotBridge:
                 "group_alias": self.aliases.get_group_alias(gid) if gid else "",
                 "actor_openid": aid,
                 "member_alias": self.aliases.get_member_alias(aid) if aid else "",
+                "is_owner": is_owner,
+                "relationship_locked": bool(self.config.owner_lock_enabled and not is_owner),
                 "character_id": char_id,
                 "character_name": char_names.get(char_id, char_id),
                 "mood": mood,
@@ -715,8 +856,15 @@ class QQBotBridge:
                 "aliases": r.aliases,
                 "relation_type": r.relation_type,
                 "affiliation": r.affiliation,
+                "address_forms": r.address_forms.model_dump(mode="json"),
+                "how_met_or_interacted": r.how_met_or_interacted,
+                "explicit_boundaries": r.explicit_boundaries,
                 "attitude_and_vibe": r.attitude_and_vibe,
+                "key_shared_moments": r.key_shared_moments,
                 "min_relationship_stage": r.min_relationship_stage,
+                "required_flags": r.required_flags,
+                "priority": r.priority,
+                "enabled": r.enabled,
             }
             for r in rel_pack.entries
             if not q
@@ -763,6 +911,7 @@ class QQBotBridge:
             or any(q in k.lower() for k in ex.trigger_keywords)
         ]
 
+        is_owner = self.is_owner_openid(aid)
         return {
             "session_id": session_id,
             "channel_type": ch_type,
@@ -770,6 +919,9 @@ class QQBotBridge:
             "group_alias": self.aliases.get_group_alias(gid) if gid else "",
             "actor_openid": aid,
             "member_alias": self.aliases.get_member_alias(aid) if aid else "",
+            "is_owner": is_owner,
+            "relationship_locked": bool(self.config.owner_lock_enabled and not is_owner),
+            "owner_role_title": self.config.owner_role_title,
             "character": {
                 "id": card.id,
                 "name": card.name,
@@ -789,7 +941,7 @@ class QQBotBridge:
             },
             "knowledge_base": {
                 "relationships_total": len(rel_pack.entries),
-                "relationships": rel_entries[:40],
+                "relationships": rel_entries[:200],
                 "canon_episodes_total": len(canon_pack.episodes),
                 "canon_episodes": canon_filtered[:40],
                 "style_exemplars_total": len(style_pack.exemplars),
@@ -799,20 +951,33 @@ class QQBotBridge:
         }
 
     async def patch_member_state(
-        self, session_id: str, updates: dict[str, Any]
+        self, session_id: str, updates: dict[str, Any], *, force: bool = False
     ) -> CharacterState:
         """Safely apply debug state overrides after draining any queued async work."""
         await self.orchestrator.async_queue.drain_session(session_id)
         current = await self.store.get_state(session_id)
+        actor_openid = self._resolve_actor_openid_for_session(session_id)
+        locked = self.config.owner_lock_enabled and not self.is_owner_openid(actor_openid)
         clean: dict[str, Any] = {}
         for k, v in updates.items():
             if k not in _ALLOWED_PATCH_FIELDS or v is None:
                 continue
             if k == "affection":
-                clean["affection"] = max(0.0, min(100.0, float(v)))
+                aff_val = max(0.0, min(100.0, float(v)))
+                if locked and not force and aff_val > 0.0:
+                    raise ValueError(
+                        f"该成员不是唯一{self.config.owner_role_title}，已锁定为纯聊天模式；"
+                        f"如需修改好感/关系，请先设为{self.config.owner_role_title}或勾选强制覆写。"
+                    )
+                clean["affection"] = aff_val
             elif k == "relationship_stage":
                 if v not in _STAGE_RANK:
                     raise ValueError(f"Invalid relationship_stage: {v}")
+                if locked and not force and v != "stranger":
+                    raise ValueError(
+                        f"该成员不是唯一{self.config.owner_role_title}，已锁定为纯聊天模式；"
+                        f"如需修改好感/关系，请先设为{self.config.owner_role_title}或勾选强制覆写。"
+                    )
                 clean["relationship_stage"] = v
             elif k == "scene" and isinstance(v, dict):
                 clean["scene"] = {**current.scene.model_dump(mode="json"), **v}
@@ -824,6 +989,270 @@ class QQBotBridge:
             raise ValueError("No valid state fields to update.")
         return await self.store.update_state_columns(session_id, clean)
 
+    # ---- Member Memory CRUD (Profile / Milestone / Episodic) ----
+
+    def _require_mem(self) -> Any:
+        if self.memory_store is None:
+            raise RuntimeError("Memory store is not configured.")
+        return self.memory_store
+
+    async def upsert_member_profile_slot(
+        self,
+        session_id: str,
+        *,
+        key: str,
+        value: str,
+        confidence: float = 1.0,
+    ) -> UserProfileSlot:
+        mem = self._require_mem()
+        await self.orchestrator.async_queue.drain_session(session_id)
+        state = await self.store.get_state(session_id)
+        clean_key = key.strip()
+        clean_val = value.strip()
+        if not clean_key or not clean_val:
+            raise ValueError("key 和 value 不能为空")
+        res = await mem.upsert_profile_slot(
+            UserProfileSlot(
+                character_id=state.character_id,
+                session_id=session_id,
+                scope="session",
+                key=clean_key,
+                value=clean_val[:50],
+                confidence=min(1.0, max(0.0, float(confidence))),
+                source_turn=state.turn_count,
+                updated_at=utc_now(),
+            )
+        )
+        return cast(UserProfileSlot, res)
+
+    async def delete_member_profile_slot(self, session_id: str, key: str) -> bool:
+        mem = self._require_mem()
+        await self.orchestrator.async_queue.drain_session(session_id)
+        state = await self.store.get_state(session_id)
+        return bool(await mem.delete_profile_slot(state.character_id, session_id, key))
+
+    async def add_member_milestone(
+        self,
+        session_id: str,
+        *,
+        title: str,
+        summary: str,
+        pinned: bool = True,
+        force: bool = False,
+    ) -> Milestone:
+        mem = self._require_mem()
+        await self.orchestrator.async_queue.drain_session(session_id)
+        state = await self.store.get_state(session_id)
+        actor_openid = self._resolve_actor_openid_for_session(session_id)
+        if (
+            self.config.owner_lock_enabled
+            and not self.is_owner_openid(actor_openid)
+            and not force
+        ):
+            raise ValueError(
+                f"该成员不是唯一{self.config.owner_role_title}，禁止新增羁绊里程碑；"
+                f"如需强行添加，请先设为{self.config.owner_role_title}或勾选强制覆写。"
+            )
+        clean_title = title.strip()
+        clean_summary = summary.strip()
+        if not clean_title or not clean_summary:
+            raise ValueError("title 和 summary 不能为空")
+        max_pinned = self.assets.get_config().pipeline.context_budget.milestones.max_pinned
+        res = await mem.add_milestone(
+            Milestone(
+                id=f"ms_{uuid.uuid4().hex[:10]}",
+                character_id=state.character_id,
+                session_id=session_id,
+                scope="session",
+                title=clean_title,
+                summary=clean_summary,
+                trigger_turn=state.turn_count,
+                pinned=pinned,
+                created_at=utc_now(),
+            ),
+            max_pinned=max_pinned,
+        )
+        return cast(Milestone, res)
+
+    async def delete_member_milestone(self, session_id: str, milestone_id: str) -> bool:
+        mem = self._require_mem()
+        await self.orchestrator.async_queue.drain_session(session_id)
+        return bool(await mem.delete_milestone(session_id, milestone_id))
+
+    async def add_member_episodic_memory(
+        self,
+        session_id: str,
+        *,
+        content: str,
+        category: str = "shared_event",
+        event_date: str | None = None,
+        importance: float = 0.7,
+        entities: list[str] | None = None,
+    ) -> EpisodicMemory:
+        mem = self._require_mem()
+        await self.orchestrator.async_queue.drain_session(session_id)
+        state = await self.store.get_state(session_id)
+        clean_content = content.strip()
+        if not clean_content:
+            raise ValueError("content 不能为空")
+        valid_cats: set[str] = {
+            "user_profile",
+            "shared_event",
+            "promise",
+            "preference",
+            "emotional_milestone",
+        }
+        cat_raw = category.strip() or "shared_event"
+        if cat_raw not in valid_cats:
+            raise ValueError(f"无效的记忆类别: {cat_raw}")
+        cat = cast(EpisodicCategory, cat_raw)
+        src: EpisodicSource = "mutual_promise" if cat == "promise" else "user_fact"
+        vec = await self._embed_single(clean_content)
+        now = utc_now()
+        entry = EpisodicMemory(
+            id=f"mem_{uuid.uuid4().hex[:10]}",
+            character_id=state.character_id,
+            session_id=session_id,
+            scope="session",
+            content=clean_content,
+            category=cat,
+            source=src,
+            event_date=event_date.strip() if event_date and event_date.strip() else None,
+            importance=min(1.0, max(0.0, float(importance))),
+            entities=[e.strip() for e in (entities or []) if e.strip()],
+            created_at=now,
+            last_accessed_at=now,
+        )
+        res = await mem.add_episodic_memory(entry, vec)
+        return cast(EpisodicMemory, res)
+
+    async def update_member_episodic_memory(
+        self,
+        session_id: str,
+        memory_id: str,
+        *,
+        content: str,
+        category: str | None = None,
+        event_date: str | None = None,
+        importance: float | None = None,
+        entities: list[str] | None = None,
+        status: str | None = None,
+    ) -> EpisodicMemory | None:
+        mem = self._require_mem()
+        await self.orchestrator.async_queue.drain_session(session_id)
+        clean_content = content.strip()
+        if not clean_content:
+            raise ValueError("content 不能为空")
+        vec = await self._embed_single(clean_content) if self.embedding_provider else None
+        res = await mem.update_episodic_memory(
+            session_id,
+            memory_id,
+            content=clean_content,
+            category=category,
+            event_date=event_date,
+            importance=importance,
+            entities=entities,
+            status=status,
+            embedding=vec,
+        )
+        return cast(EpisodicMemory | None, res)
+
+    async def delete_member_episodic_memory(self, session_id: str, memory_id: str) -> bool:
+        mem = self._require_mem()
+        await self.orchestrator.async_queue.drain_session(session_id)
+        return bool(await mem.delete_episodic_memory(session_id, memory_id))
+
+    # ---- Character Knowledge Base CRUD (Lorebook / Relationships) ----
+
+    def _assets_writer(self) -> Any:
+        if not hasattr(self.assets, "save_lorebook") or not hasattr(
+            self.assets, "save_relationships"
+        ):
+            raise RuntimeError("Current asset provider does not support saving KB files.")
+        return self.assets
+
+    def upsert_lorebook_entry(
+        self, character_id: str, entry_data: dict[str, Any]
+    ) -> LorebookEntry:
+        writer = self._assets_writer()
+        pack: Lorebook = self.assets.get_lorebook(character_id)
+        raw = dict(entry_data)
+        if not str(raw.get("id", "")).strip():
+            raw["id"] = f"lore_{uuid.uuid4().hex[:8]}"
+        entry = LorebookEntry.model_validate(raw)
+        entries = list(pack.entries)
+        replaced = False
+        for i, existing in enumerate(entries):
+            if existing.id == entry.id:
+                entries[i] = entry
+                replaced = True
+                break
+        if not replaced:
+            entries.append(entry)
+        updated = Lorebook(lorebook_version=pack.lorebook_version, entries=entries)
+        writer.save_lorebook(character_id, updated)
+        self.orchestrator.reload_config()
+        self._reload_jieba_for_character(character_id)
+        return entry
+
+    def delete_lorebook_entry(self, character_id: str, entry_id: str) -> bool:
+        writer = self._assets_writer()
+        pack: Lorebook = self.assets.get_lorebook(character_id)
+        entries = [e for e in pack.entries if e.id != entry_id]
+        if len(entries) == len(pack.entries):
+            return False
+        updated = Lorebook(lorebook_version=pack.lorebook_version, entries=entries)
+        writer.save_lorebook(character_id, updated)
+        self.orchestrator.reload_config()
+        self._reload_jieba_for_character(character_id)
+        return True
+
+    def upsert_relationship_entry(
+        self, character_id: str, entry_data: dict[str, Any]
+    ) -> RelationshipEntry:
+        writer = self._assets_writer()
+        pack: RelationshipsPack = self.assets.get_relationships(character_id)
+        raw = dict(entry_data)
+        if not str(raw.get("id", "")).strip():
+            raw["id"] = f"rel_{uuid.uuid4().hex[:8]}"
+        entry = RelationshipEntry.model_validate(raw)
+        entries = list(pack.entries)
+        replaced = False
+        for i, existing in enumerate(entries):
+            if existing.id == entry.id:
+                entries[i] = entry
+                replaced = True
+                break
+        if not replaced:
+            entries.append(entry)
+        updated = RelationshipsPack(
+            version=pack.version,
+            character_id=pack.character_id or character_id,
+            split_policy=pack.split_policy,
+            entries=entries,
+        )
+        writer.save_relationships(character_id, updated)
+        self.orchestrator.reload_config()
+        self._reload_jieba_for_character(character_id)
+        return entry
+
+    def delete_relationship_entry(self, character_id: str, entry_id: str) -> bool:
+        writer = self._assets_writer()
+        pack: RelationshipsPack = self.assets.get_relationships(character_id)
+        entries = [e for e in pack.entries if e.id != entry_id]
+        if len(entries) == len(pack.entries):
+            return False
+        updated = RelationshipsPack(
+            version=pack.version,
+            character_id=pack.character_id or character_id,
+            split_policy=pack.split_policy,
+            entries=entries,
+        )
+        writer.save_relationships(character_id, updated)
+        self.orchestrator.reload_config()
+        self._reload_jieba_for_character(character_id)
+        return True
+
     def get_extra_info(self) -> dict[str, Any]:
         return {
             "group_session_scope": self.config.group_session_scope,
@@ -831,6 +1260,9 @@ class QQBotBridge:
             "passive_reply_ttl_seconds": self.config.passive_reply_ttl_seconds,
             "max_segment_chars": self.config.max_segment_chars,
             "safety_rule_count": self.safety_filter.rule_count,
+            "owner_lock_enabled": self.config.owner_lock_enabled,
+            "owner_role_title": self.config.owner_role_title,
+            "owner_openids": self.list_owner_openids(),
             "bindings": self.bindings.list_bindings(),
             "characters": [
                 {"id": c.id, "name": c.name} for c in self.assets.list_characters()

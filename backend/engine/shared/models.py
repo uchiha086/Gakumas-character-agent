@@ -216,6 +216,20 @@ class GroupContext(BaseModel):
     recent_messages: list[GroupMessageItem] = Field(default_factory=list)
 
 
+class SpeakerPolicy(BaseModel):
+    """Character-agnostic speaker identity & relationship progression lock."""
+
+    is_owner: bool = True
+    role_label: str = ""
+    role_directive: str = ""
+    lock_relationship: bool = False
+    max_affection: float | None = None
+    max_stage: RelationshipStage | None = None
+    allow_new_milestones: bool = True
+    allow_flag_updates: bool = True
+    allow_long_term_memory: bool = True
+
+
 class WillingnessDecision(BaseModel):
     should_reply: bool
     score: float

@@ -26,6 +26,7 @@ from backend.engine.shared.models import (
     MemorySnippet,
     Milestone,
     RelationshipEntry,
+    SpeakerPolicy,
     StyleExemplar,
     TimeDeltaInfo,
     TurnMessage,
@@ -209,6 +210,7 @@ class ContextOrchestrator:
         canon_hits: list[CanonEpisode] | None = None,
         style_hits: list[StyleExemplar] | None = None,
         group_context: GroupContext | None = None,
+        speaker_policy: SpeakerPolicy | None = None,
         max_recent_group_messages: int = 12,
         retry_feedback: str = "",
         observations: list[str] | None = None,
@@ -304,6 +306,14 @@ class ContextOrchestrator:
             else "false"
         )
         tools = "[工具观测结果]\n" + "\n".join(observations) + "\n" if observations else ""
+        role_section = ""
+        if speaker_policy is not None and speaker_policy.role_directive.strip():
+            role_label = speaker_policy.role_label or ("Owner" if speaker_policy.is_owner else "访客")
+            role_section = (
+                "[当前对话者身份与关系边界（最高优先级，仅作用于本轮）]\n"
+                f"- 说话人身份：{role_label}\n"
+                f"- 强制执行规则：{speaker_policy.role_directive.strip()}\n\n"
+            )
         return (
             f"[当前状态]\n{state_summary}\n\n"
             f"[时间与时段感知（Layer 1 Time-Delta 0ms 注入）]\n{time_delta_text}\n\n"
@@ -322,6 +332,7 @@ class ContextOrchestrator:
             f"- 戏内偏转标记：{deflect_dir}\n"
             f"- 纠偏锚点（Author's Note）：{next_turn_anchor or '（无）'}\n"
             f"- 门禁重试反馈（仅重试时非空）：{retry_feedback or '（无）'}\n\n"
+            f"{role_section}"
             f"<user_message>\n{user_header}{user_input}\n</user_message>"
         )
 
@@ -345,6 +356,7 @@ class ContextOrchestrator:
         canon_hits: list[CanonEpisode] | None = None,
         style_hits: list[StyleExemplar] | None = None,
         group_context: GroupContext | None = None,
+        speaker_policy: SpeakerPolicy | None = None,
         max_recent_group_messages: int = 12,
         retry_feedback: str = "",
         observations: list[str] | None = None,
@@ -400,6 +412,7 @@ class ContextOrchestrator:
                 canon_hits=cur_canon,
                 style_hits=cur_style,
                 group_context=group_context,
+                speaker_policy=speaker_policy,
                 max_recent_group_messages=max_recent_group_messages,
                 retry_feedback=retry_feedback,
                 observations=cur_tools,

@@ -53,6 +53,7 @@ from backend.engine.shared.models import (
     PostGateMetrics,
     RagRetrievalMetrics,
     RelationshipEntry,
+    SpeakerPolicy,
     StreamEvent,
     StreamingGateMetrics,
     StyleExemplar,
@@ -216,6 +217,7 @@ class TurnOrchestrator:
         now: datetime | None = None,
         disconnected: asyncio.Event | None = None,
         group_context: GroupContext | None = None,
+        speaker_policy: SpeakerPolicy | None = None,
     ) -> AsyncIterator[StreamEvent]:
         with self.reserve_session(session_id):
             async for evt in self._run_turn_inner(
@@ -225,6 +227,7 @@ class TurnOrchestrator:
                 now=now,
                 disconnected=disconnected,
                 group_context=group_context,
+                speaker_policy=speaker_policy,
             ):
                 yield evt
 
@@ -237,6 +240,7 @@ class TurnOrchestrator:
         now: datetime | None,
         disconnected: asyncio.Event | None,
         group_context: GroupContext | None = None,
+        speaker_policy: SpeakerPolicy | None = None,
     ) -> AsyncIterator[StreamEvent]:
         t_start = time.perf_counter()
         current_time = self._time_delta.local_time(now or utc_now())
@@ -467,6 +471,7 @@ class TurnOrchestrator:
                 lorebook_hits=lore_hits, episodic_hits=episodic_hits, canon_hits=canon_hits,
                 relationship_hits=rel_hits,
                 style_hits=style_hits, group_context=group_context,
+                speaker_policy=speaker_policy,
                 max_recent_group_messages=cfg.pipeline.group_chat.max_recent_group_messages,
                 deflect_in_character=pre_res.deflect_in_character or route.intent == "meta_attack",
                 next_turn_anchor=active_anchor, profile_slots=profile_slots, milestones=milestones,
@@ -773,6 +778,7 @@ class TurnOrchestrator:
                 skipped_low_info=skipped_low_info,
                 skip_untrusted=route.intent == "meta_attack" or used_moderation_fallback,
                 current_time=current_time,
+                speaker_policy=speaker_policy,
             )
 
         yield StreamEvent(event="trace_complete", data=trace.model_dump(mode="json"))
@@ -789,6 +795,7 @@ class TurnOrchestrator:
         skipped_low_info: bool,
         skip_untrusted: bool,
         current_time: datetime,
+        speaker_policy: SpeakerPolicy | None = None,
     ) -> None:
         current_date = current_time.strftime("%Y-%m-%d")
 
@@ -802,6 +809,7 @@ class TurnOrchestrator:
                     user_input=user_input,
                     final_output=final_output,
                     now=current_time,
+                    speaker_policy=speaker_policy,
                 )
             else:
                 if self._post_analyzer is not None:
