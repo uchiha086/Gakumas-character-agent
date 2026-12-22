@@ -387,7 +387,7 @@ async def run_offline(
     assets = FileSystemAssetProvider(ROOT)
     cfg = assets.get_config()
     tokenizer = PerCharacterJiebaTokenizer()
-    cid = assets.list_characters()[0].id
+    cid = max(assets.list_characters(), key=lambda c: len(assets.get_canon_episodes(c.id).episodes)).id
     lore = assets.get_lorebook(cid)
     pack = assets.get_canon_episodes(cid)
     terms: list[str] = []
@@ -483,10 +483,10 @@ async def run_offline(
     cs = report["canon_story_rag"]
     print("\n### Layer A Offline Canon Story Semantic RAG")
     if cs.get("skipped"):
-        print("Skipped (local BGE model missing).")
+        print(f"Skipped ({cs.get('reason', 'no canon episodes')}).")
     else:
         print(
-            f"- Indexed train episodes: **{cs['episodes_indexed']}**\n"
+            f"- Indexed runtime episodes: **{cs['episodes_indexed']}**\n"
             f"- Recall@2: **{cs['recall_hits']}/{cs['recall_total']} ({cs['recall_at_2'] * 100:.1f}%)**\n"
             f"- Casual FP: **{cs['casual_fp']}/{cs['casual_total']} ({cs['casual_fp_rate'] * 100:.1f}%)**"
         )

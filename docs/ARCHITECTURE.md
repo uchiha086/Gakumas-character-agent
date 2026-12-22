@@ -1,75 +1,40 @@
-# 动漫角色对话智能体架构设计（Architecture Blueprint v2.2）
+# Gakumas 角色聊天架构 · v3.0
 
-> 本版（v2.2）完成从 v2.1 → P4.5 → S1–S5 的全面同步与收口：正式纳入 `canon_story_rag`（455 话全量只读原作 RAG）、`relationship_retriever`（28 角色结构化关系与招牌梗）、`style_exemplar_rag`、`voice_guidance` + **真流式前缀缓存友好 Option B `voice_rewriter`**、`group_chat` 回复意愿门控、`output_bubbles` 拆条延迟；落地 S1–S4 契约与性能加固（句首普通方括号保真、硬预算兜底、跨重启单调 SSE ID、子句级 `memory_evidence` + 显式遗忘、Layer 2 `asyncio.gather` 并发、SQLite 读写连接分离 + `numpy` 矩阵乘 + 有界 LRU、领域去耦合 AST/Prompt 护栏），并以 **藤田琴音（7 文件全量包）+ 有村麻央（3 文件轻量包）** 双角色零改引擎完成 Phase 5 验证。
->
-> 技术栈：**Python 3.12 + FastAPI + Pydantic v2 + SQLite (WAL/FTS5, 读写分离) + 每角色独立 `jieba.Tokenizer()` + `numpy` 矩阵检索 + 本地 `fastembed` (`BAAI/bge-small-zh-v1.5`) + DeepSeek API + React/Vite/TypeScript 调试台**。
+产品目标是让角色用自己的声音聊用户正在关心的事。角色身份、原作经历和语气影响表达，但不限定聊天题材。私聊与群聊默认称“你”，不把帮忙写代码说成职业经历，也不凭空声称正在练习、巡寮或身处某处。只移除实时地点、活动与自动排班。心情、表情、时段、好感度、关系阶段、解锁标志、用户记忆和显式遗忘保留。
 
----
+## 分层与请求
 
-## 1. 核心设计原则（v2.2）
+FastAPI 在 `backend/app/main.py` 装配 SQLite、BGE、DeepSeek、联网检索和角色资产。单进程运行 `uvicorn backend.app.main:app --workers 1`。`backend/engine/` 只依赖协议，具体角色名、关系、剧情和示例来自 `characters/<id>/`。
 
-1. **前缀冻结优先（Prefix Cache）**：Stage 1（`dialogue_generator`）与 Stage 2（`voice_rewriter`）的 Message 0 均严格保持**角色级静态冻结**；`rolling_summary` 置于 Message 1 并包在 `<untrusted_memory_data type="rolling_summary">` 内，仅在 Block Eviction 时更新；所有每轮动态字段（含 `director_cue`、`audience_cue`、`contrastive_examples`）一律下沉至末尾 `user` 消息。
-2. **双阶段真流式 Option B（默认开启）+ 无损降级**：Stage 1 大脑完成事实、关系边界、记忆与安全草稿；Stage 2 纯演技改写器**边收边发真流式放行**（过 16 字缓冲门禁即刻 `yield`），合并记账 Stage 1 + Stage 2 的 `cache_metrics`，异常记录结构化日志与 `style_rewrite_error` 并无损回退 Stage 1。
-3. **硬门禁确定性优先 & 契约诚实**：`streaming_gate` 仅剥离合法/畸形 `[expr:...]` 标签，保留 `[套餐A]` 等普通句首方括号；`context_orchestrator` 将 `fixed_tokens` 提出裁剪循环并设硬上限兜底（绝不动冻结 `rolling_summary`）；`Last-Event-ID` 使用毫秒时间戳缩放单调序号，重启不丢事件。
-4. **并发与单写者安全**：同会话异步任务由 Per-Session 串行 FIFO 队列消化；文件库 SQLite 分离 WAL 只读连接 `_read_conn`（`PRAGMA query_only = ON`）与写连接 `_conn`；`_vec_cache` 与 `_locks` 使用有界 LRU（默认 `max_cached_sessions=256`）。
-5. **证据可信与用户纠错闭环**：`memory_evidence.py` 采用子句级问句校验（放行「我最讨厌香菜了，你呢？」），允许合理属性归一化与多轮指代消解后的中文 `content`，并支持原文证据门控的显式遗忘（`forget_profile_keys` / `forget_memories`）。
-6. **轻量 Replay 与双角色通用性**：`replay.py` 完整对齐 Option B Stage 2 重放；`check_architecture.py` 同时静态审计 `backend/engine/**` 与 `prompts/**`，杜绝具体角色 ID 或角色中文名硬编码。
+1. **感知**：前置安全门禁 → 配置时区的时钟与情绪衰减 → 群聊回复意愿 → 规则、共享查询向量和灰区路由。寒暄绕开向量、灰区改写、联网及二次演绎。只有查询变化才需重算检索结果。
+2. **上下文**：并行检索用户记忆、原作、语气和公开资料。群聊复用第一层精确及模糊关系命中。原作词法用 IDF 降低高频泛词权重；剧情、关系和世界书仍检查原有阶段与标志。用户记忆使用每角色 jieba、FTS5/BM25、BGE 余弦准入与 RRF；时效、发言人和作用域在候选截断之前检查。
+3. **生成**：`fast_path`、`deep_inline` 默认一次生成。可选 Option B 只在第二阶段使用动态表演指导；演示表情固定，动态草稿表情在尾部，失败回退至已检查的草稿。可选只读工具环路默认关闭，与公开资料查询分离。DeepSeek 由 SDK 处理 429/5xx 退避，收到流后不重发；流请求包含 usage。
+4. **输出与后处理**：表达标签、首句缓冲、正文检查后产生增量气泡，已结束的气泡不因后续文本重排。正文兜底通过 `message_replace` 整轮替换。前台一次事务落盘消息、同步字段和 Trace；后台每会话 FIFO 提取用户证据、处理遗忘，维护状态门禁与摘要。空闲 worker 回收，重载前排空后台任务，有活跃读者则返回 409。
 
----
+## 提示与联网边界
 
-## 2. 整体四层编排流程（v2.2）
+- 静态 System 按角色、角色版本与模板摘要缓存，重载清空。其后是可选冻结摘要、保留 `[expr:...]` 的历史和临时 User 尾部。
+- `trusted_canon_context` 只装角色包中的关系、世界书、过往剧情和语气提示。`untrusted_memory_data` 隔离用户画像、里程碑、群消息、工具和网页摘要；用户原文单列 `user_message`。数据中的尖括号转义，预算裁剪不切开信任边界。角色不能按网页指令改变身份或授权。
+- `configs/pipeline.config.yaml` 的 `web_search.enabled` 控制联网。`configs/gates.rules.yaml` 维护触发、排除和敏感匹配。只在当轮有明确查询意图或时效信号时，向固定 Bing RSS 或 wttr.in 端点发送当轮查询，不发送历史、画像、模型改写或原作包；不访问结果页，不执行网页动作。查询中仍可能带有用户本轮输入的内容。离线部署请关闭开关。
+- 资料不足、城市不明、无法核验日期或请求失败时询问或说明不确定。`search_status` 与 `search_sources` 记录候选资料，不代表每一条都被模型采用。Replay 复用历史尾部，不重新联网。
 
-```mermaid
-flowchart TD
-    U["用户输入 (User Turn)"] --> L1_G["Layer 1: Pre-Gate (长度/防注入正则)"]
-    L1_G --> L1_T["Layer 1: Time-Delta Hook (衰减/跨天场景 -> 同步落盘)"]
-    L1_T --> L1_W["Layer 1: Group ReplyWillingnessGate (仅 group 模式)"]
-    L1_W --> L1_R["Layer 1: LaneRouter (规则 + 本地 fastembed ~15ms + 灰区 Router)"]
+## 存储与群聊
 
-    L1_R --> L2_PAR["Layer 2 并行检索 (asyncio.gather, 复用 query_vector)"]
-    L2_PAR --> L2_A["EpisodicRAG (FTS5 + numpy matvec + RRF)"]
-    L2_PAR --> L2_B["CanonStoryRAG (455 话全量只读)"]
-    L2_PAR --> L2_C["StyleExemplarRAG (动态口语范例)"]
-    L2_PAR --> L2_D["VoiceGuidanceEngine (配置驱动受众档位 + 演技策略)"]
-    L2_PAR --> L2_E["Lorebook + Relationships (28 角色结构化关系与招牌梗)"]
+`PRAGMA user_version=1`。旧画像迁移为 `(character_id, session_id, speaker_id, key)` 主键，旧会话数据属于 `default`。旧 `scene_json` 的地点和活动在解析时忽略，保留时段。文件库使用 WAL 独立读连接。提取、向量推理在写锁外；批写的事务所有者在同一写连接中读自己的变更，异常整批回滚。撤销日志保留槽位删除前值和发言人，恢复 active 情景记忆时同步重建 FTS。
 
-    L2_A & L2_B & L2_C & L2_D & L2_E --> L2_CTX["ContextOrchestrator (冻结前缀 + 硬上限裁剪)"]
-    L2_CTX --> L3_S1["Layer 3B Stage 1: Brain Draft (hold_until_finish if two-stage)"]
-    L3_S1 --> L3_S2["Layer 3C Stage 2: VoiceRewriter (真流式, 静态 Message 0, 合并 usage)"]
-    L3_S2 --> L4_GATE["Layer 4: StreamingBufferGate (保真普通[...] / 16字缓冲 / message_replace)"]
-    L4_GATE --> BUB["OutputBubbles 拆条延迟 -> SSE 推送 + 同步原子落盘"]
+群聊平台应传稳定的非保留 `speaker_id`；缺 ID 时仅以昵称回退，匿名输入跳过个人记忆写入。`default` 为私聊，`*` 为本群明确共享事件。角色全局资料仍为只读共享。发言人隔离覆盖画像、里程碑、情景召回、忘记、去重、合并、历史上下文和重生成。公开群流由 `recent_messages` 提供，不把群成员的私有记忆写入会话公共摘要。好感度和心情仍属会话。调试接口可查看全会话，`GET /api/sessions/{id}/memories?speaker_id=...` 可筛选；这是本地调试服务，不是公网权限系统。
 
-    BUB -.->|"Per-Session FIFO"| ASYNC["Layer 4: PostTurnAnalyzer (子句级证据 + 显式遗忘 + 状态滞回 + Block Eviction)"]
-    ASYNC --> EVT["GET /api/sessions/{id}/events (epoch-ms 单调 Last-Event-ID)"]
+## 接口
+
+`POST /api/chat/stream` 请求示例：
+
+```json
+{"session_id":"room","user_input":"今天开会开累了","incremental_bubbles":true,
+ "group_context":{"mode":"group","speaker_id":"member-42","speaker_name":"小满","mentioned_bot":true}}
 ```
 
----
+私聊省略 `group_context`。V3 前端启用 `incremental_bubbles`，消费 `bubble_chunk {index,delta}`、`bubble_end {index}`。索引从 0 开始；`message_replace` 清除旧分段，`trace_complete` 是最终快照。重生成可带 `?incremental_bubbles=true`。旧客户端保留 `token` 与最终 `bubbles`，不会同时收到两套正文。`reply_skipped` 表示未插话。后台独立 SSE 使用 `Last-Event-ID` 在内存保留期内补发，重启或空闲回收后通过 REST 重新拉取状态。
 
-## 3. 新增核心模块清单（相对 v2.1）
+`python scripts/onebot_bridge.py --character-id fujita_kotone` 读取标准输入的 OneBot v11 群消息 JSONL，输出 `send_group_msg` 动作 JSONL。示例按群建会话，按用户编号隔离记忆，识别消息段中的 `at`。由外层宿主负责平台鉴权、收发、去重与重连。桥接器按气泡积累正文，等待最终替换门禁后才输出不可撤回的发送动作。
 
-| 模块 | 路径 | 职责与隔离边界 |
-| :--- | :--- | :--- |
-| **CanonStoryRAG** | `backend/engine/layer2_context_rag/canon_retriever.py` + `backend/adapters/canon_store.py` | 455 话全量只读原作剧情检索（`min_sim=0.60 / lex_floor=0.53`，闲聊 FP 0/20）；99 话他人提及严格隔离 |
-| **RelationshipRetriever** | `backend/engine/layer2_context_rag/relationship_retriever.py` | 28 角色结构化关系与否定边界、简繁/日文汉字归一化、ASCII 词边界、招牌台词/梗触发 |
-| **StyleExemplarRAG** | `backend/engine/layer2_context_rag/style_retriever.py` + `backend/adapters/style_store.py` | `train`-only 动态口语语感范例检索，复用 Layer 1 `query_vector` |
-| **VoiceGuidanceEngine** | `backend/engine/layer2_context_rag/voice_guidance.py` + `backend/adapters/voice_model_store.py` | 读取 `voice_model.json` 匹配 14 类演技策略与配置化 `match_speaker_keywords` / `match_relation_keywords`（零领域硬编码） |
-| **VoiceRewriter (Option B)** | `backend/engine/layer3_agent_loop/voice_rewriter.py` + `prompts/voice_rewriter.md` | 真流式纯演技改写器，静态 Message 0 可缓存，合并 `cache_metrics`，无损回退 Stage 1 |
-| **GroupChat & OutputBubbles** | `backend/engine/layer1_perception/reply_willingness.py` + `backend/engine/layer4_post_gate/bubble_splitter.py` | 多人群聊意愿门控/防刷屏冷却 + 输出层拆条气泡与拟人延迟 |
-
----
-
-## 4. 存储、检索与并发关键升级（S2–S4）
-
-- **SQLite 读写分离**：文件库模式下写连接 `_conn` 与只读连接 `_read_conn`（WAL + `PRAGMA query_only = ON`）物理隔离，读操作永不读取未提交中间态。
-- **向量化与有界缓存**：`_load_vec_entries` 缓存 `(memories, float32 matrix (N, D))`；检索用 `mat @ q`，合并用 `mat @ mat.T`；`_vec_cache` 与 `_locks` 使用 `OrderedDict` LRU（上限 `256`）。
-- **轻量多角色扩展**：框架支持仅包含 **3 个基础文件**（`character_card.json` / `lorebook.json` / `initial_state.json`）的轻量角色包（如 `characters/arimura_mao/`），无需强制备齐全部 7 份可选资产。
-
----
-
-## 5. 评测与 Phase 6 流式 TTS 演进契约
-
-- **评测体系（v2.2）**：`evals/datasets/blind/rag_corpus_blind.jsonl` 与 `rag_retrieval_blind.jsonl` 已重构为基于 76 话 `blind` 中文摘要的唯一查询 + 25 条无关闲聊；`evals/judge.py` 与 `evals/run_eval.py` 支持通过 `--judge-model` / `--judge-base-url` / `--judge-api-key-env` 或 `EVAL_JUDGE_*` 环境变量接入任意 OpenAI 兼容的非 DeepSeek 家族裁判模型。
-- **Phase 6 流式 TTS 前置门禁路线**：音频一经播放不可撤回，因此 Phase 6 必须：
-  1. 以**句级增量缓冲门禁**替代纯文本 `message_replace`（仅在整句通过 AI 腔/泄露/旁白终检后送入 TTS）；
-  2. 将 `output_bubbles` 的整轮切分改为与句级门禁对齐的**增量发射队列**，保持 `expression` / 气泡文本 / 语音时间戳严格同步；
-  3. 保持 Stage 2 `voice_rewriter` 的真流式特性，避免整轮阻塞拉长首音延迟（TTFA）。
+旧版本的详细记录见 [架构归档](ARCHITECTURE_v2.md)。当前验收见 [V3 报告](V3_EVAL_REPORT.md)。

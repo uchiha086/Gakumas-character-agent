@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://anime-character-agent.local/schemas/character_card.schema.json",
   "title": "CharacterCard",
-  "description": "Character-agnostic schema (v2.1, Chinese-primary output with JP-character/bilingual-entity support) defining persona, voice, guardrails, schedule, and sampling overrides.",
+  "description": "Character-agnostic v3 persona, voice, guardrails and sampling overrides.",
   "type": "object",
   "required": ["id", "name", "version", "output_language", "identity", "speech_style", "few_shot_examples", "taboos", "expressions", "fallback_lines"],
   "properties": {
@@ -135,16 +135,6 @@
       "default": [],
       "description": "In-character fallback lines used when upstream API returns HTTP 400 Content Exists Risk."
     },
-    "daily_schedule": {
-      "type": "object",
-      "description": "Optional default scene map used by Time-Delta cross-day scene refresh.",
-      "properties": {
-        "late_night": { "$ref": "#/$defs/schedule_slot" },
-        "morning": { "$ref": "#/$defs/schedule_slot" },
-        "afternoon": { "$ref": "#/$defs/schedule_slot" },
-        "evening": { "$ref": "#/$defs/schedule_slot" }
-      }
-    },
     "sampling_overrides": {
       "type": "object",
       "description": "Optional per-character overrides for dialogue generator sampling parameters.",
@@ -154,16 +144,6 @@
         "frequency_penalty": { "type": "number", "minimum": -2, "maximum": 2 },
         "presence_penalty": { "type": "number", "minimum": -2, "maximum": 2 },
         "max_tokens": { "type": "integer", "minimum": 32, "maximum": 2048 }
-      }
-    }
-  },
-  "$defs": {
-    "schedule_slot": {
-      "type": "object",
-      "required": ["location", "activity"],
-      "properties": {
-        "location": { "type": "string" },
-        "activity": { "type": "string" }
       }
     }
   }

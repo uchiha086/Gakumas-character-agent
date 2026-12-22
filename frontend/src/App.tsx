@@ -25,7 +25,6 @@ import type {
   ChatBubble,
   GroupContext,
   MemoriesResponse,
-  OutputBubble,
   ReplySkippedEvent,
   SessionSummary,
   TurnMessage,
@@ -52,6 +51,7 @@ function hydrateBubbles(msgs: TurnMessage[], traces: TurnTrace[]): ChatBubble[] 
         turnIndex: m.turn_index,
         role: "user",
         content: m.content,
+        speakerName: traceByTurn.get(m.turn_index)?.group_context?.speaker_name,
         aborted: m.aborted,
       };
     }
@@ -90,33 +90,18 @@ export function App() {
   const [typingIndicator, setTypingIndicator] = useState(false);
   const [chatMode, setChatMode] = useState<"dm" | "group">("dm");
   const [multiBubble, setMultiBubble] = useState(true);
-  const [speakerName, setSpeakerName] = useState("制作人");
+  const [speakerName, setSpeakerName] = useState("路人甲");
   const [mentionedBot, setMentionedBot] = useState(false);
   const [forceReply, setForceReply] = useState(false);
   const [activePath, setActivePath] = useState<string | null>(null);
   const [toast, setToast] = useState<string>("");
 
   const abortRef = useRef<AbortController | null>(null);
-  const bubbleTimersRef = useRef<number[]>([]);
   const generation = useRef(0);
   const refresh = useRef(0);
 
-  const clearBubbleTimers = useCallback(() => {
-    for (const id of bubbleTimersRef.current) {
-      window.clearTimeout(id);
-    }
-    bubbleTimersRef.current = [];
-    setTypingIndicator(false);
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      clearBubbleTimers();
-    };
-  }, [clearBubbleTimers]);
-
   const chooseSession = (id: string) => {
-    clearBubbleTimers();
+    setTypingIndicator(false);
     generation.current++;
     refresh.current++;
     abortRef.current = null;
@@ -270,7 +255,7 @@ export function App() {
 
   const runStream = async (mode: "send" | "regenerate", userText = "") => {
     if (!selectedSessionId || streaming) return;
-    clearBubbleTimers();
+    setTypingIndicator(true);
     const ctrl = new AbortController();
     const epoch = generation.current;
     const current = () => generation.current === epoch && abortRef.current === ctrl;
@@ -285,6 +270,7 @@ export function App() {
     if (mode === "send" && chatMode === "group") {
       const recentMessages = bubbles
         .filter((b) => !b.skipped && !b.streaming && b.content.trim())
+        .filter((b) => traces.some((t) => t.turn_index === b.turnIndex && t.group_context?.mode === "group"))
         .slice(-12)
         .map((b) => ({
           speaker_id: b.role === "assistant" ? (activeChar?.id ?? "bot") : (b.speakerName ?? speakerName),
@@ -327,7 +313,6 @@ export function App() {
     }
 
     let skippedReply = false;
-    let delayedReveal = false;
 
     const handlers = {
       onStageUpdate: (d: Record<string, unknown>) => {
@@ -359,44 +344,22 @@ export function App() {
         if (!current()) return;
         setBubbles((prev) =>
           prev.map((b) =>
-            b.id === assistantId ? { ...b, content: finalText, replaced: true } : b,
+            b.id === assistantId ? { ...b, content: finalText, bubbles: undefined, replaced: true } : b,
           ),
         );
       },
-      onBubbles: (items: OutputBubble[]) => {
-        if (!current() || !items || items.length === 0) return;
-        if (!multiBubble || items.length === 1) {
-          setBubbles((prev) =>
-            prev.map((b) => (b.id === assistantId ? { ...b, bubbles: items } : b)),
-          );
-          return;
-        }
-        delayedReveal = true;
-        setBubbles((prev) =>
-          prev.map((b) => (b.id === assistantId ? { ...b, bubbles: [items[0]] } : b)),
-        );
-        let accDelay = 0;
-        for (let i = 1; i < items.length; i++) {
-          const seg = items[i];
-          const delay = Math.max(250, seg.delay_ms || 600);
-          accDelay += delay;
-          const isLast = i === items.length - 1;
-          setTypingIndicator(true);
-          const tid = window.setTimeout(() => {
-            if (generation.current !== epoch) return;
-            setBubbles((prev) =>
-              prev.map((b) =>
-                b.id === assistantId
-                  ? { ...b, bubbles: items.slice(0, i + 1) }
-                  : b,
-              ),
-            );
-            if (isLast) {
-              setTypingIndicator(false);
-            }
-          }, accDelay);
-          bubbleTimersRef.current.push(tid);
-        }
+      onBubbleChunk: (index: number, delta: string) => {
+        if (!current()) return;
+        setTypingIndicator(false);
+        setBubbles((prev) => prev.map((b) => {
+          if (b.id !== assistantId) return b;
+          const parts = [...(b.bubbles ?? [])];
+          parts[index] = { text: (parts[index]?.text ?? "") + delta, delay_ms: 0 };
+          return { ...b, content: parts.map((part) => part.text).join("\n"), bubbles: parts };
+        }));
+      },
+      onBubbleEnd: () => {
+        if (current()) setTypingIndicator(false);
       },
       onReplySkipped: (data: ReplySkippedEvent) => {
         if (!current()) return;
@@ -440,20 +403,13 @@ export function App() {
         await streamRegenerate(selectedSessionId, handlers, ctrl.signal);
       }
       if (!current() || skippedReply) return;
-      if (!delayedReveal) {
-        await hydrateSession(selectedSessionId);
-      } else {
-        const [st, trs, mems] = await Promise.all([
-          fetchState(selectedSessionId),
-          fetchTraces(selectedSessionId),
-          fetchMemories(selectedSessionId),
-        ]);
-        if (current()) {
-          setState(st);
-          setTraces(trs);
-          setMemories(mems);
-        }
-      }
+      const [st, trs, mems] = await Promise.all([
+        fetchState(selectedSessionId), fetchTraces(selectedSessionId), fetchMemories(selectedSessionId),
+      ]);
+      if (!current()) return;
+      setState(st);
+      setTraces(trs);
+      setMemories(mems);
       const updated = await fetchSessions();
       if (current()) setSessions(updated);
     } catch (err) {
@@ -461,13 +417,14 @@ export function App() {
       if (!(err instanceof DOMException && err.name === "AbortError")) {
         showToast(err instanceof Error ? err.message : "流式请求失败");
       } else {
-        clearBubbleTimers();
+        setTypingIndicator(false);
         setBubbles((prev) =>
           prev.map((b) => (b.id === assistantId ? { ...b, streaming: false, aborted: true } : b)),
         );
       }
     } finally {
       if (current()) {
+        setTypingIndicator(false);
         setStreaming(false);
         abortRef.current = null;
       }
@@ -507,7 +464,7 @@ export function App() {
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-2 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-center gap-3">
           <h1 className="text-sm font-bold tracking-tight">
-            anime-character-agent <span className="font-normal text-slate-400">v2.1 Console</span>
+            Gakumas <span className="font-normal text-slate-400">v3.0 Console</span>
           </h1>
           <select
             value={selectedCharId}

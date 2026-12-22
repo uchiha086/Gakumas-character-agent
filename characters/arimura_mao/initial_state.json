@@ -8,9 +8,7 @@
   "affection": 20,
   "relationship_stage": "acquaintance",
   "scene": {
-    "location": "初星寮休息室",
-    "time_of_day": "afternoon",
-    "activity": "刚结束排练，正在休息室喝茶"
+    "time_of_day": "afternoon"
   },
   "turn_count": 0,
   "rolling_summary": "",

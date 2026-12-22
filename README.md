@@ -1,6 +1,6 @@
 # Gakumas-character-agent
 
-面向《**学园偶像大师（学園アイドルマスター）**》角色的多层长期陪伴对话智能体与**角色无关** 4 层核心引擎（v2.2）。采用「**单标杆角色打穿 -> 抽离通用框架**」路线：当前已以 **藤田琴音（`fujita_kotone`）** 完成全量原作语料建设、Layer 2 只读原作剧情 RAG、异构裁判自动评测与隔离盲测验收，底层 `backend/engine/` 保持 100% 角色无关与零硬编码。
+**v3.0 开放域聊天**：保留《学园偶像大师》角色的原作知识、语气、心情、好感度与长期记忆。默认称你，不预设角色正在何处、正在做什么。支持按需联网核实、群聊分人记忆与增量气泡。详见 [架构](docs/ARCHITECTURE.md)、[V3 验收](docs/V3_EVAL_REPORT.md)。
 
 ## 核心架构亮点
 
@@ -8,7 +8,7 @@
 - **吃满 DeepSeek Prefix Cache**：冻结 Static System → `<untrusted_memory_data>` 隔离的 `rolling_summary`（Block Eviction 16→8）→ 冻结 History → 动态尾部；实测命中率 **84.6%～86.2%**。
 - **中文混合 RAG + 只读原作剧情语义 RAG**：
   - 长期记忆：`BAAI/bge-small-zh-v1.5`（Query 官方前缀 + `asyncio.to_thread`）+ 每角色独立 `jieba.Tokenizer()` FTS5/BM25 + 纯余弦准入 + RRF 融合；
-  - 原作剧情（`CanonStoryRetriever`）：只读 `InMemoryCanonStore`（`numpy` + 磁盘 `.npz` 缓存），严格隔离 `blind` 分区，实测 **Recall@2 100% / 闲聊误注入 0%**。
+  - 原作剧情（`CanonStoryRetriever`）：只读 `InMemoryCanonStore`（`numpy` + 磁盘 `.npz` 缓存）；历史盲测闭环后，生产库已包含 455 话，不能再将同源题当作未见盲测。
 - **两阶段流式硬门禁 + 解耦双 SSE**：独立 `[expr:...]` 状态机、禁逗号提前 flush、`message_replace` 尾句兜底、`/api/chat/stream` 与 `/api/sessions/{id}/events` 分离、单会话 FIFO 异步队列与单写者所有权。
 - **三通道低延迟编排**：`fast_path` / `deep_inline`（单次流式 `<thought>`）/ 可选只读 `deep_tool`（Native FC，默认关闭，硬上限 `<= 2`）。
 - **全量原作语料工程与防泄露评测**：基于两座开源剧本仓库 + 六大官方/Wiki 信源固化《学园偶像大师》语料方法论（[docs/GAKUMAS_CORPUS_PLAYBOOK.md](./docs/GAKUMAS_CORPUS_PLAYBOOK.md)），采用 `story_id` 确定性 **60/20/20（`train`/`dev`/`blind`）** 隔离与 `deepseek-reasoner` 异构裁判。
@@ -22,7 +22,8 @@
 | **Phase 2 / 3 / 3.5** | 已完成 | 中文混合 RAG、三层记忆治理、`PostTurnAnalyzer`、灰区路由/只读工具/Replay 与可靠性修复 |
 | **Phase 3.6** | 已完成 | 藤田琴音全量原作采集（455 话剧本 / 6,667 本人台词 / 99 话他人侧写）、`CanonStoryRetriever` 与 60/20/20 盲测隔离 |
 | **Phase 4** | **已过线** | 离线 + Dev 基线/精调对比 + **最终一次性 110 例（256 轮）全量盲测验收**（详见 [docs/P4_EVAL_REPORT.md](./docs/P4_EVAL_REPORT.md)） |
-| **Phase 5** | 下一步 | 第二对比角色零改引擎验证；**项目闭环后**一键执行 `--splits train,dev,blind` 将全部 455 话合入知识库 |
+| **Phase 5** | 已完成 | 第二角色有村麻央、455 话全量合库 |
+| **V3** | 见实测 | 开放域聊天、实时资料、气泡增量、发言人记忆及数据库迁移 |
 
 **Phase 4 核心实测数据**（`deepseek-chat` 生成 × `deepseek-reasoner` 异构裁判）：
 

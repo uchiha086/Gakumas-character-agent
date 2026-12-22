@@ -18,6 +18,7 @@ from backend.engine.shared.models import (
     MemorySnippet,
     Milestone,
     RelationshipsPack,
+    SearchHit,
     SessionSummary,
     StyleExemplar,
     StyleExemplarsPack,
@@ -85,18 +86,24 @@ class TokenizerProtocol(Protocol):
     ) -> list[str]: ...
 
 
+class WebSearchProtocol(Protocol):
+    async def search(self, query: str, *, limit: int) -> list[SearchHit]: ...
+
+
 class MemoryStoreProtocol(Protocol):
+    def batch_write(self, session_id: str) -> AbstractAsyncContextManager[None]: ...
     def memory_turn(self, session_id: str, turn_index: int) -> AbstractAsyncContextManager[None]: ...
 
     async def upsert_profile_slot(self, slot: UserProfileSlot) -> UserProfileSlot: ...
 
     async def list_profile_slots(
-        self, character_id: str, session_id: str
+        self, character_id: str, session_id: str, *, speaker_id: str | None = None
     ) -> list[UserProfileSlot]: ...
 
     async def add_milestone(self, milestone: Milestone, *, max_pinned: int = 6) -> Milestone: ...
 
-    async def list_milestones(self, character_id: str, session_id: str) -> list[Milestone]: ...
+    async def list_milestones(self, character_id: str, session_id: str, *,
+                              speaker_id: str | None = None) -> list[Milestone]: ...
 
     async def add_episodic_memory(
         self, memory: EpisodicMemory, embedding: list[float]
@@ -112,6 +119,7 @@ class MemoryStoreProtocol(Protocol):
         session_id: str,
         *,
         include_inactive: bool = False,
+        speaker_id: str | None = None,
     ) -> list[EpisodicMemory]: ...
 
     async def search_episodic_vectors(
@@ -123,6 +131,7 @@ class MemoryStoreProtocol(Protocol):
         top_k: int = 20,
         now: datetime | None = None,
         private_only: bool = False,
+        speaker_id: str = "default",
     ) -> list[tuple[EpisodicMemory, float]]: ...
 
     async def search_episodic_bm25(
@@ -133,6 +142,7 @@ class MemoryStoreProtocol(Protocol):
         *,
         top_k: int = 10,
         now: datetime | None = None,
+        speaker_id: str = "default",
     ) -> list[str]: ...
 
     async def expire_ttl_memories(
@@ -148,11 +158,11 @@ class MemoryStoreProtocol(Protocol):
     ) -> int: ...
 
     async def delete_profile_slot(
-        self, character_id: str, session_id: str, key: str
+        self, character_id: str, session_id: str, key: str, *, speaker_id: str = "default"
     ) -> bool: ...
 
     async def deactivate_episodic_memories(
-        self, character_id: str, session_id: str, query_text: str
+        self, character_id: str, session_id: str, query_text: str, *, speaker_id: str = "default"
     ) -> int: ...
 
 

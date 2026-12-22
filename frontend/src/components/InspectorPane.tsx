@@ -53,9 +53,7 @@ export function InspectorPane({
   const [mood, setMood] = useState("");
   const [affection, setAffection] = useState("0");
   const [stage, setStage] = useState<RelationshipStage>("acquaintance");
-  const [location, setLocation] = useState("");
   const [timeOfDay, setTimeOfDay] = useState("afternoon");
-  const [activity, setActivity] = useState("");
   const [anchor, setAnchor] = useState("");
   const [flagsJson, setFlagsJson] = useState("{}");
   const [saveMsg, setSaveMsg] = useState<string>("");
@@ -71,9 +69,7 @@ export function InspectorPane({
     setMood(state.mood);
     setAffection(String(state.affection));
     setStage(state.relationship_stage);
-    setLocation(state.scene.location);
     setTimeOfDay(state.scene.time_of_day);
-    setActivity(state.scene.activity);
     setAnchor(state.next_turn_anchor);
     setFlagsJson(JSON.stringify(state.custom_flags, null, 2));
   }, [state?.session_id, state?.state_version]);
@@ -94,7 +90,7 @@ export function InspectorPane({
         mood,
         affection: Number(affection),
         relationship_stage: stage,
-        scene: { location, time_of_day: timeOfDay, activity },
+        scene: { time_of_day: timeOfDay },
         next_turn_anchor: anchor,
         custom_flags: parsedFlags,
       });
@@ -197,6 +193,15 @@ export function InspectorPane({
                     </div>
 
                     <ReplayPanel key={activeTrace.trace_id} trace={activeTrace} />
+                    {activeTrace.search_status && activeTrace.search_status !== "not_requested" && (
+                      <section className="space-y-1 rounded-xl border border-slate-300 p-3 dark:border-slate-700">
+                        <b>联网核实 · {activeTrace.search_status}</b>
+                        {activeTrace.search_sources?.map((hit) => (
+                          <a key={hit.url} className="block text-indigo-500 underline" target="_blank"
+                             href={hit.url} rel="noopener noreferrer">{hit.title}</a>
+                        ))}
+                      </section>
+                    )}
 
                     {/* Layer Latency Waterfall */}
                     <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
@@ -317,10 +322,10 @@ export function InspectorPane({
               ) : (
                 <div className="space-y-1.5">
                   {memories.profile_slots.map((s) => (
-                    <div key={s.key} className="rounded-lg bg-slate-50 px-2 py-1.5 dark:bg-slate-800">
+                    <div key={`${s.scope}:${s.speaker_id}:${s.key}`} className="rounded-lg bg-slate-50 px-2 py-1.5 dark:bg-slate-800">
                       <div className="flex items-center justify-between">
                         <span className="font-mono text-[11px] text-indigo-600 dark:text-indigo-300">{s.key}</span>
-                        <span className="text-[10px] text-slate-400">turn #{s.source_turn}</span>
+                        <span className="text-[10px] text-slate-400">{s.speaker_id} · turn #{s.source_turn}</span>
                       </div>
                       <div className="mt-0.5 text-slate-700 dark:text-slate-200">{s.value}</div>
                       {s.supersedes && (
@@ -345,7 +350,7 @@ export function InspectorPane({
                   {memories.milestones.map((m) => (
                     <div key={m.id} className="rounded-lg bg-amber-50/70 px-2 py-1.5 dark:bg-amber-500/10">
                       <div className="font-medium text-amber-800 dark:text-amber-300">
-                        {m.title} {m.pinned ? "· PIN" : ""}
+                        {m.speaker_id} · {m.title} {m.pinned ? "· PIN" : ""}
                       </div>
                       <div className="mt-0.5 text-slate-600 dark:text-slate-300">{m.summary}</div>
                     </div>
@@ -365,7 +370,7 @@ export function InspectorPane({
                   {memories.episodic_memories.map((e) => (
                     <div key={e.id} className="rounded-lg bg-slate-50 px-2 py-1.5 dark:bg-slate-800">
                       <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-slate-400">
-                        <span>{e.event_date ?? "无日期"} · {e.category} · ×{e.mention_count}</span>
+                        <span>{e.speaker_id === "*" ? "群共享" : e.speaker_id} · {e.event_date ?? "无日期"} · {e.category} · ×{e.mention_count}</span>
                         <span
                           className={`rounded px-1.5 py-0.5 ${
                             e.status === "active"
@@ -465,14 +470,6 @@ export function InspectorPane({
               </label>
               <div className="grid grid-cols-2 gap-2">
                 <label className="space-y-1">
-                  <span className="text-slate-500">scene.location</span>
-                  <input
-                    value={location}
-                    onChange={(e) => setLocation(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2 py-1 dark:border-slate-700 dark:bg-slate-800"
-                  />
-                </label>
-                <label className="space-y-1">
                   <span className="text-slate-500">scene.time_of_day</span>
                   <select
                     value={timeOfDay}
@@ -487,14 +484,6 @@ export function InspectorPane({
                   </select>
                 </label>
               </div>
-              <label className="block space-y-1">
-                <span className="text-slate-500">scene.activity</span>
-                <input
-                  value={activity}
-                  onChange={(e) => setActivity(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2 py-1 dark:border-slate-700 dark:bg-slate-800"
-                />
-              </label>
               <label className="block space-y-1">
                 <span className="text-slate-500">next_turn_anchor（Consume-Once 消费一次即清空）</span>
                 <input

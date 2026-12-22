@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator
 from typing import Any
 
-from openai import AsyncOpenAI, BadRequestError
+import httpx
+from openai import AsyncOpenAI, BadRequestError, DefaultAsyncHttpxClient
 
 from backend.engine.shared.errors import ContentModerationError, ParallelToolCallsError
 from backend.engine.shared.models import CacheMetrics, LlmChunk, ToolCall
@@ -16,9 +18,19 @@ def _is_content_moderation_error(exc: BadRequestError) -> bool:
     return "content exists risk" in msg or "content_filter" in msg or "moderation" in msg
 
 
+async def _observe_response(response: httpx.Response) -> None:
+    if response.status_code == 429 or response.status_code >= 500:
+        logging.getLogger(__name__).warning("llm_upstream_status=%d", response.status_code)
+
+
 class DeepSeekLLMClient:
-    def __init__(self, *, api_key: str, base_url: str) -> None:
-        self._client = AsyncOpenAI(api_key=api_key, base_url=base_url)
+    def __init__(self, *, api_key: str, base_url: str, max_retries: int = 2) -> None:
+        # SDK handles Retry-After and exponential jitter before a stream starts.
+        self._client = AsyncOpenAI(api_key=api_key, base_url=base_url, max_retries=max_retries,
+            http_client=DefaultAsyncHttpxClient(event_hooks={"response": [_observe_response]}))
+
+    async def close(self) -> None:
+        await self._client.close()
 
     async def stream_chat(
         self,

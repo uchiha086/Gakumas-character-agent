@@ -72,7 +72,8 @@ def build_rewrite_messages(
     # Inject genuine multi-turn user/assistant demonstration pairs for strong cadence mimicry
     for pair in plan.demo_pairs:
         messages.append({"role": "user", "content": pair.other})
-        messages.append({"role": "assistant", "content": f"[expr:{brain_expr}]{pair.reply}"})
+        demo_expr = "neutral" if "neutral" in card.expressions else card.expressions[0]
+        messages.append({"role": "assistant", "content": f"[expr:{demo_expr}]{pair.reply}"})
 
     user_tpl = _extract_user_template(template)
     speaker_hint = ""
@@ -80,7 +81,7 @@ def build_rewrite_messages(
         speaker_hint = f"（群聊发言人：{group_context.speaker_name}）"
     user_replacements = {
         "{{AUDIENCE_REGISTER_CUE}}": plan.audience_cue or "保持角色自然鲜活口语。",
-        "{{DIRECTOR_CUE}}": plan.director_cue,
+        "{{DIRECTOR_CUE}}": f"{plan.director_cue}\n草稿表情：{brain_expr}",
         "{{CONTRASTIVE_EXAMPLES}}": contr_text,
         "{{USER_INPUT}}": f"{speaker_hint}{user_input}",
         "{{BRAIN_DRAFT}}": brain_draft.strip(),

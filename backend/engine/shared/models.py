@@ -54,11 +54,6 @@ class CharacterTaboos(BaseModel):
     post_gate_whitelist: list[str] = Field(default_factory=list)
 
 
-class ScheduleSlot(BaseModel):
-    location: str
-    activity: str
-
-
 class SamplingOverrides(BaseModel):
     temperature: float | None = None
     top_p: float | None = None
@@ -81,7 +76,6 @@ class CharacterCard(BaseModel):
     expressions: list[str]
     fallback_lines: list[str]
     moderation_fallback_lines: list[str] = Field(default_factory=list)
-    daily_schedule: dict[str, ScheduleSlot] = Field(default_factory=dict)
     sampling_overrides: SamplingOverrides | None = None
 
 
@@ -288,6 +282,15 @@ class GroupContext(BaseModel):
     force_reply: bool = False
     recent_messages: list[GroupMessageItem] = Field(default_factory=list)
 
+    @property
+    def memory_owner(self) -> str:
+        if self.mode != "group":
+            return "default"
+        value = self.speaker_id.strip()
+        if value and value not in {"default", "*", "anonymous:"} and not value.startswith("name:"):
+            return value
+        return "name:" + self.speaker_name.strip() if self.speaker_name.strip() else "anonymous:"
+
 
 class SpeakerPolicy(BaseModel):
     """Character-agnostic speaker identity & relationship progression lock."""
@@ -315,9 +318,7 @@ class OutputBubble(BaseModel):
 
 
 class SceneState(BaseModel):
-    location: str = ""
     time_of_day: str = "afternoon"
-    activity: str = ""
 
 
 class AffectionGateMeta(BaseModel):
@@ -348,6 +349,7 @@ class CharacterState(BaseModel):
 
 
 class TurnMessage(BaseModel):
+    speaker_id: str = "default"
     turn_index: int
     role: Literal["user", "assistant"]
     content: str
@@ -375,6 +377,7 @@ EpisodicStatus = Literal["active", "consolidated", "expired", "forgotten"]
 
 
 class UserProfileSlot(BaseModel):
+    speaker_id: str = "default"
     character_id: str
     session_id: str | None = None
     scope: MemoryScope = "session"
@@ -387,6 +390,7 @@ class UserProfileSlot(BaseModel):
 
 
 class Milestone(BaseModel):
+    speaker_id: str = "default"
     id: str
     character_id: str
     session_id: str | None = None
@@ -399,6 +403,7 @@ class Milestone(BaseModel):
 
 
 class EpisodicMemory(BaseModel):
+    speaker_id: str = "default"
     id: str
     character_id: str
     session_id: str | None = None
@@ -415,6 +420,10 @@ class EpisodicMemory(BaseModel):
     consolidated_into_id: str | None = None
     created_at: datetime = Field(default_factory=utc_now)
     last_accessed_at: datetime = Field(default_factory=utc_now)
+
+    def visible_to(self, speaker_id: str) -> bool:
+        return (self.scope == "character_global" or self.speaker_id == speaker_id
+                or (self.speaker_id == "*" and speaker_id != "default"))
 
     def expired_at(self, now: datetime) -> bool:
         return self.ttl_days is not None and now >= self.created_at + timedelta(days=self.ttl_days)
@@ -470,7 +479,6 @@ class EpisodicMemoryProposal(BaseModel):
 class StateProposal(BaseModel):
     mood: str | None = None
     affection_delta: float = 0.0
-    scene_patch: dict[str, Any] = Field(default_factory=dict)
     flag_updates: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -570,7 +578,19 @@ class AgentLoopTrace(BaseModel):
     stop_reason: str = "disabled"
 
 
+class SearchHit(BaseModel):
+    title: str
+    url: str
+    snippet: str
+
+
 class TurnTrace(BaseModel):
+    group_context: GroupContext | None = None
+    audience_key: str = ""
+    audience_cue: str = ""
+    director_cue: str = ""
+    search_status: str = "not_requested"
+    search_sources: list[SearchHit] = Field(default_factory=list)
     memory_journal: bool = False
     trace_id: str
     session_id: str
@@ -618,6 +638,8 @@ class StreamEvent(BaseModel):
         "gate_retry",
         "message_replace",
         "bubbles",
+        "bubble_chunk",
+        "bubble_end",
         "reply_skipped",
         "trace_complete",
         "error",

@@ -21,7 +21,10 @@ from backend.engine.shared.models import (
 _STAGE_INDEX = {stage: idx for idx, stage in enumerate(STAGE_ORDER)}
 _EXPR_TAG_RE = re.compile(r"^\[expr:([a-z_]+)\]$")
 _BODY_EXPR = re.compile(r"\[expr:[a-z_]+\]", re.IGNORECASE)
-_PARTIAL_EXPR = re.compile(r"\[(?:e(?:x(?:p(?:r(?::[a-z_]*)?)?)?)?)?$", re.IGNORECASE)
+_PARTIAL_EXPR = re.compile(r"(?:\[(?:e(?:x(?:p(?:r(?::[a-z_]*)?)?)?)?)?|<(?:b(?:r\s*/?)?)?)\Z", re.IGNORECASE)
+_HTML_BREAK = re.compile(r"<br\s*/?>", re.IGNORECASE)
+_PRIVATE_TAGS = ("判断", "思考", "分析", "内心独白", "analysis", "think", "reasoning")
+_PRIVATE_MARKERS = {f"<{name}>": f"</{name}>" for name in _PRIVATE_TAGS}
 
 
 def _compile_with_whitelist(patterns: list[str], whitelist: set[str]) -> list[re.Pattern[str]]:
@@ -97,6 +100,8 @@ class StreamingBufferGate:
         self._expr_buf = ""
         self._body_buf = ""
         self._pending_tag = ""
+        self._private_end = ""
+        self._marker = ""
         self.result = StreamingGateResult()
 
     def _check_violations(self, text: str) -> list[str]:
@@ -107,16 +112,52 @@ class StreamingBufferGate:
         self.result.expr_fallback_used = fallback
         out.append(GateOutputEvent("expression", {"expression": tag, "fallback_used": fallback}))
 
+    def _visible_input(self, chunk: str) -> str:
+        """Quarantine non-contract reasoning tags, including split open/close markers."""
+        if not self._marker and not self._private_end and "<" not in chunk:
+            return chunk
+        visible = []
+        for char in chunk:
+            if char == "<":
+                if not self._private_end:
+                    visible.append(self._marker)
+                self._marker = char
+            elif self._marker:
+                self._marker += char
+            elif not self._private_end:
+                visible.append(char)
+            if not self._marker:
+                continue
+            marker = self._marker.lower()
+            if self._private_end:
+                if marker == self._private_end:
+                    self._private_end = self._marker = ""
+                elif not self._private_end.startswith(marker):
+                    self._marker = ""
+            elif marker in _PRIVATE_MARKERS:
+                self._private_end = _PRIVATE_MARKERS[marker]
+                self._marker = ""
+            elif not any(tag.startswith(marker) for tag in _PRIVATE_MARKERS):
+                visible.append(self._marker)
+                self._marker = ""
+        return "".join(visible)
+
     def feed(self, chunk: str) -> list[GateOutputEvent]:
         if self._stage == "aborted" or not chunk:
             return []
-        self._raw += chunk
+        self._raw += self._visible_input(chunk)
         return self._advance(final=False)
 
     def finish(self) -> tuple[list[GateOutputEvent], StreamingGateResult]:
         out: list[GateOutputEvent] = []
         if self._stage != "aborted":
+            if not self._private_end:
+                self._raw += self._marker
+            self._marker = ""
             out.extend(self._advance(final=True))
+            if self._private_end and not self.result.flushed_any:
+                self.result.aborted_before_flush = True
+                self.result.violations.append("unclosed_private_tag")
 
         # Stage 3 full-body tail check (text-only Phase 1~5; Phase 6 TTS gates before audio)
         if not self.result.aborted_before_flush and self.result.flushed_body:
@@ -139,7 +180,7 @@ class StreamingBufferGate:
         return out, self.result
 
     def _filter_body(self, chunk: str, final: bool) -> str:
-        text = _BODY_EXPR.sub("", self._pending_tag + chunk)
+        text = _HTML_BREAK.sub("\n", _BODY_EXPR.sub("", self._pending_tag + chunk))
         self._pending_tag = ""
         partial = _PARTIAL_EXPR.search(text)
         if partial:

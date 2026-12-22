@@ -1,6 +1,6 @@
 # AGENTS.md — Gakumas-character-agent
 
-Character-agnostic anime character agent framework (v2.2, Gakuen Idolmaster canon-backed flagship; Chinese-primary output with JP-character/bilingual-entity support). This file is a concise map (kept `<= 100` lines and checked mechanically).
+Character-agnostic open-domain chat (v3.0, Gakuen Idolmaster canon-backed flagship; Chinese-primary output with JP-character/bilingual-entity support). Keep this map <= 100 lines.
 
 ## Repo Map
 - `docs/` — Architecture blueprint (`ARCHITECTURE.md`), phased plan (`DEVELOPMENT_PLAN.md`), Gakumas corpus playbook (`GAKUMAS_CORPUS_PLAYBOOK.md`), and acceptance/eval reports (`P1_P3_ACCEPTANCE.md`, `P35_ACCEPTANCE.md`, `P4_EVAL_REPORT.md`).
@@ -8,7 +8,8 @@ Character-agnostic anime character agent framework (v2.2, Gakuen Idolmaster cano
 - `configs/` — `pipeline.config.yaml` (SSOT thresholds/routing/RAG/cache/sampling) & `gates.rules.yaml` (regex rules only).
 - `schemas/` — JSON Schema (Draft 2020-12) contracts for card, state, memory/lorebook, corpus, canon episodes, and turn trace.
 - `prompts/` — Character-agnostic templates (`dialogue_generator`, `block_eviction_summarizer`, `tool_planner`, `router`, `post_turn_analyzer`, `critic_gate`).
-- `templates/` — Blank v2.1 character pack templates (`char_template_001`).
+- `templates/` — Blank character pack templates (`char_template_001`).
+- `evals/run_v3.py` — V3 open-domain, paired voice A/B and 80-turn probes. Results: `docs/V3_EVAL_REPORT.md`.
 - `corpus/` — Canon research corpora (`corpus/<id>/`: sources, canon facts, stories, third-party profiles, derived pools; strict `train`/`dev`/`blind` isolation).
 - `characters/` — Externalized character packs (`characters/<id>/`); never hardcode character logic in engine.
 - `evals/` — 2-layer Eval framework (`schemas/`, `datasets/` incl. isolated `blind/`, `run_eval.py`, `runner_offline.py`, `runner_live.py`, `judge.py`).
@@ -21,9 +22,9 @@ Character-agnostic anime character agent framework (v2.2, Gakuen Idolmaster cano
 ## 4-Layer Architecture & Dependency DAG (`backend/engine/`)
 Lower layers must never import higher layers:
 1. `shared` (rank 0) — Protocols, DTOs, config models, error types.
-2. `layer1_perception` (rank 1) — `PreGate` (injection -> `deflect_in_character`), `TimeDeltaHook` (mood decay & cross-day refresh, sync DB commit), `LaneRouter` (rules -> local fastembed reused in Layer 2 -> gray-zone `router.md`).
+2. `layer1_perception` (rank 1) — `PreGate`, local clock + mood decay, group willingness and routing. No runtime location, activity or schedule. Phatic turns skip vectors, rewrite and external lookup.
 3. `layer2_context_rag` (rank 2) — `LorebookRetriever` (stage/flag-gated, per-character `jieba.Tokenizer()`), `EpisodicMemoryRetriever` (FTS5 + BGE + pure-cosine admission + RRF), read-only `CanonStoryRetriever` (canon episode semantic RAG), `ContextOrchestrator` (prefix-cache array + Block Eviction).
-4. `layer3_agent_loop` (rank 3) — Core 2-lane (`fast_path`, `deep_inline` single streaming `<thought>`) + optional Phase 3 `deep_tool` (read-only Native FC, default disabled).
+4. `layer3_agent_loop` (rank 3) — `fast_path` / `deep_inline`, single generation by default. Optional voice rewrite keeps acting guidance exclusive to Stage 2.
 5. `layer4_post_gate` (rank 4) — Streaming buffer gate (strip unexpected `<thought>` in `fast_path`; `message_replace` text-only), asymmetric `StateTransitionGate` (with demotion hysteresis), unified async `PostTurnAnalyzer` (`max_tokens: 1000`, 2-3 turns context, `flag_updates`).
 
 Boundary rules (enforced by `scripts/check_architecture.py` via AST once `backend/` exists):
@@ -31,12 +32,13 @@ Boundary rules (enforced by `scripts/check_architecture.py` via AST once `backen
 - `backend/engine/**` must NOT import `app` / `backend.app` or concrete I/O SDKs (`openai`, `aiosqlite`, `fastembed`, `fastapi`, `uvicorn`). Use adapter protocols.
 - `backend/engine/**` must NOT hardcode concrete character IDs from `characters/<id>/`.
 
-## Non-Negotiable v2.1 Invariants
+## Non-Negotiable v3.0 Invariants
+- Address the user as “你” by default. Preserve mood, affection, relationship stages, flags and gated knowledge. No invented real-time setting. Only pack data in `<trusted_canon_context>`; no webpage, user memory or group input there.
 - **Prefix Cache & Isolation**: Frozen Static System (Msg 0, Chinese-primary output lock) -> Frozen `rolling_summary` wrapped in `<untrusted_memory_data type="rolling_summary">` (Block Eviction 16 -> 8, never cut by routine truncation) -> Frozen History (keep `[expr:...]`, strip `<thought>`) -> Ephemeral Final User Tail. Always pass `stream_options={"include_usage": True}`.
 - **Hard Gates**: `pipeline.config.yaml` is SSOT for thresholds/buffer settings; `gates.rules.yaml` holds regexes only. Streaming buffer gate must NOT flush on `，` / `,` / `~`; `message_replace` is Phase 1-5 text-only (Phase 6 TTS gates before audio playback). Profile slots: key regex, `<= 50` chars, anti-injection. Low-info turns skip async LLM. State gate: asymmetric `[-10, +3]` (cooldown + hourly positive cap; negative exempt; demotion hysteresis buffer).
 - **Bounded Loop**: Optional `deep_tool` allows only read-only tools (`search_memory`, `lookup_lore`), `deep_tool_hard_cap <= 2`, and must NEVER expose `propose_state_delta` or `get_world_context`.
 - **Embeddings & Tokenization**: BGE Query requires official Chinese retrieval prefix; Document prefix must be empty `""`. Run sync ONNX inference via `asyncio.to_thread()`. Use per-character `jieba.Tokenizer()` instances.
-- **Concurrency & Safety**: Per-session serial FIFO async queue runs `PostTurnAnalyzer` & `Block Eviction` (drained on graceful shutdown). Single-writer ownership: sync path (`turn_count`/`last_interaction_at`/`expression`/Time-Delta commit/Consume-Once clear of `next_turn_anchor`); `PostTurnAnalyzer` (`mood`/`affection`/`relationship_stage`/`scene_patch`/`next_turn_anchor` write/`custom_flags`/`affection_gate_meta`); `Block Eviction` (`rolling_summary`/`active_window_start_turn`). `per-session asyncio.Lock` wraps DB writes only (never LLM calls). Run `uvicorn --workers 1` while using in-memory `numpy`.
+- **Concurrency & Safety**: FIFO per session. Sync owns turn count, timestamp, expression, clock, mood decay and anchor clear. Analyzer owns mood, affection, relationship stage, flags, gate metadata, anchor write and speaker-scoped memory. Eviction owns summary/window. Embed before atomic batch; never hold DB locks across model/network calls. Single uvicorn worker. Undo, FTS, dedup, retrieval and forgetting must preserve speaker boundaries.
 
 ## Lightweight Dev Workflow (L1 / L2 / L3)
 - **L1 (micro fix / single rule / bug)**: Add 1 regression case or unit test -> edit -> run gate. Zero doc overhead.

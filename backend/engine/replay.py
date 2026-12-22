@@ -83,7 +83,7 @@ async def replay_turn(
     if digest != trace.system_prompt_hash:
         raise ReplayMismatch("角色或系统提示词已变更，无法忠实重建")
     messages = [{"role": "system", "content": system}]
-    if state.rolling_summary.strip():
+    if state.rolling_summary.strip() and not (trace.group_context and trace.group_context.mode == "group"):
         messages.append({"role": "system", "content": wrap_rolling_summary(state.rolling_summary)})
     ids = trace.history_turn_ids
     if ids:
@@ -156,13 +156,13 @@ async def replay_turn(
                         next((p for p in active_pols if p.is_fallback), active_pols[0]),
                     )
                     vg_cfg = cfg.pipeline.context_budget.voice_guidance
-                    aud_key = next(iter(pack.audience_registers.keys()), "")
+                    aud_key = trace.audience_key or next(iter(pack.audience_registers.keys()), "")
                     aud_reg = pack.audience_registers.get(aud_key)
                     plan = VoiceGuidancePlan(
                         policy=target_pol,
                         audience_key=aud_key,
-                        audience_cue=aud_reg.style_cue if aud_reg is not None else "",
-                        director_cue=(
+                        audience_cue=trace.audience_cue or (aud_reg.style_cue if aud_reg is not None else ""),
+                        director_cue=trace.director_cue or (
                             f"情境：{target_pol.label}\n"
                             f"节奏目标：{target_pol.target_sentences}\n"
                             f"演技拍子：{' → '.join(target_pol.acting_beats)}"
@@ -179,6 +179,7 @@ async def replay_turn(
                         user_input=trace.user_input,
                         brain_draft=output,
                         brain_expr=result.expr_parsed or "neutral",
+                        group_context=trace.group_context,
                     )
                     rw_params = {
                         **params,

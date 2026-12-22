@@ -8,9 +8,7 @@
   "affection": 20,
   "relationship_stage": "acquaintance",
   "scene": {
-    "location": "{{初始场景地点}}",
-    "time_of_day": "{{初始时间段}}",
-    "activity": "{{角色当前正在做的事}}"
+    "time_of_day": "{{初始时间段}}"
   },
   "turn_count": 0,
   "rolling_summary": "",

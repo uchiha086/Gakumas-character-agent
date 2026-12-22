@@ -1,4 +1,4 @@
-# 编排管线配置 v2.1（中文主输出 + 日系角色设定/双语专名支持；DeepSeek + 本地 fastembed + SQLite/FTS5/jieba + Prefix Cache）
+# 编排管线配置 v3.0（开放域聊天、原作知识、用户记忆、可选联网）
 
 pipeline:
   streaming_enabled: true
@@ -16,6 +16,14 @@ llm_provider:
   stream_options_include_usage: true # 必填：否则流式结束无法获取 prompt_cache_hit_tokens
   moderation_fallback_enabled: true  # 捕获 HTTP 400 Content Exists Risk 走戏内降级
   request_timeout_seconds: 15
+  max_retries: 2
+
+web_search:
+  enabled: true
+  timeout_seconds: 5
+  max_results: 3
+  max_query_chars: 120
+  max_snippet_chars: 240
 
 # 各槽位采样参数（防止复读机退化与 JSON 空白死循环）
 sampling:
@@ -86,12 +94,11 @@ routing:
   router_max_tokens: 300
   long_gap_escalation_hours: 12
 
-# Layer 1: Time-Delta Hook（时间流逝、情绪衰减与跨天场景刷新）
+# Layer 1: Time-Delta Hook（时间流逝、情绪衰减、时段）
 temporal_hook:
   enabled: true
   timezone: "Asia/Shanghai"
   mood_decay_hours: 6                # 超过此间隔情绪自动回落至 character_card.default_mood
-  cross_day_scene_refresh: true      # 跨天时结合 character_card.daily_schedule 刷新场景
   gap_buckets_minutes:
     continuous: 30
     short_break: 180
@@ -159,7 +166,7 @@ context_budget:
     rrf_k: 60
   voice_guidance:
     enabled: true
-    style_rewrite_enabled: true          # Option B: 大脑出事实草稿 -> 纯演技改写器演绎角色口语
+    style_rewrite_enabled: false         # V3 同集 A/B：默认单阶段，保留可选的双阶段语气改写
     min_semantic_similarity: 0.42
     lexical_min_cosine_floor: 0.34
     rrf_k: 60
@@ -248,6 +255,7 @@ post_gate:
     enforce_action_narration_flag: true
 
 async_post_processing:
+  idle_worker_seconds: 600
   unified_post_turn_analyzer: true       # 单次 JSON 调用合并记忆/状态/Flag/OOC 复盘
   per_session_serial_fifo_queue: true    # 单会话单消费者串行 FIFO 异步队列，依次消化 Post-Turn Analyzer 与 Block Eviction
   recent_turns_context_window: 3         # 传入最近 2~3 轮上下文，避免确认句丢失指代

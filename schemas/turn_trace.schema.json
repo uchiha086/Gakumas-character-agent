@@ -14,6 +14,15 @@
     "latency_ms"
   ],
   "properties": {
+    "group_context": { "type": ["object", "null"] },
+    "audience_key": { "type": "string" },
+    "audience_cue": { "type": "string" },
+    "director_cue": { "type": "string" },
+    "search_status": { "type": "string" },
+    "search_sources": {
+      "type": "array",
+      "items": { "type": "object", "required": ["url", "title", "snippet"] }
+    },
     "trace_id": {
       "type": "string"
     },

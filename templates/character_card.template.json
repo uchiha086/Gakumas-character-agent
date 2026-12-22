@@ -54,11 +54,5 @@
   ],
   "moderation_fallback_lines": [
     "{{风控兜底台词1：当上游 API 返回 HTTP 400 Content Exists Risk 时使用，保持在戏内}}"
-  ],
-  "daily_schedule": {
-    "late_night": { "location": "{{深夜默认地点}}", "activity": "{{深夜默认活动}}" },
-    "morning": { "location": "{{上午默认地点}}", "activity": "{{上午默认活动}}" },
-    "afternoon": { "location": "{{下午默认地点}}", "activity": "{{下午默认活动}}" },
-    "evening": { "location": "{{晚上默认地点}}", "activity": "{{晚上默认活动}}" }
-  }
+  ]
 }

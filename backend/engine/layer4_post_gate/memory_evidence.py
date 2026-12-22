@@ -13,6 +13,7 @@ S2 refinements:
 from __future__ import annotations
 
 import re
+import unicodedata
 from datetime import date
 
 from backend.engine.shared.dates import resolved_dates
@@ -20,6 +21,12 @@ from backend.engine.shared.models import EpisodicMemoryProposal, PostTurnAnalysi
 
 _ISO = re.compile(r"\d{4}-\d{2}-\d{2}")
 _FORGET_INTENT = re.compile(r"忘掉|忘记|别记|不要记|删掉|删除|不再|早就不|现在不|不喜欢了|改掉了")
+
+
+def _normalize(text: str) -> str:
+    text = unicodedata.normalize("NFKC", text).casefold()
+    text = re.sub(r"[\s,，。.!！、~～]+", "", text)
+    return text.replace("喜爱", "喜欢").replace("最爱", "最喜欢").replace("不爱吃", "不喜欢吃")
 
 
 def ground_analysis(
@@ -32,7 +39,9 @@ def ground_analysis(
         s = span.strip()
         # Check clause-level question on the evidence span, NOT whole-turn text,
         # so "我最讨厌香菜了，你呢？" with evidence="我最讨厌香菜了" is admitted.
-        return bool(s and s in text and not question.search(s) and not unsafe.search(text))
+        normalized = _normalize(s)
+        return bool(normalized and normalized in _normalize(text)
+                    and not question.search(s) and not unsafe.search(text))
 
     def grounded(span: str, claim: str) -> bool:
         return supported(span) and not unsafe.search(claim)
