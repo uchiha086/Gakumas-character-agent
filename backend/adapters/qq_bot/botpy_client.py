@@ -35,7 +35,7 @@ class BotpyReplySender:
             )
 
 
-def create_botpy_client(bridge: QQBotBridge) -> Any:
+def create_botpy_client(config: QQBotConfig, bridge: QQBotBridge) -> Any:
     """Build a botpy.Client subclass listening to C2C and Group @ events."""
     try:
         import botpy  # type: ignore[import-untyped]
@@ -48,7 +48,7 @@ def create_botpy_client(bridge: QQBotBridge) -> Any:
 
     class AnimeCharacterQQClient(botpy.Client):  # type: ignore[misc]
         def __init__(self) -> None:
-            super().__init__(intents=intents)
+            super().__init__(intents=intents, is_sandbox=config.sandbox)
             self._sender = BotpyReplySender(self.api)
             bridge.sender = self._sender
 
@@ -85,5 +85,5 @@ async def run_botpy_client(config: QQBotConfig, bridge: QQBotBridge) -> None:
         raise RuntimeError(
             "QQ_BOT_APPID and QQ_BOT_SECRET must be set in .env (or use --mock)."
         )
-    client = create_botpy_client(bridge)
+    client = create_botpy_client(config, bridge)
     await client.start(appid=config.appid, secret=config.secret)

@@ -15,6 +15,7 @@ logs/
 traces/
 logs/*.jsonl
 traces/*.jsonl
+botpy.log
 !evals/**/*.jsonl
 
 # Local Databases, Data & Vector Stores

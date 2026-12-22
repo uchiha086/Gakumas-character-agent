@@ -23,17 +23,25 @@ Copy-Item .env.example .env
 
 ## 3. 启动命令
 
-### 3.1 离线体验与压测（无需 QQ 凭据与 API Key）
+### 3.0 Windows 一键启动（推荐）
+直接双击仓库根目录的 **`start_qq_bot.bat`**：
+- 自动检测安装了依赖的 Python 环境并校验 `.env`；
+- 在同一进程中启动 **P2–P4.5 全栈引擎（Hybrid / Canon / Style RAG + 独立 Jieba）** + **QQ WebSocket 网关** + **实时观察台**；
+- 就绪后自动打开浏览器 `http://127.0.0.1:8088`。
+- 离线体验控制台：`start_qq_bot.bat --mock`（无需 QQ 凭据和 API Key）。
+- 如需启动主项目网页调试台（前后端分离聊天 UI）：双击 `start_dev.bat`。
+
+### 3.1 离线体验与压测（命令行）
 ```powershell
-python -m backend.qq_bot --mock --console-port 8088
+python -m backend.qq_bot --mock --console-port 8088 --open-browser
 ```
 打开浏览器访问 `http://127.0.0.1:8088`，即可使用右侧**交互模拟器**发送群聊 `@` / 私聊 / 斜杠指令 / **连发 4 条压测串行队列与溢出**。
 
-### 3.2 接入真实 QQ 开放平台 WebSocket
+### 3.2 接入真实 QQ 开放平台 WebSocket（命令行）
 ```powershell
-python -m backend.qq_bot --console-port 8088
+python -m backend.qq_bot --console-port 8088 --open-browser
 ```
-- 同时启动 QQ 官方 WebSocket 网关监听（`C2C_MESSAGE_CREATE` + `GROUP_AT_MESSAGE_CREATE`）与实时观察台 `http://127.0.0.1:8088`。
+- 同时启动 QQ 官方 WebSocket 网关监听（`C2C_MESSAGE_CREATE` + `GROUP_AT_MESSAGE_CREATE`、`QQ_BOT_SANDBOX` 已正确传递）与实时观察台 `http://127.0.0.1:8088`。
 - 如需无控制台静默运行，加 `--no-console`。
 
 ## 4. 机器人斜杠指令

@@ -232,6 +232,8 @@ class QQBotBridge:
             card = self.assets.get_character_card(char_id)
 
             token_parts: list[str] = []
+            bubble_texts: list[str] = []
+            reply_skipped = False
             replaced_text: str | None = None
             thought_seen = ""
             expr_seen = ""
@@ -243,6 +245,16 @@ class QQBotBridge:
             ):
                 if evt.event == "token":
                     token_parts.append(str(evt.data.get("delta", "")))
+                elif evt.event == "bubbles":
+                    raw_bubbles = evt.data.get("bubbles")
+                    if isinstance(raw_bubbles, list):
+                        bubble_texts = [
+                            str(b.get("text", "")).strip()
+                            for b in raw_bubbles
+                            if isinstance(b, dict) and str(b.get("text", "")).strip()
+                        ]
+                elif evt.event == "reply_skipped":
+                    reply_skipped = True
                 elif evt.event == "message_replace":
                     replaced_text = str(evt.data.get("final_text", ""))
                 elif evt.event == "thought_complete":
@@ -252,7 +264,34 @@ class QQBotBridge:
                 elif evt.event == "trace_complete":
                     trace_obj = TurnTrace.model_validate(evt.data)
 
-            raw_reply = replaced_text if replaced_text is not None else "".join(token_parts)
+            if reply_skipped:
+                self.telemetry.record(
+                    QQInvocationRecord(
+                        event_id=self.telemetry.next_event_id(),
+                        channel_type=msg.channel_type,
+                        session_id=session_id,
+                        group_openid=msg.group_openid,
+                        actor_openid=msg.actor_openid,
+                        msg_id=msg.msg_id,
+                        character_id=char_id,
+                        kind="reply",
+                        user_input=item.clean_text,
+                        execution_path=trace_obj.execution_path if trace_obj else "",
+                        queue_wait_ms=queue_wait_ms,
+                        total_ms=trace_obj.latency_ms.total if trace_obj else 0,
+                        reply_segments_count=0,
+                        reply_preview="[skipped by group willingness]",
+                    ),
+                    turn_count=trace_obj.turn_index if trace_obj else None,
+                )
+                return
+
+            if replaced_text is not None:
+                raw_reply = replaced_text
+            elif bubble_texts:
+                raw_reply = "\n".join(bubble_texts)
+            else:
+                raw_reply = "".join(token_parts)
             clean_reply = sanitize_for_qq(raw_reply)
             if not clean_reply:
                 clean_reply = sanitize_for_qq(card.fallback_lines[0])
