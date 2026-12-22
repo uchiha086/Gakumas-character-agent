@@ -101,6 +101,37 @@ class Lorebook(BaseModel):
     entries: list[LorebookEntry] = Field(default_factory=list)
 
 
+class AddressForms(BaseModel):
+    self_calls_other: str = ""
+    other_calls_self: str = ""
+
+
+class RelationshipEntry(BaseModel):
+    id: str
+    target_name: str
+    aliases: list[str] = Field(default_factory=list)
+    affiliation: str = ""
+    relation_type: str = ""
+    address_forms: AddressForms = Field(default_factory=AddressForms)
+    how_met_or_interacted: str = ""
+    explicit_boundaries: list[str] = Field(default_factory=list)
+    attitude_and_vibe: str = ""
+    key_shared_moments: list[str] = Field(default_factory=list)
+    source_story_ids: list[str] = Field(default_factory=list)
+    min_relationship_stage: RelationshipStage = "stranger"
+    required_flags: list[str] = Field(default_factory=list)
+    priority: int = 50
+    split: Literal["train", "dev", "blind"] = "train"
+    enabled: bool = True
+
+
+class RelationshipsPack(BaseModel):
+    version: str = "1.0.0"
+    character_id: str = ""
+    split_policy: Literal["train_only", "train_dev", "all"] = "train_only"
+    entries: list[RelationshipEntry] = Field(default_factory=list)
+
+
 class CanonEpisode(BaseModel):
     id: str
     story_id: str
@@ -132,6 +163,68 @@ class CanonHitTrace(BaseModel):
     raw_cosine: float
     lexical_rank: int | None = None
     score: float
+
+
+MoodGear = Literal["playful_tease", "flustered_tsukkomi", "casual_banter", "sincere_vulnerable"]
+
+
+class StyleExemplar(BaseModel):
+    id: str
+    story_id: str
+    mood_gear: MoodGear = "casual_banter"
+    situation: str
+    trigger_keywords: list[str] = Field(default_factory=list)
+    jp_source: str = ""
+    zh_exemplar: str
+    split: Literal["train", "dev", "blind"] = "train"
+    enabled: bool = True
+
+
+class StyleExemplarsPack(BaseModel):
+    version: str = "1.0.0"
+    character_id: str = ""
+    split_policy: Literal["train_only", "train_dev", "all"] = "train_only"
+    exemplars: list[StyleExemplar] = Field(default_factory=list)
+
+
+class StyleHitTrace(BaseModel):
+    exemplar_id: str
+    story_id: str
+    mood_gear: str
+    raw_cosine: float
+    lexical_rank: int | None = None
+    score: float
+
+
+class GroupMessageItem(BaseModel):
+    speaker_id: str = ""
+    speaker_name: str
+    content: str
+    timestamp: str = ""
+    reply_to_speaker: str = ""
+    is_bot: bool = False
+
+
+class GroupContext(BaseModel):
+    mode: Literal["dm", "group"] = "dm"
+    group_name: str = ""
+    speaker_id: str = ""
+    speaker_name: str = ""
+    reply_to_speaker: str = ""
+    mentioned_bot: bool = False
+    force_reply: bool = False
+    recent_messages: list[GroupMessageItem] = Field(default_factory=list)
+
+
+class WillingnessDecision(BaseModel):
+    should_reply: bool
+    score: float
+    reason: str
+
+
+class OutputBubble(BaseModel):
+    text: str
+    delay_ms: int = 0
 
 
 class SceneState(BaseModel):
@@ -249,12 +342,14 @@ class RagHitTrace(BaseModel):
 
 class RagRetrievalMetrics(BaseModel):
     lorebook_hits: list[str] = Field(default_factory=list)
+    relationship_hits: list[str] = Field(default_factory=list)
     bm25_hits: list[str] = Field(default_factory=list)
     embedding_top1_cosine: float = 0.0
     fusion_method: str = "rrf"
     episodic_hits: list[RagHitTrace] = Field(default_factory=list)
     dropped_below_threshold: int = 0
     canon_story_hits: list[CanonHitTrace] = Field(default_factory=list)
+    style_exemplar_hits: list[StyleHitTrace] = Field(default_factory=list)
 
 
 class ProfileSlotUpdateProposal(BaseModel):
@@ -407,6 +502,8 @@ class TurnTrace(BaseModel):
     state_gate: dict[str, Any] | None = None
     cache_metrics: CacheMetrics = Field(default_factory=CacheMetrics)
     final_output: str
+    group_willingness: dict[str, Any] | None = None
+    output_bubbles: list[OutputBubble] = Field(default_factory=list)
     latency_ms: LatencyMetrics = Field(default_factory=LatencyMetrics)
 
 
@@ -423,6 +520,8 @@ class StreamEvent(BaseModel):
         "token",
         "gate_retry",
         "message_replace",
+        "bubbles",
+        "reply_skipped",
         "trace_complete",
         "error",
     ]

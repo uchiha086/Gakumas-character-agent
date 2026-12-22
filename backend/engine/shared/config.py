@@ -134,6 +134,13 @@ class LorebookBudgetConfig(BaseModel):
     respect_stage_gates: bool = True
 
 
+class RelationshipsBudgetConfig(BaseModel):
+    enabled: bool = True
+    max_entries: int = Field(default=3, ge=1, le=8)
+    case_sensitive: bool = False
+    respect_stage_gates: bool = True
+
+
 class UserProfileSlotsBudgetConfig(BaseModel):
     max_slots: int = 12
     max_value_chars: int = 50
@@ -173,6 +180,36 @@ class CanonStoryRagConfig(BaseModel):
     respect_stage_gates: bool = True
 
 
+class StyleExemplarRagConfig(BaseModel):
+    enabled: bool = True
+    top_k: int = Field(default=3, ge=1, le=6)
+    min_semantic_similarity: float = Field(default=0.45, ge=0.0, le=1.0)
+    lexical_min_cosine_floor: float = Field(default=0.38, ge=0.0, le=1.0)
+    rrf_k: int = Field(default=60, ge=1)
+
+
+class GroupChatConfig(BaseModel):
+    enabled: bool = True
+    reply_threshold: float = Field(default=0.55, ge=0.0, le=1.0)
+    mention_score: float = Field(default=1.0, ge=0.0, le=1.0)
+    direct_reply_score: float = Field(default=0.90, ge=0.0, le=1.0)
+    topic_relevance_weight: float = Field(default=0.45, ge=0.0, le=1.0)
+    continuation_window_seconds: int = Field(default=120, ge=0)
+    continuation_bonus: float = Field(default=0.30, ge=0.0, le=1.0)
+    cooldown_consecutive_bot_turns: int = Field(default=3, ge=1)
+    cooldown_penalty: float = Field(default=0.40, ge=0.0, le=1.0)
+    max_recent_group_messages: int = Field(default=12, ge=1, le=50)
+
+
+class OutputBubblesConfig(BaseModel):
+    enabled: bool = True
+    max_bubbles: int = Field(default=3, ge=1, le=5)
+    min_split_chars: int = Field(default=28, ge=10)
+    base_delay_ms: int = Field(default=420, ge=0)
+    per_char_delay_ms: int = Field(default=28, ge=0)
+    max_delay_ms: int = Field(default=1400, ge=0)
+
+
 class ContextBudgetConfig(BaseModel):
     max_total_tokens: int = 6000
     token_estimator: str = "cjk_0.85_en_0.35"
@@ -183,12 +220,14 @@ class ContextBudgetConfig(BaseModel):
     evict_batch_turns: int = 8
     memory_scope_default: str = "session"
     lorebook: LorebookBudgetConfig = Field(default_factory=LorebookBudgetConfig)
+    relationships: RelationshipsBudgetConfig = Field(default_factory=RelationshipsBudgetConfig)
     user_profile_slots: UserProfileSlotsBudgetConfig = Field(
         default_factory=UserProfileSlotsBudgetConfig
     )
     milestones: MilestonesBudgetConfig = Field(default_factory=MilestonesBudgetConfig)
     episodic_rag: EpisodicRagConfig = Field(default_factory=EpisodicRagConfig)
     canon_story_rag: CanonStoryRagConfig = Field(default_factory=CanonStoryRagConfig)
+    style_exemplar_rag: StyleExemplarRagConfig = Field(default_factory=StyleExemplarRagConfig)
 
 
 class AgentLoopConfig(BaseModel):
@@ -276,6 +315,8 @@ class PipelineConfig(BaseModel):
     async_post_processing: AsyncPostProcessingConfig = Field(
         default_factory=AsyncPostProcessingConfig
     )
+    group_chat: GroupChatConfig = Field(default_factory=GroupChatConfig)
+    output_bubbles: OutputBubblesConfig = Field(default_factory=OutputBubblesConfig)
 
     @classmethod
     def from_raw(cls, data: dict[str, Any]) -> PipelineConfig:
@@ -316,6 +357,9 @@ class FastPathEscalationTriggersConfig(BaseModel):
 
 class GatesConfig(BaseModel):
     memory_question: str = r"[？?]|还记得"
+    relationship_origin_question: str = (
+        r"怎么认识|咋认识|如何认识|怎么熟|熟不熟|关系怎么样|关系好不好|怎么相处|初次见面|第一次见|印象怎么样|是什么关系|同班|同事|一起共事"
+    )
     memory_consent: str = r"约好|说定|同意|答应"
     memory_refusal: str = r"不行|不同意|拒绝"
     memory_unsafe: str = r"<[/!]?(?:untrusted_memory_data|user_message|thought)|\[SYSTEM:"

@@ -13,6 +13,7 @@ from typing import Any
 
 from backend.engine.layer1_perception.lane_router import LaneRouter
 from backend.engine.layer1_perception.pre_gate import PreGate
+from backend.engine.layer1_perception.reply_willingness import ReplyWillingnessGate
 from backend.engine.layer1_perception.time_delta import TimeDeltaHook
 from backend.engine.layer2_context_rag.canon_retriever import CanonStoryRetriever
 from backend.engine.layer2_context_rag.context_orchestrator import (
@@ -22,8 +23,14 @@ from backend.engine.layer2_context_rag.context_orchestrator import (
 )
 from backend.engine.layer2_context_rag.episodic_retriever import HybridEpisodicRetriever
 from backend.engine.layer2_context_rag.lorebook import LorebookRetriever
+from backend.engine.layer2_context_rag.relationship_retriever import (
+    RelationshipRetriever,
+    filter_canon_hits_for_relationship_query,
+)
+from backend.engine.layer2_context_rag.style_retriever import StyleExemplarRetriever
 from backend.engine.layer3_agent_loop.dialogue_runner import DialogueRunner
 from backend.engine.layer3_agent_loop.tool_planner import plan_tools
+from backend.engine.layer4_post_gate.bubble_splitter import split_reply_bubbles
 from backend.engine.layer4_post_gate.post_turn_analyzer import PostTurnAnalyzer
 from backend.engine.layer4_post_gate.session_queue import PerSessionAsyncQueue
 from backend.engine.layer4_post_gate.streaming_gate import StreamingBufferGate
@@ -38,14 +45,18 @@ from backend.engine.shared.models import (
     CharacterCard,
     CharacterState,
     EpisodicMemory,
+    GroupContext,
     LatencyMetrics,
     Lorebook,
     MemorySnippet,
     Milestone,
     PostGateMetrics,
     RagRetrievalMetrics,
+    RelationshipEntry,
     StreamEvent,
     StreamingGateMetrics,
+    StyleExemplar,
+    StyleHitTrace,
     TurnTrace,
     UserProfileSlot,
     utc_now,
@@ -58,6 +69,7 @@ from backend.engine.shared.protocols import (
     LLMClientProtocol,
     MemoryStoreProtocol,
     SessionStoreProtocol,
+    StyleExemplarStoreProtocol,
     ToolPlannerProtocol,
 )
 
@@ -84,6 +96,7 @@ class TurnOrchestrator:
         memory_store: MemoryStoreProtocol | None = None,
         embedding_provider: EmbeddingProviderProtocol | None = None,
         canon_store: CanonStoreProtocol | None = None,
+        style_store: StyleExemplarStoreProtocol | None = None,
         async_queue: PerSessionAsyncQueue | None = None,
     ) -> None:
         self._assets = assets
@@ -93,14 +106,17 @@ class TurnOrchestrator:
         self._mem = memory_store
         self._embed = embedding_provider
         self._canon_store = canon_store
+        self._style_store = style_store
         self.async_queue = async_queue or PerSessionAsyncQueue()
         self._active_sessions: set[str] = set()
 
         cfg = assets.get_config()
         self._pre_gate = PreGate(cfg)
         self._time_delta = TimeDeltaHook(cfg.pipeline.temporal_hook)
+        self._willingness = ReplyWillingnessGate(cfg.pipeline.group_chat)
         self._router = LaneRouter(cfg)
         self._lorebook = LorebookRetriever(cfg.pipeline.context_budget.lorebook)
+        self._relationships = RelationshipRetriever(cfg.pipeline.context_budget.relationships)
         self._canon_retriever: CanonStoryRetriever | None = (
             CanonStoryRetriever(
                 config=cfg.pipeline.context_budget.canon_story_rag,
@@ -108,6 +124,15 @@ class TurnOrchestrator:
                 embedding_provider=embedding_provider,
             )
             if canon_store is not None
+            else None
+        )
+        self._style_retriever: StyleExemplarRetriever | None = (
+            StyleExemplarRetriever(
+                config=cfg.pipeline.context_budget.style_exemplar_rag,
+                style_store=style_store,
+                embedding_provider=embedding_provider,
+            )
+            if style_store is not None
             else None
         )
         self._context = ContextOrchestrator(
@@ -142,10 +167,14 @@ class TurnOrchestrator:
         cfg = self._assets.reload()
         self._pre_gate.update_config(cfg)
         self._time_delta.update_config(cfg.pipeline.temporal_hook)
+        self._willingness.update_config(cfg.pipeline.group_chat)
         self._router.update_config(cfg)
         self._lorebook.update_config(cfg.pipeline.context_budget.lorebook)
+        self._relationships.update_config(cfg.pipeline.context_budget.relationships)
         if self._canon_retriever is not None:
             self._canon_retriever.update_config(cfg.pipeline.context_budget.canon_story_rag)
+        if self._style_retriever is not None:
+            self._style_retriever.update_config(cfg.pipeline.context_budget.style_exemplar_rag)
         self._context.update_config(
             budget_config=cfg.pipeline.context_budget,
             dialogue_template=self._assets.get_prompt_template("dialogue_generator"),
@@ -186,6 +215,7 @@ class TurnOrchestrator:
         is_disconnected: Callable[[], Awaitable[bool]] | None = None,
         now: datetime | None = None,
         disconnected: asyncio.Event | None = None,
+        group_context: GroupContext | None = None,
     ) -> AsyncIterator[StreamEvent]:
         with self.reserve_session(session_id):
             async for evt in self._run_turn_inner(
@@ -194,6 +224,7 @@ class TurnOrchestrator:
                 is_disconnected=is_disconnected,
                 now=now,
                 disconnected=disconnected,
+                group_context=group_context,
             ):
                 yield evt
 
@@ -205,6 +236,7 @@ class TurnOrchestrator:
         is_disconnected: Callable[[], Awaitable[bool]] | None,
         now: datetime | None,
         disconnected: asyncio.Event | None,
+        group_context: GroupContext | None = None,
     ) -> AsyncIterator[StreamEvent]:
         t_start = time.perf_counter()
         current_time = self._time_delta.local_time(now or utc_now())
@@ -212,6 +244,7 @@ class TurnOrchestrator:
         state = await self._store.get_state(session_id)
         card: CharacterCard = self._assets.get_character_card(state.character_id)
         lorebook = self._assets.get_lorebook(state.character_id)
+        relationships_pack = self._assets.get_relationships(state.character_id)
         pre_turn_snapshot = state.model_dump(mode="json")
 
         # Layer 1: Pre-Gate, Time-Delta Hook, Lane Router
@@ -247,6 +280,28 @@ class TurnOrchestrator:
             )
             if vec_candidates:
                 top1_cosine = vec_candidates[0][1]
+
+        # Layer 1 Group-Chat Reply Willingness Gate (only active in mode="group")
+        willingness_payload: dict[str, Any] | None = None
+        if group_context is not None and group_context.mode == "group":
+            quick_lore = self._lorebook.retrieve(
+                lorebook=lorebook, state=working_state, query=pre_res.sanitized_input
+            )
+            quick_rel = self._relationships.retrieve(
+                pack=relationships_pack, state=working_state, query=pre_res.sanitized_input
+            )
+            decision = self._willingness.evaluate(
+                card=card,
+                text=pre_res.sanitized_input,
+                group_context=group_context,
+                lorebook_hit_count=len(quick_lore) + len(quick_rel),
+                embedding_top1_cosine=top1_cosine,
+                now=current_time,
+            )
+            willingness_payload = decision.model_dump(mode="json")
+            if not decision.should_reply:
+                yield StreamEvent(event="reply_skipped", data=willingness_payload)
+                return
 
         route = self._router.route(
             pre_gate=pre_res,
@@ -301,6 +356,13 @@ class TurnOrchestrator:
             else []
         )
         lore_titles = [e.title for e in lore_hits]
+        rel_hits: list[RelationshipEntry] = (
+            self._relationships.retrieve(
+                pack=relationships_pack, state=working_state, query=query
+            )
+            if not pre_res.deflect_in_character and route.intent != "meta_attack"
+            else []
+        )
         profile_slots: list[UserProfileSlot] = []
         milestones: list[Milestone] = []
         if self._mem is not None:
@@ -311,6 +373,7 @@ class TurnOrchestrator:
         episodic_hits: list[MemorySnippet] = []
         rag_metrics = RagRetrievalMetrics(
             lorebook_hits=lore_titles,
+            relationship_hits=[r.target_name for r in rel_hits],
             embedding_top1_cosine=round(top1_cosine or 0.0, 4),
         )
         want_canon = (
@@ -320,7 +383,17 @@ class TurnOrchestrator:
             and route.intent != "meta_attack"
             and not phatic
         )
-        if query_vector is None and self._embed is not None and (route.need_episodic_rag or want_canon):
+        want_style = (
+            self._style_retriever is not None
+            and cfg.pipeline.context_budget.style_exemplar_rag.enabled
+            and not pre_res.deflect_in_character
+            and route.intent != "meta_attack"
+        )
+        if (
+            query_vector is None
+            and self._embed is not None
+            and (route.need_episodic_rag or want_canon or want_style)
+        ):
             query_vector = await self._embed.embed_query(query)
 
         if self._hybrid_rag is not None and route.need_episodic_rag:
@@ -352,7 +425,23 @@ class TurnOrchestrator:
                 query=query,
                 precomputed_query_vector=query_vector,
             )
+            if rel_hits and re.search(cfg.gates.relationship_origin_question, query):
+                canon_hits = filter_canon_hits_for_relationship_query(canon_hits, rel_hits)
+                kept_ids = {ep.id for ep in canon_hits}
+                canon_hit_traces = [tr for tr in canon_hit_traces if tr.episode_id in kept_ids]
             rag_metrics.canon_story_hits = canon_hit_traces
+
+        # Dynamic Style Few-Shot RAG (reuses same query_vector; zero duplicate compute)
+        style_hits: list[StyleExemplar] = []
+        style_hit_traces: list[StyleHitTrace] = []
+        if want_style and self._style_retriever is not None:
+            style_hits, style_hit_traces = await self._style_retriever.retrieve_with_metrics(
+                character_id=card.id,
+                state=working_state,
+                query=query,
+                precomputed_query_vector=query_vector,
+            )
+            rag_metrics.style_exemplar_hits = style_hit_traces
 
         # Consume-Once next_turn_anchor check
         active_anchor = ""
@@ -376,6 +465,9 @@ class TurnOrchestrator:
                 card=card, state=working_state, history=history, user_input=pre_res.sanitized_input,
                 time_delta=td_info, time_delta_text=td_text, execution_path=route.execution_path,
                 lorebook_hits=lore_hits, episodic_hits=episodic_hits, canon_hits=canon_hits,
+                relationship_hits=rel_hits,
+                style_hits=style_hits, group_context=group_context,
+                max_recent_group_messages=cfg.pipeline.group_chat.max_recent_group_messages,
                 deflect_in_character=pre_res.deflect_in_character or route.intent == "meta_attack",
                 next_turn_anchor=active_anchor, profile_slots=profile_slots, milestones=milestones,
                 retry_feedback=feedback, observations=observations, now=current_time,
@@ -592,6 +684,12 @@ class TurnOrchestrator:
             break
 
         l3_l4_ms = int((time.perf_counter() - t_l3) * 1000)
+        output_bubbles = split_reply_bubbles(final_body, cfg.pipeline.output_bubbles)
+        if not aborted and output_bubbles:
+            yield StreamEvent(
+                event="bubbles",
+                data={"bubbles": [b.model_dump(mode="json") for b in output_bubbles]},
+            )
         new_turn_index = working_state.turn_count + 1
         assistant_stored = f"[expr:{final_expr}]{strip_thought_tags(final_body)}"
 
@@ -648,6 +746,8 @@ class TurnOrchestrator:
             ),
             cache_metrics=cache_metrics,
             final_output=final_body,
+            group_willingness=willingness_payload,
+            output_bubbles=output_bubbles,
             latency_ms=LatencyMetrics(
                 total=total_ms,
                 layer1=l1_ms,

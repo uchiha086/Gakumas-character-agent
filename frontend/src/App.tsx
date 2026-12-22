@@ -23,7 +23,10 @@ import type {
   CharacterInfo,
   CharacterState,
   ChatBubble,
+  GroupContext,
   MemoriesResponse,
+  OutputBubble,
+  ReplySkippedEvent,
   SessionSummary,
   TurnMessage,
   TurnTrace,
@@ -63,6 +66,7 @@ function hydrateBubbles(msgs: TurnMessage[], traces: TurnTrace[]): ChatBubble[] 
       thought: trace?.inner_monologue || undefined,
       replaced: Boolean(trace?.streaming_buffer_gate?.post_flush_violation),
       aborted: m.aborted,
+      bubbles: trace?.output_bubbles && trace.output_bubbles.length > 0 ? trace.output_bubbles : undefined,
     };
   });
 }
@@ -83,13 +87,36 @@ export function App() {
     "connected" | "reconnecting" | "closed"
   >("closed");
   const [streaming, setStreaming] = useState(false);
+  const [typingIndicator, setTypingIndicator] = useState(false);
+  const [chatMode, setChatMode] = useState<"dm" | "group">("dm");
+  const [multiBubble, setMultiBubble] = useState(true);
+  const [speakerName, setSpeakerName] = useState("制作人");
+  const [mentionedBot, setMentionedBot] = useState(false);
+  const [forceReply, setForceReply] = useState(false);
   const [activePath, setActivePath] = useState<string | null>(null);
   const [toast, setToast] = useState<string>("");
 
   const abortRef = useRef<AbortController | null>(null);
+  const bubbleTimersRef = useRef<number[]>([]);
   const generation = useRef(0);
   const refresh = useRef(0);
+
+  const clearBubbleTimers = useCallback(() => {
+    for (const id of bubbleTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    bubbleTimersRef.current = [];
+    setTypingIndicator(false);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearBubbleTimers();
+    };
+  }, [clearBubbleTimers]);
+
   const chooseSession = (id: string) => {
+    clearBubbleTimers();
     generation.current++;
     refresh.current++;
     abortRef.current = null;
@@ -243,6 +270,7 @@ export function App() {
 
   const runStream = async (mode: "send" | "regenerate", userText = "") => {
     if (!selectedSessionId || streaming) return;
+    clearBubbleTimers();
     const ctrl = new AbortController();
     const epoch = generation.current;
     const current = () => generation.current === epoch && abortRef.current === ctrl;
@@ -251,11 +279,41 @@ export function App() {
 
     const turnIdx = mode === "send" ? (state?.turn_count ?? 0) + 1 : state?.turn_count ?? 1;
     const assistantId = `stream-${Date.now()}`;
+    const activeChar = characters.find((c) => c.id === state?.character_id) ?? characters[0] ?? null;
+
+    let groupContext: GroupContext | undefined;
+    if (mode === "send" && chatMode === "group") {
+      const recentMessages = bubbles
+        .filter((b) => !b.skipped && !b.streaming && b.content.trim())
+        .slice(-12)
+        .map((b) => ({
+          speaker_id: b.role === "assistant" ? (activeChar?.id ?? "bot") : (b.speakerName ?? speakerName),
+          speaker_name: b.role === "assistant" ? (activeChar?.name ?? "角色") : (b.speakerName ?? speakerName),
+          content: b.content,
+          timestamp: new Date().toISOString(),
+          is_bot: b.role === "assistant",
+        }));
+      groupContext = {
+        mode: "group",
+        group_name: "调试模拟群",
+        speaker_id: speakerName || "user",
+        speaker_name: speakerName || "群友",
+        mentioned_bot: mentionedBot,
+        force_reply: forceReply,
+        recent_messages: recentMessages,
+      };
+    }
 
     if (mode === "send") {
       setBubbles((prev) => [
         ...prev,
-        { id: `u-tmp-${Date.now()}`, turnIndex: turnIdx, role: "user", content: userText },
+        {
+          id: `u-tmp-${Date.now()}`,
+          turnIndex: turnIdx,
+          role: "user",
+          content: userText,
+          speakerName: chatMode === "group" ? (speakerName || "群友") : undefined,
+        },
         { id: assistantId, turnIndex: turnIdx, role: "assistant", content: "", streaming: true },
       ]);
     } else {
@@ -267,6 +325,9 @@ export function App() {
         ];
       });
     }
+
+    let skippedReply = false;
+    let delayedReveal = false;
 
     const handlers = {
       onStageUpdate: (d: Record<string, unknown>) => {
@@ -302,12 +363,68 @@ export function App() {
           ),
         );
       },
+      onBubbles: (items: OutputBubble[]) => {
+        if (!current() || !items || items.length === 0) return;
+        if (!multiBubble || items.length === 1) {
+          setBubbles((prev) =>
+            prev.map((b) => (b.id === assistantId ? { ...b, bubbles: items } : b)),
+          );
+          return;
+        }
+        delayedReveal = true;
+        setBubbles((prev) =>
+          prev.map((b) => (b.id === assistantId ? { ...b, bubbles: [items[0]] } : b)),
+        );
+        let accDelay = 0;
+        for (let i = 1; i < items.length; i++) {
+          const seg = items[i];
+          const delay = Math.max(250, seg.delay_ms || 600);
+          accDelay += delay;
+          const isLast = i === items.length - 1;
+          setTypingIndicator(true);
+          const tid = window.setTimeout(() => {
+            if (generation.current !== epoch) return;
+            setBubbles((prev) =>
+              prev.map((b) =>
+                b.id === assistantId
+                  ? { ...b, bubbles: items.slice(0, i + 1) }
+                  : b,
+              ),
+            );
+            if (isLast) {
+              setTypingIndicator(false);
+            }
+          }, accDelay);
+          bubbleTimersRef.current.push(tid);
+        }
+      },
+      onReplySkipped: (data: ReplySkippedEvent) => {
+        if (!current()) return;
+        skippedReply = true;
+        setBubbles((prev) =>
+          prev
+            .filter((b) => b.id !== assistantId)
+            .concat({
+              id: `skip-${Date.now()}`,
+              turnIndex: turnIdx,
+              role: "assistant",
+              content: `潜伏未插嘴 · score=${data.score.toFixed(2)} · ${data.reason}`,
+              skipped: true,
+              skipReason: data.reason,
+            }),
+        );
+      },
       onTraceComplete: (trace: TurnTrace) => {
         if (!current()) return;
         setBubbles((prev) =>
           prev.map((b) =>
             b.id === assistantId
-              ? { ...b, turnIndex: trace.turn_index, streaming: false, aborted: trace.aborted }
+              ? {
+                  ...b,
+                  turnIndex: trace.turn_index,
+                  streaming: false,
+                  aborted: trace.aborted,
+                }
               : b,
           ),
         );
@@ -318,12 +435,25 @@ export function App() {
 
     try {
       if (mode === "send") {
-        await streamTurn(selectedSessionId, userText, handlers, ctrl.signal);
+        await streamTurn(selectedSessionId, userText, handlers, ctrl.signal, groupContext);
       } else {
         await streamRegenerate(selectedSessionId, handlers, ctrl.signal);
       }
-      if (!current()) return;
-      await hydrateSession(selectedSessionId);
+      if (!current() || skippedReply) return;
+      if (!delayedReveal) {
+        await hydrateSession(selectedSessionId);
+      } else {
+        const [st, trs, mems] = await Promise.all([
+          fetchState(selectedSessionId),
+          fetchTraces(selectedSessionId),
+          fetchMemories(selectedSessionId),
+        ]);
+        if (current()) {
+          setState(st);
+          setTraces(trs);
+          setMemories(mems);
+        }
+      }
       const updated = await fetchSessions();
       if (current()) setSessions(updated);
     } catch (err) {
@@ -331,6 +461,7 @@ export function App() {
       if (!(err instanceof DOMException && err.name === "AbortError")) {
         showToast(err instanceof Error ? err.message : "流式请求失败");
       } else {
+        clearBubbleTimers();
         setBubbles((prev) =>
           prev.map((b) => (b.id === assistantId ? { ...b, streaming: false, aborted: true } : b)),
         );
@@ -452,6 +583,17 @@ export function App() {
           bubbles={bubbles}
           activePath={activePath}
           streaming={streaming}
+          typingIndicator={typingIndicator}
+          chatMode={chatMode}
+          multiBubble={multiBubble}
+          speakerName={speakerName}
+          mentionedBot={mentionedBot}
+          forceReply={forceReply}
+          onChangeChatMode={setChatMode}
+          onChangeMultiBubble={setMultiBubble}
+          onChangeSpeakerName={setSpeakerName}
+          onChangeMentionedBot={setMentionedBot}
+          onChangeForceReply={setForceReply}
           onSend={(text) => runStream("send", text)}
           onStop={() => abortRef.current?.abort()}
           onRegenerate={() => runStream("regenerate")}

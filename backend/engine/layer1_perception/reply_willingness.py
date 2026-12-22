@@ -1,0 +1,140 @@
+"""Layer 1 pure-engine multi-user group-chat Reply Willingness Gate.
+
+Decides whether the character should speak in a group chat turn based on:
+  - @mention / character name match
+  - direct reply to the character
+  - topic relevance (lorebook hits + local embedding cosine)
+  - active conversation continuation window
+  - trailing consecutive bot message cooldown penalty
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from backend.engine.shared.config import GroupChatConfig
+from backend.engine.shared.models import CharacterCard, GroupContext, WillingnessDecision
+
+_ENGAGEMENT_CUES = ("?", "？", "谁", "大家", "有人", "要不要", "怎么样", "推荐", "帮我")
+
+
+class ReplyWillingnessGate:
+    def __init__(self, config: GroupChatConfig) -> None:
+        self._config = config
+
+    def update_config(self, config: GroupChatConfig) -> None:
+        self._config = config
+
+    def evaluate(
+        self,
+        *,
+        card: CharacterCard,
+        text: str,
+        group_context: GroupContext | None,
+        lorebook_hit_count: int = 0,
+        embedding_top1_cosine: float | None = None,
+        now: datetime | None = None,
+    ) -> WillingnessDecision:
+        if group_context is None or group_context.mode != "group" or not self._config.enabled:
+            return WillingnessDecision(should_reply=True, score=1.0, reason="dm_mode")
+
+        if group_context.force_reply:
+            return WillingnessDecision(should_reply=True, score=1.0, reason="force_reply")
+
+        cfg = self._config
+        cleaned = text.strip()
+        short_name = card.name[-2:] if len(card.name) >= 2 else card.name
+        mentioned = group_context.mentioned_bot or (
+            bool(card.name) and card.name in cleaned
+        ) or (bool(short_name) and len(short_name) >= 2 and short_name in cleaned)
+
+        if mentioned:
+            score = min(1.0, max(0.0, cfg.mention_score))
+            return WillingnessDecision(should_reply=True, score=round(score, 4), reason="mentioned")
+
+        # Count trailing consecutive bot messages for anti-spam cooldown
+        trailing_bot_turns = 0
+        last_bot_ts: datetime | None = None
+        for msg in reversed(group_context.recent_messages):
+            if msg.is_bot:
+                trailing_bot_turns += 1
+                if last_bot_ts is None and msg.timestamp:
+                    try:
+                        parsed_ts = datetime.fromisoformat(msg.timestamp.replace("Z", "+00:00"))
+                        last_bot_ts = parsed_ts
+                    except ValueError:
+                        last_bot_ts = None
+            else:
+                if last_bot_ts is not None:
+                    break
+                # Continue scanning just in case bot spoke earlier in window
+                break
+
+        # Find most recent bot timestamp even if a human message followed it
+        if last_bot_ts is None:
+            for msg in reversed(group_context.recent_messages):
+                if msg.is_bot and msg.timestamp:
+                    try:
+                        last_bot_ts = datetime.fromisoformat(msg.timestamp.replace("Z", "+00:00"))
+                    except ValueError:
+                        last_bot_ts = None
+                    break
+
+        cooldown = cfg.cooldown_penalty if trailing_bot_turns >= cfg.cooldown_consecutive_bot_turns else 0.0
+
+        reply_target = group_context.reply_to_speaker.strip()
+        if reply_target and (reply_target == card.name or (len(short_name) >= 2 and reply_target == short_name)):
+            score = max(0.0, min(1.0, cfg.direct_reply_score - cooldown * 0.5))
+            return WillingnessDecision(
+                should_reply=score >= cfg.reply_threshold,
+                score=round(score, 4),
+                reason="direct_reply" if score >= cfg.reply_threshold else "direct_reply_cooled",
+            )
+
+        # Compute organic group engagement score
+        reasons: list[str] = []
+        cos_signal = max(0.0, (embedding_top1_cosine or 0.0) - 0.35)
+        raw_topic = min(1.0, lorebook_hit_count * 0.5 + cos_signal)
+        topic_contrib = raw_topic * cfg.topic_relevance_weight
+        score = topic_contrib
+        if topic_contrib >= 0.12:
+            reasons.append("topic_match")
+
+        in_continuation = False
+        if last_bot_ts is not None and now is not None and cfg.continuation_window_seconds > 0:
+            try:
+                if last_bot_ts.tzinfo is not None and now.tzinfo is None:
+                    delta_sec = abs((now.replace(tzinfo=last_bot_ts.tzinfo) - last_bot_ts).total_seconds())
+                elif last_bot_ts.tzinfo is None and now.tzinfo is not None:
+                    delta_sec = abs((now - last_bot_ts.replace(tzinfo=now.tzinfo)).total_seconds())
+                else:
+                    delta_sec = abs((now - last_bot_ts).total_seconds())
+                in_continuation = delta_sec <= cfg.continuation_window_seconds
+            except TypeError:
+                in_continuation = False
+        elif any(m.is_bot for m in group_context.recent_messages[-2:]):
+            in_continuation = True
+
+        if in_continuation and not reply_target:
+            score += cfg.continuation_bonus
+            reasons.append("continuation")
+
+        if any(cue in cleaned for cue in _ENGAGEMENT_CUES) and not reply_target:
+            score += 0.15
+            reasons.append("open_cue")
+
+        if cooldown > 0.0:
+            score -= cooldown
+            reasons.append("cooldown")
+
+        final_score = round(max(0.0, min(1.0, score)), 4)
+        should_reply = final_score >= cfg.reply_threshold
+        if not reasons:
+            reason_str = "low_relevance"
+        else:
+            reason_str = "+".join(reasons)
+        return WillingnessDecision(
+            should_reply=should_reply,
+            score=final_score,
+            reason=reason_str if should_reply else f"skipped:{reason_str}",
+        )

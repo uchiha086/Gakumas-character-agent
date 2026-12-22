@@ -118,6 +118,11 @@ context_budget:
     max_entries: 3
     case_sensitive: false
     respect_stage_gates: true
+  relationships:
+    enabled: true
+    max_entries: 3
+    case_sensitive: false
+    respect_stage_gates: true
   user_profile_slots:
     max_slots: 12
     max_value_chars: 50                  # 防存储型 Prompt 注入
@@ -146,6 +151,34 @@ context_budget:
     lexical_min_cosine_floor: 0.53       # jieba 词法命中时放宽的语义下限（P4实测词法闲聊最高0.5190）
     rrf_k: 60
     respect_stage_gates: true
+  style_exemplar_rag:
+    enabled: true
+    top_k: 3
+    min_semantic_similarity: 0.45        # 动态口语语感范例库：复用 Layer 1 单次 embed_query
+    lexical_min_cosine_floor: 0.38
+    rrf_k: 60
+
+# P4.5: 多人群聊回复意愿门控与防刷屏冷却（仅 mode="group" 生效）
+group_chat:
+  enabled: true
+  reply_threshold: 0.55
+  mention_score: 1.0
+  direct_reply_score: 0.90
+  topic_relevance_weight: 0.45
+  continuation_window_seconds: 120
+  continuation_bonus: 0.30
+  cooldown_consecutive_bot_turns: 3
+  cooldown_penalty: 0.40
+  max_recent_group_messages: 12
+
+# P4.5: 拆条气泡与拟人打字延迟（输出层切分，不破坏流式门禁与单轮落库）
+output_bubbles:
+  enabled: true
+  max_bubbles: 3
+  min_split_chars: 28
+  base_delay_ms: 420
+  per_char_delay_ms: 28
+  max_delay_ms: 1400
 
 # Layer 3: 核心双通道（fast_path / deep_inline）+ 可选 slimmed deep_tool
 agent_loop:

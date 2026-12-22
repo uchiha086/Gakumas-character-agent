@@ -117,6 +117,46 @@ export interface RagHitTrace {
   score: number;
 }
 
+export interface StyleHitTrace {
+  exemplar_id: string;
+  story_id: string;
+  mood_gear: string;
+  raw_cosine: number;
+  lexical_rank: number | null;
+  score: number;
+}
+
+export interface GroupMessageItem {
+  speaker_id?: string;
+  speaker_name: string;
+  content: string;
+  timestamp?: string;
+  reply_to_speaker?: string;
+  is_bot?: boolean;
+}
+
+export interface GroupContext {
+  mode: "dm" | "group";
+  group_name?: string;
+  speaker_id?: string;
+  speaker_name?: string;
+  reply_to_speaker?: string;
+  mentioned_bot?: boolean;
+  force_reply?: boolean;
+  recent_messages: GroupMessageItem[];
+}
+
+export interface OutputBubble {
+  text: string;
+  delay_ms: number;
+}
+
+export interface ReplySkippedEvent {
+  should_reply: boolean;
+  score: number;
+  reason: string;
+}
+
 export interface RagRetrievalMetrics {
   lorebook_hits: string[];
   bm25_hits: string[];
@@ -124,6 +164,7 @@ export interface RagRetrievalMetrics {
   fusion_method: string;
   episodic_hits: RagHitTrace[];
   dropped_below_threshold: number;
+  style_exemplar_hits?: StyleHitTrace[];
 }
 
 export interface TurnTrace {
@@ -162,6 +203,8 @@ export interface TurnTrace {
   post_gate: PostGateMetrics;
   cache_metrics: CacheMetrics;
   final_output: string;
+  group_willingness?: ReplySkippedEvent | null;
+  output_bubbles?: OutputBubble[];
   latency_ms: LatencyMetrics;
 }
 
@@ -256,4 +299,8 @@ export interface ChatBubble {
   replaced?: boolean;
   aborted?: boolean;
   streaming?: boolean;
+  speakerName?: string;
+  skipped?: boolean;
+  skipReason?: string;
+  bubbles?: OutputBubble[];
 }

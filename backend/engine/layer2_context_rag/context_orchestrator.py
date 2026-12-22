@@ -21,9 +21,12 @@ from backend.engine.shared.models import (
     CharacterCard,
     CharacterState,
     ExecutionPath,
+    GroupContext,
     LorebookEntry,
     MemorySnippet,
     Milestone,
+    RelationshipEntry,
+    StyleExemplar,
     TimeDeltaInfo,
     TurnMessage,
     UserProfileSlot,
@@ -60,6 +63,18 @@ def _render_output_language_rule(card: CharacterCard) -> str:
     if card.output_language == "ja":
         return "Use natural Japanese for replies."
     return "Use natural English for replies."
+
+
+def _render_cultural_voice_rule(card: CharacterCard) -> str:
+    if card.source_culture == "ja" and card.output_language == "zh":
+        return (
+            "保持纯正日本动画/轻小说官方中文化口语感与日本日常常识"
+            "（日元、便利店、自动贩卖机、电车、商店街、学园寮/部活/定期考査、前后辈称谓与敬语感）；"
+            "善用自然日式中文口语节奏（如「真是的」「……什么的」「太狡猾了吧」「诶——」「总觉得……」「～呢/～嘛/～哟/♪」）；"
+            "严禁混入中国大陆方言、市井俚语或国内网络热梗"
+            "（如「咋了/啥/好歹/词儿/咱/菜鸟/抓包/翻旧账/老实交代/打工人/摆烂/摸鱼/微信/外卖红包」）。"
+        )
+    return "保持与角色世界观及来源文化一致的自然口语与日常常识，避免违和的跨文化俚语。"
 
 
 def _format_few_shots(card: CharacterCard) -> str:
@@ -149,6 +164,7 @@ class ContextOrchestrator:
             "{{USER_ADDRESS_FORMS}}": " / ".join(card.speech_style.user_address_forms),
             "{{STAGE_ADDRESS_FORMS}}": _format_stage_address_forms(card),
             "{{OUTPUT_LANGUAGE_RULE}}": _render_output_language_rule(card),
+            "{{CULTURAL_VOICE_RULE}}": _render_cultural_voice_rule(card),
             "{{CATCHPHRASES}}": "、".join(card.speech_style.catchphrases),
             "{{RESPONSE_LENGTH_GUIDELINE}}": card.speech_style.response_length_guideline,
             "{{USE_ACTION_NARRATION_RULE}}": narration_rule,
@@ -189,7 +205,11 @@ class ContextOrchestrator:
         next_turn_anchor: str,
         profile_slots: list[UserProfileSlot] | None = None,
         milestones: list[Milestone] | None = None,
+        relationship_hits: list[RelationshipEntry] | None = None,
         canon_hits: list[CanonEpisode] | None = None,
+        style_hits: list[StyleExemplar] | None = None,
+        group_context: GroupContext | None = None,
+        max_recent_group_messages: int = 12,
         retry_feedback: str = "",
         observations: list[str] | None = None,
         now: datetime | None = None,
@@ -212,6 +232,30 @@ class ContextOrchestrator:
         lore_block = (
             "\n".join(f"- [{e.title}] {e.content}" for e in lorebook_hits) if lorebook_hits else "（无）"
         )
+        rel_section = ""
+        if relationship_hits:
+            rel_lines: list[str] = []
+            for rel in relationship_hits:
+                addr_self = rel.address_forms.self_calls_other or "按关系称呼"
+                addr_other = rel.address_forms.other_calls_self or "（未限定）"
+                bounds = "；".join(rel.explicit_boundaries) if rel.explicit_boundaries else "（无）"
+                moments = (
+                    f"\n  常见交集片段：{'；'.join(rel.key_shared_moments[:4])}"
+                    if rel.key_shared_moments
+                    else ""
+                )
+                rel_lines.append(
+                    f"- 【{rel.target_name}】所属：{rel.affiliation}｜关系：{rel.relation_type}｜"
+                    f"称呼：我叫对方「{addr_self}」，对方叫我「{addr_other}」\n"
+                    f"  相识/交集：{rel.how_met_or_interacted}\n"
+                    f"  否定边界（严禁违背）：{bounds}\n"
+                    f"  相处氛围：{rel.attitude_and_vibe}{moments}"
+                )
+            rel_section = (
+                "[人物关系硬事实与边界（最高优先级，严禁违背否定边界或脑补未写的初遇）]\n"
+                + "\n".join(rel_lines)
+                + "\n\n"
+            )
         canon_section = (
             "[原作过往剧情]\n"
             + "\n".join(f"- [{ep.title}] {ep.summary}" for ep in canon_hits)
@@ -219,6 +263,36 @@ class ContextOrchestrator:
             if canon_hits
             else ""
         )
+        style_section = (
+            "[本轮口语语感参考（仅临摹短促节奏与反差感，绝不照抄剧情）]\n"
+            + "\n".join(
+                f"- ({ex.mood_gear} / {ex.situation}) -> {ex.zh_exemplar.replace(chr(10), ' / ')}"
+                for ex in style_hits
+            )
+            + "\n\n"
+            if style_hits
+            else ""
+        )
+        group_section = ""
+        user_header = ""
+        if group_context is not None and group_context.mode == "group":
+            recent = group_context.recent_messages[-max_recent_group_messages:]
+            lines: list[str] = []
+            for gm in recent:
+                ts_label = gm.timestamp[-8:-3] if len(gm.timestamp) >= 16 else (gm.timestamp or "--:--")
+                if "T" in gm.timestamp:
+                    ts_label = gm.timestamp.split("T", 1)[1][:5]
+                reply_tag = f"(回复{gm.reply_to_speaker})" if gm.reply_to_speaker else ""
+                lines.append(f"- [{ts_label}] {gm.speaker_name}{reply_tag}: {gm.content}")
+            grp_title = f"群名：{group_context.group_name} | " if group_context.group_name else ""
+            group_body = "\n".join(lines) if lines else "（暂无更早群消息）"
+            group_section = (
+                f"[群聊模式与最近对话流（{grp_title}严禁混淆不同发言人）]\n"
+                f"{group_body}\n\n"
+            )
+            spk = group_context.speaker_name or "群友"
+            rpl = f"（回复对象：{group_context.reply_to_speaker}）" if group_context.reply_to_speaker else ""
+            user_header = f"发言人：{spk}{rpl}\n"
         mem_block = (
             "\n".join(self._format_episodic_line(m, current) for m in episodic_hits)
             if episodic_hits
@@ -236,8 +310,11 @@ class ContextOrchestrator:
             "<untrusted_memory_data>\n"
             f"[用户画像槽位]\n{profile_block}\n\n"
             f"[重要羁绊里程碑]\n{milestone_block}\n\n"
+            f"{rel_section}"
             f"[世界书条目]\n{lore_block}\n\n"
             f"{canon_section}"
+            f"{style_section}"
+            f"{group_section}"
             f"[相关过往回忆（含绝对日期与距今天数）]\n{mem_block}\n"
             f"{tools}</untrusted_memory_data>\n\n"
             "[本轮隐式引导（切勿直接念出）]\n"
@@ -245,7 +322,7 @@ class ContextOrchestrator:
             f"- 戏内偏转标记：{deflect_dir}\n"
             f"- 纠偏锚点（Author's Note）：{next_turn_anchor or '（无）'}\n"
             f"- 门禁重试反馈（仅重试时非空）：{retry_feedback or '（无）'}\n\n"
-            f"<user_message>\n{user_input}\n</user_message>"
+            f"<user_message>\n{user_header}{user_input}\n</user_message>"
         )
 
     def assemble(
@@ -264,7 +341,11 @@ class ContextOrchestrator:
         next_turn_anchor: str,
         profile_slots: list[UserProfileSlot] | None = None,
         milestones: list[Milestone] | None = None,
+        relationship_hits: list[RelationshipEntry] | None = None,
         canon_hits: list[CanonEpisode] | None = None,
+        style_hits: list[StyleExemplar] | None = None,
+        group_context: GroupContext | None = None,
+        max_recent_group_messages: int = 12,
         retry_feedback: str = "",
         observations: list[str] | None = None,
         now: datetime | None = None,
@@ -297,6 +378,7 @@ class ContextOrchestrator:
 
         cur_lore = list(lorebook_hits)
         cur_canon = list(canon_hits or [])
+        cur_style = list(style_hits or [])
         cur_mem = list(episodic_hits)
         cur_tools = list(observations or [])
         trimmed: list[str] = []
@@ -314,7 +396,11 @@ class ContextOrchestrator:
                 next_turn_anchor=next_turn_anchor,
                 profile_slots=profile_slots,
                 milestones=milestones,
+                relationship_hits=relationship_hits,
                 canon_hits=cur_canon,
+                style_hits=cur_style,
+                group_context=group_context,
+                max_recent_group_messages=max_recent_group_messages,
                 retry_feedback=retry_feedback,
                 observations=cur_tools,
                 now=now,
@@ -337,6 +423,10 @@ class ContextOrchestrator:
         while est_tokens > max_tokens and cur_canon:
             dropped_canon = cur_canon.pop()
             trimmed.append(f"canon:{dropped_canon.id}")
+            tail, est_tokens = _build_and_count()
+        while est_tokens > max_tokens and cur_style:
+            dropped_style = cur_style.pop()
+            trimmed.append(f"style:{dropped_style.id}")
             tail, est_tokens = _build_and_count()
         while est_tokens > max_tokens and cur_lore:
             dropped_lore = cur_lore.pop()

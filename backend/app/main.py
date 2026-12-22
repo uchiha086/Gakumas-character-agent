@@ -41,6 +41,7 @@ from backend.adapters.deepseek_client import DeepSeekLLMClient
 from backend.adapters.embedding_provider import FastEmbedProvider
 from backend.adapters.jieba_tokenizer import PerCharacterJiebaTokenizer
 from backend.adapters.sqlite_store import SQLiteSessionStore
+from backend.adapters.style_store import InMemoryStyleStore
 from backend.engine.orchestrator import TurnOrchestrator
 from backend.engine.replay import ReplayMismatch, ReplayRequest, ReplayUnavailable
 from backend.engine.shared.errors import (
@@ -49,7 +50,12 @@ from backend.engine.shared.errors import (
     SessionConflictError,
     SessionNotFoundError,
 )
-from backend.engine.shared.models import STAGE_ORDER, RelationshipStage, SceneState
+from backend.engine.shared.models import (
+    STAGE_ORDER,
+    GroupContext,
+    RelationshipStage,
+    SceneState,
+)
 from backend.engine.shared.protocols import EmbeddingProviderProtocol, LLMClientProtocol
 
 _STAGE_RANK = {stage: idx for idx, stage in enumerate(STAGE_ORDER)}
@@ -98,6 +104,7 @@ class CreateSessionRequest(BaseModel):
 class ChatStreamRequest(BaseModel):
     session_id: str
     user_input: str = Field(min_length=1)
+    group_context: GroupContext | None = None
 
 
 class RollbackRequest(BaseModel, strict=True):
@@ -141,12 +148,19 @@ def _load_all_jieba_terms(
         for entry in lore.entries:
             terms.append(entry.title)
             terms.extend(entry.triggers)
+        rel_pack = assets.get_relationships(card.id)
+        for rel in rel_pack.entries:
+            terms.append(rel.target_name)
+            terms.extend(a for a in rel.aliases if len(a.strip()) >= 2)
         canon_pack = assets.get_canon_episodes(card.id)
         for ep in canon_pack.episodes:
             terms.append(ep.title)
             terms.extend(ep.entities)
             terms.extend(ep.keywords)
             terms.extend(ep.participants)
+        style_pack = assets.get_style_exemplars(card.id)
+        for ex in style_pack.exemplars:
+            terms.extend(ex.trigger_keywords)
         tokenizer.load_character_terms(card.id, terms)
 
 
@@ -191,6 +205,12 @@ def create_app(
         tokenizer=tokenizer,
         cache_dir=root / cfg.pipeline.embeddings.local_cache_dir,
     )
+    style_store = InMemoryStyleStore(
+        assets=assets,
+        embedding_provider=resolved_embed,
+        tokenizer=tokenizer,
+        cache_dir=root / cfg.pipeline.embeddings.local_cache_dir,
+    )
 
     orchestrator = TurnOrchestrator(
         assets=assets,
@@ -199,6 +219,7 @@ def create_app(
         memory_store=store,
         embedding_provider=resolved_embed,
         canon_store=canon_store,
+        style_store=style_store,
     )
 
     @asynccontextmanager
@@ -209,6 +230,7 @@ def create_app(
                 await resolved_embed.warmup()
                 for card in assets.list_characters():
                     await canon_store.ensure_indexed(card.id)
+                    await style_store.ensure_indexed(card.id)
             except Exception:
                 # Allow server boot even if model download is unavailable offline
                 pass
@@ -302,6 +324,7 @@ def create_app(
                     session_id=req.session_id,
                     user_input=req.user_input,
                     disconnected=disconnected,
+                    group_context=req.group_context,
                 ):
                     yield _format_sse(evt.event, evt.data)
             except SessionConflictError as exc:
@@ -488,6 +511,7 @@ def create_app(
             orchestrator.reload_config()
             _load_all_jieba_terms(assets, tokenizer)
             canon_store.reload_all()
+            style_store.reload_all()
         except ConfigValidationError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {

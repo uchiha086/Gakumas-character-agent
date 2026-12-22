@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://anime-character-agent.local/schemas/style_exemplars.schema.json",
+  "title": "StyleExemplarsPack",
+  "description": "Character-agnostic dynamic style few-shot exemplars distilled strictly from canon scenes (train-only by default).",
+  "type": "object",
+  "required": ["version", "character_id", "split_policy", "exemplars"],
+  "properties": {
+    "version": { "type": "string", "default": "1.0.0" },
+    "character_id": { "type": "string", "minLength": 1 },
+    "split_policy": {
+      "type": "string",
+      "enum": ["train_only", "train_dev", "all"],
+      "default": "train_only"
+    },
+    "exemplars": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/style_exemplar" }
+    }
+  },
+  "$defs": {
+    "style_exemplar": {
+      "type": "object",
+      "required": [
+        "id",
+        "story_id",
+        "mood_gear",
+        "situation",
+        "trigger_keywords",
+        "jp_source",
+        "zh_exemplar",
+        "split",
+        "enabled"
+      ],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "story_id": { "type": "string", "minLength": 1 },
+        "mood_gear": {
+          "type": "string",
+          "enum": [
+            "playful_tease",
+            "flustered_tsukkomi",
+            "casual_banter",
+            "sincere_vulnerable"
+          ]
+        },
+        "situation": { "type": "string", "minLength": 2 },
+        "trigger_keywords": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "jp_source": { "type": "string", "minLength": 1 },
+        "zh_exemplar": { "type": "string", "minLength": 2 },
+        "split": {
+          "type": "string",
+          "enum": ["train", "dev", "blind"]
+        },
+        "enabled": { "type": "boolean", "default": true }
+      }
+    }
+  }
+}

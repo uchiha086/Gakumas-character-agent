@@ -16,6 +16,8 @@ from backend.engine.shared.models import (
     CharacterCard,
     CharacterState,
     Lorebook,
+    RelationshipsPack,
+    StyleExemplarsPack,
 )
 
 
@@ -63,7 +65,9 @@ class FileSystemAssetProvider:
         self._prompts: dict[str, str] = self._load_prompts()
         self._cards: dict[str, CharacterCard] = {}
         self._lorebooks: dict[str, Lorebook] = {}
+        self._relationships: dict[str, RelationshipsPack] = {}
         self._canon_episodes: dict[str, CanonEpisodesPack] = {}
+        self._style_exemplars: dict[str, StyleExemplarsPack] = {}
         self._initial_states: dict[str, CharacterState] = {}
         self._load_characters()
 
@@ -94,7 +98,9 @@ class FileSystemAssetProvider:
         chars_dir = self.root / "characters"
         cards: dict[str, CharacterCard] = {}
         lores: dict[str, Lorebook] = {}
+        rels: dict[str, RelationshipsPack] = {}
         canon_packs: dict[str, CanonEpisodesPack] = {}
+        style_packs: dict[str, StyleExemplarsPack] = {}
         states: dict[str, CharacterState] = {}
         if chars_dir.exists():
             for entry in sorted(chars_dir.iterdir()):
@@ -107,19 +113,33 @@ class FileSystemAssetProvider:
                     continue
                 card = CharacterCard.model_validate(_load_json(card_path))
                 lore = Lorebook.model_validate(_load_json(lore_path))
+                rel_path = entry / "relationships.json"
+                if rel_path.exists():
+                    rel_pack = RelationshipsPack.model_validate(_load_json(rel_path))
+                else:
+                    rel_pack = RelationshipsPack(character_id=card.id)
                 canon_path = entry / "canon_episodes.json"
                 if canon_path.exists():
                     canon_pack = CanonEpisodesPack.model_validate(_load_json(canon_path))
                 else:
                     canon_pack = CanonEpisodesPack(character_id=card.id)
+                style_path = entry / "style_exemplars.json"
+                if style_path.exists():
+                    style_pack = StyleExemplarsPack.model_validate(_load_json(style_path))
+                else:
+                    style_pack = StyleExemplarsPack(character_id=card.id)
                 init_state = CharacterState.model_validate(_load_json(state_path))
                 cards[card.id] = card
                 lores[card.id] = lore
+                rels[card.id] = rel_pack
                 canon_packs[card.id] = canon_pack
+                style_packs[card.id] = style_pack
                 states[card.id] = init_state
         self._cards = cards
         self._lorebooks = lores
+        self._relationships = rels
         self._canon_episodes = canon_packs
+        self._style_exemplars = style_packs
         self._initial_states = states
 
     def get_config(self) -> RuntimeConfig:
@@ -140,10 +160,22 @@ class FileSystemAssetProvider:
             raise CharacterNotFoundError(f"Lorebook for '{character_id}' not found.")
         return lore
 
+    def get_relationships(self, character_id: str) -> RelationshipsPack:
+        pack = self._relationships.get(character_id)
+        if pack is None:
+            return RelationshipsPack(character_id=character_id)
+        return pack
+
     def get_canon_episodes(self, character_id: str) -> CanonEpisodesPack:
         pack = self._canon_episodes.get(character_id)
         if pack is None:
             return CanonEpisodesPack(character_id=character_id)
+        return pack
+
+    def get_style_exemplars(self, character_id: str) -> StyleExemplarsPack:
+        pack = self._style_exemplars.get(character_id)
+        if pack is None:
+            return StyleExemplarsPack(character_id=character_id)
         return pack
 
     def get_initial_state(self, character_id: str, session_id: str) -> CharacterState:

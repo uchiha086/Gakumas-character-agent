@@ -128,6 +128,8 @@ def validate_templates_and_characters(
     char_packs = 0
     if CHARACTERS_DIR.exists():
         canon_val = validators.get("canon_episode.schema.json")
+        rel_val = validators.get("relationships.schema.json")
+        style_val = validators.get("style_exemplars.schema.json")
         for entry in sorted(CHARACTERS_DIR.iterdir()):
             if entry.is_dir() and not entry.name.startswith("."):
                 char_packs += 1
@@ -137,12 +139,28 @@ def validate_templates_and_characters(
                     entry / "initial_state.json",
                     entry / "lorebook.json",
                 )
+                rel_path = entry / "relationships.json"
+                if rel_val and rel_path.exists():
+                    _validate_instance(
+                        _load_json(rel_path),
+                        rel_val,
+                        f"characters/{entry.name}/relationships.json",
+                        errors,
+                    )
                 canon_path = entry / "canon_episodes.json"
                 if canon_val and canon_path.exists():
                     _validate_instance(
                         _load_json(canon_path),
                         canon_val,
                         f"characters/{entry.name}/canon_episodes.json",
+                        errors,
+                    )
+                style_path = entry / "style_exemplars.json"
+                if style_val and style_path.exists():
+                    _validate_instance(
+                        _load_json(style_path),
+                        style_val,
+                        f"characters/{entry.name}/style_exemplars.json",
                         errors,
                     )
     print(f"[INFO] Checked templates + {char_packs} character pack(s)")
@@ -222,7 +240,11 @@ def validate_configs(errors: list[str]) -> None:
             except re.error as exc:
                 errors.append(f"gates.rules.yaml: invalid regex {field}[{idx}] ({pattern!r}): {exc}")
 
-    for field in ("profile_slot_validation.key_regex", "post_gate.expression_tag_regex"):
+    for field in (
+        "profile_slot_validation.key_regex",
+        "post_gate.expression_tag_regex",
+        "relationship_origin_question",
+    ):
         pattern = _get_nested(gates, field)
         if not isinstance(pattern, str) or not pattern:
             errors.append(f"gates.rules.yaml: {field} must be a non-empty regex string")
@@ -365,7 +387,9 @@ def validate_corpora(
                         for p in (
                             char_dir / "character_card.json",
                             char_dir / "lorebook.json",
+                            char_dir / "relationships.json",
                             char_dir / "canon_episodes.json",
+                            char_dir / "style_exemplars.json",
                         )
                         if p.exists()
                     )

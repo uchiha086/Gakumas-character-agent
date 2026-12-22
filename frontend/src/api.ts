@@ -2,8 +2,11 @@ import type {
   AsyncSessionEvent,
   CharacterInfo,
   CharacterState,
+  GroupContext,
   MemoriesResponse,
+  OutputBubble,
   ReplayResult,
+  ReplySkippedEvent,
   SessionSummary,
   TurnMessage,
   TurnTrace,
@@ -91,6 +94,8 @@ export interface StreamHandlers {
   onToken?: (delta: string) => void;
   onGateRetry?: (data: Record<string, unknown>) => void;
   onMessageReplace?: (finalText: string, reason: string) => void;
+  onBubbles?: (bubbles: OutputBubble[]) => void;
+  onReplySkipped?: (data: ReplySkippedEvent) => void;
   onTraceComplete?: (trace: TurnTrace) => void;
   onError?: (message: string) => void;
 }
@@ -164,6 +169,12 @@ async function consumeSseResponse(
           String(parsed.reason ?? ""),
         );
         break;
+      case "bubbles":
+        handlers.onBubbles?.((parsed.bubbles as OutputBubble[]) ?? []);
+        break;
+      case "reply_skipped":
+        handlers.onReplySkipped?.(parsed as unknown as ReplySkippedEvent);
+        break;
       case "trace_complete":
         handlers.onTraceComplete?.(parsed as unknown as TurnTrace);
         break;
@@ -197,13 +208,18 @@ export function streamTurn(
   userInput: string,
   handlers: StreamHandlers,
   signal: AbortSignal,
+  groupContext?: GroupContext,
 ): Promise<void> {
   return consumeSseResponse(
     "/api/chat/stream",
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ session_id: sessionId, user_input: userInput }),
+      body: JSON.stringify({
+        session_id: sessionId,
+        user_input: userInput,
+        ...(groupContext ? { group_context: groupContext } : {}),
+      }),
       signal,
     },
     handlers,

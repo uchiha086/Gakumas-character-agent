@@ -17,7 +17,10 @@ from backend.engine.shared.models import (
     Lorebook,
     MemorySnippet,
     Milestone,
+    RelationshipsPack,
     SessionSummary,
+    StyleExemplar,
+    StyleExemplarsPack,
     ToolCall,
     TurnMessage,
     TurnTrace,
@@ -165,6 +168,28 @@ class CanonStoreProtocol(Protocol):
     def reload_character(self, character_id: str, pack: CanonEpisodesPack) -> None: ...
 
 
+class StyleExemplarStoreProtocol(Protocol):
+    async def ensure_indexed(self, character_id: str) -> None: ...
+
+    async def search_style_vectors(
+        self,
+        character_id: str,
+        query_vector: list[float],
+        *,
+        top_k: int = 20,
+    ) -> list[tuple[StyleExemplar, float]]: ...
+
+    async def search_style_lexical(
+        self,
+        character_id: str,
+        query_text: str,
+        *,
+        top_k: int = 10,
+    ) -> list[str]: ...
+
+    def reload_character(self, character_id: str, pack: StyleExemplarsPack) -> None: ...
+
+
 class AssetProviderProtocol(Protocol):
     def get_config(self) -> RuntimeConfig: ...
 
@@ -174,7 +199,11 @@ class AssetProviderProtocol(Protocol):
 
     def get_lorebook(self, character_id: str) -> Lorebook: ...
 
+    def get_relationships(self, character_id: str) -> RelationshipsPack: ...
+
     def get_canon_episodes(self, character_id: str) -> CanonEpisodesPack: ...
+
+    def get_style_exemplars(self, character_id: str) -> StyleExemplarsPack: ...
 
     def get_initial_state(self, character_id: str, session_id: str) -> CharacterState: ...
 
