@@ -9,31 +9,120 @@ from typing import Any
 
 from backend.adapters.qq_bot.bridge import QQBotBridge
 from backend.adapters.qq_bot.config import QQBotConfig
-from backend.adapters.qq_bot.session_router import QQIncomingMessage
+from backend.adapters.qq_bot.session_router import QQIncomingMessage, QQMention
 
 _LEADING_AT_RE = re.compile(r"^(?:<@!?\w+>|@\S+)")
+_RAW_GROUP_PAYLOADS: OrderedDict[str, dict[str, Any]] = OrderedDict()
+_RAW_PAYLOAD_CACHE_MAX = 512
 
 
-def group_content_mentions_bot(content: str, bot_id: str, bot_name: str) -> bool:
+def _cache_raw_group_payload(payload: dict[str, Any]) -> None:
+    d = payload.get("d")
+    if not isinstance(d, dict):
+        return
+    msg_id = str(d.get("id") or "").strip()
+    if not msg_id:
+        return
+    _RAW_GROUP_PAYLOADS[msg_id] = d
+    _RAW_GROUP_PAYLOADS.move_to_end(msg_id)
+    while len(_RAW_GROUP_PAYLOADS) > _RAW_PAYLOAD_CACHE_MAX:
+        _RAW_GROUP_PAYLOADS.popitem(last=False)
+
+
+def _extract_raw_mentions(raw_payload: dict[str, Any] | None) -> list[dict[str, Any]]:
+    if not isinstance(raw_payload, dict):
+        return []
+    raw_list = raw_payload.get("mentions")
+    if not isinstance(raw_list, list):
+        return []
+    return [dict(item) for item in raw_list if isinstance(item, dict)]
+
+
+def extract_botpy_mentions(
+    message: Any, raw_payload: dict[str, Any] | None = None
+) -> list[QQMention]:
+    """Extract QQ mentions, preferring raw WS payload d.mentions over botpy's lossy _User."""
+    raw_mentions: Any = None
+    if isinstance(raw_payload, dict):
+        candidate = raw_payload.get("mentions")
+        if isinstance(candidate, list) and candidate:
+            raw_mentions = candidate
+    if raw_mentions is None:
+        raw_mentions = getattr(message, "mentions", None)
+    if not raw_mentions:
+        return []
+    result: list[QQMention] = []
+    for item in raw_mentions:
+        if isinstance(item, dict):
+            openid = str(
+                item.get("id")
+                or item.get("member_openid")
+                or item.get("user_openid")
+                or item.get("union_openid")
+                or item.get("openid")
+                or ""
+            ).strip()
+            name = str(item.get("username") or item.get("nick") or item.get("name") or "").strip()
+            is_bot = bool(item.get("bot") if "bot" in item else item.get("is_bot", False))
+        else:
+            openid = str(
+                getattr(item, "id", None)
+                or getattr(item, "member_openid", None)
+                or getattr(item, "user_openid", None)
+                or getattr(item, "union_openid", None)
+                or getattr(item, "openid", None)
+                or ""
+            ).strip()
+            name = str(
+                getattr(item, "username", None)
+                or getattr(item, "nick", None)
+                or getattr(item, "name", None)
+                or ""
+            ).strip()
+            is_bot = bool(
+                getattr(item, "bot", None)
+                if hasattr(item, "bot")
+                else getattr(item, "is_bot", False)
+            )
+        if openid or name:
+            result.append(QQMention(openid=openid, name=name, is_bot=is_bot))
+    return result
+
+
+def group_content_mentions_bot(
+    content: str,
+    bot_id: str,
+    bot_name: str,
+    mentions: list[QQMention] | None = None,
+) -> bool:
     """Detect @-bot mentions in full-reception GROUP_MESSAGE_CREATE content.
 
-    Exact bot markup / @name matches win; a leading @ placeholder or @name whose
-    target cannot be verified is also treated as a mention so @-replies keep
-    working across client markup variants (plain group chatter stays ignored).
+    When structured ``mentions`` are present, only treat the message as mentioning
+    us if one entry matches ``bot_id`` or ``bot_name`` (never mistake @someone_else
+    for @bot). When ``mentions`` are absent, match explicit bot markup/@name when
+    bot identity is known; only fall back to ``_LEADING_AT_RE`` if both are empty.
     """
+    if mentions:
+        return any(
+            (bool(bot_id) and m.openid == bot_id) or (bool(bot_name) and m.name == bot_name)
+            for m in mentions
+        )
     text = content.strip()
     if bot_id and re.search(rf"<@!?{re.escape(bot_id)}>", text):
         return True
-    if bot_name and text.startswith(f"@{bot_name}"):
+    if bot_name and re.search(rf"@{re.escape(bot_name)}(?:\s|$)", text):
         return True
+    if bot_id or bot_name:
+        return False
     return bool(_LEADING_AT_RE.match(text))
 
 
 class BotpyReplySender:
-    """Sends passive text replies via official botpy API with incrementing msg_seq."""
+    """Sends group/C2C replies via official botpy API with optional auto-@ avoidance."""
 
-    def __init__(self, api: Any) -> None:
+    def __init__(self, api: Any, config: QQBotConfig | None = None) -> None:
         self._api = api
+        self._config = config
 
     async def send_reply(self, msg: QQIncomingMessage, text: str, msg_seq: int) -> None:
         if msg.channel_type == "c2c":
@@ -44,14 +133,28 @@ class BotpyReplySender:
                 msg_seq=msg_seq,
                 content=text,
             )
-        else:
-            await self._api.post_group_message(
-                group_openid=msg.group_openid,
-                msg_type=0,
-                msg_id=msg.msg_id,
-                msg_seq=msg_seq,
-                content=text,
-            )
+            return
+        avoid_at = bool(self._config.avoid_group_at_reply) if self._config is not None else False
+        if avoid_at:
+            try:
+                # Omit msg_id/msg_seq so QQ client does not force-prepend @sender.
+                await self._api.post_group_message(
+                    group_openid=msg.group_openid,
+                    msg_type=0,
+                    content=text,
+                )
+                return
+            except Exception as exc:
+                print(
+                    f"[QQBot] proactive group send failed ({exc}); falling back to passive reply"
+                )
+        await self._api.post_group_message(
+            group_openid=msg.group_openid,
+            msg_type=0,
+            msg_id=msg.msg_id,
+            msg_seq=msg_seq,
+            content=text,
+        )
 
 
 def create_botpy_client(config: QQBotConfig, bridge: QQBotBridge) -> Any:
@@ -65,28 +168,35 @@ def create_botpy_client(config: QQBotConfig, bridge: QQBotBridge) -> Any:
 
     intents = botpy.Intents(public_messages=True)
 
-    # botpy's ConnectionState ships no parser for non-@ GROUP_MESSAGE_CREATE, so every
-    # plain group message logs "_parser unknown event group_message_create". Register a
-    # passthrough parser (mirroring parse_group_at_message_create) so the event reaches
-    # our explicit ignore handler instead of spamming ERROR logs.
+    # Hook BOTH group parsers so we capture raw payload["d"] (botpy's GroupMessage._User
+    # strips id/username/bot from mentions!) and handle non-@ GROUP_MESSAGE_CREATE.
     import botpy.connection as _botpy_connection
 
-    if not hasattr(_botpy_connection.ConnectionState, "parse_group_message_create"):
-
-        def _parse_group_message_create(self: Any, payload: dict) -> None:
-            _message = _botpy_connection.GroupMessage(
-                self.api, payload.get("id", None), payload.get("d", {})
-            )
-            self._dispatch("group_message_create", _message)
-
-        _botpy_connection.ConnectionState.parse_group_message_create = (  # type: ignore[attr-defined]
-            _parse_group_message_create
+    def _parse_group_message_create(self: Any, payload: dict) -> None:
+        _cache_raw_group_payload(payload)
+        _message = _botpy_connection.GroupMessage(
+            self.api, payload.get("id", None), payload.get("d", {})
         )
+        self._dispatch("group_message_create", _message)
+
+    def _parse_group_at_message_create(self: Any, payload: dict) -> None:
+        _cache_raw_group_payload(payload)
+        _message = _botpy_connection.GroupMessage(
+            self.api, payload.get("id", None), payload.get("d", {})
+        )
+        self._dispatch("group_at_message_create", _message)
+
+    _botpy_connection.ConnectionState.parse_group_message_create = (  # type: ignore[attr-defined]
+        _parse_group_message_create
+    )
+    _botpy_connection.ConnectionState.parse_group_at_message_create = (  # type: ignore[method-assign]
+        _parse_group_at_message_create
+    )
 
     class AnimeCharacterQQClient(botpy.Client):  # type: ignore[misc]
         def __init__(self) -> None:
             super().__init__(intents=intents, is_sandbox=config.sandbox)
-            self._sender = BotpyReplySender(self.api)
+            self._sender = BotpyReplySender(self.api, config=config)
             self._seen_group_msgs: OrderedDict[str, None] = OrderedDict()
             bridge.sender = self._sender
 
@@ -109,6 +219,7 @@ def create_botpy_client(config: QQBotConfig, bridge: QQBotBridge) -> Any:
             if self._seen_group_msg(msg_id):
                 return
             author = getattr(message, "author", None)
+            raw_d = _RAW_GROUP_PAYLOADS.get(msg_id)
             incoming = QQIncomingMessage(
                 channel_type="group",
                 msg_id=msg_id,
@@ -116,6 +227,8 @@ def create_botpy_client(config: QQBotConfig, bridge: QQBotBridge) -> Any:
                 group_openid=str(getattr(message, "group_openid", "") or ""),
                 member_openid=str(getattr(author, "member_openid", "") or ""),
                 mentioned=mentioned,
+                mentions=extract_botpy_mentions(message, raw_payload=raw_d),
+                raw_mentions=_extract_raw_mentions(raw_d),
             )
             # Fire-and-forget task so WebSocket heartbeat is never blocked
             asyncio.create_task(bridge.handle_incoming(incoming))
@@ -125,10 +238,15 @@ def create_botpy_client(config: QQBotConfig, bridge: QQBotBridge) -> Any:
             # GROUP_MESSAGE_CREATE. Forward everything; the bridge replies only to
             # mentions and keeps plain chatter as group context history.
             content = str(getattr(message, "content", "") or "")
+            msg_id = str(getattr(message, "id", "") or "")
+            raw_d = _RAW_GROUP_PAYLOADS.get(msg_id)
+            parsed_mentions = extract_botpy_mentions(message, raw_payload=raw_d)
             robot = getattr(self, "robot", None)
             bot_id = str(getattr(robot, "id", "") or "")
             bot_name = str(getattr(robot, "name", "") or "")
-            mentioned = group_content_mentions_bot(content, bot_id, bot_name)
+            mentioned = group_content_mentions_bot(
+                content, bot_id, bot_name, mentions=parsed_mentions
+            )
             await self._forward_group_message(message, mentioned=mentioned)
 
         async def on_c2c_message_create(self, message: Any) -> None:

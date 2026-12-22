@@ -3,14 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import random
 import re
 import time
 import uuid
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol, cast
 
-from backend.adapters.qq_bot.config import QQBotConfig
+from backend.adapters.qq_bot.config import (
+    RUNTIME_SETTING_KEYS,
+    QQBotConfig,
+    save_runtime_settings_file,
+)
 from backend.adapters.qq_bot.formatter import (
     sanitize_for_qq,
     split_qq_segments,
@@ -79,6 +85,7 @@ class _QueuedMessage:
     clean_text: str
     enqueued_at: float
     group_recent: list[GroupMessageItem] = field(default_factory=list)
+    random_trigger: bool = False
 
 
 class NoopReplySender:
@@ -109,6 +116,7 @@ class QQBotBridge:
         aliases: QQAliasStore | None = None,
         safety_filter: QQPlatformSafetyFilter | None = None,
         telemetry: QQTelemetryHub | None = None,
+        rng: Callable[[], float] | None = None,
     ) -> None:
         self.config = config
         self.assets = assets
@@ -135,6 +143,53 @@ class QQBotBridge:
         self._closing = False
         self._group_history: dict[str, deque[GroupMessageItem]] = {}
         self._group_chain: dict[str, tuple[str, int]] = {}
+        self._known_bot_openids: set[str] = set()
+        self._rng: Callable[[], float] = rng if rng is not None else random.random
+
+    def get_runtime_settings(self) -> dict[str, Any]:
+        return {
+            "send_bubbles_separately": bool(self.config.send_bubbles_separately),
+            "reply_enabled": bool(self.config.reply_enabled),
+            "random_reply_enabled": bool(self.config.random_reply_enabled),
+            "random_reply_probability": float(self.config.random_reply_probability),
+            "avoid_group_at_reply": bool(self.config.avoid_group_at_reply),
+        }
+
+    def update_runtime_settings(self, updates: dict[str, Any]) -> dict[str, Any]:
+        if not updates:
+            raise ValueError("settings 更新不能为空")
+        unknown = set(updates) - set(RUNTIME_SETTING_KEYS)
+        if unknown:
+            raise ValueError(f"未知的设置项: {', '.join(sorted(unknown))}")
+        validated: dict[str, Any] = {}
+        for k, v in updates.items():
+            if k in (
+                "send_bubbles_separately",
+                "reply_enabled",
+                "random_reply_enabled",
+                "avoid_group_at_reply",
+            ):
+                if not isinstance(v, bool):
+                    raise ValueError(f"{k} 必须是布尔值")
+                validated[k] = v
+            elif k == "random_reply_probability":
+                if isinstance(v, bool) or not isinstance(v, (int, float)):
+                    raise ValueError("random_reply_probability 必须是 0~1 之间的数值")
+                prob = float(v)
+                if not (0.0 <= prob <= 1.0):
+                    raise ValueError("random_reply_probability 必须在 0.0~1.0 之间")
+                validated[k] = prob
+        for k, v in validated.items():
+            setattr(self.config, k, v)
+        current = self.get_runtime_settings()
+        if self.config.runtime_settings_file:
+            save_runtime_settings_file(self.config.runtime_settings_file, current)
+        return current
+
+    def _learn_mentions(self, msg: QQIncomingMessage) -> None:
+        for m in msg.mentions:
+            if m.is_bot and m.openid:
+                self._known_bot_openids.add(m.openid)
 
     def _available_char_ids(self) -> list[str]:
         return [c.id for c in self.assets.list_characters()]
@@ -324,15 +379,24 @@ class QQBotBridge:
         )
 
         group_recent: list[GroupMessageItem] = []
+        random_trigger = False
         if msg.channel_type == "group":
+            self._learn_mentions(msg)
             # Snapshot history BEFORE the trigger itself enters the buffer
             group_recent = list(self._group_history.get(msg.group_openid, ()))
             self._observe_group(msg, clean_text)
+            if not self.config.reply_enabled:
+                return  # group muted: history still recorded, C2C DM unaffected
             if not msg.mentioned:
-                return  # plain chatter: context only, never a reply trigger
+                if not self.config.random_reply_enabled:
+                    return  # plain chatter: context only, never a reply trigger
+                if self._rng() >= self.config.random_reply_probability:
+                    return
+                random_trigger = True
 
         # Slash commands execute immediately without waiting behind LLM turns
-        cmd = parse_slash_command(clean_text)
+        # (never parse commands from randomly sampled plain group chatter)
+        cmd = parse_slash_command(clean_text) if not random_trigger else None
         if cmd is not None:
             reply_text = await self._execute_command(session_id, cmd.name, cmd.arg)
             if not self._is_expired(msg):
@@ -411,6 +475,7 @@ class QQBotBridge:
                 clean_text=clean_text,
                 enqueued_at=time.perf_counter(),
                 group_recent=group_recent,
+                random_trigger=random_trigger,
             )
         )
         self._update_queue_telemetry(session_id, msg, char_id)
@@ -428,6 +493,7 @@ class QQBotBridge:
         gid = msg.group_openid
         buf = self._group_history.setdefault(gid, deque(maxlen=20))
         actor = speaker_id or msg.actor_openid
+        effective_is_bot = is_bot or (actor in self._known_bot_openids)
         name = speaker_name or self.aliases.get_member_alias(actor) or f"群友{actor[:6]}"
         buf.append(
             GroupMessageItem(
@@ -435,10 +501,10 @@ class QQBotBridge:
                 speaker_name=name,
                 content=content,
                 timestamp=msg.received_at.isoformat(),
-                is_bot=is_bot,
+                is_bot=effective_is_bot,
             )
         )
-        if not is_bot:
+        if not effective_is_bot:
             last_actor, _ = self._group_chain.get(gid, ("", 0))
             if actor != last_actor:
                 self._group_chain[gid] = (actor, 0)
@@ -457,6 +523,32 @@ class QQBotBridge:
         count = count + 1 if actor == last_actor else 1
         self._group_chain[gid] = (actor, count)
         return count > 3
+
+    def _resolve_mention_name(self, openid: str, fallback_name: str) -> str:
+        return (self.aliases.get_member_alias(openid) if openid else "") or fallback_name.strip()
+
+    def _resolve_reply_to_speaker(self, msg: QQIncomingMessage, self_name: str) -> str:
+        """Prefer first non-self mention from structured mentions, then fall back to raw markup."""
+        for m in msg.mentions:
+            resolved = self._resolve_mention_name(m.openid, m.name)
+            if resolved and resolved != self_name:
+                return resolved
+        return self._leading_other_mention(msg.content, self_name)
+
+    def _format_mention_annotation(self, msg: QQIncomingMessage) -> str:
+        """Append mentioned display names for the engine input without guessing text offsets."""
+        if not msg.mentions:
+            return ""
+        names: list[str] = []
+        seen: set[str] = set()
+        for m in msg.mentions:
+            resolved = self._resolve_mention_name(m.openid, m.name)
+            if resolved and resolved not in seen:
+                seen.add(resolved)
+                names.append(resolved)
+        if not names:
+            return ""
+        return f"（本条@了：{'、'.join(names)}）"
 
     def _leading_other_mention(self, raw: str, self_name: str) -> str:
         """First leading @ target that is not us, for GroupContext.reply_to_speaker."""
@@ -550,7 +642,11 @@ class QQBotBridge:
                 member_alias=self.aliases.get_member_alias(msg.actor_openid),
             )
             group_context: GroupContext | None = None
+            engine_input = item.clean_text
             if msg.channel_type == "group":
+                annotation = self._format_mention_annotation(msg)
+                if annotation:
+                    engine_input = f"{item.clean_text}{annotation}"
                 group_context = GroupContext(
                     mode="group",
                     group_name=self.aliases.get_group_alias(msg.group_openid),
@@ -559,13 +655,14 @@ class QQBotBridge:
                         self.aliases.get_member_alias(msg.actor_openid)
                         or f"群友{msg.actor_openid[:6]}"
                     ),
-                    reply_to_speaker=self._leading_other_mention(msg.content, card.name),
-                    mentioned_bot=True,
+                    reply_to_speaker=self._resolve_reply_to_speaker(msg, card.name),
+                    mentioned_bot=not item.random_trigger,
+                    force_reply=item.random_trigger,
                     recent_messages=item.group_recent,
                 )
             async for evt in self.orchestrator.run_turn_stream(
                 session_id=session_id,
-                user_input=item.clean_text,
+                user_input=engine_input,
                 speaker_policy=policy,
                 group_context=group_context,
             ):
@@ -740,6 +837,8 @@ class QQBotBridge:
                     qq_safety_rule=matched_rule,
                     reply_segments_count=sent_count,
                     reply_preview=clean_reply[:160],
+                    raw_content=msg.content,
+                    raw_mentions=msg.raw_mentions,
                     error="passive_reply_ttl_expired_mid_send" if mid_send_expired else "",
                 ),
                 turn_count=turn_count,
@@ -1481,6 +1580,10 @@ class QQBotBridge:
             "passive_reply_ttl_seconds": self.config.passive_reply_ttl_seconds,
             "max_segment_chars": self.config.max_segment_chars,
             "send_bubbles_separately": self.config.send_bubbles_separately,
+            "reply_enabled": self.config.reply_enabled,
+            "random_reply_enabled": self.config.random_reply_enabled,
+            "random_reply_probability": self.config.random_reply_probability,
+            "avoid_group_at_reply": self.config.avoid_group_at_reply,
             "safety_rule_count": self.safety_filter.rule_count,
             "owner_lock_enabled": self.config.owner_lock_enabled,
             "owner_role_title": self.config.owner_role_title,

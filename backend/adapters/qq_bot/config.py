@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
+import json
 import os
-from typing import Literal
+from pathlib import Path
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
 GroupSessionScope = Literal["per_user", "shared_group"]
+RUNTIME_SETTING_KEYS: tuple[str, ...] = (
+    "send_bubbles_separately",
+    "reply_enabled",
+    "random_reply_enabled",
+    "random_reply_probability",
+    "avoid_group_at_reply",
+)
 
 
 def _parse_bool(raw: str | None, default: bool = False) -> bool:
@@ -29,6 +38,53 @@ def _parse_csv(raw: str | None) -> list[str]:
     return items
 
 
+def _clamp_prob(raw: Any, default: float = 0.1) -> float:
+    if raw is None or str(raw).strip() == "":
+        return default
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return default
+    return max(0.0, min(1.0, val))
+
+
+def load_runtime_settings_file(path: str | Path) -> dict[str, Any]:
+    """Load persisted runtime console settings if the file exists and is valid."""
+    target = Path(path) if path else None
+    if target is None or not target.is_file():
+        return {}
+    try:
+        raw = json.loads(target.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, Any] = {}
+    for key in (
+        "send_bubbles_separately",
+        "reply_enabled",
+        "random_reply_enabled",
+        "avoid_group_at_reply",
+    ):
+        if key in raw and isinstance(raw[key], bool):
+            out[key] = raw[key]
+    if "random_reply_probability" in raw and isinstance(
+        raw["random_reply_probability"], (int, float)
+    ) and not isinstance(raw["random_reply_probability"], bool):
+        out["random_reply_probability"] = max(0.0, min(1.0, float(raw["random_reply_probability"])))
+    return out
+
+
+def save_runtime_settings_file(path: str | Path, settings: dict[str, Any]) -> None:
+    """Atomically persist runtime console settings to JSON."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    filtered = {k: settings[k] for k in RUNTIME_SETTING_KEYS if k in settings}
+    tmp = target.with_suffix(f"{target.suffix}.tmp")
+    tmp.write_text(json.dumps(filtered, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, target)
+
+
 class QQBotConfig(BaseModel):
     appid: str = ""
     secret: str = ""
@@ -39,6 +95,11 @@ class QQBotConfig(BaseModel):
     passive_reply_ttl_seconds: float = Field(default=270.0, gt=0.0)
     max_segment_chars: int = Field(default=300, ge=40, le=1800)
     send_bubbles_separately: bool = True
+    reply_enabled: bool = True
+    random_reply_enabled: bool = False
+    random_reply_probability: float = Field(default=0.1, ge=0.0, le=1.0)
+    avoid_group_at_reply: bool = True
+    runtime_settings_file: str = "./data/qq_runtime_settings.json"
     safety_words_file: str = ""
     bindings_file: str = "./data/qq_bindings.json"
     aliases_file: str = "./data/qq_aliases.json"
@@ -57,6 +118,11 @@ def load_qq_bot_config() -> QQBotConfig:
     group_scope: GroupSessionScope = (
         "shared_group" if scope_raw == "shared_group" else "per_user"
     )
+    runtime_settings_file = (
+        os.environ.get("QQ_RUNTIME_SETTINGS_FILE", "./data/qq_runtime_settings.json").strip()
+        or "./data/qq_runtime_settings.json"
+    )
+    persisted = load_runtime_settings_file(runtime_settings_file)
     return QQBotConfig(
         appid=os.environ.get("QQ_BOT_APPID", "").strip(),
         secret=os.environ.get("QQ_BOT_SECRET", "").strip(),
@@ -69,9 +135,37 @@ def load_qq_bot_config() -> QQBotConfig:
             os.environ.get("QQ_PASSIVE_REPLY_TTL_SECONDS", "270") or 270
         ),
         max_segment_chars=max(40, int(os.environ.get("QQ_MAX_SEGMENT_CHARS", "300") or 300)),
-        send_bubbles_separately=_parse_bool(
-            os.environ.get("QQ_SEND_BUBBLES_SEPARATELY"), default=True
+        send_bubbles_separately=bool(
+            persisted.get(
+                "send_bubbles_separately",
+                _parse_bool(os.environ.get("QQ_SEND_BUBBLES_SEPARATELY"), default=True),
+            )
         ),
+        reply_enabled=bool(
+            persisted.get(
+                "reply_enabled",
+                _parse_bool(os.environ.get("QQ_REPLY_ENABLED"), default=True),
+            )
+        ),
+        random_reply_enabled=bool(
+            persisted.get(
+                "random_reply_enabled",
+                _parse_bool(os.environ.get("QQ_RANDOM_REPLY_ENABLED"), default=False),
+            )
+        ),
+        random_reply_probability=float(
+            persisted.get(
+                "random_reply_probability",
+                _clamp_prob(os.environ.get("QQ_RANDOM_REPLY_PROBABILITY"), default=0.1),
+            )
+        ),
+        avoid_group_at_reply=bool(
+            persisted.get(
+                "avoid_group_at_reply",
+                _parse_bool(os.environ.get("QQ_AVOID_GROUP_AT_REPLY"), default=True),
+            )
+        ),
+        runtime_settings_file=runtime_settings_file,
         safety_words_file=os.environ.get("QQ_SAFETY_WORDS_FILE", "").strip(),
         bindings_file=os.environ.get("QQ_BINDINGS_FILE", "./data/qq_bindings.json").strip()
         or "./data/qq_bindings.json",

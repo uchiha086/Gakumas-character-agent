@@ -6,6 +6,8 @@ import re
 
 _AT_TAG_RE = re.compile(r"^(?:\s*<@!?[A-Za-z0-9_]+>\s*)+")
 _AT_TEXT_RE = re.compile(r"^(?:\s*@[^\s]+\s*)+")
+_ANY_AT_TAG_RE = re.compile(r"<@!?[A-Za-z0-9_]+>")
+_LINE_LEADING_AT_TEXT_RE = re.compile(r"(?m)^(?:[ \t]*@[^\s@]+[ \t]*)+")
 _THOUGHT_RE = re.compile(r"<thought>.*?</thought>", flags=re.DOTALL | re.IGNORECASE)
 _UNCLOSED_THOUGHT_RE = re.compile(r"<thought>.*$", flags=re.DOTALL | re.IGNORECASE)
 _UNTRUSTED_BLOCK_RE = re.compile(
@@ -27,13 +29,25 @@ def strip_qq_at_prefix(raw_text: str) -> str:
     return cleaned.strip()
 
 
+def strip_reply_mentions(text: str) -> str:
+    """Deterministically strip QQ <@!id> tags anywhere and leading @name prefixes per line."""
+    out = _ANY_AT_TAG_RE.sub("", text)
+    out = _LINE_LEADING_AT_TEXT_RE.sub("", out)
+    cleaned_lines: list[str] = []
+    for line in out.split("\n"):
+        collapsed = re.sub(r"[ \t]{2,}", " ", line).strip()
+        cleaned_lines.append(collapsed)
+    return "\n".join(cleaned_lines)
+
+
 def sanitize_for_qq(text: str) -> str:
-    """Strip any internal metadata, <thought>, or [expr:...] tags before sending to QQ."""
+    """Strip any internal metadata, <thought>, [expr:...], or @-mentions before sending to QQ."""
     out = _THOUGHT_RE.sub("", text)
     out = _UNCLOSED_THOUGHT_RE.sub("", out)
     out = _UNTRUSTED_BLOCK_RE.sub("", out)
     out = _EXPR_TAG_RE.sub("", out)
     out = _INTERNAL_TAGS_RE.sub("", out)
+    out = strip_reply_mentions(out)
     # Collapse excessive blank lines while keeping single newlines readable
     out = re.sub(r"\n{3,}", "\n\n", out)
     return out.strip()

@@ -253,7 +253,15 @@ def test_qq_console_endpoints_and_safety_reload(tmp_path: Path) -> None:
         store = SQLiteSessionStore(":memory:")
         await store.initialize()
         try:
-            char_id = assets.list_characters()[0].id
+            char_id = next(
+                (
+                    c.id
+                    for c in assets.list_characters()
+                    if assets.get_canon_episodes(c.id).episodes
+                    and assets.get_style_exemplars(c.id).exemplars
+                ),
+                assets.list_characters()[0].id,
+            )
             llm = ScriptedLLMClient()
             orch = TurnOrchestrator(assets=assets, store=store, llm_client=llm)
             cfg = QQBotConfig(
@@ -303,7 +311,15 @@ def test_groups_member_detail_aliases_and_kb_unlock() -> None:
         store = SQLiteSessionStore(":memory:")
         await store.initialize()
         try:
-            char_id = assets.list_characters()[0].id
+            char_id = next(
+                (
+                    c.id
+                    for c in assets.list_characters()
+                    if assets.get_canon_episodes(c.id).episodes
+                    and assets.get_style_exemplars(c.id).exemplars
+                ),
+                assets.list_characters()[0].id,
+            )
             llm = ScriptedLLMClient()
             orch = TurnOrchestrator(assets=assets, store=store, llm_client=llm)
             aliases = QQAliasStore(aliases_file=None)
@@ -808,6 +824,8 @@ def test_console_inline_js_syntax_valid(tmp_path: Path) -> None:
     script = match.group(1)
     assert r"split(/[,，\n]/)" in script
     assert r"join('\n')" in script
+    assert 'id="randomProbInput"' in _CONSOLE_HTML
+    assert "saveRandomProb" in script
     node = shutil.which("node")
     if node is not None:
         js_file = tmp_path / "console_check.js"
@@ -1159,13 +1177,48 @@ async def test_botpy_registers_parser_for_non_at_group_events(
 
 def test_group_content_mentions_bot_detection() -> None:
     from backend.adapters.qq_bot.botpy_client import group_content_mentions_bot
+    from backend.adapters.qq_bot.session_router import QQMention
 
     f = group_content_mentions_bot
     assert f("<@!999> 今晚吃什么宝宝", "999", "藤田ことね") is True
     assert f("你好 <@!999> 在吗", "999", "藤田ことね") is True
     assert f("@藤田ことね 今晚吃什么宝宝", "999", "藤田ことね") is True
-    # Leading @ placeholder with unverifiable target still counts (markup variants)
-    assert f("<@!12345> 早安", "999", "藤田ことね") is True
+    # Unknown/other @ target with known bot identity must NOT trigger
+    assert f("<@!12345> 他是contributor", "999", "藤田ことね") is False
+    assert f("@祭り灬梦魇 你应该fork", "999", "藤田ことね") is False
+    # Structured mentions win: @other -> False, @bot (by id or name) -> True
+    assert (
+        f(
+            "@祭り灬梦魇 你应该fork",
+            "999",
+            "藤田ことね",
+            mentions=[QQMention(openid="u_other", name="祭り灬梦魇", is_bot=False)],
+        )
+        is False
+    )
+    assert (
+        f(
+            "帮我问一下",
+            "999",
+            "藤田ことね",
+            mentions=[
+                QQMention(openid="u_other", name="祭り灬梦魇", is_bot=False),
+                QQMention(openid="999", name="藤田ことね", is_bot=True),
+            ],
+        )
+        is True
+    )
+    assert (
+        f(
+            "在吗",
+            "999",
+            "藤田ことね",
+            mentions=[QQMention(openid="bot_openid_x", name="藤田ことね", is_bot=True)],
+        )
+        is True
+    )
+    # Only fall back to leading @ when BOTH bot_id and bot_name are unknown
+    assert f("<@!12345> 早安", "", "") is True
     # Plain group chatter and mid-text @ of others must stay ignored
     assert f("今晚吃什么宝宝", "999", "藤田ことね") is False
     assert f("大家看 <@!12345> 的说法", "999", "藤田ことね") is False
@@ -1232,3 +1285,455 @@ async def test_full_reception_group_event_forwards_mentions_only(
         await orch.shutdown()
     finally:
         await store.close()
+
+
+def test_strip_reply_mentions_removes_at_tags_and_leading_mentions() -> None:
+    from backend.adapters.qq_bot.formatter import strip_reply_mentions
+
+    assert sanitize_for_qq("<@!12345> 嘿嘿，今天辛苦啦！") == "嘿嘿，今天辛苦啦！"
+    assert sanitize_for_qq("@张三 晚饭吃什么呢？") == "晚饭吃什么呢？"
+    assert sanitize_for_qq("  @张三   @李四  你好呀\n@王五   我来了") == "你好呀\n我来了"
+    assert strip_reply_mentions("联系邮箱 test@example.com 哦 <@999>") == "联系邮箱 test@example.com 哦"
+    assert sanitize_for_qq("[expr:happy] <@!abc> 哼，才没有呢") == "哼，才没有呢"
+
+
+@pytest.mark.asyncio
+async def test_mentions_extraction_bot_learning_and_annotation() -> None:
+    from types import SimpleNamespace
+
+    from backend.adapters.qq_bot.botpy_client import extract_botpy_mentions
+    from backend.adapters.qq_bot.session_router import QQMention
+
+    fake_msg = SimpleNamespace(
+        mentions=[
+            SimpleNamespace(id="bot_other_1", username="小助手", bot=True),
+            {"openid": "u_alice", "name": "爱丽丝", "is_bot": False},
+        ]
+    )
+    extracted = extract_botpy_mentions(fake_msg)
+    assert len(extracted) == 2
+    assert extracted[0].openid == "bot_other_1" and extracted[0].is_bot is True
+    assert extracted[1].openid == "u_alice" and extracted[1].name == "爱丽丝"
+
+    assets = FileSystemAssetProvider(REPO_ROOT)
+    store = SQLiteSessionStore(":memory:")
+    await store.initialize()
+    try:
+        char_id = assets.list_characters()[0].id
+        orch = TurnOrchestrator(assets=assets, store=store, llm_client=ScriptedLLMClient())
+        captured: list[dict[str, Any]] = []
+        orig_stream = orch.run_turn_stream
+
+        def spy(**kw: Any) -> Any:
+            captured.append(kw)
+            return orig_stream(**kw)
+
+        orch.run_turn_stream = spy  # type: ignore[method-assign]
+        bridge = QQBotBridge(
+            config=QQBotConfig(default_character_id=char_id, bindings_file="", aliases_file=""),
+            assets=assets,
+            store=store,
+            orchestrator=orch,
+            sender=NoopReplySender(),
+            bindings=QQBindingStore(default_character_id=char_id, bindings_file=None),
+            aliases=QQAliasStore(aliases_file=None),
+        )
+        # First message teaches the bridge that bot_other_1 is a bot
+        await bridge.handle_incoming(
+            QQIncomingMessage(
+                channel_type="group",
+                msg_id="m_learn",
+                content="大家好呀",
+                group_openid="g_m",
+                member_openid="u_bob",
+                mentioned=False,
+                mentions=[
+                    QQMention(openid="bot_other_1", name="小助手", is_bot=True),
+                    QQMention(openid="u_alice", name="爱丽丝", is_bot=False),
+                ],
+            )
+        )
+        # Subsequent message sent by bot_other_1 must be flagged is_bot=True in history
+        await bridge.handle_incoming(
+            QQIncomingMessage(
+                channel_type="group",
+                msg_id="m_bot",
+                content="我是机器人",
+                group_openid="g_m",
+                member_openid="bot_other_1",
+                mentioned=False,
+            )
+        )
+        # Mention trigger referencing 小助手 and 爱丽丝
+        await bridge.handle_incoming(
+            QQIncomingMessage(
+                channel_type="group",
+                msg_id="m_trig",
+                content="<@!self> 帮我看看他们说的",
+                group_openid="g_m",
+                member_openid="u_carol",
+                mentioned=True,
+                mentions=[
+                    QQMention(openid="bot_other_1", name="小助手", is_bot=True),
+                    QQMention(openid="u_alice", name="爱丽丝", is_bot=False),
+                ],
+            )
+        )
+        await bridge.drain_all()
+
+        assert len(captured) == 1
+        assert captured[0]["user_input"] == "帮我看看他们说的（本条@了：小助手、爱丽丝）"
+        gctx = captured[0]["group_context"]
+        assert gctx.reply_to_speaker == "小助手"
+        assert gctx.mentioned_bot is True
+        assert gctx.force_reply is False
+        bot_item = next(m for m in gctx.recent_messages if m.speaker_id == "bot_other_1")
+        assert bot_item.is_bot is True
+        # History must keep clean text without the annotation suffix
+        hist = list(bridge._group_history["g_m"])
+        trig_hist = next(m for m in hist if m.speaker_id == "u_carol")
+        assert trig_hist.content == "帮我看看他们说的"
+        assert "本条@了" not in trig_hist.content
+
+        await bridge.shutdown()
+        await orch.shutdown()
+    finally:
+        await store.close()
+
+
+@pytest.mark.asyncio
+async def test_group_mute_and_random_reply_probability() -> None:
+    assets = FileSystemAssetProvider(REPO_ROOT)
+    store = SQLiteSessionStore(":memory:")
+    await store.initialize()
+    try:
+        char_id = assets.list_characters()[0].id
+        orch = TurnOrchestrator(assets=assets, store=store, llm_client=ScriptedLLMClient())
+        captured: list[dict[str, Any]] = []
+        orig_stream = orch.run_turn_stream
+
+        def spy(**kw: Any) -> Any:
+            captured.append(kw)
+            return orig_stream(**kw)
+
+        orch.run_turn_stream = spy  # type: ignore[method-assign]
+        sender = NoopReplySender()
+        rolls = iter([0.85, 0.05])  # miss first, hit second
+        bridge = QQBotBridge(
+            config=QQBotConfig(
+                default_character_id=char_id,
+                bindings_file="",
+                aliases_file="",
+                runtime_settings_file="",
+                reply_enabled=False,
+                random_reply_enabled=True,
+                random_reply_probability=0.1,
+            ),
+            assets=assets,
+            store=store,
+            orchestrator=orch,
+            sender=sender,
+            bindings=QQBindingStore(default_character_id=char_id, bindings_file=None),
+            aliases=QQAliasStore(aliases_file=None),
+            rng=lambda: next(rolls),
+        )
+        # Group muted: even @mention produces no reply, yet enters group history
+        await bridge.handle_incoming(
+            QQIncomingMessage(
+                channel_type="group",
+                msg_id="m_muted",
+                content="<@!bot> 听到吗",
+                group_openid="g_mute",
+                member_openid="u_1",
+                mentioned=True,
+            )
+        )
+        # C2C DM must still reply while group is muted
+        await bridge.handle_incoming(
+            QQIncomingMessage(
+                channel_type="c2c",
+                msg_id="c_ok",
+                content="私聊你好",
+                user_openid="u_dm",
+            )
+        )
+        await bridge.drain_all()
+        assert len(bridge._group_history["g_mute"]) == 1
+        assert len(captured) == 1 and captured[0]["group_context"] is None
+
+        # Unmute group: plain chatter rolls 0.85 (miss), then 0.05 (hit)
+        bridge.update_runtime_settings({"reply_enabled": True})
+        await bridge.handle_incoming(
+            QQIncomingMessage(
+                channel_type="group",
+                msg_id="m_miss",
+                content="随便聊聊",
+                group_openid="g_mute",
+                member_openid="u_2",
+                mentioned=False,
+            )
+        )
+        await bridge.handle_incoming(
+            QQIncomingMessage(
+                channel_type="group",
+                msg_id="m_hit",
+                content="/reset 不要触发命令哦",
+                group_openid="g_mute",
+                member_openid="u_3",
+                mentioned=False,
+            )
+        )
+        await bridge.drain_all()
+        assert len(captured) == 2
+        gctx = captured[1]["group_context"]
+        assert gctx.mentioned_bot is False
+        assert gctx.force_reply is True
+        assert any(m.content == "随便聊聊" for m in gctx.recent_messages)
+
+        await bridge.shutdown()
+        await orch.shutdown()
+    finally:
+        await store.close()
+
+
+def test_runtime_settings_persistence_and_console_endpoints(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from backend.adapters.qq_bot.config import load_qq_bot_config, save_runtime_settings_file
+
+    settings_file = tmp_path / "qq_runtime_settings.json"
+    monkeypatch.setenv("QQ_RUNTIME_SETTINGS_FILE", str(settings_file))
+    monkeypatch.setenv("QQ_REPLY_ENABLED", "true")
+    monkeypatch.setenv("QQ_RANDOM_REPLY_ENABLED", "false")
+    monkeypatch.setenv("QQ_RANDOM_REPLY_PROBABILITY", "0.1")
+
+    save_runtime_settings_file(
+        settings_file,
+        {
+            "send_bubbles_separately": False,
+            "reply_enabled": False,
+            "random_reply_enabled": True,
+            "random_reply_probability": 0.35,
+        },
+    )
+    loaded = load_qq_bot_config()
+    assert loaded.send_bubbles_separately is False
+    assert loaded.reply_enabled is False
+    assert loaded.random_reply_enabled is True
+    assert loaded.random_reply_probability == pytest.approx(0.35)
+
+    async def _run() -> None:
+        assets = FileSystemAssetProvider(REPO_ROOT)
+        store = SQLiteSessionStore(":memory:")
+        await store.initialize()
+        try:
+            char_id = assets.list_characters()[0].id
+            orch = TurnOrchestrator(assets=assets, store=store, llm_client=ScriptedLLMClient())
+            bridge = QQBotBridge(
+                config=loaded,
+                assets=assets,
+                store=store,
+                orchestrator=orch,
+                sender=NoopReplySender(),
+                bindings=QQBindingStore(default_character_id=char_id, bindings_file=None),
+                aliases=QQAliasStore(aliases_file=None),
+            )
+            app = create_qq_console_app(bridge=bridge, telemetry=bridge.telemetry, mode_label="mock")
+            with TestClient(app) as client:
+                get_r = client.get("/api/qq/settings")
+                assert get_r.status_code == 200
+                assert get_r.json()["random_reply_probability"] == pytest.approx(0.35)
+
+                bad_r = client.patch("/api/qq/settings", json={"random_reply_probability": 1.5})
+                assert bad_r.status_code == 422
+
+                ok_r = client.patch(
+                    "/api/qq/settings",
+                    json={"reply_enabled": True, "random_reply_probability": 0.25},
+                )
+                assert ok_r.status_code == 200
+                body = ok_r.json()
+                assert body["reply_enabled"] is True
+                assert body["random_reply_probability"] == pytest.approx(0.25)
+
+            reloaded = load_qq_bot_config()
+            assert reloaded.reply_enabled is True
+            assert reloaded.random_reply_probability == pytest.approx(0.25)
+
+            await bridge.shutdown()
+            await orch.shutdown()
+        finally:
+            await store.close()
+
+    asyncio.run(_run())
+
+
+@pytest.mark.asyncio
+async def test_outbound_bubbles_strip_mentions() -> None:
+    assets = FileSystemAssetProvider(REPO_ROOT)
+    store = SQLiteSessionStore(":memory:")
+    await store.initialize()
+    try:
+        char_id = assets.list_characters()[0].id
+        llm = ScriptedLLMClient(
+            responses=[
+                ["[expr:happy]<@!12345> 嘿嘿！\n@路人 才没有呢！"],
+            ]
+        )
+        orch = TurnOrchestrator(assets=assets, store=store, llm_client=llm)
+        sender = NoopReplySender()
+        bridge = QQBotBridge(
+            config=QQBotConfig(
+                default_character_id=char_id,
+                bindings_file="",
+                aliases_file="",
+                runtime_settings_file="",
+                send_bubbles_separately=True,
+            ),
+            assets=assets,
+            store=store,
+            orchestrator=orch,
+            sender=sender,
+            bindings=QQBindingStore(default_character_id=char_id, bindings_file=None),
+            aliases=QQAliasStore(aliases_file=None),
+        )
+        await bridge.handle_incoming(
+            QQIncomingMessage(
+                channel_type="group",
+                msg_id="m_strip",
+                content="<@!bot> 你好",
+                group_openid="g_strip",
+                member_openid="u_strip",
+            )
+        )
+        await bridge.drain_all()
+        assert sender.sent
+        for _, _, text in sender.sent:
+            assert "<@!" not in text
+            assert not text.startswith("@")
+        await bridge.shutdown()
+        await orch.shutdown()
+    finally:
+        await store.close()
+
+
+def test_extract_botpy_mentions_recovers_raw_payload_fields() -> None:
+    from backend.adapters.qq_bot.botpy_client import extract_botpy_mentions
+
+    class _LossyGroupUser:
+        __slots__ = ("member_openid",)
+
+        def __init__(self, member_openid: str | None) -> None:
+            self.member_openid = member_openid
+
+    class _SlottedGroupMessage:
+        __slots__ = ("mentions",)
+
+        def __init__(self) -> None:
+            self.mentions = [_LossyGroupUser(None)]
+
+    raw_d = {
+        "id": "msg_raw_1",
+        "mentions": [
+            {"id": "u_lilja", "username": "葛城リーリヤ", "bot": True},
+            {"member_openid": "u_owner", "nick": "人間の惡", "bot": False},
+        ],
+    }
+    recovered = extract_botpy_mentions(_SlottedGroupMessage(), raw_payload=raw_d)
+    assert len(recovered) == 2
+    assert recovered[0].openid == "u_lilja"
+    assert recovered[0].name == "葛城リーリヤ"
+    assert recovered[0].is_bot is True
+    assert recovered[1].openid == "u_owner"
+    assert recovered[1].name == "人間の惡"
+    assert recovered[1].is_bot is False
+
+
+@pytest.mark.asyncio
+async def test_botpy_reply_sender_avoids_group_at_and_falls_back() -> None:
+    from backend.adapters.qq_bot.botpy_client import BotpyReplySender
+
+    class _FakeAPI:
+        def __init__(self, fail_proactive: bool = False) -> None:
+            self.fail_proactive = fail_proactive
+            self.calls: list[dict[str, Any]] = []
+
+        async def post_group_message(self, **kwargs: Any) -> dict[str, Any]:
+            self.calls.append(kwargs)
+            if self.fail_proactive and "msg_id" not in kwargs:
+                raise RuntimeError("proactive quota exhausted")
+            return {"id": "ok"}
+
+    msg = QQIncomingMessage(
+        channel_type="group",
+        msg_id="m_grp_1",
+        content="<@!bot> 你好",
+        group_openid="g_1",
+        member_openid="u_1",
+    )
+
+    # 1. avoid_group_at_reply=True succeeds -> omits msg_id/msg_seq
+    api_ok = _FakeAPI(fail_proactive=False)
+    sender_ok = BotpyReplySender(api_ok, config=QQBotConfig(avoid_group_at_reply=True))
+    await sender_ok.send_reply(msg, "普通回复不艾特", 1)
+    assert len(api_ok.calls) == 1
+    assert "msg_id" not in api_ok.calls[0]
+    assert "msg_seq" not in api_ok.calls[0]
+
+    # 2. avoid_group_at_reply=True proactive fails -> falls back to passive reply
+    api_fb = _FakeAPI(fail_proactive=True)
+    sender_fb = BotpyReplySender(api_fb, config=QQBotConfig(avoid_group_at_reply=True))
+    await sender_fb.send_reply(msg, "降级回复", 2)
+    assert len(api_fb.calls) == 2
+    assert "msg_id" not in api_fb.calls[0]
+    assert api_fb.calls[1]["msg_id"] == "m_grp_1"
+    assert api_fb.calls[1]["msg_seq"] == 2
+
+    # 3. avoid_group_at_reply=False -> passive reply directly
+    api_pass = _FakeAPI(fail_proactive=False)
+    sender_pass = BotpyReplySender(api_pass, config=QQBotConfig(avoid_group_at_reply=False))
+    await sender_pass.send_reply(msg, "被动回复", 3)
+    assert len(api_pass.calls) == 1
+    assert api_pass.calls[0]["msg_id"] == "m_grp_1"
+    assert api_pass.calls[0]["msg_seq"] == 3
+
+
+def test_avoid_group_at_reply_persistence_and_patch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from backend.adapters.qq_bot.config import load_qq_bot_config, save_runtime_settings_file
+
+    settings_file = tmp_path / "rt.json"
+    monkeypatch.setenv("QQ_RUNTIME_SETTINGS_FILE", str(settings_file))
+    save_runtime_settings_file(settings_file, {"avoid_group_at_reply": False})
+    loaded = load_qq_bot_config()
+    assert loaded.avoid_group_at_reply is False
+
+    async def _run() -> None:
+        assets = FileSystemAssetProvider(REPO_ROOT)
+        store = SQLiteSessionStore(":memory:")
+        await store.initialize()
+        try:
+            char_id = assets.list_characters()[0].id
+            orch = TurnOrchestrator(assets=assets, store=store, llm_client=ScriptedLLMClient())
+            bridge = QQBotBridge(
+                config=loaded,
+                assets=assets,
+                store=store,
+                orchestrator=orch,
+                sender=NoopReplySender(),
+                bindings=QQBindingStore(default_character_id=char_id, bindings_file=None),
+                aliases=QQAliasStore(aliases_file=None),
+            )
+            app = create_qq_console_app(bridge=bridge, telemetry=bridge.telemetry, mode_label="mock")
+            with TestClient(app) as client:
+                r = client.patch("/api/qq/settings", json={"avoid_group_at_reply": True})
+                assert r.status_code == 200
+                assert r.json()["avoid_group_at_reply"] is True
+            assert load_qq_bot_config().avoid_group_at_reply is True
+            await bridge.shutdown()
+            await orch.shutdown()
+        finally:
+            await store.close()
+
+    asyncio.run(_run())

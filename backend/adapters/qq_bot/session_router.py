@@ -6,7 +6,7 @@ import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -15,6 +15,12 @@ from backend.adapters.qq_bot.config import GroupSessionScope
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+class QQMention(BaseModel):
+    openid: str = ""
+    name: str = ""
+    is_bot: bool = False
 
 
 class QQIncomingMessage(BaseModel):
@@ -27,6 +33,8 @@ class QQIncomingMessage(BaseModel):
     received_at: datetime = Field(default_factory=_utc_now)
     simulated: bool = False
     mentioned: bool = True
+    mentions: list[QQMention] = Field(default_factory=list)
+    raw_mentions: list[dict[str, Any]] = Field(default_factory=list)
 
     @property
     def actor_openid(self) -> str:

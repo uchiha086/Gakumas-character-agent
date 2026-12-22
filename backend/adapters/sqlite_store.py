@@ -1188,21 +1188,6 @@ class SQLiteSessionStore:
         self._invalidate_vec_cache(character_id, session_id)
         return len(merged_pairs)
 
-    async def delete_profile_slot(
-        self, character_id: str, session_id: str, key: str
-    ) -> bool:
-        conn = self._require_conn()
-        async with self._lock_for(session_id):
-            cur = await conn.execute(
-                """
-                DELETE FROM user_profile_slots
-                WHERE character_id = ? AND session_id = ? AND key = ?
-                """,
-                (character_id, session_id, key),
-            )
-            await conn.commit()
-            return bool(cur.rowcount)
-
     async def delete_milestone(self, session_id: str, milestone_id: str) -> bool:
         conn = self._require_conn()
         async with self._lock_for(session_id):

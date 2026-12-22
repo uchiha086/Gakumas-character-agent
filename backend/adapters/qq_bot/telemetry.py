@@ -46,6 +46,8 @@ class QQInvocationRecord(BaseModel):
     qq_safety_rule: str | None = None
     reply_segments_count: int = 0
     reply_preview: str = ""
+    raw_content: str = ""
+    raw_mentions: list[dict[str, Any]] = Field(default_factory=list)
     error: str | None = None
 
 

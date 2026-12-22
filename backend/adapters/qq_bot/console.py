@@ -81,6 +81,14 @@ class KBEntryBody(BaseModel):
     entry: dict[str, Any] = Field(default_factory=dict)
 
 
+class RuntimeSettingsPatch(BaseModel):
+    send_bubbles_separately: bool | None = None
+    reply_enabled: bool | None = None
+    random_reply_enabled: bool | None = None
+    random_reply_probability: float | None = Field(default=None, ge=0.0, le=1.0)
+    avoid_group_at_reply: bool | None = None
+
+
 def _sse_pack(payload: dict[str, Any]) -> str:
     return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
@@ -208,6 +216,46 @@ _CONSOLE_HTML = r"""<!doctype html>
         <div class="card-body scroll" id="feedList"><div style="color:var(--muted);font-size:12px;">等待 QQ 事件或使用右侧模拟器测试…</div></div>
       </section>
       <div style="display:flex;flex-direction:column;gap:14px;">
+        <section class="card">
+          <div class="card-head">
+            <span>运行时开关与随机回复</span>
+            <span class="badge ok">即时生效 · 落盘保留</span>
+          </div>
+          <div class="card-body" style="display:flex;flex-direction:column;gap:10px;">
+            <div class="row" style="justify-content:space-between;">
+              <span style="font-size:12px;">拆分气泡回复</span>
+              <button id="btnSplitBubbles" class="sm" onclick="toggleRuntimeSetting('send_bubbles_separately')">-</button>
+            </div>
+            <div class="row" style="justify-content:space-between;">
+              <span style="font-size:12px;">群回复免 @（拒发自动降级）</span>
+              <button id="btnAvoidAt" class="sm" onclick="toggleRuntimeSetting('avoid_group_at_reply')">-</button>
+            </div>
+            <div class="row" style="justify-content:space-between;">
+              <span style="font-size:12px;">群聊回复开关（关闭=仅群静音）</span>
+              <button id="btnReplyEnabled" class="sm" onclick="toggleRuntimeSetting('reply_enabled')">-</button>
+            </div>
+            <div class="row" style="justify-content:space-between;">
+              <span style="font-size:12px;">群闲聊随机插话（读上下文）</span>
+              <button id="btnRandomReply" class="sm" onclick="toggleRuntimeSetting('random_reply_enabled')">-</button>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:4px;font-size:12px;">
+              <div class="row" style="justify-content:space-between;">
+                <span>随机回复概率（仅群闲聊）</span>
+                <div class="row" style="gap:4px;flex-wrap:nowrap;">
+                  <input id="randomProbInput" type="number" min="0" max="100" step="1" value="10" style="width:68px;padding:3px 6px;"
+                    oninput="syncRandomProbSlider(this.value)"
+                    onchange="saveRandomProb(this.value)"
+                    onkeydown="if(event.key==='Enter'){saveRandomProb(this.value);}"/>
+                  <span style="font-size:11px;color:var(--muted);">%</span>
+                  <button class="sm" onclick="saveRandomProb(document.getElementById('randomProbInput').value)">应用</button>
+                </div>
+              </div>
+              <input id="randomProbSlider" type="range" min="0" max="100" step="1" value="10" style="width:100%;padding:0;"
+                oninput="syncRandomProbInput(this.value)"
+                onchange="saveRandomProb(this.value)"/>
+            </div>
+          </div>
+        </section>
         <section class="card">
           <div class="card-head"><span>交互模拟器（免 QQ 凭据联调群聊/队列/风控）</span></div>
           <div class="card-body">
@@ -383,7 +431,9 @@ function renderFeed() {
           msg_id: r.msg_id, character_id: r.character_id,
           tokens: {prompt: r.prompt_tokens, cache_hit: r.prompt_cache_hit_tokens, cache_miss: r.prompt_cache_miss_tokens, completion: r.completion_tokens},
           visible_ttft_ms: r.visible_ttft_ms, lorebook_hits: r.lorebook_hits,
-          reply_segments_count: r.reply_segments_count, error: r.error
+          reply_segments_count: r.reply_segments_count,
+          raw_content: r.raw_content, raw_mentions: r.raw_mentions,
+          error: r.error
         }, null, 2))}</pre>
       </details>
     </div>`;
@@ -1117,7 +1167,99 @@ function connectSSE() {
   };
 }
 
-loadSnapshot().then(() => { loadGroups(); connectSSE(); });
+let runtimeSettings = {
+  send_bubbles_separately: true,
+  reply_enabled: true,
+  random_reply_enabled: false,
+  random_reply_probability: 0.1,
+  avoid_group_at_reply: true
+};
+
+function renderRuntimeSettings() {
+  const bSplit = document.getElementById('btnSplitBubbles');
+  const bAvoidAt = document.getElementById('btnAvoidAt');
+  const bReply = document.getElementById('btnReplyEnabled');
+  const bRand = document.getElementById('btnRandomReply');
+  const slider = document.getElementById('randomProbSlider');
+  const numInput = document.getElementById('randomProbInput');
+  if (bSplit) {
+    const on = !!runtimeSettings.send_bubbles_separately;
+    bSplit.textContent = on ? '已开启' : '已关闭';
+    bSplit.className = on ? 'primary sm' : 'sm';
+  }
+  if (bAvoidAt) {
+    const on = !!runtimeSettings.avoid_group_at_reply;
+    bAvoidAt.textContent = on ? '已开启' : '已关闭';
+    bAvoidAt.className = on ? 'primary sm' : 'sm';
+  }
+  if (bReply) {
+    const on = !!runtimeSettings.reply_enabled;
+    bReply.textContent = on ? '已开启' : '群已静音';
+    bReply.className = on ? 'primary sm' : 'danger sm';
+  }
+  if (bRand) {
+    const on = !!runtimeSettings.random_reply_enabled;
+    bRand.textContent = on ? '已开启' : '已关闭';
+    bRand.className = on ? 'primary sm' : 'sm';
+  }
+  const pct = Math.round(Number(runtimeSettings.random_reply_probability ?? 0.1) * 1000) / 10;
+  if (slider) slider.value = String(Math.round(pct));
+  if (numInput) numInput.value = String(pct);
+}
+
+async function loadSettings() {
+  const r = await fetch('/api/qq/settings');
+  if (!r.ok) return;
+  runtimeSettings = await r.json();
+  renderRuntimeSettings();
+}
+
+async function patchSettings(patch) {
+  const r = await fetch('/api/qq/settings', {
+    method: 'PATCH', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify(patch)
+  });
+  if (r.ok) {
+    runtimeSettings = await r.json();
+    renderRuntimeSettings();
+    toast('设置已保存并即时生效');
+  } else {
+    const err = await r.json().catch(() => ({detail: r.status}));
+    toast('设置保存失败: ' + (err.detail || r.status), true);
+  }
+}
+
+async function toggleRuntimeSetting(key) {
+  await patchSettings({[key]: !runtimeSettings[key]});
+}
+
+function syncRandomProbInput(val) {
+  const numInput = document.getElementById('randomProbInput');
+  if (numInput) numInput.value = String(val);
+}
+
+function syncRandomProbSlider(val) {
+  const parsed = Number(val);
+  if (!Number.isFinite(parsed)) return;
+  const clamped = Math.max(0, Math.min(100, parsed));
+  const slider = document.getElementById('randomProbSlider');
+  if (slider) slider.value = String(Math.round(clamped));
+}
+
+async function saveRandomProb(pctVal) {
+  const parsed = Number(pctVal);
+  if (!Number.isFinite(parsed)) {
+    toast('请输入 0~100 之间的数字', true);
+    renderRuntimeSettings();
+    return;
+  }
+  const clamped = Math.max(0, Math.min(100, parsed));
+  syncRandomProbInput(clamped);
+  syncRandomProbSlider(clamped);
+  await patchSettings({random_reply_probability: clamped / 100});
+}
+
+loadSnapshot().then(() => { loadSettings(); loadGroups(); connectSSE(); });
 </script>
 </body>
 </html>"""
@@ -1141,6 +1283,18 @@ def create_qq_console_app(
         snap["mode"] = mode_label
         snap["extra"] = bridge.get_extra_info()
         return snap
+
+    @app.get("/api/qq/settings")
+    async def get_settings() -> dict[str, Any]:
+        return bridge.get_runtime_settings()
+
+    @app.patch("/api/qq/settings")
+    async def patch_settings(body: RuntimeSettingsPatch) -> dict[str, Any]:
+        payload = body.model_dump(exclude_none=True)
+        try:
+            return bridge.update_runtime_settings(payload)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.get("/api/qq/groups")
     async def list_groups() -> dict[str, Any]:
