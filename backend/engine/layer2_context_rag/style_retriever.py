@@ -15,19 +15,13 @@ from backend.engine.shared.models import (
 )
 from backend.engine.shared.protocols import EmbeddingProviderProtocol, StyleExemplarStoreProtocol
 
-_MOOD_TO_GEAR: dict[str, str] = {
-    "happy": "playful_tease",
-    "playful": "playful_tease",
-    "excited": "playful_tease",
-    "shy": "flustered_tsukkomi",
-    "annoyed": "flustered_tsukkomi",
-    "surprised": "flustered_tsukkomi",
-    "embarrassed": "flustered_tsukkomi",
-    "sad": "sincere_vulnerable",
-    "worried": "sincere_vulnerable",
-    "tired": "sincere_vulnerable",
-    "neutral": "casual_banter",
-}
+
+def _bigram_jaccard(a: str, b: str) -> float:
+    ba = {a[i : i + 2] for i in range(max(0, len(a) - 1))}
+    bb = {b[i : i + 2] for i in range(max(0, len(b) - 1))}
+    if not ba or not bb:
+        return 0.0
+    return len(ba & bb) / len(ba | bb)
 
 
 class StyleExemplarRetriever:
@@ -76,9 +70,10 @@ class StyleExemplarRetriever:
         lex_floor = self._config.lexical_min_cosine_floor
         rrf_k = self._config.rrf_k
         max_rrf = 2.0 / (rrf_k + 1)
-        preferred_gear = _MOOD_TO_GEAR.get(state.mood.lower(), "casual_banter")
+        preferred_gear = self._config.mood_to_gear.get(state.mood.lower(), "casual_banter")
+        gear_w = self._config.gear_bonus_weight
 
-        admitted: list[tuple[float, int, StyleExemplar, StyleHitTrace]] = []
+        scored: list[tuple[float, StyleExemplar, StyleHitTrace]] = []
         for ex, raw_cos in vec_candidates:
             if not ex.enabled:
                 continue
@@ -99,11 +94,23 @@ class StyleExemplarRetriever:
                 mood_gear=ex.mood_gear,
                 raw_cosine=round(raw_cos, 4),
                 lexical_rank=lex_rank,
-                score=round(score, 4),
+                score=round(score + gear_bonus * gear_w, 4),
             )
-            admitted.append((score, gear_bonus, ex, trace))
+            scored.append((score + gear_bonus * gear_w, ex, trace))
 
-        # Slight diversity preference: avoid returning 3 identical mood gears if alternatives are close
-        admitted.sort(key=lambda item: (-(item[0] + item[1] * 0.04), item[2].id))
-        picked = admitted[: self._config.top_k]
-        return [item[2] for item in picked], [item[3] for item in picked]
+        # Greedy MMR over char-bigram Jaccard redundancy (diversifies cadence among top_k)
+        pool = sorted(scored, key=lambda item: (-item[0], item[1].id))
+        lam = self._config.mmr_lambda
+        picked: list[tuple[float, StyleExemplar, StyleHitTrace]] = []
+        while pool and len(picked) < self._config.top_k:
+            def mmr_value(idx: int) -> float:
+                rel = pool[idx][0]
+                redundancy = max(
+                    (_bigram_jaccard(pool[idx][1].zh_exemplar, p[1].zh_exemplar) for p in picked),
+                    default=0.0,
+                )
+                return lam * rel - (1.0 - lam) * redundancy
+
+            best_i = max(range(len(pool)), key=mmr_value)
+            picked.append(pool.pop(best_i))
+        return [item[1] for item in picked], [item[2] for item in picked]

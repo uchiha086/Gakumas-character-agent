@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from html import escape
+
 from backend.engine.shared.models import CharacterCard, GroupContext, VoiceGuidancePlan
 
 
@@ -33,6 +35,7 @@ def build_rewrite_messages(
     brain_draft: str,
     brain_expr: str,
     group_context: GroupContext | None = None,
+    recent_context: str = "",
 ) -> list[dict[str, str]]:
     """Build clean multi-turn acting messages (real user/assistant demos, zero raw lore dumps)."""
     fp = plan.voice_fingerprint
@@ -69,13 +72,15 @@ def build_rewrite_messages(
 
     messages: list[dict[str, str]] = [{"role": "system", "content": sys_rendered}]
 
-    # Inject genuine multi-turn user/assistant demonstration pairs for strong cadence mimicry
+    # Inject genuine multi-turn user/assistant demonstration pairs for cadence mimicry (no fixed expr tag)
     for pair in plan.demo_pairs:
         messages.append({"role": "user", "content": pair.other})
-        demo_expr = "neutral" if "neutral" in card.expressions else card.expressions[0]
-        messages.append({"role": "assistant", "content": f"[expr:{demo_expr}]{pair.reply}"})
+        messages.append({"role": "assistant", "content": pair.reply})
 
     user_tpl = _extract_user_template(template)
+    ctx_text = escape(recent_context.strip(), quote=False) if recent_context.strip() else "（无更早上下文）"
+    if "{{RECENT_CONTEXT}}" not in user_tpl:
+        user_tpl = "### 最近对话背景（仅供接梗参考）\n{{RECENT_CONTEXT}}\n---\n" + user_tpl
     speaker_hint = ""
     if group_context is not None and group_context.mode == "group" and group_context.speaker_name:
         speaker_hint = f"（群聊发言人：{group_context.speaker_name}）"
@@ -83,6 +88,7 @@ def build_rewrite_messages(
         "{{AUDIENCE_REGISTER_CUE}}": plan.audience_cue or "保持角色自然鲜活口语。",
         "{{DIRECTOR_CUE}}": f"{plan.director_cue}\n草稿表情：{brain_expr}",
         "{{CONTRASTIVE_EXAMPLES}}": contr_text,
+        "{{RECENT_CONTEXT}}": ctx_text,
         "{{USER_INPUT}}": f"{speaker_hint}{user_input}",
         "{{BRAIN_DRAFT}}": brain_draft.strip(),
     }

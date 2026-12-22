@@ -349,11 +349,25 @@ class ContextOrchestrator:
             f"[用户画像槽位]\n{profile_block}\n",
             quote=False,
         )
-        voice_section = (
-            f"[本轮演技导演提示]\n{voice_plan.director_cue}\n\n"
-            if voice_plan is not None
-            else ""
-        )
+        voice_section = ""
+        if voice_plan is not None:
+            fp = voice_plan.voice_fingerprint
+            fp_line = ""
+            if fp.char_length_median > 0:
+                traits = "；".join(fp.core_voice_traits[:2])
+                fp_line = (
+                    f"原作声纹参考：句长 p25={fp.char_length_p25:.0f} / 中位={fp.char_length_median:.0f} / "
+                    f"p75={fp.char_length_p75:.0f} 字；声纹特点：{traits}\n"
+                )
+            demo_line = ""
+            if voice_plan.demo_pairs:
+                dp = voice_plan.demo_pairs[0]
+                demo_line = (
+                    "原作对话示范（只学语气节奏与反应方式，绝不照抄身份/称呼/具体剧情）：\n"
+                    f"- 对方：{dp.other.replace(chr(10), ' ')}\n"
+                    f"- 角色：{dp.reply.replace(chr(10), ' ')}\n"
+                )
+            voice_section = f"[本轮演技导演提示]\n{voice_plan.director_cue}\n{fp_line}{demo_line}\n"
         return (
             f"[当前状态]\n{state_summary}\n\n"
             f"[时间与时段感知（Layer 1 Time-Delta 0ms 注入）]\n{time_delta_text}\n\n"

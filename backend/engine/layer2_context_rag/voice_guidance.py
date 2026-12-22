@@ -44,18 +44,21 @@ def _infer_audience_key(
     return "chat"
 
 
-def _format_director_cue(policy: VoicePolicy) -> str:
+def _format_director_cue(policy: VoicePolicy, turn_count: int = 0) -> str:
     beats = " → ".join(policy.acting_beats)
     lo, hi = policy.target_chars_range[0], policy.target_chars_range[-1]
     parts = [
         f"情境：{policy.label}",
-        f"节奏目标：{policy.target_sentences}（建议 {lo}~{hi} 字，短碎留白优先）",
+        f"节奏目标：{policy.target_sentences}（字数参考 {lo}~{hi} 字，贴合该情境自然长短）",
         f"演技拍子：{beats}",
     ]
     if policy.sentence_patterns:
-        parts.append("可用口语起手/句式：" + " / ".join(policy.sentence_patterns[:3]))
+        pats = policy.sentence_patterns
+        offset = turn_count % len(pats)
+        window = (pats[offset:] + pats[:offset])[:3]
+        parts.append("可用口语起手/句式（任选、可换用，勿句句照抄）：" + " / ".join(window))
     if policy.avoid_patterns:
-        parts.append("本情境忌讳：" + "；".join(policy.avoid_patterns[:3]))
+        parts.append("本情境最忌：" + policy.avoid_patterns[0])
     return "\n".join(parts)
 
 
@@ -147,7 +150,7 @@ class VoiceGuidanceEngine:
             policy=chosen,
             audience_key=aud_key,
             audience_cue=aud_cue,
-            director_cue=_format_director_cue(chosen),
+            director_cue=_format_director_cue(chosen, turn_count=state.turn_count),
             demo_pairs=chosen.dialogue_pairs[: self._config.max_demo_pairs],
             contrastive_examples=chosen.contrastive_examples[:2],
             voice_fingerprint=pack.voice_fingerprint,

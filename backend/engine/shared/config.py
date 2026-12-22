@@ -186,6 +186,15 @@ class StyleExemplarRagConfig(BaseModel):
     min_semantic_similarity: float = Field(default=0.45, ge=0.0, le=1.0)
     lexical_min_cosine_floor: float = Field(default=0.38, ge=0.0, le=1.0)
     rrf_k: int = Field(default=60, ge=1)
+    mood_to_gear: dict[str, str] = Field(default_factory=lambda: {
+        "happy": "playful_tease", "playful": "playful_tease", "excited": "playful_tease",
+        "shy": "flustered_tsukkomi", "annoyed": "flustered_tsukkomi",
+        "surprised": "flustered_tsukkomi", "embarrassed": "flustered_tsukkomi",
+        "sad": "sincere_vulnerable", "worried": "sincere_vulnerable",
+        "tired": "sincere_vulnerable", "neutral": "casual_banter",
+    })
+    mmr_lambda: float = Field(default=0.7, ge=0.0, le=1.0)
+    gear_bonus_weight: float = Field(default=0.05, ge=0.0, le=1.0)
 
 
 class VoiceGuidanceConfig(BaseModel):

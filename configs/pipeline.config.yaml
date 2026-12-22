@@ -164,6 +164,20 @@ context_budget:
     min_semantic_similarity: 0.45        # 动态口语语感范例库：复用 Layer 1 单次 embed_query
     lexical_min_cosine_floor: 0.38
     rrf_k: 60
+    mmr_lambda: 0.7                     # MMR 相关性权重（1-mmr_lambda 为字 bigram 冗余惩罚）
+    gear_bonus_weight: 0.05             # 心情档位加权重（替代硬编码 0.04）
+    mood_to_gear:                       # mood -> mood_gear 映射 SSOT
+      happy: playful_tease
+      playful: playful_tease
+      excited: playful_tease
+      shy: flustered_tsukkomi
+      annoyed: flustered_tsukkomi
+      surprised: flustered_tsukkomi
+      embarrassed: flustered_tsukkomi
+      sad: sincere_vulnerable
+      worried: sincere_vulnerable
+      tired: sincere_vulnerable
+      neutral: casual_banter
   voice_guidance:
     enabled: true
     style_rewrite_enabled: false         # V3 同集 A/B：默认单阶段，保留可选的双阶段语气改写

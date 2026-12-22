@@ -585,7 +585,6 @@ class TurnOrchestrator:
                            else vg_cfg.style_rewrite_enabled)
         do_two_stage = (voice_plan is not None and rewrite_enabled and not phatic
                         and search_status == "not_requested")
-
         def assemble(feedback: str = "") -> AssembledPrompt:
             return self._context.assemble(
                 card=card, state=working_state, history=history, user_input=pre_res.sanitized_input,
@@ -837,6 +836,11 @@ class TurnOrchestrator:
             rw_streamed_to_client = False
             if stage1_clean_for_rewrite and voice_plan is not None:
                 rewrite_tpl = self._assets.get_prompt_template("voice_rewriter")
+                recent_context = "\n".join(
+                    f"{'对方' if m.role == 'user' else card.name}："
+                    f"{_EXPR_PREFIX_RE.sub('', m.content).strip().replace(chr(10), ' ')}"
+                    for m in [m for m in history if not m.aborted][-4:]
+                )
                 rewrite_msgs = build_rewrite_messages(
                     template=rewrite_tpl,
                     card=card,
@@ -846,6 +850,7 @@ class TurnOrchestrator:
                     brain_draft=brain_draft,
                     brain_expr=brain_expr,
                     group_context=group_context,
+                    recent_context=recent_context,
                 )
                 rw_gate = StreamingBufferGate(
                     config=cfg, card=card, execution_path="fast_path", hold_until_finish=False
