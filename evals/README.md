@@ -1,10 +1,12 @@
 # Evaluations Scaffold & Calibration (v2.0)
 
+> **口径说明（R0 起）**：`evals/datasets/blind/` 路径为兼容旧链接保留，其 **76 话检索语料/用例早已合入生产角色库与训练侧语料**，不再是独立盲测留出集。所有离线报告与 `run_eval.py` 摘要统一将该套件打印为 **`legacy_blind_merged`（合库回归集）**。真正独立的新留出集见后续 `evals/datasets/holdout/`（R4 建设）。
+
 本目录采用 **两层轻量评估闭环（JSONL + 单条 CLI）**：
 - **Layer A（离线快检，秒级、零 Token）**：确定性硬门禁（`hard_gates.jsonl`）+ 混合 RAG 检索评估（`rag_corpus.jsonl` / `rag_retrieval.jsonl`，只测 Recall@K / MRR / 无关闲聊误注入）。
 - **Layer B（行为黄金集，改 Prompt / 换模型 / 合并主分支前跑）**：`golden_behavior.jsonl`（角色 × 语言 × 场景小矩阵；代码规则断言 + 异构裁判 `deepseek-reasoner` 扣分制 Rubric）。
 
-> 当前为**脚手架状态**：每个 `.jsonl` 仅包含 1 条带 `scaffold_example` 标签、引用 `char_template_001` 的最小合法模板行，尚未填充真实角色内容或正式评测集（正式用例将在 Phase 0B 标定及日常试聊踩坑后通过 `scripts/add_regression.py` 逐步累积）。
+> 当前 `core/` 与 `blind/`（`legacy_blind_merged`）均已填充正式回归与检索用例（原 76 话 blind 语料已合库）；独立留出盲测集需使用未合库的新建 `holdout/` 数据。日常试聊踩坑可通过 `scripts/add_regression.py` 累积用例。
 
 ## 目录结构
 

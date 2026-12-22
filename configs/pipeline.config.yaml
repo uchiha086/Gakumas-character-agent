@@ -12,6 +12,7 @@ llm_provider:
   name: "deepseek"
   base_url: "https://api.deepseek.com"
   api_key_env: "DEEPSEEK_API_KEY"
+  trust_env: true                    # 读取环境代理；非法代理/NO_PROXY 触发 InvalidURL 时自动回退 trust_env=False 直连
   prefix_cache_ordering: true        # Static System -> Frozen Summary/History -> Ephemeral Final User Tail
   stream_options_include_usage: true # 必填：否则流式结束无法获取 prompt_cache_hit_tokens
   moderation_fallback_enabled: true  # 捕获 HTTP 400 Content Exists Risk 走戏内降级
@@ -218,6 +219,7 @@ output_bubbles:
   enabled: true
   max_bubbles: 3
   min_split_chars: 36
+  # 气泡展示间隔由 BubbleStream.items() 计算并随 bubbles 事件下发（仅客户端展示，不阻塞落库）
   base_delay_ms: 420
   per_char_delay_ms: 28
   max_delay_ms: 1400

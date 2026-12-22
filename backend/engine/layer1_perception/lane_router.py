@@ -156,7 +156,7 @@ class LaneRouter:
                 max_tokens=routing.router_max_tokens, timeout_seconds=routing.router_timeout_seconds,
             ), timeout=routing.router_timeout_seconds)
             result = GrayDecision.model_validate_json(raw)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             fallback.fallback_reason = "router_timeout"
             return fallback
         except ValidationError:

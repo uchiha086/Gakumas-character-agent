@@ -40,11 +40,11 @@ def test_tool_cmd_prefers_current_interpreter_module_when_available(monkeypatch)
     assert cmd == [sys.executable, "-m", "pytest"]
 
 
-def test_tool_cmd_falls_back_to_path_binary(monkeypatch) -> None:
+def test_tool_cmd_missing_module_returns_none_without_path_fallback(monkeypatch) -> None:
     gate = _load_gate_module()
     monkeypatch.setattr(gate.importlib.util, "find_spec", lambda name: None)
     monkeypatch.setattr(
-        gate.shutil, "which", lambda name: None if name == "missing" else f"/fake/bin/{name}"
+        gate.shutil, "which", lambda name: f"/fake/bin/{name}"
     )
-    assert gate._tool_cmd("pytest") == ["/fake/bin/pytest"]
+    assert gate._tool_cmd("pytest") is None
     assert gate._tool_cmd("missing") is None

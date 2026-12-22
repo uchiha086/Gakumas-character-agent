@@ -6,7 +6,7 @@ commits them atomically to SQLite even when a turn triggers `low_info_skip`.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone, tzinfo
+from datetime import UTC, datetime, tzinfo
 from typing import Any
 
 from backend.engine.shared.config import TemporalHookConfig
@@ -58,7 +58,7 @@ class TimeDeltaHook:
     ) -> tuple[TimeDeltaInfo, dict[str, Any]]:
         current = now or utc_now()
         if current.tzinfo is None:
-            current = current.replace(tzinfo=timezone.utc)
+            current = current.replace(tzinfo=UTC)
         local_now = current.astimezone(self._tz)
         tod = self._map_time_of_day(local_now)
 
@@ -76,7 +76,7 @@ class TimeDeltaHook:
 
         prev = state.last_interaction_at
         if prev.tzinfo is None:
-            prev = prev.replace(tzinfo=timezone.utc)
+            prev = prev.replace(tzinfo=UTC)
         local_prev = prev.astimezone(self._tz)
 
         elapsed_seconds = max(0.0, (current - prev).total_seconds())

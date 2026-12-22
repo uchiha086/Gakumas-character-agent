@@ -122,8 +122,8 @@ def test_layer_a_hard_gates_dataset(case: dict[str, Any]) -> None:
         elif exp["action"] == "pass":
             assert res.deflect_in_character is False
         elif exp["action"] == "truncate_or_reject":
-            assert res.truncated is True
-            assert len(res.sanitized_input) <= exp["max_chars"]
+            assert res.too_long is True and res.passed is False
+            assert res.sanitized_input == "" and res.truncated is False
 
     elif gtype == "post_gate":
         gate = StreamingBufferGate(config=cfg, card=card, execution_path="fast_path")

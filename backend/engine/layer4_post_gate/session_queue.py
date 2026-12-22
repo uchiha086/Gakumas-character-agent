@@ -59,7 +59,7 @@ class PerSessionAsyncQueue:
         while True:
             try:
                 item = await asyncio.wait_for(queue.get(), timeout=self._idle_seconds)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 if not queue.empty():
                     continue
                 if self._queues.get(session_id) is queue:

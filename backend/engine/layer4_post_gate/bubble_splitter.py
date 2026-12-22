@@ -48,7 +48,16 @@ class BubbleStream:
         self._ended = False
 
     def items(self) -> list[OutputBubble]:
-        return [OutputBubble(text=part) for part in self.parts]
+        bubbles: list[OutputBubble] = []
+        for idx, part in enumerate(self.parts):
+            delay_ms = 0
+            if idx > 0 and self.config.enabled and self.config.max_bubbles > 1:
+                delay_ms = min(
+                    self.config.max_delay_ms,
+                    self.config.base_delay_ms + len(part) * self.config.per_char_delay_ms,
+                )
+            bubbles.append(OutputBubble(text=part, delay_ms=delay_ms))
+        return bubbles
 
 _SENTENCE_END_RE = re.compile(r"(……|[！？。～~♪]+)")
 _END_PUNCT_RE = re.compile(r"(?:[！？。～~♪,，]|……)$")

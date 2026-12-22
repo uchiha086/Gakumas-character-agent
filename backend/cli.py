@@ -140,7 +140,8 @@ async def _main_async(args: argparse.Namespace) -> int:
             return 2
         base_url = os.environ.get("DEEPSEEK_BASE_URL") or cfg.pipeline.llm_provider.base_url
         llm = DeepSeekLLMClient(api_key=api_key, base_url=base_url,
-                                max_retries=cfg.pipeline.llm_provider.max_retries)
+                                max_retries=cfg.pipeline.llm_provider.max_retries,
+                                trust_env=cfg.pipeline.llm_provider.trust_env)
 
     orchestrator = TurnOrchestrator(assets=assets, store=store, llm_client=llm,
                                     web_search=None if args.mock else PublicSearch())
