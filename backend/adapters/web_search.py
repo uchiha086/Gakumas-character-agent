@@ -1,6 +1,7 @@
 """Keyless public search. Only fixed HTTPS endpoints; never visit returned links."""
 from __future__ import annotations
 
+import logging
 import re
 from datetime import date, timedelta
 from html import unescape
@@ -9,6 +10,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 from defusedxml import ElementTree
 
+from backend.engine.shared.errors import SearchClientError
 from backend.engine.shared.models import SearchHit
 
 
@@ -16,9 +18,24 @@ def _plain(text: str) -> str:
     return " ".join(re.sub(r"<[^>]*>", " ", unescape(text)).split())
 
 
+def _build_client() -> httpx.AsyncClient:
+    """Malformed proxy env (e.g. NO_PROXY '[::1]' crashes httpx URL parsing) -> direct client."""
+    try:
+        return httpx.AsyncClient(timeout=5, follow_redirects=False)
+    except httpx.InvalidURL:
+        logging.getLogger(__name__).warning("web_search_proxy_env_invalid_fallback_direct")
+        return httpx.AsyncClient(timeout=5, follow_redirects=False, trust_env=False)
+
+
 class PublicSearch:
     async def search(self, query: str, *, limit: int) -> list[SearchHit]:
-        async with httpx.AsyncClient(timeout=5, follow_redirects=False) as client:
+        try:
+            return await self._search(query, limit=limit)
+        except httpx.InvalidURL as exc:
+            raise SearchClientError(str(exc)) from exc
+
+    async def _search(self, query: str, *, limit: int) -> list[SearchHit]:
+        async with _build_client() as client:
             city = re.search(
                 r"(?:^|查一下|搜一下|查查|查|看看|今天|明天)([\u4e00-\u9fffA-Za-z]{2,12}?)"
                 r"(?:今天|明天|现在)?(?:的)?(?:天气|气温|会下雨)", query
