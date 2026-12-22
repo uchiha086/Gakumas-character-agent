@@ -85,7 +85,7 @@ def _sse_pack(payload: dict[str, Any]) -> str:
     return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
-_CONSOLE_HTML = """<!doctype html>
+_CONSOLE_HTML = r"""<!doctype html>
 <html lang="zh-CN" class="dark">
 <head>
 <meta charset="utf-8"/>

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import shutil
+import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -796,3 +798,19 @@ def test_console_member_memory_and_kb_crud_isolated(tmp_path: Path) -> None:
             await store.close()
 
     asyncio.run(_run())
+
+
+def test_console_inline_js_syntax_valid(tmp_path: Path) -> None:
+    from backend.adapters.qq_bot.console import _CONSOLE_HTML
+
+    match = re.search(r"<script>(.*)</script>", _CONSOLE_HTML, flags=re.S)
+    assert match is not None
+    script = match.group(1)
+    assert r"split(/[,，\n]/)" in script
+    assert r"join('\n')" in script
+    node = shutil.which("node")
+    if node is not None:
+        js_file = tmp_path / "console_check.js"
+        js_file.write_text(script, encoding="utf-8")
+        proc = subprocess.run([node, "--check", str(js_file)], capture_output=True, text=True)
+        assert proc.returncode == 0, f"Inline JS syntax error:\n{proc.stderr}"
