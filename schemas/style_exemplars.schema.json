@@ -35,15 +35,7 @@
       "properties": {
         "id": { "type": "string", "minLength": 1 },
         "story_id": { "type": "string", "minLength": 1 },
-        "mood_gear": {
-          "type": "string",
-          "enum": [
-            "playful_tease",
-            "flustered_tsukkomi",
-            "casual_banter",
-            "sincere_vulnerable"
-          ]
-        },
+        "mood_gear": { "type": "string" },
         "situation": { "type": "string", "minLength": 2 },
         "trigger_keywords": {
           "type": "array",

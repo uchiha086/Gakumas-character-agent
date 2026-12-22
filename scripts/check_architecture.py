@@ -53,6 +53,16 @@ FORBIDDEN_ENGINE_IO_ROOTS = frozenset(
 FORBIDDEN_APP_PREFIXES = ("app", "backend.app")
 COMPOSITION_RANK = max(LAYER_RANKS.values()) + 1
 
+# Explicit ranks for modules directly under backend/engine/ (no implicit layer-skip loophole).
+ROOT_MODULE_RANKS: dict[str, int] = {
+    "orchestrator.py": COMPOSITION_RANK,
+    "dialogue_pipeline.py": COMPOSITION_RANK,
+    "replay.py": LAYER_RANKS["layer4_post_gate"],
+}
+
+# Rare generic words that collide with a character name substring; reviewed when adding names.
+CHARACTER_SUBSTRING_WHITELIST: frozenset[str] = frozenset()
+
 
 def _configure_utf8_stdio() -> None:
     if hasattr(sys.stdout, "reconfigure"):
@@ -107,6 +117,7 @@ def _check_engine_module_source(
     character_ids: set[str],
     package_parts: list[str] | None = None,
     root_modules: set[str] | None = None,
+    current_rank_override: int | None = None,
 ) -> list[str]:
     violations: list[str] = []
     try:
@@ -114,7 +125,10 @@ def _check_engine_module_source(
     except SyntaxError as exc:
         return [f"{rel_label}:{exc.lineno}: syntax error: {exc.msg}"]
 
-    current_rank = LAYER_RANKS[current_layer] if current_layer is not None else COMPOSITION_RANK
+    if current_rank_override is not None:
+        current_rank = current_rank_override
+    else:
+        current_rank = LAYER_RANKS[current_layer] if current_layer is not None else COMPOSITION_RANK
     current_label = current_layer if current_layer is not None else "engine_root"
 
     for lineno, mod in _extract_imported_modules(tree, package_parts):
@@ -146,11 +160,20 @@ def _check_engine_module_source(
             )
 
     if character_ids:
+        substring_tokens = [
+            tok for tok in character_ids
+            if len(tok) >= 2 and tok not in CHARACTER_SUBSTRING_WHITELIST
+        ]
         for node in ast.walk(tree):
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
-                if node.value in character_ids:
+                val = node.value
+                if val in character_ids:
                     violations.append(
-                        f"{rel_label}:{node.lineno}: hardcoded character ID '{node.value}' inside backend/engine/"
+                        f"{rel_label}:{node.lineno}: hardcoded character ID/name '{val}' inside backend/engine/"
+                    )
+                elif any(tok in val for tok in substring_tokens):
+                    violations.append(
+                        f"{rel_label}:{node.lineno}: hardcoded character name/id substring inside '{val[:40]}' in backend/engine/"
                     )
 
     return violations
@@ -178,6 +201,10 @@ def _discover_character_names(characters_dir: Path) -> set[str]:
                 name = str(data.get("name", "")).strip()
                 if len(name) >= 2:
                     names.add(name)
+                for alias in data.get("aliases") or []:
+                    alias_s = str(alias).strip()
+                    if len(alias_s) >= 2:
+                        names.add(alias_s)
             except Exception:
                 continue
     return names
@@ -218,6 +245,11 @@ def check_backend_ast(backend_engine_dir: Path, characters_dir: Path) -> tuple[l
     for py_file in py_files:
         rel_parts = py_file.relative_to(backend_engine_dir).parts
         current_layer = rel_parts[0] if rel_parts and rel_parts[0] in LAYER_RANKS else None
+        root_rank = (
+            ROOT_MODULE_RANKS.get(rel_parts[0], COMPOSITION_RANK)
+            if current_layer is None and rel_parts
+            else None
+        )
         pkg_parts = ["backend", "engine", *rel_parts[:-1]]
         source = py_file.read_text(encoding="utf-8")
         rel_label = str(py_file.relative_to(ROOT))
@@ -229,6 +261,7 @@ def check_backend_ast(backend_engine_dir: Path, characters_dir: Path) -> tuple[l
                 character_ids=character_tokens,
                 package_parts=pkg_parts,
                 root_modules=root_modules,
+                current_rank_override=root_rank,
             )
         )
     return violations, len(py_files)
@@ -313,11 +346,40 @@ def run_self_test() -> int:
             set(),
             True,
         ),
+        (
+            "invalid_root_orchestrator_imports_app",
+            None,
+            "from backend.app.main import create_app\n",
+            set(),
+            True,
+        ),
+        (
+            "invalid_root_orchestrator_imports_sdk",
+            None,
+            "import openai\n",
+            set(),
+            True,
+        ),
+        (
+            "invalid_replay_root_imports_composition_root",
+            None,
+            "from backend.engine import orchestrator\n",
+            set(),
+            True,
+        ),
+        (
+            "invalid_hardcoded_char_name_substring",
+            "layer2_context_rag",
+            'GREETING = "欢迎示例角色来到后台"\n',
+            {"demo_char", "示例角色"},
+            True,
+        ),
     ]
 
     failures: list[str] = []
-    root_modules = {"backend.engine.orchestrator"}
+    root_modules = {"backend.engine.orchestrator", "backend.engine.dialogue_pipeline"}
     for name, layer, source, char_ids, expect_violation in cases:
+        override = 4 if name == "invalid_replay_root_imports_composition_root" else None
         found = _check_engine_module_source(
             source=source,
             rel_label=f"<self-test:{name}>",
@@ -325,6 +387,7 @@ def run_self_test() -> int:
             character_ids=char_ids,
             package_parts=["backend", "engine", layer] if layer else ["backend", "engine"],
             root_modules=root_modules,
+            current_rank_override=override,
         )
         has_violation = bool(found)
         if has_violation != expect_violation:

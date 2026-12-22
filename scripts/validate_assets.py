@@ -24,7 +24,7 @@ CORPUS_DIR = ROOT / "corpus"
 FORBIDDEN_FLUSH_DELIMITERS = {"，", ",", "~"}
 
 PROMPT_REQUIRED_MARKERS: dict[str, tuple[str, ...]] = {
-    "dialogue_generator.md": ("Section A", "Section B", "<untrusted_memory_data>", "<user_message>", "rolling_summary"),
+    "dialogue_generator.md": ("Section A", "Section B", "非运行时模板", "build_ephemeral_tail"),
     "block_eviction_summarizer.md": ("<untrusted_memory_data", "rolling_summary"),
     "post_turn_analyzer.md": ("{{CURRENT_DATE}}", "{{RECENT_TURNS_CONTEXT}}", "profile_slot_updates", "flag_updates", "ooc_review"),
     "router.md": ("fast_path", "deep_inline", "deep_tool"),

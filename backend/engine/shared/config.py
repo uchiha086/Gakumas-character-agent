@@ -19,6 +19,7 @@ class LLMProviderConfig(BaseModel):
     name: str = "deepseek"
     base_url: str = "https://api.deepseek.com"
     api_key_env: str = "DEEPSEEK_API_KEY"
+    trust_env: bool = True
     prefix_cache_ordering: bool = True
     stream_options_include_usage: bool = True
     moderation_fallback_enabled: bool = True
@@ -186,13 +187,7 @@ class StyleExemplarRagConfig(BaseModel):
     min_semantic_similarity: float = Field(default=0.45, ge=0.0, le=1.0)
     lexical_min_cosine_floor: float = Field(default=0.38, ge=0.0, le=1.0)
     rrf_k: int = Field(default=60, ge=1)
-    mood_to_gear: dict[str, str] = Field(default_factory=lambda: {
-        "happy": "playful_tease", "playful": "playful_tease", "excited": "playful_tease",
-        "shy": "flustered_tsukkomi", "annoyed": "flustered_tsukkomi",
-        "surprised": "flustered_tsukkomi", "embarrassed": "flustered_tsukkomi",
-        "sad": "sincere_vulnerable", "worried": "sincere_vulnerable",
-        "tired": "sincere_vulnerable", "neutral": "casual_banter",
-    })
+    mood_to_gear: dict[str, str] = Field(default_factory=dict)
     mmr_lambda: float = Field(default=0.7, ge=0.0, le=1.0)
     gear_bonus_weight: float = Field(default=0.05, ge=0.0, le=1.0)
 
@@ -371,7 +366,7 @@ class PipelineConfig(BaseModel):
 
 
 class PreGateRulesConfig(BaseModel):
-    max_user_input_chars: int = 1500
+    max_user_input_chars: int = 6000
     prompt_injection_patterns: list[str] = Field(default_factory=list)
     on_injection_match: str = "deflect_in_character"
 

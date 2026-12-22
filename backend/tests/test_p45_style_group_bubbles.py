@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -129,7 +129,7 @@ def _parse_sse(body: str) -> list[tuple[str, dict[str, Any]]]:
 def test_reply_willingness_gate_rules() -> None:
     card = _sample_card()
     gate = ReplyWillingnessGate(GroupChatConfig())
-    now = datetime(2026, 12, 22, 12, 0, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 12, 22, 12, 0, 0, tzinfo=UTC)
 
     # 1. DM mode always replies
     d_dm = gate.evaluate(card=card, text="随便聊聊", group_context=GroupContext(mode="dm"), now=now)

@@ -15,7 +15,7 @@ import os
 import random
 import re
 from collections import Counter, defaultdict
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -457,7 +457,7 @@ async def run_live(
         done_rows = _load_jsonl(jsonl_path)
         done_map: dict[str, dict[str, Any]] = {str(r["id"]): r for r in done_rows}
     else:
-        run_id = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        run_id = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
         jsonl_path = out_dir / f"p4_live_{run_id}.jsonl"
         done_map = {}
 

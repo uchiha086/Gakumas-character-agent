@@ -35,7 +35,7 @@ async def lookup_public(
         results = await asyncio.wait_for(
             provider.search(query, limit=settings.max_results), settings.timeout_seconds
         )
-    except asyncio.TimeoutError:
+    except TimeoutError:
         return "timeout", []
     except SearchClientError as exc:
         logging.getLogger(__name__).warning("web_lookup_client_error type=%s", type(exc).__name__)

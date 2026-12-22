@@ -91,6 +91,11 @@
       },
       "description": "Ordered turn indices included in the frozen history window for lightweight Replay reconstruction."
     },
+    "history_turns_dropped": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Number of oldest whole user+assistant history turns evicted during prompt budget trimming."
+    },
     "ephemeral_tail": {
       "type": "string",
       "description": "Exact ephemeral final user tail appended on this turn for lightweight Replay reconstruction."

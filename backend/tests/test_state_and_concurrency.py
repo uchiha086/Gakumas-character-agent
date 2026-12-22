@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 from backend.adapters.asset_loader import FileSystemAssetProvider
@@ -25,13 +25,13 @@ async def test_time_delta_sync_commit_on_low_info_and_consume_once_anchor() -> N
         char_id = assets.get_character_card("fujita_kotone").id
         init = assets.get_initial_state(char_id, "s_td")
         init.mood = "annoyed"
-        init.last_interaction_at = datetime(2026, 12, 21, 15, 0, tzinfo=timezone.utc)
+        init.last_interaction_at = datetime(2026, 12, 21, 15, 0, tzinfo=UTC)
         init.next_turn_anchor = "上一轮太客气了，本轮多一点俏皮。"
         init.next_turn_anchor_for_turn = 1
         await store.create_session(init)
 
         # Turn 1: low-info "早安" across day boundary (>6h)
-        now = datetime(2026, 12, 22, 1, 0, tzinfo=timezone.utc)  # 09:00 Asia/Shanghai
+        now = datetime(2026, 12, 22, 1, 0, tzinfo=UTC)  # 09:00 Asia/Shanghai
         events = [
             e
             async for e in orch.run_turn_stream(

@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import sys
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -98,8 +98,8 @@ def _eval_hard_gates(
                 elif action == "pass":
                     ok = res.deflect_in_character is False
                 elif action == "truncate_or_reject":
-                    ok = res.truncated is True and len(res.sanitized_input) <= int(exp["max_chars"])
-                detail = f"deflect={res.deflect_in_character}, truncated={res.truncated}"
+                    ok = res.too_long is True and res.passed is False and res.truncated is False
+                detail = f"deflect={res.deflect_in_character}, too_long={res.too_long}"
             elif gtype == "post_gate":
                 gate = StreamingBufferGate(config=cfg, card=card, execution_path="fast_path")
                 gate.feed(str(inp))
@@ -379,10 +379,15 @@ async def _eval_canon_story_rag(
     }
 
 
+def _has_local_bge_model(cache_dir: Path) -> bool:
+    return cache_dir.is_dir() and any(cache_dir.rglob("*.onnx"))
+
+
 async def run_offline(
     *,
     suite: str = "all",
     out_dir: Path = DEFAULT_OUT_DIR,
+    require_rag: bool = False,
 ) -> int:
     assets = FileSystemAssetProvider(ROOT)
     cfg = assets.get_config()
@@ -413,14 +418,28 @@ async def run_offline(
         )
 
     report: dict[str, Any] = {
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "suite": suite,
         "hard_gates": {},
         "episodic_rag": {},
         "canon_story_rag": {},
     }
 
-    has_models = (ROOT / cfg.pipeline.embeddings.local_cache_dir).exists()
+    cache_dir = ROOT / cfg.pipeline.embeddings.local_cache_dir
+    has_models = _has_local_bge_model(cache_dir)
+    if require_rag and not has_models:
+        print(
+            f"Local BGE model files (*.onnx) missing under {cache_dir}; offline RAG eval cannot SKIP. "
+            "Warm up the model first with:\n"
+            f'  {sys.executable} -c "import asyncio; from pathlib import Path; '
+            "from backend.adapters.asset_loader import FileSystemAssetProvider; "
+            "from backend.adapters.embedding_provider import FastEmbedProvider; "
+            "a=FileSystemAssetProvider(Path('.')); "
+            "e=FastEmbedProvider(a.get_config().pipeline.embeddings, base_dir=Path('.')); "
+            'asyncio.run(e.warmup())"',
+            file=sys.stderr,
+        )
+        return 3
     embed: FastEmbedProvider | None = None
     if has_models:
         embed = FastEmbedProvider(cfg.pipeline.embeddings, base_dir=ROOT)
@@ -451,7 +470,7 @@ async def run_offline(
         report["canon_story_rag"] = {"skipped": True, "reason": "data/models missing"}
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    ts = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
     out_path = out_dir / f"layer_a_offline_{ts}.json"
     out_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -459,9 +478,10 @@ async def run_offline(
     print("| Suite | Passed | Total | Pass Rate | Failures |")
     print("| :--- | ---: | ---: | ---: | :--- |")
     for label, res in report["hard_gates"].items():
+        display_label = "legacy_blind_merged" if label == "blind" else label
         fail_ids = ", ".join(f["id"] for f in res["failures"][:5]) or "-"
         print(
-            f"| {label} | {res['passed']} | {res['total']} | "
+            f"| {display_label} | {res['passed']} | {res['total']} | "
             f"{res['pass_rate'] * 100:.1f}% | {fail_ids} |"
         )
 
@@ -469,11 +489,12 @@ async def run_offline(
     print("| Suite | Docs | Recall@K | MRR | Short Recall | Casual FP |")
     print("| :--- | ---: | ---: | ---: | ---: | ---: |")
     for label, res in report["episodic_rag"].items():
+        display_label = "legacy_blind_merged" if label == "blind" else label
         if res.get("skipped"):
-            print(f"| {label} | - | SKIP | - | - | - |")
+            print(f"| {display_label} | - | SKIP | - | - | - |")
             continue
         print(
-            f"| {label} | {res['corpus_docs']} | "
+            f"| {display_label} | {res['corpus_docs']} | "
             f"{res['recall_hits']}/{res['recall_total']} ({res['recall_at_k'] * 100:.1f}%) | "
             f"{res['mrr']:.4f} | "
             f"{res['short_hits']}/{res['short_total']} ({res['short_recall'] * 100:.1f}%) | "

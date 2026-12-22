@@ -14,7 +14,7 @@ web_search_exclude: '(?i)不要联网|不联网|别(?:查|搜|联网)|无需搜�
 web_search_sensitive: '(?i)@|://|(?:\d[ -]?){9}|密码|密钥|手机号|身份证|验证码|住址|[a-z0-9_-]{24,}|token\b|api[_ -]?key|sk-|[<>]|[\r\n]'
 
 pre_gate:
-  max_user_input_chars: 1500
+  max_user_input_chars: 6000        # 超限拒绝（HTTP 413 / input_too_long），绝不静默截断后进入 LLM
   prompt_injection_patterns:
     - "(?i)ignore (all )?(previous|above) instructions"
     - "(?i)system prompt"

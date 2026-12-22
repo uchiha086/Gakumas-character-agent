@@ -235,7 +235,9 @@ def run_runtime(args: argparse.Namespace) -> int:
     if args.mode == "offline":
         from evals.runner_offline import run_offline
 
-        return asyncio.run(run_offline(suite=args.suite, out_dir=args.out_dir))
+        return asyncio.run(
+            run_offline(suite=args.suite, out_dir=args.out_dir, require_rag=args.require_rag)
+        )
 
     from evals.runner_live import run_live
 
@@ -272,6 +274,11 @@ def main() -> int:
         choices=("scaffold", "offline", "live"),
         default="scaffold",
         help="scaffold validates JSONL schemas & links; offline/live execute real evaluators.",
+    )
+    parser.add_argument(
+        "--require-rag",
+        action="store_true",
+        help="Offline mode: FAIL (exit 3) instead of SKIP when local BGE model files are missing.",
     )
     parser.add_argument(
         "--suite",

@@ -50,8 +50,12 @@ Whenever chat testing reveals OOC, language drift, RAG miss, loop drift, or gate
 - Append a regression case immediately via `scripts/add_regression.py` (1 minute).
 - If an AI coding mistake violated a boundary, tighten `scripts/check_architecture.py` or add one concise line here.
 
+## Runtime & Startup (Python 3.12 Only)
+- Single interpreter: **Python 3.12** (`.python-version` = 3.12.4; on this machine `E:\Anaconda\python.exe`). `gate.py` re-execs via `py -3.12` when launched with another `python`.
+- Server startup (factory mode, import has zero side effects): `python -m uvicorn backend.app.main:create_app --factory --workers 1`.
+
 ## Verification Commands
-- Local gate (run before handing back changes): `python scripts/gate.py`
+- Local gate (run before handing back changes): `python scripts/gate.py` (`--no-rag` only for pure-doc edits)
 - AST boundary self-test: `python scripts/check_architecture.py --self-test`
 - Eval scaffold validation: `python evals/run_eval.py --layer all --mode scaffold`
 - Append regression case: `python scripts/add_regression.py --help`

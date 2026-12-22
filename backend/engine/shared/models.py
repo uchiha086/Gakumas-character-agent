@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -19,7 +19,7 @@ STAGE_ORDER: tuple[RelationshipStage, ...] = (
 
 
 def utc_now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class CharacterIdentity(BaseModel):
@@ -161,13 +161,10 @@ class CanonHitTrace(BaseModel):
     score: float
 
 
-MoodGear = Literal["playful_tease", "flustered_tsukkomi", "casual_banter", "sincere_vulnerable"]
-
-
 class StyleExemplar(BaseModel):
     id: str
     story_id: str
-    mood_gear: MoodGear = "casual_banter"
+    mood_gear: str = "casual_banter"
     situation: str
     trigger_keywords: list[str] = Field(default_factory=list)
     jp_source: str = ""
@@ -503,6 +500,7 @@ class PreGateResult(BaseModel):
     triggered_rules: list[str] = Field(default_factory=list)
     deflect_in_character: bool = False
     truncated: bool = False
+    too_long: bool = False
 
 
 class RouterDecision(BaseModel):
@@ -589,6 +587,7 @@ class TurnTrace(BaseModel):
     state_snapshot: dict[str, Any] = Field(default_factory=dict)
     system_prompt_hash: str = ""
     history_turn_ids: list[int] = Field(default_factory=list)
+    history_turns_dropped: int = 0
     ephemeral_tail: str = ""
     request_hash: str = ""
     dialogue_model: str = ""

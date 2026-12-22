@@ -13,7 +13,7 @@ import math
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Generic, Protocol, TypeVar
+from typing import Any, Protocol
 
 import numpy as np
 
@@ -30,7 +30,6 @@ class _HasIdAndEnabled(Protocol):
     enabled: bool
 
 
-T = TypeVar("T", bound=_HasIdAndEnabled)
 
 
 def stable_content_hash(rows: list[Any]) -> str:
@@ -38,7 +37,7 @@ def stable_content_hash(rows: list[Any]) -> str:
     return hashlib.sha256(payload.encode()).hexdigest()[:12]
 
 
-class BaseInMemoryVectorStore(Generic[T]):
+class BaseInMemoryVectorStore[T: _HasIdAndEnabled]:
     """Reusable numpy cosine + jieba lexical overlap index parameterized per domain."""
 
     def __init__(

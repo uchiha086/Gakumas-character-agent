@@ -19,7 +19,7 @@ import subprocess
 import sys
 from collections import Counter, defaultdict
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -903,7 +903,7 @@ def main() -> int:
     manifest: dict[str, Any] = {
         "character_id": args.character_id,
         "schema_version": "1.1.0",
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "counts": updated_counts,
         "split_counts": {
             "stories": _split_counter(timeline),

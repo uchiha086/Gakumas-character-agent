@@ -431,6 +431,16 @@ class TurnOrchestrator:
         # Layer 1: Pre-Gate, Time-Delta Hook, Lane Router
         t_l1 = time.perf_counter()
         pre_res = self._pre_gate.check(user_input)
+        if pre_res.too_long:
+            yield StreamEvent(
+                event="error",
+                data={
+                    "code": "input_too_long",
+                    "max_chars": cfg.gates.pre_gate.max_user_input_chars,
+                    "message": f"输入超过 {cfg.gates.pre_gate.max_user_input_chars} 字上限，未送入模型",
+                },
+            )
+            return
         phatic = self._pre_gate.is_low_info_turn(pre_res.sanitized_input)
         td_info, td_sync_patch = self._time_delta.evaluate(
             card=card, state=state, now=current_time
@@ -847,6 +857,7 @@ class TurnOrchestrator:
             state_snapshot=pre_turn_snapshot,
             system_prompt_hash=assembled.system_prompt_hash,
             history_turn_ids=assembled.history_turn_ids,
+            history_turns_dropped=assembled.history_turns_dropped,
             ephemeral_tail=assembled.ephemeral_tail,
             sampling=sampling,
             dialogue_model=model,

@@ -51,53 +51,13 @@
 
 ---
 
-## Section B: Ephemeral Turn Tail（拼入最后一条 `user` 消息末尾，绝不前置到历史消息前）
+## Section B: Ephemeral Turn Tail（非运行时模板 —— 仅字段清单示意）
 
-```text
-[当前状态]
-{{CURRENT_STATE_SUMMARY}}
+> 运行时尾部由 Python 代码 `ContextOrchestrator.build_ephemeral_tail` 唯一生成（拼入最后一条 `user` 消息末尾，绝不前置到历史消息前）。本节仅为字段清单示意，非可替换的运行时模板，以下不写 `{{...}}` 占位符。
 
-[时间与时段感知（Layer 1 Time-Delta 0ms 注入）]
-{{TIME_DELTA_CONTEXT}}
-
-<trusted_canon_context>
-[人物关系硬事实与边界]
-{{RELATIONSHIP_CONTEXT}}
-
-[世界书条目]
-{{LOREBOOK_CONTEXT}}
-
-[原作过往剧情]
-{{CANON_STORY_CONTEXT}}
-
-[本轮口语语感参考]
-{{STYLE_EXEMPLAR_CONTEXT}}
-{{DIRECTOR_CUE}}
-</trusted_canon_context>
-
-<untrusted_memory_data>
-[用户画像槽位]
-{{USER_PROFILE_SLOTS}}
-[重要羁绊里程碑]
-{{MILESTONES}}
-
-[群聊模式与最近对话流]
-{{GROUP_CHAT_CONTEXT}}
-
-[相关过往回忆（含绝对日期与距今天数）]
-{{EPISODIC_MEMORY_CONTEXT}}
-
-[工具观测结果及联网资料]
-{{TOOL_OBSERVATIONS}}
-</untrusted_memory_data>
-
-[本轮隐式引导（切勿直接念出）]
-- 执行模式：{{EXECUTION_PATH}}
-- 戏内偏转标记：{{DEFLECT_IN_CHARACTER_DIRECTIVE}}
-- 纠偏锚点（Author's Note）：{{NEXT_TURN_ANCHOR}}
-- 门禁重试反馈（仅重试时非空）：{{RETRY_FEEDBACK}}
-
-<user_message>
-{{USER_INPUT}}
-</user_message>
-```
+字段与标签顺序示意：
+1. `[当前状态]`（心情/好感/关系阶段等只读摘要）与 `[时间与时段感知]`（Time-Delta 注入）。
+2. `<trusted_canon_context>`：人物关系硬事实与边界、世界书条目、原作过往剧情、原作语感参考与导演提示（仅角色包数据可进入该信任块）。
+3. `<untrusted_memory_data>`：用户画像槽位、羁绊里程碑、群聊模式与最近对话流、相关过往回忆、工具观测/联网资料；冻结滚动摘要 `rolling_summary` 另置于 Message 1 的 `<untrusted_memory_data type="rolling_summary">` 内，永不被常规截断。
+4. `[本轮隐式引导]`：戏内偏转标记、纠偏锚点、门禁重试反馈、开场变化/口癖频率纠偏（来自会话历史，置于信任块外）。
+5. `<user_message>` 包裹的用户原话。

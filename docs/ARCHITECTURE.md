@@ -4,7 +4,7 @@
 
 ## 分层与请求
 
-FastAPI 在 `backend/app/main.py` 装配 SQLite、BGE、DeepSeek、联网检索和角色资产。单进程运行 `uvicorn backend.app.main:app --workers 1`。`backend/engine/` 只依赖协议，具体角色名、关系、剧情和示例来自 `characters/<id>/`。
+FastAPI 在 `backend/app/main.py` 装配 SQLite、BGE、DeepSeek、联网检索和角色资产。单进程工厂模式运行 `uvicorn backend.app.main:create_app --factory --workers 1`（模块导入无实例化副作用）。`backend/engine/` 只依赖协议，具体角色名、关系、剧情和示例来自 `characters/<id>/`。
 
 1. **感知**：前置安全门禁 → 配置时区的时钟与情绪衰减 → 群聊回复意愿 → 规则、共享查询向量和灰区路由。寒暄绕开向量、灰区改写、联网及二次演绎。只有查询变化才需重算检索结果。
 2. **上下文**：并行检索用户记忆、原作、语气和公开资料。群聊复用第一层精确及模糊关系命中。原作词法用 IDF 降低高频泛词权重；剧情、关系和世界书仍检查原有阶段与标志。用户记忆使用每角色 jieba、FTS5/BM25、BGE 余弦准入与 RRF；时效、发言人和作用域在候选截断之前检查。

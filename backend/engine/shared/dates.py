@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import date, datetime, timedelta, timezone, tzinfo
+from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
@@ -13,12 +13,12 @@ def resolve_timezone(tz_name: str) -> tzinfo:
     except (ZoneInfoNotFoundError, KeyError, ValueError):
         if tz_name == "Asia/Shanghai":
             return timezone(timedelta(hours=8))
-        return timezone.utc
+        return UTC
 
 
 def to_local_time(instant: datetime, tz: str | tzinfo) -> datetime:
     if instant.tzinfo is None:
-        instant = instant.replace(tzinfo=timezone.utc)
+        instant = instant.replace(tzinfo=UTC)
     resolved = resolve_timezone(tz) if isinstance(tz, str) else tz
     return instant.astimezone(resolved)
 

@@ -101,6 +101,7 @@ class AssembledPrompt:
     lorebook_titles_used: list[str]
     memories_used: int
     trimmed_items: list[str]
+    history_turns_dropped: int = 0
 
 
 class ContextOrchestrator:
@@ -549,7 +550,9 @@ class ContextOrchestrator:
             if marker_idx > 0 and avail_tokens > 0:
                 keep_chars = max(0, int(avail_tokens / 0.85))
                 # A hard cap must never strand user data inside an unclosed trusted tag.
-                head = tail[:min(keep_chars, tail.index("<trusted_canon_context>"))]
+                canon_start = tail.find("<trusted_canon_context>")
+                head_limit = canon_start if canon_start != -1 else marker_idx
+                head = tail[:min(keep_chars, head_limit)]
                 tail = head.rstrip() + "\n…\n\n" + user_block
             else:
                 tail = user_block
@@ -574,10 +577,11 @@ class ContextOrchestrator:
             lorebook_titles_used=[e.title for e in cur_lore],
             memories_used=len(cur_mem),
             trimmed_items=trimmed,
+            history_turns_dropped=sum(1 for item in trimmed if item.startswith("history_turn:")),
         )
 
     def _resolved_trim_order(self) -> list[str]:
-        """Resolve trim order from SSOT truncation_priority (unknown/early_block_eviction ignored)."""
+        """Resolve trim order from SSOT truncation_priority (unknown/legacy option strings ignored)."""
         default_order = [
             "tool_observation",
             "episodic_memory",

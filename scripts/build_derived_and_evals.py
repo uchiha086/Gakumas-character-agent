@@ -15,7 +15,7 @@ import json
 import re
 import sys
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -756,7 +756,7 @@ def _build_dev_and_blind_evals(corpus_dir: Path, character_id: str) -> dict[str,
 
     # 3a. blind/rag_corpus_blind.jsonl (160 docs strictly from blind scenes)
     rag_docs_blind: list[dict[str, Any]] = []
-    base_date = datetime(2026, 9, 1, tzinfo=timezone.utc)
+    base_date = datetime(2026, 9, 1, tzinfo=UTC)
     for idx, sc in enumerate(blind_scenes[:160]):
         excerpt_lines = [f"{SPEAKER_ZH_MAP.get(t['speaker'], t['speaker'])}：{t['jp_text'].replace(chr(10), ' ')}" for t in sc["turns"][:4]]
         content = " / ".join(excerpt_lines)[:260]
@@ -905,7 +905,7 @@ def _update_manifest(corpus_dir: Path, extra_counts: dict[str, int]) -> None:
     manifest: dict[str, Any] = json.loads(manifest_path.read_text(encoding="utf-8"))
     counts: dict[str, int] = manifest.setdefault("counts", {})
     counts.update(extra_counts)
-    manifest["generated_at"] = datetime.now(timezone.utc).isoformat()
+    manifest["generated_at"] = datetime.now(UTC).isoformat()
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 

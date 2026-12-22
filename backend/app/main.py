@@ -1,4 +1,4 @@
-"""FastAPI entrypoint (uvicorn backend.app.main:app --workers 1).
+"""FastAPI entrypoint (uvicorn backend.app.main:create_app --factory --workers 1).
 
 Endpoints (Phase 1A):
   - GET    /api/health
@@ -27,7 +27,7 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -36,15 +36,6 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
 from starlette.types import Receive, Scope, Send
 
-from backend.adapters.asset_loader import FileSystemAssetProvider, load_dotenv_file
-from backend.adapters.canon_store import InMemoryCanonStore
-from backend.adapters.deepseek_client import DeepSeekLLMClient
-from backend.adapters.embedding_provider import FastEmbedProvider
-from backend.adapters.jieba_tokenizer import PerCharacterJiebaTokenizer
-from backend.adapters.sqlite_store import SQLiteSessionStore
-from backend.adapters.style_store import InMemoryStyleStore
-from backend.adapters.voice_model_store import InMemoryVoiceModelStore
-from backend.adapters.web_search import PublicSearch
 from backend.engine.orchestrator import TurnOrchestrator
 from backend.engine.replay import ReplayMismatch, ReplayRequest, ReplayUnavailable
 from backend.engine.shared.errors import (
@@ -64,6 +55,10 @@ from backend.engine.shared.protocols import (
     LLMClientProtocol,
     WebSearchProtocol,
 )
+
+if TYPE_CHECKING:
+    from backend.adapters.asset_loader import FileSystemAssetProvider
+    from backend.adapters.jieba_tokenizer import PerCharacterJiebaTokenizer
 
 _STAGE_RANK = {stage: idx for idx, stage in enumerate(STAGE_ORDER)}
 
@@ -204,6 +199,17 @@ def create_app(
     web_search: WebSearchProtocol | None = None,
     pipeline_overrides: dict[str, Any] | None = None,
 ) -> FastAPI:
+    # Heavy SDK/network/tokenizer adapters imported lazily so bare module import stays <1s & side-effect free.
+    from backend.adapters.asset_loader import FileSystemAssetProvider, load_dotenv_file
+    from backend.adapters.canon_store import InMemoryCanonStore
+    from backend.adapters.deepseek_client import DeepSeekLLMClient
+    from backend.adapters.embedding_provider import FastEmbedProvider
+    from backend.adapters.jieba_tokenizer import PerCharacterJiebaTokenizer
+    from backend.adapters.sqlite_store import SQLiteSessionStore
+    from backend.adapters.style_store import InMemoryStyleStore
+    from backend.adapters.voice_model_store import InMemoryVoiceModelStore
+    from backend.adapters.web_search import PublicSearch
+
     load_dotenv_file(root)
     normalize_no_proxy_env()
     assets = FileSystemAssetProvider(root, pipeline_overrides=pipeline_overrides)
@@ -222,8 +228,12 @@ def create_app(
     else:
         api_key = os.environ.get(cfg.pipeline.llm_provider.api_key_env, "").strip()
         base_url = os.environ.get("DEEPSEEK_BASE_URL") or cfg.pipeline.llm_provider.base_url
-        resolved_llm = DeepSeekLLMClient(api_key=api_key, base_url=base_url,
-                                         max_retries=cfg.pipeline.llm_provider.max_retries)
+        resolved_llm = DeepSeekLLMClient(
+            api_key=api_key,
+            base_url=base_url,
+            max_retries=cfg.pipeline.llm_provider.max_retries,
+            trust_env=cfg.pipeline.llm_provider.trust_env,
+        )
 
     resolved_embed: EmbeddingProviderProtocol
     should_warmup = warmup_embeddings if warmup_embeddings is not None else (embedding_provider is None)
@@ -350,7 +360,7 @@ def create_app(
                 await orchestrator.drain_session_jobs(session_id)
                 deleted = await store.delete_session(session_id)
                 await orchestrator.retire_session_jobs(session_id)
-        except (SessionConflictError, asyncio.TimeoutError) as exc:
+        except (TimeoutError, SessionConflictError) as exc:
             raise HTTPException(409, detail="会话正在处理其他操作") from exc
         if not deleted:
             raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found.")
@@ -358,6 +368,12 @@ def create_app(
 
     @app.post("/api/chat/stream")
     async def chat_stream(req: ChatStreamRequest) -> StreamingResponse:
+        max_input_chars = assets.get_config().gates.pre_gate.max_user_input_chars
+        if len(req.user_input.strip()) > max_input_chars:
+            raise HTTPException(
+                status_code=413,
+                detail=f"输入超过 {max_input_chars} 字上限，请分段发送",
+            )
         try:
             await store.get_state(req.session_id)
         except SessionNotFoundError as exc:
@@ -425,13 +441,13 @@ def create_app(
                 while True:
                     try:
                         evt = await asyncio.wait_for(sub.get(), timeout=15.0)
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         yield ": keepalive\n\n"
                         continue
                     yield _format_sse(evt.event, evt.data, event_id=evt.event_id)
                     if evt.event == "session_deleted":
                         return
-            except (asyncio.TimeoutError, asyncio.CancelledError):
+            except (TimeoutError, asyncio.CancelledError):
                 return
             finally:
                 orchestrator.unsubscribe_session_events(session_id, sub)
@@ -465,7 +481,7 @@ def create_app(
                     if not incremental_bubbles and evt.event in ("bubble_chunk", "bubble_end"):
                         continue
                     yield _format_sse(evt.event, evt.data)
-            except (SessionConflictError, asyncio.TimeoutError) as exc:
+            except (TimeoutError, SessionConflictError) as exc:
                 yield _format_sse("error", {"code": "conflict", "message": str(exc)})
             finally:
                 orchestrator.release_session(session_id)
@@ -478,7 +494,7 @@ def create_app(
             state = await orchestrator.rollback_session(session_id, req.target_turn)
         except ValueError as exc:
             raise HTTPException(422, detail=str(exc)) from exc
-        except (SessionConflictError, asyncio.TimeoutError) as exc:
+        except (TimeoutError, SessionConflictError) as exc:
             raise HTTPException(409, detail=str(exc) or "后台任务未排空") from exc
         except SessionNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -506,7 +522,7 @@ def create_app(
                             assets.get_character_card(current.character_id).expressions):
                         raise HTTPException(422, detail="表情不在角色允许列表中")
                 state = await store.update_state_columns(session_id, updates)
-        except (SessionConflictError, asyncio.TimeoutError) as exc:
+        except (TimeoutError, SessionConflictError) as exc:
             raise HTTPException(409, detail="会话正在处理其他操作") from exc
         except SessionNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -591,7 +607,7 @@ def create_app(
             timeout_s = assets.get_config().pipeline.async_post_processing.graceful_shutdown_timeout_seconds
             try:
                 await orchestrator.drain_all_jobs(timeout_s)
-            except asyncio.TimeoutError as exc:
+            except TimeoutError as exc:
                 raise HTTPException(409, detail="后台任务尚未排空") from exc
             # No await between checking readers and swapping assets on the single event loop.
             if orchestrator.busy or replay_readers:

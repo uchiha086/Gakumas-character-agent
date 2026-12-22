@@ -16,6 +16,7 @@ import re
 import statistics
 import time
 from collections import Counter
+from datetime import UTC
 from pathlib import Path
 from typing import Any
 
@@ -131,7 +132,7 @@ async def _run_arm(
     suite: dict[str, Any], label: str, enable_rewrite: bool, questions: list[str],
     shared_session: bool = False,
 ) -> tuple[list[dict[str, Any]], float]:
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     from backend.app.main import create_app
 
@@ -140,7 +141,7 @@ async def _run_arm(
     engine, assets, store = app.state.orchestrator, app.state.assets, app.state.store
     cid = suite["character_id"]
     rows: list[dict[str, Any]] = []
-    base_now = datetime.now(timezone.utc)
+    base_now = datetime.now(UTC)
     sids: list[str] = []
     async with app.router.lifespan_context(app):
         if shared_session:
