@@ -1,9 +1,8 @@
-# 整体开发计划（Development Plan v2.1）
+# 整体开发计划（Development Plan v2.2）
 
-> 本版（v2.1）已吸纳二轮资深工程评审并明确产品定位：
-> - **角色内容**：支持日系动漫/游戏角色设定与双语专名别名（`source_culture: "ja"`），**对话回复与记忆检索保持中文主链路**（`output_language: "zh"`）；
-> - **调试台节奏**：前端 React 双栏调试台保留在路线图上，但**不放入 P0 / Phase 1A**（拆为 **Phase 1A 引擎垂直切片 + 极简 CLI/HTTP** 与 **Phase 1B React 调试台 v1**）；
-> - **并发/配置/工具收敛**：全仓统一单份根级 `pyproject.toml`；引入 Per-Session 串行 FIFO 异步队列与优雅停机；移除冗余工具 `get_world_context`；补齐会话 CRUD、`Regenerate`/`Rollback`、`Last-Event-ID` 与记忆 Consolidation/TTL 排期。
+> 本版（v2.2）已完成 P0 ~ P5（含 P3.5 整改、P3.6 语料工程、P4 评测、P4.5 语气/群聊/关系治理/Option B、455 话全量合库、S1–S4 评审加固、双角色 `fujita_kotone` + `arimura_mao` 零改引擎验证，以及 S5 文档与盲测 RAG 修复）。
+> - **当前定位**：本地调试台 / 私人机器人（暂不强制引入公网 API 鉴权、限流与复杂 DB 迁移框架）。
+> - **核心架构**：详见同步后的 [ARCHITECTURE.md](./ARCHITECTURE.md)（v2.2）。
 
 ---
 
@@ -218,11 +217,18 @@ anime-character-agent/
   - 非流式/Eval 模式：**同步全量违禁泄露率 0%**；
   - 连续对话 Prefix Cache 命中率对照 **Phase 0A Spike 实测基线**达标。
 
-### Phase 5：通用框架固化与第二对比角色验证
-- **交付物**：
-  - 引擎代码静态审计（清除任何标杆角色耦合）。
-  - 新增第 2 个风格反差较大的角色（测试 `post_gate_whitelist` 与独立 `jieba.Tokenizer()` 隔离），**零改 `backend/engine/` 代码**跑通对话与评测。
-  - 制定 Phase 6 多模态扩展契约（`expression` -> 差分立绘 / Live2D / VRM；流式 TTS **必须在音频送出前完成句级门禁**，不得依赖 `message_replace` 撤回已播放语音）。
+### Phase 5：通用框架固化与第二对比角色验证（已完成）
+- **引擎与 Prompt 去领域化**：清除 `prompts/dialogue_generator.md`、`prompts/voice_rewriter.md`、`voice_guidance.py`、`context_orchestrator.py` 中的角色名与学园专属硬编码；将 `audience_registers` 匹配关键词外置到 `voice_model.schema.json`。
+- **AST/Prompt 护栏收紧**：`scripts/check_architecture.py` 自动扫描 `characters/*/character_card.json`，禁止任何角色 ID/中文名渗入 `backend/engine/**` 与 `prompts/**`（`--self-test` 6/6 PASS）。
+- **第二对比角色验证**：接入轻量 3 文件原作角色包 `characters/arimura_mao/`（有村麻央），零改 `backend/engine/` 跑通双角色独立 `jieba` 隔离、单元测试（`test_multi_character_p5.py`）与真模型对话联调。
+- **Phase 6 多模态契约**：已在 [ARCHITECTURE.md](./ARCHITECTURE.md) §5 明确流式 TTS 句级前置门禁与增量发射队列演进路线。
+
+### S1–S5 工程评审收口（已完成）
+- **S1**：Option B 真流式重构（静态 Message 0 可缓存、真实 `visible_ttft_ms`、合并 `cache_metrics`、`Replay` 对齐、`style_rewrite_error` 日志），修复普通 `[...]` 吞字、硬预算裁剪与 `fixed_tokens` 提循环、跨重启单调 `Last-Event-ID`、`/regenerate` HTTP 409 一致性。
+- **S2**：`memory_evidence.py` 改为子句级问句校验、允许属性归一化、保住多轮指代消解，补齐显式遗忘闭环（`forget_profile_keys` / `forget_memories`）。
+- **S3**：Layer 2 并行 `asyncio.gather()`、SQLite 文件库 WAL 读写分离、向量 `numpy` 矩阵乘（`mat @ q` / `mat @ mat.T`）与有界 LRU 缓存。
+- **S4**：领域去耦合 + `arimura_mao` 3 文件轻量角色包验证。
+- **S5**：文档升版 v2.2、重构 `evals/datasets/blind/rag_*_blind.jsonl`（中文摘要唯一查询 + 25 条无关闲聊）、`evals/judge.py` 支持跨家族 OpenAI 兼容裁判模型。
 
 ### 项目闭环后全量知识库合库（Post-Closure — 已完成）
 - **前提条件**：Phase 4（`evals/` 异构裁判盲测）及 Option B 单角色闭环评测（[P45_CLOSURE_EVAL_REPORT.md](P45_CLOSURE_EVAL_REPORT.md)）已全部归档过线。

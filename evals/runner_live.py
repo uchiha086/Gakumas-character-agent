@@ -31,7 +31,7 @@ from backend.app.main import _load_all_jieba_terms
 from backend.engine.orchestrator import TurnOrchestrator
 from backend.engine.shared.models import EpisodicMemory
 
-from evals.judge import HeterogeneousJudge
+from evals.judge import HeterogeneousJudge, resolve_judge_config
 
 ROOT = Path(__file__).resolve().parent.parent
 DATASETS_DIR = ROOT / "evals" / "datasets"
@@ -426,6 +426,9 @@ async def run_live(
     concurrency: int = 4,
     resume_path: Path | None = None,
     no_judge: bool = False,
+    judge_model: str | None = None,
+    judge_base_url: str | None = None,
+    judge_api_key_env: str | None = None,
     out_dir: Path = DEFAULT_OUT_DIR,
 ) -> int:
     load_dotenv_file(ROOT)
@@ -504,11 +507,21 @@ async def run_live(
     narration_re = [re.compile(p) for p in cfg.gates.post_gate.action_narration_patterns]
 
     judge: HeterogeneousJudge | None = None
+    active_judge_model = ""
     if not no_judge:
+        j_key, j_base, j_model = resolve_judge_config(
+            default_api_key=api_key,
+            default_base_url=base_url,
+            default_model=cfg.pipeline.models.offline_eval_judge,
+            judge_model=judge_model,
+            judge_base_url=judge_base_url,
+            judge_api_key_env=judge_api_key_env,
+        )
+        active_judge_model = j_model
         judge = HeterogeneousJudge(
-            api_key=api_key,
-            base_url=base_url,
-            model=cfg.pipeline.models.offline_eval_judge,
+            api_key=j_key,
+            base_url=j_base,
+            model=j_model,
             template=assets.get_prompt_template("critic_gate"),
         )
 
@@ -698,6 +711,7 @@ async def run_live(
 
     ordered_results = [done_map[str(c["id"])] for c in cases if str(c["id"]) in done_map]
     summary = _build_aggregate_summary(ordered_results)
+    summary["judge_model"] = active_judge_model
     summary_path = out_dir / f"p4_live_{run_id}_summary.json"
     summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 

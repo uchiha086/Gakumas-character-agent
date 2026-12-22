@@ -250,6 +250,9 @@ def run_runtime(args: argparse.Namespace) -> int:
             concurrency=args.concurrency,
             resume_path=args.resume,
             no_judge=args.no_judge,
+            judge_model=args.judge_model,
+            judge_base_url=args.judge_base_url,
+            judge_api_key_env=args.judge_api_key_env,
             out_dir=args.out_dir,
         )
     )
@@ -287,7 +290,10 @@ def main() -> int:
     parser.add_argument("--limit", type=int, default=None, help="Max cases for live runs.")
     parser.add_argument("--concurrency", type=int, default=4, help="Parallel sessions for live runs.")
     parser.add_argument("--resume", type=Path, default=None, help="Resume live run from JSONL checkpoint.")
-    parser.add_argument("--no-judge", action="store_true", help="Skip deepseek-reasoner judge in live runs.")
+    parser.add_argument("--no-judge", action="store_true", help="Skip judge in live runs.")
+    parser.add_argument("--judge-model", default=None, help="Override judge model (e.g. non-DeepSeek).")
+    parser.add_argument("--judge-base-url", default=None, help="Override OpenAI-compatible judge base URL.")
+    parser.add_argument("--judge-api-key-env", default=None, help="Env var holding judge API key.")
     parser.add_argument("--out-dir", type=Path, default=ROOT / "data" / "eval_runs")
     args = parser.parse_args()
 
