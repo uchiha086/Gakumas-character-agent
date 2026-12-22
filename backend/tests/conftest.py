@@ -20,11 +20,17 @@ class ScriptedLLMClient:
         responses: list[list[str] | Exception] | None = None,
         *,
         summary_text: str = "2026-12-22：双方聊了早班与排练计划。",
+        json_responses: list[str] | None = None,
     ) -> None:
         self.responses: list[list[str] | Exception] = list(responses or [])
         self.summary_text = summary_text
+        self.json_responses: list[str] = list(json_responses or [])
         self.recorded_messages: list[list[dict[str, str]]] = []
+        self.recorded_sampling: list[dict[str, Any]] = []
+        self.recorded_json_messages: list[list[dict[str, str]]] = []
         self.complete_calls: int = 0
+        self.recorded_summaries: list[str] = []
+        self.complete_json_calls: int = 0
 
     async def stream_chat(
         self,
@@ -35,6 +41,7 @@ class ScriptedLLMClient:
         timeout_seconds: float,
     ) -> AsyncIterator[LlmChunk]:
         self.recorded_messages.append([dict(m) for m in messages])
+        self.recorded_sampling.append(dict(sampling))
         if self.responses:
             item = self.responses.pop(0)
         else:
@@ -63,7 +70,57 @@ class ScriptedLLMClient:
         timeout_seconds: float,
     ) -> str:
         self.complete_calls += 1
+        self.recorded_summaries.append(messages[-1]["content"])
         return self.summary_text
+
+    async def complete_json(
+        self,
+        *,
+        messages: list[dict[str, str]],
+        model: str,
+        temperature: float,
+        max_tokens: int,
+        timeout_seconds: float,
+    ) -> str:
+        self.complete_json_calls += 1
+        self.recorded_json_messages.append([dict(m) for m in messages])
+        if self.json_responses:
+            return self.json_responses.pop(0)
+        return "{}"
+
+
+class FakeEmbeddingProvider:
+    """Deterministic keyword-hash embedding double for fast unit tests."""
+
+    def __init__(self, keyword_map: dict[str, list[float]] | None = None) -> None:
+        self._map = keyword_map or {
+            "拉面": [1.0, 0.0, 0.0, 0.0],
+            "公演": [0.95, 0.31, 0.0, 0.0],
+            "打工": [0.0, 1.0, 0.0, 0.0],
+            "早班": [0.0, 0.84, 0.54, 0.0],  # cosine 0.84: passes consolidation (>=0.80), skips pre-write dedup (<0.88)
+            "乌龙": [0.0, 0.0, 1.0, 0.0],
+            "猫": [0.0, 0.0, 0.0, 1.0],
+        }
+        self.query_calls: int = 0
+        self.doc_calls: int = 0
+
+    async def warmup(self) -> None:
+        return None
+
+    def _encode(self, text: str) -> list[float]:
+        for kw, vec in self._map.items():
+            if kw in text:
+                return list(vec)
+        # Orthogonal unit vector for unrelated casual text
+        return [0.0, 0.0, 0.0, 0.0]
+
+    async def embed_query(self, query: str) -> list[float]:
+        self.query_calls += 1
+        return self._encode(query)
+
+    async def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        self.doc_calls += 1
+        return [self._encode(t) for t in texts]
 
 
 class ModerationLLMClient(ScriptedLLMClient):

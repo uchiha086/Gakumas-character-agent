@@ -26,6 +26,7 @@ class LorebookRetriever:
         lorebook: Lorebook,
         state: CharacterState,
         query: str,
+        exact: bool = False,
     ) -> list[LorebookEntry]:
         if not query.strip():
             return []
@@ -36,16 +37,16 @@ class LorebookRetriever:
         for entry in lorebook.entries:
             if not entry.enabled:
                 continue
-            if self._config.respect_stage_gates:
+            if exact or self._config.respect_stage_gates:
                 req_rank = _STAGE_RANK.get(entry.min_relationship_stage, 0)
                 if current_stage_rank < req_rank:
                     continue
                 if any(not bool(state.custom_flags.get(flag)) for flag in entry.required_flags):
                     continue
             matched = False
-            for trigger in entry.triggers:
+            for trigger in ([entry.title, *entry.triggers] if exact else entry.triggers):
                 needle = trigger if self._config.case_sensitive else trigger.lower()
-                if needle and needle in haystack:
+                if needle and (needle == haystack if exact else needle in haystack):
                     matched = True
                     break
             if matched:

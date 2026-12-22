@@ -110,6 +110,63 @@ export interface PostGateMetrics {
   used_moderation_fallback: boolean;
 }
 
+export interface RagHitTrace {
+  memory_id: string;
+  raw_cosine: number;
+  bm25_rank: number | null;
+  score: number;
+}
+
+export interface StyleHitTrace {
+  exemplar_id: string;
+  story_id: string;
+  mood_gear: string;
+  raw_cosine: number;
+  lexical_rank: number | null;
+  score: number;
+}
+
+export interface GroupMessageItem {
+  speaker_id?: string;
+  speaker_name: string;
+  content: string;
+  timestamp?: string;
+  reply_to_speaker?: string;
+  is_bot?: boolean;
+}
+
+export interface GroupContext {
+  mode: "dm" | "group";
+  group_name?: string;
+  speaker_id?: string;
+  speaker_name?: string;
+  reply_to_speaker?: string;
+  mentioned_bot?: boolean;
+  force_reply?: boolean;
+  recent_messages: GroupMessageItem[];
+}
+
+export interface OutputBubble {
+  text: string;
+  delay_ms: number;
+}
+
+export interface ReplySkippedEvent {
+  should_reply: boolean;
+  score: number;
+  reason: string;
+}
+
+export interface RagRetrievalMetrics {
+  lorebook_hits: string[];
+  bm25_hits: string[];
+  embedding_top1_cosine: number;
+  fusion_method: string;
+  episodic_hits: RagHitTrace[];
+  dropped_below_threshold: number;
+  style_exemplar_hits?: StyleHitTrace[];
+}
+
 export interface TurnTrace {
   trace_id: string;
   session_id: string;
@@ -125,20 +182,109 @@ export interface TurnTrace {
   ephemeral_tail: string;
   time_delta: TimeDeltaInfo;
   pre_gate: Record<string, unknown>;
-  router_decision: Record<string, unknown>;
+  router_decision: {
+    intent?: string;
+    escalated_by?: string;
+    rag_query_rewrite?: string;
+    fallback_reason?: string;
+  };
+  agent_loop?: {
+    steps_taken: number;
+    stop_reason: string;
+    rejection_reason?: string;
+    tool_calls: { name: string; query: string; hits: number }[];
+  };
+  request_hash?: string;
+  sampling?: Record<string, number>;
   lorebook_hits: string[];
+  rag_retrieval?: RagRetrievalMetrics;
   inner_monologue: string;
   streaming_buffer_gate: StreamingGateMetrics;
   post_gate: PostGateMetrics;
   cache_metrics: CacheMetrics;
   final_output: string;
+  group_willingness?: ReplySkippedEvent | null;
+  output_bubbles?: OutputBubble[];
   latency_ms: LatencyMetrics;
+}
+
+export interface ReplaySample {
+  output: string;
+  sampling: Record<string, number>;
+  elapsed_ms: number;
+  gate: string;
+}
+
+export interface ReplayResult {
+  model: string;
+  original: string;
+  warning: string;
+  a: ReplaySample;
+  b: ReplaySample | null;
+}
+
+export interface UserProfileSlot {
+  character_id: string;
+  session_id: string | null;
+  scope: "session" | "character_global";
+  key: string;
+  value: string;
+  confidence: number;
+  updated_at: string;
+  source_turn: number;
+  supersedes: string | null;
+}
+
+export interface MilestoneItem {
+  id: string;
+  title: string;
+  summary: string;
+  trigger_turn: number;
+  pinned: boolean;
+  created_at: string;
+}
+
+export interface EpisodicMemoryItem {
+  id: string;
+  content: string;
+  category: string;
+  source: string;
+  event_date: string | null;
+  importance: number;
+  mention_count: number;
+  entities: string[];
+  status: "active" | "consolidated" | "expired";
+  ttl_days: number | null;
+  consolidated_into_id: string | null;
+  created_at: string;
+  last_accessed_at: string;
+}
+
+export interface LorebookEntryItem {
+  id: string;
+  title: string;
+  triggers: string[];
+  content: string;
+  priority: number;
+  min_relationship_stage: RelationshipStage;
+  required_flags: string[];
+  enabled: boolean;
+}
+
+export interface MemoriesResponse {
+  profile_slots: UserProfileSlot[];
+  milestones: MilestoneItem[];
+  episodic_memories: EpisodicMemoryItem[];
+  lorebook: {
+    unlocked: LorebookEntryItem[];
+    locked: LorebookEntryItem[];
+  };
 }
 
 export interface AsyncSessionEvent {
   event_id: number;
   session_id: string;
-  event: "async_post_done" | "eviction_done";
+  event: "async_post_done" | "eviction_done" | "async_failed";
   data: Record<string, unknown>;
   received_at: string;
 }
@@ -153,4 +299,8 @@ export interface ChatBubble {
   replaced?: boolean;
   aborted?: boolean;
   streaming?: boolean;
+  speakerName?: string;
+  skipped?: boolean;
+  skipReason?: string;
+  bubbles?: OutputBubble[];
 }

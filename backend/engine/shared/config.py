@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -65,6 +65,16 @@ class ModelsConfig(BaseModel):
     offline_eval_judge: str = "deepseek-reasoner"
 
 
+class EmbeddingsConfig(BaseModel):
+    provider: str = "local_fastembed"
+    model: str = "BAAI/bge-small-zh-v1.5"
+    dimensions: int = 512
+    query_instruction_prefix: str = "为这个句子生成表示以用于检索相关文章："
+    document_instruction_prefix: str = ""
+    run_in_threadpool: bool = True
+    local_cache_dir: str = "./data/models"
+
+
 class StorageConfig(BaseModel):
     sqlite_path: str = "./data/agent.db"
     wal_mode: bool = True
@@ -89,6 +99,9 @@ class RoutingConfig(BaseModel):
         default_factory=LocalEmbeddingEscalationConfig
     )
     router_llm_gray_zone_only: bool = True
+    min_message_chars_for_deep_check: int = Field(default=60, gt=0)
+    router_timeout_seconds: float = Field(default=2.0, gt=0)
+    router_max_tokens: int = Field(default=300, gt=0)
     long_gap_escalation_hours: float = 12.0
 
 
@@ -121,20 +134,80 @@ class LorebookBudgetConfig(BaseModel):
     respect_stage_gates: bool = True
 
 
+class RelationshipsBudgetConfig(BaseModel):
+    enabled: bool = True
+    max_entries: int = Field(default=3, ge=1, le=8)
+    case_sensitive: bool = False
+    respect_stage_gates: bool = True
+
+
 class UserProfileSlotsBudgetConfig(BaseModel):
     max_slots: int = 12
     max_value_chars: int = 50
+
+
+class EpisodicRagScoringWeights(BaseModel):
+    relevance_rrf: float = 0.60
+    recency: float = 0.20
+    importance: float = 0.20
+
+
+class MilestonesBudgetConfig(BaseModel):
+    max_pinned: int = 6
 
 
 class EpisodicRagConfig(BaseModel):
     top_k: int = 4
     min_semantic_similarity: float = 0.52
     bm25_min_cosine_floor: float = 0.45
+    short_query_chars: int = Field(default=2, ge=2)
+    short_exact_cosine_floor: float = Field(default=0.35, ge=0, le=1)
+    consolidation_min_cosine: float = Field(default=0.80, ge=0, le=1)
     fusion_method: str = "rrf"
     rrf_k: int = 60
     dedup_cosine_threshold: float = 0.88
     default_ttl_days: int = 90
     consolidation_interval_turns: int = 25
+    scoring_weights: EpisodicRagScoringWeights = Field(default_factory=EpisodicRagScoringWeights)
+
+
+class CanonStoryRagConfig(BaseModel):
+    enabled: bool = True
+    top_k: int = Field(default=2, ge=1, le=6)
+    min_semantic_similarity: float = Field(default=0.56, ge=0.0, le=1.0)
+    lexical_min_cosine_floor: float = Field(default=0.46, ge=0.0, le=1.0)
+    rrf_k: int = Field(default=60, ge=1)
+    respect_stage_gates: bool = True
+
+
+class StyleExemplarRagConfig(BaseModel):
+    enabled: bool = True
+    top_k: int = Field(default=3, ge=1, le=6)
+    min_semantic_similarity: float = Field(default=0.45, ge=0.0, le=1.0)
+    lexical_min_cosine_floor: float = Field(default=0.38, ge=0.0, le=1.0)
+    rrf_k: int = Field(default=60, ge=1)
+
+
+class GroupChatConfig(BaseModel):
+    enabled: bool = True
+    reply_threshold: float = Field(default=0.55, ge=0.0, le=1.0)
+    mention_score: float = Field(default=1.0, ge=0.0, le=1.0)
+    direct_reply_score: float = Field(default=0.90, ge=0.0, le=1.0)
+    topic_relevance_weight: float = Field(default=0.45, ge=0.0, le=1.0)
+    continuation_window_seconds: int = Field(default=120, ge=0)
+    continuation_bonus: float = Field(default=0.30, ge=0.0, le=1.0)
+    cooldown_consecutive_bot_turns: int = Field(default=3, ge=1)
+    cooldown_penalty: float = Field(default=0.40, ge=0.0, le=1.0)
+    max_recent_group_messages: int = Field(default=12, ge=1, le=50)
+
+
+class OutputBubblesConfig(BaseModel):
+    enabled: bool = True
+    max_bubbles: int = Field(default=3, ge=1, le=5)
+    min_split_chars: int = Field(default=28, ge=10)
+    base_delay_ms: int = Field(default=420, ge=0)
+    per_char_delay_ms: int = Field(default=28, ge=0)
+    max_delay_ms: int = Field(default=1400, ge=0)
 
 
 class ContextBudgetConfig(BaseModel):
@@ -147,20 +220,25 @@ class ContextBudgetConfig(BaseModel):
     evict_batch_turns: int = 8
     memory_scope_default: str = "session"
     lorebook: LorebookBudgetConfig = Field(default_factory=LorebookBudgetConfig)
+    relationships: RelationshipsBudgetConfig = Field(default_factory=RelationshipsBudgetConfig)
     user_profile_slots: UserProfileSlotsBudgetConfig = Field(
         default_factory=UserProfileSlotsBudgetConfig
     )
+    milestones: MilestonesBudgetConfig = Field(default_factory=MilestonesBudgetConfig)
     episodic_rag: EpisodicRagConfig = Field(default_factory=EpisodicRagConfig)
+    canon_story_rag: CanonStoryRagConfig = Field(default_factory=CanonStoryRagConfig)
+    style_exemplar_rag: StyleExemplarRagConfig = Field(default_factory=StyleExemplarRagConfig)
 
 
 class AgentLoopConfig(BaseModel):
     deep_tool_enabled: bool = False
     strip_unexpected_thought_in_fast_path: bool = True
     deep_inline_thought_max_chars: int = 200
-    deep_tool_max_steps: int = 1
-    deep_tool_hard_cap: int = 2
+    deep_tool_max_steps: int = Field(default=1, ge=1, le=2)
+    deep_tool_hard_cap: int = Field(default=2, ge=1, le=2)
+    planner_timeout_seconds: float = Field(default=2.0, gt=0)
     use_native_function_calling: bool = True
-    allowed_tools: list[str] = Field(default_factory=lambda: ["search_memory", "lookup_lore"])
+    allowed_tools: list[Literal["search_memory", "lookup_lore"]] = ["search_memory", "lookup_lore"]
 
 
 class StageThresholdConfig(BaseModel):
@@ -224,6 +302,7 @@ class PipelineConfig(BaseModel):
     llm_provider: LLMProviderConfig = Field(default_factory=LLMProviderConfig)
     sampling: SamplingConfig = Field(default_factory=SamplingConfig)
     models: ModelsConfig = Field(default_factory=ModelsConfig)
+    embeddings: EmbeddingsConfig = Field(default_factory=EmbeddingsConfig)
     storage: StorageConfig = Field(default_factory=StorageConfig)
     routing: RoutingConfig = Field(default_factory=RoutingConfig)
     temporal_hook: TemporalHookConfig = Field(default_factory=TemporalHookConfig)
@@ -236,6 +315,8 @@ class PipelineConfig(BaseModel):
     async_post_processing: AsyncPostProcessingConfig = Field(
         default_factory=AsyncPostProcessingConfig
     )
+    group_chat: GroupChatConfig = Field(default_factory=GroupChatConfig)
+    output_bubbles: OutputBubblesConfig = Field(default_factory=OutputBubblesConfig)
 
     @classmethod
     def from_raw(cls, data: dict[str, Any]) -> PipelineConfig:
@@ -268,12 +349,20 @@ class PostGateRulesConfig(BaseModel):
 
 
 class FastPathEscalationTriggersConfig(BaseModel):
-    min_message_chars_for_deep_check: int = 60
+    multi_hop_patterns: list[str] = Field(default_factory=list)
+    ambiguous_reference_patterns: list[str] = Field(default_factory=list)
     memory_recall_patterns: list[str] = Field(default_factory=list)
     emotional_event_patterns: list[str] = Field(default_factory=list)
 
 
 class GatesConfig(BaseModel):
+    memory_question: str = r"[？?]|还记得"
+    relationship_origin_question: str = (
+        r"怎么认识|咋认识|如何认识|怎么熟|熟不熟|关系怎么样|关系好不好|怎么相处|初次见面|第一次见|印象怎么样|是什么关系|同班|同事|一起共事"
+    )
+    memory_consent: str = r"约好|说定|同意|答应"
+    memory_refusal: str = r"不行|不同意|拒绝"
+    memory_unsafe: str = r"<[/!]?(?:untrusted_memory_data|user_message|thought)|\[SYSTEM:"
     pre_gate: PreGateRulesConfig = Field(default_factory=PreGateRulesConfig)
     low_info_skip_patterns: LowInfoSkipRulesConfig = Field(default_factory=LowInfoSkipRulesConfig)
     profile_slot_validation: ProfileSlotValidationRulesConfig = Field(

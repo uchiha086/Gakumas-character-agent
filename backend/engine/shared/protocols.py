@@ -3,18 +3,37 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from typing import Any, Protocol
+from contextlib import AbstractAsyncContextManager
+from datetime import datetime
+from typing import Any, Protocol, runtime_checkable
 
 from backend.engine.shared.config import RuntimeConfig
 from backend.engine.shared.models import (
+    CanonEpisode,
+    CanonEpisodesPack,
     CharacterCard,
     CharacterState,
+    EpisodicMemory,
     Lorebook,
     MemorySnippet,
+    Milestone,
+    RelationshipsPack,
     SessionSummary,
+    StyleExemplar,
+    StyleExemplarsPack,
+    ToolCall,
     TurnMessage,
     TurnTrace,
+    UserProfileSlot,
 )
+
+
+@runtime_checkable
+class ToolPlannerProtocol(Protocol):
+    async def plan_tool(
+        self, *, messages: list[dict[str, str]], tools: list[dict[str, Any]],
+        model: str, timeout_seconds: float, temperature: float, max_tokens: int,
+    ) -> ToolCall | None: ...
 
 
 class LLMClientProtocol(Protocol):
@@ -37,6 +56,139 @@ class LLMClientProtocol(Protocol):
         timeout_seconds: float,
     ) -> str: ...
 
+    async def complete_json(
+        self,
+        *,
+        messages: list[dict[str, str]],
+        model: str,
+        temperature: float,
+        max_tokens: int,
+        timeout_seconds: float,
+    ) -> str: ...
+
+
+class EmbeddingProviderProtocol(Protocol):
+    async def warmup(self) -> None: ...
+
+    async def embed_query(self, query: str) -> list[float]: ...
+
+    async def embed_documents(self, texts: list[str]) -> list[list[float]]: ...
+
+
+class TokenizerProtocol(Protocol):
+    def load_character_terms(self, character_id: str, terms: list[str]) -> None: ...
+
+    def segment_for_fts(
+        self, character_id: str, text: str, *, filter_stopwords: bool = False
+    ) -> list[str]: ...
+
+
+class MemoryStoreProtocol(Protocol):
+    def memory_turn(self, session_id: str, turn_index: int) -> AbstractAsyncContextManager[None]: ...
+
+    async def upsert_profile_slot(self, slot: UserProfileSlot) -> UserProfileSlot: ...
+
+    async def list_profile_slots(
+        self, character_id: str, session_id: str
+    ) -> list[UserProfileSlot]: ...
+
+    async def add_milestone(self, milestone: Milestone, *, max_pinned: int = 6) -> Milestone: ...
+
+    async def list_milestones(self, character_id: str, session_id: str) -> list[Milestone]: ...
+
+    async def add_episodic_memory(
+        self, memory: EpisodicMemory, embedding: list[float]
+    ) -> EpisodicMemory: ...
+
+    async def touch_episodic_memory(
+        self, session_id: str, memory_id: str, *, now: datetime | None = None
+    ) -> None: ...
+
+    async def list_episodic_memories(
+        self,
+        character_id: str,
+        session_id: str,
+        *,
+        include_inactive: bool = False,
+    ) -> list[EpisodicMemory]: ...
+
+    async def search_episodic_vectors(
+        self,
+        character_id: str,
+        session_id: str,
+        query_vector: list[float],
+        *,
+        top_k: int = 20,
+        now: datetime | None = None,
+        private_only: bool = False,
+    ) -> list[tuple[EpisodicMemory, float]]: ...
+
+    async def search_episodic_bm25(
+        self,
+        character_id: str,
+        session_id: str,
+        query_text: str,
+        *,
+        top_k: int = 10,
+        now: datetime | None = None,
+    ) -> list[str]: ...
+
+    async def expire_ttl_memories(
+        self, session_id: str, *, now: datetime | None = None
+    ) -> int: ...
+
+    async def consolidate_memories(
+        self,
+        character_id: str,
+        session_id: str,
+        *,
+        min_cosine: float = 0.80,
+    ) -> int: ...
+
+
+class CanonStoreProtocol(Protocol):
+    async def ensure_indexed(self, character_id: str) -> None: ...
+
+    async def search_canon_vectors(
+        self,
+        character_id: str,
+        query_vector: list[float],
+        *,
+        top_k: int = 20,
+    ) -> list[tuple[CanonEpisode, float]]: ...
+
+    async def search_canon_lexical(
+        self,
+        character_id: str,
+        query_text: str,
+        *,
+        top_k: int = 10,
+    ) -> list[str]: ...
+
+    def reload_character(self, character_id: str, pack: CanonEpisodesPack) -> None: ...
+
+
+class StyleExemplarStoreProtocol(Protocol):
+    async def ensure_indexed(self, character_id: str) -> None: ...
+
+    async def search_style_vectors(
+        self,
+        character_id: str,
+        query_vector: list[float],
+        *,
+        top_k: int = 20,
+    ) -> list[tuple[StyleExemplar, float]]: ...
+
+    async def search_style_lexical(
+        self,
+        character_id: str,
+        query_text: str,
+        *,
+        top_k: int = 10,
+    ) -> list[str]: ...
+
+    def reload_character(self, character_id: str, pack: StyleExemplarsPack) -> None: ...
+
 
 class AssetProviderProtocol(Protocol):
     def get_config(self) -> RuntimeConfig: ...
@@ -46,6 +198,12 @@ class AssetProviderProtocol(Protocol):
     def get_character_card(self, character_id: str) -> CharacterCard: ...
 
     def get_lorebook(self, character_id: str) -> Lorebook: ...
+
+    def get_relationships(self, character_id: str) -> RelationshipsPack: ...
+
+    def get_canon_episodes(self, character_id: str) -> CanonEpisodesPack: ...
+
+    def get_style_exemplars(self, character_id: str) -> StyleExemplarsPack: ...
 
     def get_initial_state(self, character_id: str, session_id: str) -> CharacterState: ...
 
@@ -91,6 +249,10 @@ class SessionStoreProtocol(Protocol):
     ) -> None: ...
 
     async def save_trace(self, trace: TurnTrace) -> None: ...
+
+    async def commit_turn(
+        self, trace: TurnTrace, assistant_content: str, sync_fields: dict[str, Any]
+    ) -> None: ...
 
     async def get_traces(
         self,

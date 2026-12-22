@@ -55,10 +55,18 @@ def test_fastapi_crud_dual_sse_rollback_regenerate_and_reload(tmp_path: Path) ->
         assert "event: token" in resp.text
         assert "event: trace_complete" in resp.text
 
-        # Channel B SSE Last-Event-ID replay (once=true returns immediately)
-        ev_resp = client.get("/api/sessions/api_s1/events?once=true&last_event_id=0")
-        assert ev_resp.status_code == 200
-        assert "event: async_post_done" in ev_resp.text
+        # Channel B SSE Last-Event-ID replay (wait briefly for background FIFO worker)
+        ev_text = ""
+        for _ in range(20):
+            ev_resp = client.get("/api/sessions/api_s1/events?once=true&last_event_id=0")
+            assert ev_resp.status_code == 200
+            ev_text = ev_resp.text
+            if "event: async_post_done" in ev_text:
+                break
+            import time
+
+            time.sleep(0.05)
+        assert "event: async_post_done" in ev_text
 
         # State GET / PATCH & Messages GET
         st = client.get("/api/sessions/api_s1/state").json()

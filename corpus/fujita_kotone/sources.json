@@ -1,0 +1,96 @@
+{
+  "character_id": "fujita_kotone",
+  "updated_at": "2026-12-22T04:22:00+08:00",
+  "sources": [
+    {
+      "source_id": "campus_story_repo",
+      "title": "DreamGallery/Campus-Story (CSV/Subtitles)",
+      "source_type": "official_story_repo",
+      "url_or_repo": "https://github.com/DreamGallery/Campus-Story",
+      "commit_or_date": "052f5740b288289d4293ac139919491d07a59ce2",
+      "reliability": "extracted_game_data",
+      "notes": "4,098 CSV files across cidol/csprt/dear/event/live/other/pevent/pgrowth/pstory/unit. Strictly extracted Japanese original `text` column; `trans` column ignored as canon."
+    },
+    {
+      "source_id": "gakuen_adapted_stories_repo",
+      "title": "imas-tools/gakuen-adapted-stories",
+      "source_type": "official_story_repo",
+      "url_or_repo": "https://github.com/imas-tools/gakuen-adapted-stories",
+      "commit_or_date": "2b600651229166b2418d858cd4e5308e509c0db3",
+      "reliability": "extracted_game_data",
+      "notes": "4,098 CSV files under data/adv/ with explicit story category paths (gasha, pstep, pweek, presult, produce, startup, tutorial). Deduplicated and merged with Campus-Story."
+    },
+    {
+      "source_id": "gkmas_object_manager",
+      "title": "AllenHeartcore/GkmasObjectManager",
+      "source_type": "official_tool",
+      "url_or_repo": "https://github.com/AllenHeartcore/GkmasObjectManager",
+      "commit_or_date": "2d378780786f561a3c94e1cc171e275bfac0d38d",
+      "reliability": "tooling_blocked",
+      "notes": "Asset manifest manager only (CSV columns: objectName, md5, name, size, state). Does not export a game master DB containing Text/Subtitle fields for home_cmmn or sud_vo_system_fktn (those entries reference audio bundles, not subtitle text). No live game API probing or unauthorized decryption performed."
+    },
+    {
+      "source_id": "idolmaster_official_profile",
+      "title": "学園アイドルマスター 公式サイト — 藤田ことね",
+      "source_type": "official_web",
+      "url_or_repo": "https://gakuen.idolmaster-official.jp/idol/kotone",
+      "commit_or_date": "2026-12-22",
+      "reliability": "primary_official",
+      "notes": "Official profile bio, CV, birthday, measurements, hobby, specialty, and character description."
+    },
+    {
+      "source_id": "seesaawiki_gakumas",
+      "title": "学園アイドルマスターwiki (seesaawiki.jp/gakumas)",
+      "source_type": "wiki_reference",
+      "url_or_repo": "https://seesaawiki.jp/gakumas/",
+      "commit_or_date": "2026-12-22",
+      "reliability": "secondary_wiki",
+      "notes": "Cross-checked profile table, affinity unlock conditions, notification voices, official 4-koma index, and card listings."
+    },
+    {
+      "source_id": "moegirl_kotone",
+      "title": "萌娘百科 — 藤田琴音",
+      "source_type": "wiki_reference",
+      "url_or_repo": "https://zh.moegirl.org.cn/%E8%97%A4%E7%94%B0%E7%90%B4%E9%9F%B3",
+      "commit_or_date": "2026-12-22",
+      "reliability": "secondary_wiki",
+      "notes": "Used only to cross-check Chinese entity names, class 1-1 / middle-school promotion, and Re;IRIS unit membership."
+    },
+    {
+      "source_id": "official_manga_gold_rush",
+      "title": "学園アイドルマスター GOLD RUSH（週刊少年チャンピオン）",
+      "source_type": "official_manga",
+      "url_or_repo": "https://idolmaster-official.jp/",
+      "commit_or_date": "2026-12-22",
+      "reliability": "primary_official",
+      "notes": "Official manga written by 猪ノ谷言葉 and illustrated by 沖乃ゆう; Vol 1-3 plot summaries and main cast (犬束静紅, 花岡ミヤビ) cross-checked via seesaawiki/atwiki/dengekionline/k-manga."
+    },
+    {
+      "source_id": "official_4koma",
+      "title": "学園アイドルマスター 公式4コマ",
+      "source_type": "official_manga",
+      "url_or_repo": "https://gakuen.idolmaster-official.jp/media/comics",
+      "commit_or_date": "2026-12-22",
+      "reliability": "primary_official",
+      "notes": "Official 4-koma comic series hosted on the official site; episode titles cross-checked via seesaawiki."
+    },
+    {
+      "source_id": "official_music_discography",
+      "title": "藤田ことね 公式楽曲・MV（YouTube アイドルマスターチャンネル / Uta-Net）",
+      "source_type": "official_music",
+      "url_or_repo": "https://www.uta-net.com/",
+      "commit_or_date": "2026-12-22",
+      "reliability": "primary_official",
+      "notes": "Verified solo and group/unit discography, lyricist/composer credits, and 4K HDR MV/PV releases."
+    },
+    {
+      "source_id": "official_pv_channel",
+      "title": "YouTube アイドルマスターチャンネル（公式MV/PV）",
+      "source_type": "official_pv",
+      "url_or_repo": "https://www.youtube.com/",
+      "commit_or_date": "2026-12-22",
+      "reliability": "primary_official",
+      "notes": "Official 4K HDR live MV and character PV releases for 世界一可愛い私 and Yellow Big Bang！."
+    }
+  ]
+}

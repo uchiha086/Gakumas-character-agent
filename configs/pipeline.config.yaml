@@ -81,6 +81,9 @@ routing:
     memory_top1_threshold: 0.52      # Phase 0A Spike 实测标定：高于闲聊最高 cosine 0.4403（+0.08 裕度）
     reuse_hits_in_layer2: true       # 直接将 Layer 1 检索结果透传 Layer 2，消除重复计算
   router_llm_gray_zone_only: true
+  min_message_chars_for_deep_check: 60
+  router_timeout_seconds: 2.0
+  router_max_tokens: 300
   long_gap_escalation_hours: 12
 
 # Layer 1: Time-Delta Hook（时间流逝、情绪衰减与跨天场景刷新）
@@ -115,6 +118,11 @@ context_budget:
     max_entries: 3
     case_sensitive: false
     respect_stage_gates: true
+  relationships:
+    enabled: true
+    max_entries: 3
+    case_sensitive: false
+    respect_stage_gates: true
   user_profile_slots:
     max_slots: 12
     max_value_chars: 50                  # 防存储型 Prompt 注入
@@ -124,6 +132,9 @@ context_budget:
     top_k: 4
     min_semantic_similarity: 0.52        # Phase 0A Spike 实测标定：Recall@4=90%，Casual FP=0%
     bm25_min_cosine_floor: 0.45          # Phase 0A Spike 实测标定：放行口语回忆同时挡掉闲聊噪音
+    short_query_chars: 2
+    short_exact_cosine_floor: 0.35       # 短词须同时命中 FTS 和原文或实体
+    consolidation_min_cosine: 0.80
     fusion_method: "rrf"                 # RRF 解决 BM25 负数无界与 Cosine 尺度不对齐
     rrf_k: 60
     dedup_cosine_threshold: 0.88         # 写入前查重：>=0.88 仅刷新 mention_count/last_accessed_at
@@ -133,6 +144,41 @@ context_budget:
       relevance_rrf: 0.60
       recency: 0.20
       importance: 0.20
+  canon_story_rag:
+    enabled: true
+    top_k: 2
+    min_semantic_similarity: 0.60        # 角色只读原作剧情记忆：纯余弦准入防闲聊误注入（P4实测闲聊最高0.5561）
+    lexical_min_cosine_floor: 0.53       # jieba 词法命中时放宽的语义下限（P4实测词法闲聊最高0.5190）
+    rrf_k: 60
+    respect_stage_gates: true
+  style_exemplar_rag:
+    enabled: true
+    top_k: 3
+    min_semantic_similarity: 0.45        # 动态口语语感范例库：复用 Layer 1 单次 embed_query
+    lexical_min_cosine_floor: 0.38
+    rrf_k: 60
+
+# P4.5: 多人群聊回复意愿门控与防刷屏冷却（仅 mode="group" 生效）
+group_chat:
+  enabled: true
+  reply_threshold: 0.55
+  mention_score: 1.0
+  direct_reply_score: 0.90
+  topic_relevance_weight: 0.45
+  continuation_window_seconds: 120
+  continuation_bonus: 0.30
+  cooldown_consecutive_bot_turns: 3
+  cooldown_penalty: 0.40
+  max_recent_group_messages: 12
+
+# P4.5: 拆条气泡与拟人打字延迟（输出层切分，不破坏流式门禁与单轮落库）
+output_bubbles:
+  enabled: true
+  max_bubbles: 3
+  min_split_chars: 28
+  base_delay_ms: 420
+  per_char_delay_ms: 28
+  max_delay_ms: 1400
 
 # Layer 3: 核心双通道（fast_path / deep_inline）+ 可选 slimmed deep_tool
 agent_loop:
@@ -141,6 +187,7 @@ agent_loop:
   deep_inline_thought_max_chars: 200     # <thought> 标签安全上限，超限强制转正文
   deep_tool_max_steps: 1                 # 默认 1 步工具调用
   deep_tool_hard_cap: 2                  # 硬上限 2 步
+  planner_timeout_seconds: 2.0           # 整个规划环路共用
   use_native_function_calling: true
   allowed_tools:
     - "search_memory"

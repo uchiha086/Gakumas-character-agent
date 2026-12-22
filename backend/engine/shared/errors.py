@@ -7,6 +7,10 @@ class AgentError(Exception):
     """Base error for all engine/adapter errors."""
 
 
+class ParallelToolCallsError(AgentError):
+    """Planner returned multiple calls for a single bounded step."""
+
+
 class ContentModerationError(AgentError):
     """Raised when the upstream LLM rejects content (e.g., HTTP 400 Content Exists Risk)."""
 

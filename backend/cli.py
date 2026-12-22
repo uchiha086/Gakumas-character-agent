@@ -67,6 +67,17 @@ class MockLLMClient:
     ) -> str:
         return "2026-12-22：制作人与角色进行了愉快的日常交流与排练讨论。"
 
+    async def complete_json(
+        self,
+        *,
+        messages: list[dict[str, str]],
+        model: str,
+        temperature: float,
+        max_tokens: int,
+        timeout_seconds: float,
+    ) -> str:
+        return "{}"
+
 
 def _configure_utf8() -> None:
     if hasattr(sys.stdout, "reconfigure"):

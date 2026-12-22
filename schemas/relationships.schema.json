@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://anime-character-agent.local/schemas/relationships.schema.json",
+  "title": "RelationshipsPack",
+  "description": "Character-agnostic structured relationship cards with explicit negative boundaries to prevent headcanon/org/class hallucinations.",
+  "type": "object",
+  "required": ["version", "character_id", "split_policy", "entries"],
+  "properties": {
+    "version": { "type": "string", "default": "1.0.0" },
+    "character_id": { "type": "string", "minLength": 1 },
+    "split_policy": {
+      "type": "string",
+      "enum": ["train_only", "train_dev", "all"],
+      "default": "train_only"
+    },
+    "entries": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/relationship_entry" }
+    }
+  },
+  "$defs": {
+    "relationship_entry": {
+      "type": "object",
+      "required": [
+        "id",
+        "target_name",
+        "aliases",
+        "affiliation",
+        "relation_type",
+        "address_forms",
+        "how_met_or_interacted",
+        "explicit_boundaries",
+        "attitude_and_vibe",
+        "key_shared_moments",
+        "source_story_ids",
+        "min_relationship_stage",
+        "required_flags",
+        "priority",
+        "split",
+        "enabled"
+      ],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "target_name": { "type": "string", "minLength": 1 },
+        "aliases": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "affiliation": { "type": "string", "minLength": 1 },
+        "relation_type": { "type": "string", "minLength": 1 },
+        "address_forms": {
+          "type": "object",
+          "required": ["self_calls_other", "other_calls_self"],
+          "properties": {
+            "self_calls_other": { "type": "string" },
+            "other_calls_self": { "type": "string" }
+          }
+        },
+        "how_met_or_interacted": { "type": "string", "minLength": 2 },
+        "explicit_boundaries": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 2 }
+        },
+        "attitude_and_vibe": { "type": "string", "minLength": 2 },
+        "key_shared_moments": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "source_story_ids": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "min_relationship_stage": {
+          "type": "string",
+          "enum": ["stranger", "acquaintance", "friend", "close", "intimate"],
+          "default": "stranger"
+        },
+        "required_flags": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "priority": { "type": "integer", "default": 50 },
+        "split": {
+          "type": "string",
+          "enum": ["train", "dev", "blind"],
+          "default": "train"
+        },
+        "enabled": { "type": "boolean", "default": true }
+      }
+    }
+  }
+}

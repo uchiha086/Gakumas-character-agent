@@ -20,6 +20,8 @@ from backend.engine.shared.models import (
 
 _STAGE_INDEX = {stage: idx for idx, stage in enumerate(STAGE_ORDER)}
 _EXPR_TAG_RE = re.compile(r"^\[expr:([a-z_]+)\]$")
+_BODY_EXPR = re.compile(r"\[expr:[a-z_]+\]", re.IGNORECASE)
+_PARTIAL_EXPR = re.compile(r"\[(?:e(?:x(?:p(?:r(?::[a-z_]*)?)?)?)?)?$", re.IGNORECASE)
 
 
 def _compile_with_whitelist(patterns: list[str], whitelist: set[str]) -> list[re.Pattern[str]]:
@@ -62,10 +64,12 @@ class StreamingBufferGate:
         config: RuntimeConfig,
         card: CharacterCard,
         execution_path: ExecutionPath,
+        hold_until_finish: bool = False,
     ) -> None:
         self._config = config
         self._card = card
         self._execution_path = execution_path
+        self._hold_until_finish = hold_until_finish
         self._allowed_exprs = set(card.expressions)
 
         sbg = config.pipeline.post_gate.streaming_buffer_gate
@@ -92,6 +96,7 @@ class StreamingBufferGate:
         self._thought_buf = ""
         self._expr_buf = ""
         self._body_buf = ""
+        self._pending_tag = ""
         self.result = StreamingGateResult()
 
     def _check_violations(self, text: str) -> list[str]:
@@ -132,6 +137,18 @@ class StreamingBufferGate:
                         )
                     )
         return out, self.result
+
+    def _filter_body(self, chunk: str, final: bool) -> str:
+        text = _BODY_EXPR.sub("", self._pending_tag + chunk)
+        self._pending_tag = ""
+        partial = _PARTIAL_EXPR.search(text)
+        if partial:
+            if not final:
+                self._pending_tag = partial.group()
+                return text[:partial.start()]
+            if partial.group().lower().startswith("[expr:"):
+                return text[:partial.start()]
+        return text
 
     def _advance(self, *, final: bool) -> list[GateOutputEvent]:
         out: list[GateOutputEvent] = []
@@ -230,7 +247,10 @@ class StreamingBufferGate:
                 return out
 
             if self._stage == "buffer":
-                self._body_buf += self._raw
+                if self._pending_tag:
+                    self._body_buf += self._filter_body(self._raw, final)
+                else:
+                    self._body_buf = self._filter_body(self._body_buf + self._raw, final)
                 self._raw = ""
                 has_delim = any(ch in self._delimiters for ch in self._body_buf)
                 should_flush = (
@@ -238,7 +258,7 @@ class StreamingBufferGate:
                     or (has_delim and len(self._body_buf) >= self._min_chars_on_delim)
                     or final
                 )
-                if not should_flush:
+                if not should_flush or (self._hold_until_finish and not final):
                     return out
                 self.result.buffered_body_chars = len(self._body_buf)
                 violations = self._check_violations(self._body_buf)
@@ -262,6 +282,7 @@ class StreamingBufferGate:
                 return out
 
             if self._stage == "streaming":
+                self._raw = self._filter_body(self._raw, final)
                 if self._raw:
                     self.result.flushed_any = True
                     self.result.flushed_body += self._raw

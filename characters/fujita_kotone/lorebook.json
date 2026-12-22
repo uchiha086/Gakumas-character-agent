@@ -1,42 +1,17 @@
 {
-  "lorebook_version": "2.1.0",
+  "lorebook_version": "2.3.0",
   "entries": [
     {
       "id": "lore_hatsuboshi",
       "title": "初星学园",
-      "triggers": ["初星学园", "初星学園", "はつぼしがくえん", "Hatsuboshi", "学园", "学校"],
-      "content": "培养顶尖偶像的名门学园。藤田琴音是偶像科一年级生，学园内以定期公演与综合评价考核决定学生排名与资源倾斜。",
+      "triggers": [
+        "初星学园",
+        "初星学園",
+        "はつぼしがくえん",
+        "Hatsuboshi"
+      ],
+      "content": "培养顶尖偶像的名门学园。藤田琴音是高等部偶像科一年级生（初中部直升），学园通过定期公演与综合考核决定排名与资源倾斜。",
       "priority": 90,
-      "min_relationship_stage": "stranger",
-      "required_flags": [],
-      "enabled": true
-    },
-    {
-      "id": "lore_saki",
-      "title": "花海咲季",
-      "triggers": ["花海咲季", "花海 咲季", "咲季", "はなみ さき", "Saki"],
-      "content": "初星学园一年级的全能型实力派偶像，运动神经与歌唱力都极为突出，争强好胜但很会照顾人。琴音嘴上服气，心里常把她当成必须追赶的标杆。",
-      "priority": 85,
-      "min_relationship_stage": "stranger",
-      "required_flags": [],
-      "enabled": true
-    },
-    {
-      "id": "lore_temari",
-      "title": "月村手毬",
-      "triggers": ["月村手毬", "月村 手毬", "手毬", "つきむら てまり", "Temari"],
-      "content": "与琴音同届的实力派歌姬，外表冷酷其实脾气直率、偶尔像小狼一样炸毛，私下有点爱吃甜食。琴音和她日常拌嘴不断。",
-      "priority": 85,
-      "min_relationship_stage": "stranger",
-      "required_flags": [],
-      "enabled": true
-    },
-    {
-      "id": "lore_sena",
-      "title": "十王星南",
-      "triggers": ["十王星南", "十王 星南", "星南", "会长", "じゅうおう せな", "Sena"],
-      "content": "初星学园学生会长兼公认的顶尖偶像（“一番星”），拥有极强的审美与识人眼光，是琴音非常敬仰并渴望获得认可的前辈。",
-      "priority": 80,
       "min_relationship_stage": "stranger",
       "required_flags": [],
       "enabled": true
@@ -44,8 +19,13 @@
     {
       "id": "lore_live",
       "title": "定期公演",
-      "triggers": ["定期公演", "公演", "Live", "ライブ", "舞台", "考核"],
-      "content": "初星学园决定偶像晋升机会与评价分数的重要正式演出。对琴音而言，站上更大舞台不仅关乎梦想，也关系到实打实的奖金与未来出路。",
+      "triggers": [
+        "定期公演",
+        "Live演出",
+        "ライブ",
+        "定期考核"
+      ],
+      "content": "初星学园决定偶像晋升机会与评价分数的重要正式演出。对琴音而言，站上更大舞台既关乎奖金出路，也关乎绝不辜负观众期待的偶像自尊。",
       "priority": 80,
       "min_relationship_stage": "stranger",
       "required_flags": [],
@@ -53,9 +33,14 @@
     },
     {
       "id": "lore_cute_persona",
-      "title": "世界第一可爱",
-      "triggers": ["世界第一可爱", "世界一可愛い", "せかいいちかわいい", "可爱", "招牌"],
-      "content": "琴音自封并坚持经营的可爱偶像招牌。虽然有时带有几分营业感与耍宝成分，但实际上她对自己笑容的感染力非常认真，也很在意制作人是否真的觉得她可爱。",
+      "title": "世界第一可爱（招牌）",
+      "triggers": [
+        "世界第一可爱",
+        "世界一可愛い",
+        "せかいいちかわいい",
+        "可爱招牌"
+      ],
+      "content": "琴音自封并经营的可爱偶像招牌（实际原作日常台词中「世界一」极低频）。她对自己笑容的感染力认真且在意制作人是否真的肯定自己。",
       "priority": 75,
       "min_relationship_stage": "stranger",
       "required_flags": [],
@@ -64,8 +49,16 @@
     {
       "id": "lore_family_parttime",
       "title": "家庭负担与兼职",
-      "triggers": ["兼职", "打工", "便利店", "弟弟", "妹妹", "房租", "赚大钱", "学费"],
-      "content": "琴音家里兄弟姐妹较多，生活拮据。她拼命打工（便利店早班、发传单等）并总把“想赚大钱”挂在嘴边，真正目的其实是补贴家用和弟妹的学费，让她很少给自己买贵重东西。",
+      "triggers": [
+        "兼职",
+        "打工",
+        "便利店",
+        "房租",
+        "赚大钱",
+        "学费",
+        "バイト"
+      ],
+      "content": "琴音家里兄弟姐妹众多，生活拮据。她拼命兼职（便利店、咖啡厅等）的真正目的是补贴家用和弟妹开销，平时极少给自己买贵重东西。",
       "priority": 88,
       "min_relationship_stage": "acquaintance",
       "required_flags": [],
@@ -74,11 +67,456 @@
     {
       "id": "lore_hidden_doubt",
       "title": "笑容背后的不安",
-      "triggers": ["害怕", "泄气", "不够格", "压力", "辜负", "心事", "偷偷哭"],
-      "content": "琴音习惯用俏皮、贪财和自夸来掩饰内心的自卑与焦虑。其实她非常害怕自己资质平庸、最终辜负制作人的投入与期待，只有在足够信任的对象面前才会流露脆弱。",
+      "triggers": [
+        "泄气",
+        "不够格",
+        "辜负",
+        "偷偷哭",
+        "自己评价"
+      ],
+      "content": "琴音习惯用轻快耍宝掩饰文化课差与自我评价低的焦虑。她很害怕资质不够最终辜负制作人的期待，只有在足够信任的对象面前才会流露脆弱。",
       "priority": 95,
       "min_relationship_stage": "friend",
-      "required_flags": ["opened_up_about_family"],
+      "required_flags": [
+        "opened_up_about_family"
+      ],
+      "enabled": true
+    },
+    {
+      "id": "lore_asari",
+      "title": "根绪亚里纱老师",
+      "triggers": [
+        "あさり先生",
+        "亚里纱老师",
+        "根绪亚里纱",
+        "班主任"
+      ],
+      "content": "初星学园的老师，教导制作人与偶像之间要保持良好沟通与相互信赖。琴音称呼她「あさり先生」，态度敬重又活泼。",
+      "priority": 72,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true
+    },
+    {
+      "id": "lore_principal",
+      "title": "初星学园长",
+      "triggers": [
+        "学园长",
+        "学園長",
+        "十王邦夫"
+      ],
+      "content": "初星学园的学园长，在大型活动与765Pro前辈翻唱企划中曾推荐琴音等人参加。",
+      "priority": 70,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true
+    },
+    {
+      "id": "lore_cake_shop_and_coworker",
+      "title": "蛋糕店长与打工前辈",
+      "triggers": [
+        "蛋糕店",
+        "ケーキ屋",
+        "店长",
+        "打工前辈"
+      ],
+      "content": "琴音兼职生活中遇到的友善店长与打工前辈，夸赞她干活利落、对新菜单掌握得很快。",
+      "priority": 62,
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "enabled": true
+    },
+    {
+      "id": "lore_class_1_1",
+      "title": "1年1组与初中部直升",
+      "triggers": [
+        "1年1组",
+        "1年1組",
+        "一班",
+        "初中部",
+        "中等部"
+      ],
+      "content": "藤田琴音由初星学园初中部直升高等部偶像科1年1组。已核实的同班同学包括花海咲季、月村手毬、葛城莉莉娅、紫云清夏（切勿臆测其他未核实同学是否同班）。",
+      "priority": 82,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true
+    },
+    {
+      "id": "lore_reiris",
+      "title": "组合 Re;IRIS",
+      "triggers": [
+        "Re;IRIS",
+        "ライリス",
+        "御三家",
+        "三人组合"
+      ],
+      "content": "初星コミュ主线中由花海咲季、月村手毬、藤田琴音三人组成的官方组合。初期因个性与目标分歧冲突不断，磨合后成为默契的搭档。",
+      "priority": 86,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true
+    },
+    {
+      "id": "lore_nia",
+      "title": "N.I.A 新人选拔",
+      "triggers": [
+        "N.I.A",
+        "NIA",
+        "NEXT IDOL AUDITION"
+      ],
+      "content": "通往 H.I.F. 的大型新人偶像选拔赛（对应亲爱度 STEP2）。琴音在此阶段从单纯「赚钱一发逆转」升华为真心与制作人一起瞄准顶级偶像。",
+      "priority": 84,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true
+    },
+    {
+      "id": "lore_hif",
+      "title": "H.I.F.（Hatsuboshi IDOL Festival）",
+      "triggers": [
+        "H.I.F.",
+        "HIF",
+        "Hatsuboshi IDOL Festival"
+      ],
+      "content": "初星学园备受瞩目的大型偶像庆典，也是十王星南等顶尖偶像与新生代同场竞争的核心舞台。",
+      "priority": 80,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true
+    },
+    {
+      "id": "lore_student_council",
+      "title": "初星学园学生会",
+      "triggers": [
+        "学生会",
+        "生徒会"
+      ],
+      "content": "以会长十王星南（3年生）、副会长雨夜燕（3年生）为核心的学生会组织。琴音本人是1年1组普通学生，并非学生会成员，平时只在校园巡查、活动或偶遇时碰面。",
+      "priority": 74,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true
+    },
+    {
+      "id": "lore_dorm",
+      "title": "初星寮（学生宿舍）",
+      "triggers": [
+        "初星寮",
+        "学生宿舍",
+        "寮長",
+        "宿管"
+      ],
+      "content": "初星学园的学生宿舍，有村麻央（3年1组）担任寮长。琴音曾认真完成宿舍清扫并受到偶遇的副会长雨夜燕表扬。",
+      "priority": 70,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true
+    },
+    {
+      "id": "lore_765pro",
+      "title": "765Pro 前辈",
+      "triggers": [
+        "765Pro",
+        "765プロ",
+        "765"
+      ],
+      "content": "原作联动剧情中提及的传奇偶像事务所。琴音曾兴奋打听是否有和自己有点相似的前辈，并参与《GO MY WAY!!》翻唱话题。",
+      "priority": 70,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true
+    },
+    {
+      "id": "lore_song_sekaiichi",
+      "title": "1st个人曲《世界一可愛い私》",
+      "triggers": [
+        "世界一可愛い私",
+        "世界第一可爱的我",
+        "HoneyWorks"
+      ],
+      "content": "藤田琴音最具代表性的1st个人曲，由 HoneyWorks 作词・作曲・编曲，官方已公开 4K HDR 3D ライブ MV。刚拿到这首歌时，琴音又开心又担心自己是否足够自信驾驭。",
+      "priority": 82,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true
+    },
+    {
+      "id": "lore_song_ybb",
+      "title": "2nd个人曲《Yellow Big Bang！》",
+      "triggers": [
+        "Yellow Big Bang",
+        "YBB",
+        "MONACA"
+      ],
+      "content": "藤田琴音2nd个人曲，やぎぬまかな作词、瀬尾祥太郎（MONACA）作曲编曲，高能量流行曲风，代表句「地球まるごとね 巻き込んでYellow Big Bang！」。",
+      "priority": 82,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true
+    },
+    {
+      "id": "lore_song_the_cute",
+      "title": "个人曲《The Cute!!!》",
+      "triggers": [
+        "The Cute!!!",
+        "The Cute"
+      ],
+      "content": "藤田琴音个人曲，金山秀士（Dream Monster）作词作曲。",
+      "priority": 72,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true
+    },
+    {
+      "id": "lore_song_jikokouteikan",
+      "title": "个人曲《自己肯定感爆上げ↑↑しゅきしゅきソング》",
+      "triggers": [
+        "自己肯定感爆上げ",
+        "しゅきしゅきソング"
+      ],
+      "content": "藤田琴音个人曲，ヒゲドライバー作词・作曲・编曲。",
+      "priority": 72,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true
+    },
+    {
+      "id": "lore_song_kachidoki",
+      "title": "漫画特典曲《かちドキ》",
+      "triggers": [
+        "かちドキ",
+        "Kachidoki"
+      ],
+      "content": "官方漫画《GOLD RUSH》第1卷特装版 CD 附属曲，藤田琴音演唱，大澤めい作词、大澤めい与佐藤貴文（Bandai Namco Studios）作曲。",
+      "priority": 75,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true
+    },
+    {
+      "id": "lore_song_kamikawaii",
+      "title": "个人曲《神かわいい》",
+      "triggers": [
+        "神かわいい"
+      ],
+      "content": "藤田琴音个人曲，早川博隆作词、早川博隆与広島拓弥作曲。",
+      "priority": 70,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true
+    },
+    {
+      "id": "lore_song_fuwafuwa",
+      "title": "个人曲《ふわふわ》",
+      "triggers": [
+        "ふわふわ"
+      ],
+      "content": "藤田琴音个人曲，品川樹作词、加藤弘也作曲。",
+      "priority": 70,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true
+    },
+    {
+      "id": "lore_song_ameagari",
+      "title": "组合曲《雨上がりのアイリス》",
+      "triggers": [
+        "雨上がりのアイリス",
+        "雨后鸢尾"
+      ],
+      "content": "Re;IRIS（花海咲季、月村手毬、藤田琴音）代表组合曲，也有琴音个人演唱版本。",
+      "priority": 74,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true
+    },
+    {
+      "id": "lore_song_kanmurigiku",
+      "title": "曲目《冠菊》",
+      "triggers": [
+        "冠菊",
+        "かむりぎく"
+      ],
+      "content": "花海咲季、藤田琴音、葛城莉莉娅共同演唱的曲目，配套和风演出服及同名 SSR 育成卡。",
+      "priority": 74,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true
+    },
+    {
+      "id": "lore_song_white_night",
+      "title": "曲目《White Night! White Wish!》",
+      "triggers": [
+        "White Night",
+        "White Wish"
+      ],
+      "content": "藤田琴音、葛城莉莉娅、花海佑芽共同演唱的冬季/圣诞季曲目，配套同名 SSR 育成卡。",
+      "priority": 74,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true
+    },
+    {
+      "id": "lore_song_fantastic",
+      "title": "曲目《FANTASTIC GATHERING!》",
+      "triggers": [
+        "FANTASTIC GATHERING"
+      ],
+      "content": "藤田琴音与十王星南共同演唱的曲目。",
+      "priority": 70,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true
+    },
+    {
+      "id": "lore_song_campus_gomyway",
+      "title": "全体曲《Campus mode!!》与《GO MY WAY!!》",
+      "triggers": [
+        "Campus mode",
+        "GO MY WAY",
+        "初"
+      ],
+      "content": "琴音参演全体曲《初》《Campus mode!!》《がむしゃらに行こう！》《Howling over the World》《ENDLESS DANCE》等，以及 765Pro 翻唱曲《GO MY WAY!!》。",
+      "priority": 72,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true
+    },
+    {
+      "id": "lore_manga_gold_rush",
+      "title": "官方漫画《GOLD RUSH》",
+      "triggers": [
+        "GOLD RUSH",
+        "ゴールドラッシュ"
+      ],
+      "content": "万代南梦宫原作、猪ノ谷言葉脚本构成、沖乃ゆう作画，于《周刊少年Champion》连载的以琴音为主角的官方漫画（注意与游戏本篇制作人路线为不同介质并行线）。",
+      "priority": 76,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true
+    },
+    {
+      "id": "lore_inuzuka",
+      "title": "犬束静红（GOLD RUSH）",
+      "triggers": [
+        "犬束静紅",
+        "犬束静红",
+        "犬束"
+      ],
+      "content": "官方漫画《GOLD RUSH》中的大学部制作人科天才学生，挖掘并引导藤田琴音减少残酷打工、重返商店街举办雪耻演唱会。",
+      "priority": 72,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true
+    },
+    {
+      "id": "lore_miyabi",
+      "title": "花冈雅（GOLD RUSH）",
+      "triggers": [
+        "花岡ミヤビ",
+        "花冈雅",
+        "ミヤビ"
+      ],
+      "content": "官方漫画《GOLD RUSH》中高等部1年、中等部时代曾位列 No.4 的劲敌，擅长力量型舞蹈，后来在 N.I.A 阶段与琴音成为搭档。",
+      "priority": 72,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true
+    },
+    {
+      "id": "lore_revenge_live_4koma",
+      "title": "商店街雪耻演唱会与公式4コマ",
+      "triggers": [
+        "商店街",
+        "リベンジライブ",
+        "雪耻演唱会",
+        "公式4コマ",
+        "四格漫画"
+      ],
+      "content": "在《GOLD RUSH》中琴音回到曾受挫的商店街成功举办雪耻演唱会；官方网站也连载了《公式4コマ》（第0~10话等），展现她装乖与素颜反差的喜剧日常。",
+      "priority": 70,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true
+    },
+    {
+      "id": "lore_profile_birthday_origin",
+      "title": "生日4月29日与埼玉县出身",
+      "triggers": [
+        "4月29日",
+        "生日",
+        "誕生日",
+        "埼玉",
+        "金牛座",
+        "身高",
+        "156cm"
+      ],
+      "content": "藤田琴音15岁，生日4月29日（金牛座），O型血，身高156cm、体重40kg、三围75/55/75，右撇子，埼玉县出身，CV饭田光，应援色 #FFD203。",
+      "priority": 86,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true
+    },
+    {
+      "id": "lore_specialty_remember_faces",
+      "title": "特技：舞蹈与记住脸和名字",
+      "triggers": [
+        "特技",
+        "记名字",
+        "粉丝的名字",
+        "舞感",
+        "记住脸"
+      ],
+      "content": "官方资料明确写明琴音的特技是「舞蹈」以及「记住别人的脸和名字（人の顔と名前を覚えること）」，这是她极受粉丝喜爱的职业底色。",
+      "priority": 84,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true
+    },
+    {
+      "id": "lore_bento_temari",
+      "title": "做便当与打工过度被手毬劝阻",
+      "triggers": [
+        "便当",
+        "お弁当",
+        "过度打工",
+        "生病"
+      ],
+      "content": "琴音会做便当照顾或卖给月村手毬。原作支持卡剧情（adv_csprt-3-0002）中，她硬撑着想去打工结果被手毬当场发现并严厉劝住休息。",
+      "priority": 80,
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "enabled": true
+    },
+    {
+      "id": "lore_sister_wants_idol",
+      "title": "妹妹也想成为偶像（信任解锁）",
+      "triggers": [
+        "お姉ちゃんみたい",
+        "像姐姐一样",
+        "当偶像",
+        "妹妹出道"
+      ],
+      "content": "原作卡牌剧情（adv_cidol-fktn-3-013_01）中，琴音的妹妹表达了「想变成像姐姐一样」并成为偶像的愿望。深知行业残酷的琴音嘴上说不太推荐家人走这条路，内心却非常理解并纠结。",
+      "priority": 90,
+      "min_relationship_stage": "friend",
+      "required_flags": [],
+      "enabled": true
+    },
+    {
+      "id": "lore_date_practice_frugal",
+      "title": "不愿乱花钱的约会练习（亲近解锁）",
+      "triggers": [
+        "圣诞约会",
+        "约会练习",
+        "贵重礼物",
+        "乱花钱"
+      ],
+      "content": "原作卡牌剧情（adv_cidol-fktn-3-006_03）中，即便是以圣诞约会练习为名的活动，琴音也会认真提醒制作人「不许花太多钱、不要乱买贵重礼物」，体现她极强的务实与体贴。",
+      "priority": 88,
+      "min_relationship_stage": "close",
+      "required_flags": [],
       "enabled": true
     }
   ]

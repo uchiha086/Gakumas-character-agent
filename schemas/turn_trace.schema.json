@@ -69,10 +69,16 @@
         "deflect_in_character": { "type": "boolean" }
       }
     },
+    "memory_journal": { "type": "boolean" },
+    "request_hash": { "type": "string" },
+    "dialogue_model": { "type": "string" },
+    "sampling": { "type": "object", "additionalProperties": { "type": "number" } },
     "router_decision": {
       "type": "object",
       "properties": {
         "intent": { "type": "string" },
+        "rag_query_rewrite": { "type": "string" },
+        "fallback_reason": { "type": "string" },
         "user_emotion": { "type": "string" },
         "need_episodic_rag": { "type": "boolean" },
         "need_lorebook": { "type": "boolean" },
@@ -85,6 +91,7 @@
       "type": "object",
       "properties": {
         "lorebook_hits": { "type": "array", "items": { "type": "string" } },
+        "relationship_hits": { "type": "array", "items": { "type": "string" } },
         "bm25_hits": { "type": "array", "items": { "type": "string" } },
         "embedding_top1_cosine": { "type": "number" },
         "fusion_method": { "type": "string", "default": "rrf" },
@@ -100,13 +107,43 @@
             }
           }
         },
-        "dropped_below_threshold": { "type": "integer" }
+        "dropped_below_threshold": { "type": "integer" },
+        "canon_story_hits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "episode_id": { "type": "string" },
+              "story_id": { "type": "string" },
+              "title": { "type": "string" },
+              "raw_cosine": { "type": "number" },
+              "lexical_rank": { "type": ["integer", "null"] },
+              "score": { "type": "number" }
+            }
+          }
+        },
+        "style_exemplar_hits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "exemplar_id": { "type": "string" },
+              "story_id": { "type": "string" },
+              "mood_gear": { "type": "string" },
+              "raw_cosine": { "type": "number" },
+              "lexical_rank": { "type": ["integer", "null"] },
+              "score": { "type": "number" }
+            }
+          }
+        }
       }
     },
     "agent_loop": {
       "type": "object",
       "properties": {
-        "steps_taken": { "type": "integer" },
+        "steps_taken": { "type": "integer", "minimum": 0, "maximum": 2 },
+        "stop_reason": { "type": "string" },
+        "rejection_reason": { "type": "string" },
         "inner_monologue": { "type": "string" },
         "tool_calls": { "type": "array", "items": { "type": "object" } }
       }
@@ -156,6 +193,25 @@
       }
     },
     "final_output": { "type": "string" },
+    "group_willingness": {
+      "type": ["object", "null"],
+      "properties": {
+        "should_reply": { "type": "boolean" },
+        "score": { "type": "number" },
+        "reason": { "type": "string" }
+      }
+    },
+    "output_bubbles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["text", "delay_ms"],
+        "properties": {
+          "text": { "type": "string" },
+          "delay_ms": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
     "latency_ms": {
       "type": "object",
       "properties": {

@@ -1,17 +1,20 @@
-import { Activity, Database, Radio, Save } from "lucide-react";
+import { Activity, BookOpen, Database, Radio, Save } from "lucide-react";
 import { useEffect, useState } from "react";
+import { ReplayPanel } from "./ReplayPanel";
 import type {
   AsyncSessionEvent,
   CharacterState,
+  MemoriesResponse,
   RelationshipStage,
   TurnTrace,
 } from "../types";
 
-type TabId = "trace" | "state" | "events";
+type TabId = "trace" | "state" | "memories" | "events";
 
 interface InspectorPaneProps {
   traces: TurnTrace[];
   state: CharacterState | null;
+  memories: MemoriesResponse | null;
   asyncEvents: AsyncSessionEvent[];
   eventStreamStatus: "connected" | "reconnecting" | "closed";
   onPatchState: (updates: Record<string, unknown>) => Promise<void>;
@@ -38,6 +41,7 @@ function KpiCard({ label, value, sub }: { label: string; value: string; sub?: st
 export function InspectorPane({
   traces,
   state,
+  memories,
   asyncEvents,
   eventStreamStatus,
   onPatchState,
@@ -57,8 +61,8 @@ export function InspectorPane({
   const [saveMsg, setSaveMsg] = useState<string>("");
 
   useEffect(() => {
-    if (traces.length > 0 && !traces.some((t) => t.trace_id === selectedTraceId)) {
-      setSelectedTraceId(traces[0].trace_id);
+    if (selectedTraceId && !traces.some((t) => t.trace_id === selectedTraceId)) {
+      setSelectedTraceId("");
     }
   }, [traces, selectedTraceId]);
 
@@ -120,6 +124,7 @@ export function InspectorPane({
         {(
           [
             { id: "trace", label: "Trace & 缓存", icon: Activity },
+            { id: "memories", label: "记忆与世界书", icon: BookOpen },
             { id: "state", label: "状态机", icon: Database },
             { id: "events", label: `异步事件 (${asyncEvents.length})`, icon: Radio },
           ] as const
@@ -154,7 +159,7 @@ export function InspectorPane({
                   <span className="text-slate-500">轮次：</span>
                   <select
                     value={activeTrace?.trace_id ?? ""}
-                    onChange={(e) => setSelectedTraceId(e.target.value)}
+                    onChange={(e) => setSelectedTraceId(e.target.value === traces[0]?.trace_id ? "" : e.target.value)}
                     className="flex-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
                   >
                     {traces.map((t) => (
@@ -163,6 +168,11 @@ export function InspectorPane({
                       </option>
                     ))}
                   </select>
+                  {selectedTraceId && (
+                    <button type="button" className="shrink-0 text-indigo-500" onClick={() => setSelectedTraceId("")}>
+                      已锁定 · 回到最新
+                    </button>
+                  )}
                 </div>
 
                 {activeTrace && (
@@ -171,7 +181,7 @@ export function InspectorPane({
                       <KpiCard label="执行通道" value={activeTrace.execution_path} />
                       <KpiCard
                         label="可见 TTFT"
-                        value={`${activeTrace.latency_ms.visible_ttft_ms} ms`}
+                        value={activeTrace.latency_ms.visible_ttft_ms ? `${activeTrace.latency_ms.visible_ttft_ms} ms` : "无首字"}
                         sub={`raw ${activeTrace.latency_ms.raw_ttft_ms} ms`}
                       />
                       <KpiCard
@@ -185,6 +195,8 @@ export function InspectorPane({
                         sub={`retries=${activeTrace.post_gate.retries}`}
                       />
                     </div>
+
+                    <ReplayPanel key={activeTrace.trace_id} trace={activeTrace} />
 
                     {/* Layer Latency Waterfall */}
                     <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
@@ -246,6 +258,34 @@ export function InspectorPane({
                       </div>
                     </div>
 
+                    {activeTrace.rag_retrieval && (
+                      <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
+                        <div className="mb-1.5 flex items-center justify-between font-semibold">
+                          <span>混合 RAG 检索指标 ({activeTrace.rag_retrieval.fusion_method})</span>
+                          <span className="text-[10px] font-normal text-slate-400">
+                            top1={activeTrace.rag_retrieval.embedding_top1_cosine.toFixed(3)} · drop={activeTrace.rag_retrieval.dropped_below_threshold}
+                          </span>
+                        </div>
+                        {activeTrace.rag_retrieval.episodic_hits.length === 0 ? (
+                          <div className="text-[11px] text-slate-400">本轮未注入情景记忆</div>
+                        ) : (
+                          <div className="space-y-1 text-[11px]">
+                            {activeTrace.rag_retrieval.episodic_hits.map((h) => (
+                              <div
+                                key={h.memory_id}
+                                className="flex items-center justify-between rounded bg-slate-50 px-2 py-1 dark:bg-slate-800"
+                              >
+                                <span className="font-mono text-[10px]">{h.memory_id}</span>
+                                <span className="tabular-nums text-slate-500">
+                                  cos={h.raw_cosine.toFixed(3)} · bm25={h.bm25_rank ?? "-"} · score={h.score.toFixed(3)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     <details className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
                       <summary className="cursor-pointer font-semibold select-none">
                         轻量 Replay 索引（hash={activeTrace.system_prompt_hash}）
@@ -263,6 +303,118 @@ export function InspectorPane({
                 )}
               </>
             )}
+          </div>
+        )}
+
+        {tab === "memories" && (
+          <div className="space-y-3">
+            <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
+              <div className="mb-1.5 font-semibold">
+                User Profile Slots ({memories?.profile_slots.length ?? 0})
+              </div>
+              {!memories || memories.profile_slots.length === 0 ? (
+                <div className="text-slate-400">暂无画像槽位</div>
+              ) : (
+                <div className="space-y-1.5">
+                  {memories.profile_slots.map((s) => (
+                    <div key={s.key} className="rounded-lg bg-slate-50 px-2 py-1.5 dark:bg-slate-800">
+                      <div className="flex items-center justify-between">
+                        <span className="font-mono text-[11px] text-indigo-600 dark:text-indigo-300">{s.key}</span>
+                        <span className="text-[10px] text-slate-400">turn #{s.source_turn}</span>
+                      </div>
+                      <div className="mt-0.5 text-slate-700 dark:text-slate-200">{s.value}</div>
+                      {s.supersedes && (
+                        <div className="mt-0.5 text-[10px] text-amber-600 dark:text-amber-400">
+                          supersedes: {s.supersedes}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
+              <div className="mb-1.5 font-semibold">
+                Milestones 置顶羁绊 ({memories?.milestones.length ?? 0})
+              </div>
+              {!memories || memories.milestones.length === 0 ? (
+                <div className="text-slate-400">暂无里程碑</div>
+              ) : (
+                <div className="space-y-1.5">
+                  {memories.milestones.map((m) => (
+                    <div key={m.id} className="rounded-lg bg-amber-50/70 px-2 py-1.5 dark:bg-amber-500/10">
+                      <div className="font-medium text-amber-800 dark:text-amber-300">
+                        {m.title} {m.pinned ? "· PIN" : ""}
+                      </div>
+                      <div className="mt-0.5 text-slate-600 dark:text-slate-300">{m.summary}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
+              <div className="mb-1.5 font-semibold">
+                Episodic Memories 情景记忆 ({memories?.episodic_memories.length ?? 0})
+              </div>
+              {!memories || memories.episodic_memories.length === 0 ? (
+                <div className="text-slate-400">暂无情景记忆</div>
+              ) : (
+                <div className="space-y-1.5">
+                  {memories.episodic_memories.map((e) => (
+                    <div key={e.id} className="rounded-lg bg-slate-50 px-2 py-1.5 dark:bg-slate-800">
+                      <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-slate-400">
+                        <span>{e.event_date ?? "无日期"} · {e.category} · ×{e.mention_count}</span>
+                        <span
+                          className={`rounded px-1.5 py-0.5 ${
+                            e.status === "active"
+                              ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300"
+                              : "bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300"
+                          }`}
+                        >
+                          {e.status}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-slate-700 dark:text-slate-200">{e.content}</div>
+                      {e.consolidated_into_id && (
+                        <div className="mt-0.5 text-[10px] text-slate-400">
+                          consolidated → {e.consolidated_into_id}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
+              <div className="mb-1.5 font-semibold">
+                Lorebook 世界书（解锁 {memories?.lorebook.unlocked.length ?? 0} / 锁定 {memories?.lorebook.locked.length ?? 0}）
+              </div>
+              <div className="space-y-1.5">
+                {(memories?.lorebook.unlocked ?? []).map((l) => (
+                  <div key={l.id} className="rounded-lg border border-emerald-200 bg-emerald-50/50 px-2 py-1.5 dark:border-emerald-500/30 dark:bg-emerald-500/10">
+                    <div className="flex justify-between font-medium text-emerald-800 dark:text-emerald-300">
+                      <span>{l.title}</span>
+                      <span className="text-[10px]">P{l.priority}</span>
+                    </div>
+                    <div className="mt-0.5 text-[10px] text-slate-500">triggers: {l.triggers.join(", ")}</div>
+                  </div>
+                ))}
+                {(memories?.lorebook.locked ?? []).map((l) => (
+                  <div key={l.id} className="rounded-lg border border-dashed border-slate-300 px-2 py-1.5 opacity-70 dark:border-slate-700">
+                    <div className="flex justify-between font-medium">
+                      <span>{l.title}</span>
+                      <span className="text-[10px]">
+                        需 {l.min_relationship_stage}
+                        {l.required_flags.length > 0 ? ` + [${l.required_flags.join(",")}]` : ""}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
         )}
 

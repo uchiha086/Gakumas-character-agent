@@ -2,6 +2,11 @@ import type {
   AsyncSessionEvent,
   CharacterInfo,
   CharacterState,
+  GroupContext,
+  MemoriesResponse,
+  OutputBubble,
+  ReplayResult,
+  ReplySkippedEvent,
   SessionSummary,
   TurnMessage,
   TurnTrace,
@@ -16,7 +21,8 @@ async function reqJson<T>(url: string, init?: RequestInit): Promise<T> {
     let detail = `HTTP ${resp.status}`;
     try {
       const err = (await resp.json()) as { detail?: string };
-      if (err.detail) detail = err.detail;
+      if (typeof err.detail === "string") detail = err.detail;
+      else if (resp.status === 422) detail = "请检查输入字段、类型和取值范围";
     } catch {
       // ignore non-JSON body
     }
@@ -58,10 +64,22 @@ export const patchState = (sessionId: string, updates: Record<string, unknown>) 
 export const fetchTraces = (sessionId: string) =>
   reqJson<TurnTrace[]>(`/api/sessions/${encodeURIComponent(sessionId)}/traces?limit=100`);
 
+export const fetchMemories = (sessionId: string) =>
+  reqJson<MemoriesResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/memories`);
+
 export const rollbackSession = (sessionId: string, target_turn: number) =>
   reqJson<CharacterState>(`/api/sessions/${encodeURIComponent(sessionId)}/rollback`, {
     method: "POST",
     body: JSON.stringify({ target_turn }),
+  });
+
+export const replayTurn = (
+  { session_id, trace_id, turn_index }: TurnTrace,
+  variant?: { temperature: number; top_p: number; system_append: string },
+) =>
+  reqJson<ReplayResult>("/api/chat/replay", {
+    method: "POST",
+    body: JSON.stringify({ session_id, trace_id, turn_index, variant }),
   });
 
 export const reloadConfig = () =>
@@ -76,6 +94,8 @@ export interface StreamHandlers {
   onToken?: (delta: string) => void;
   onGateRetry?: (data: Record<string, unknown>) => void;
   onMessageReplace?: (finalText: string, reason: string) => void;
+  onBubbles?: (bubbles: OutputBubble[]) => void;
+  onReplySkipped?: (data: ReplySkippedEvent) => void;
   onTraceComplete?: (trace: TurnTrace) => void;
   onError?: (message: string) => void;
 }
@@ -149,6 +169,12 @@ async function consumeSseResponse(
           String(parsed.reason ?? ""),
         );
         break;
+      case "bubbles":
+        handlers.onBubbles?.((parsed.bubbles as OutputBubble[]) ?? []);
+        break;
+      case "reply_skipped":
+        handlers.onReplySkipped?.(parsed as unknown as ReplySkippedEvent);
+        break;
       case "trace_complete":
         handlers.onTraceComplete?.(parsed as unknown as TurnTrace);
         break;
@@ -182,13 +208,18 @@ export function streamTurn(
   userInput: string,
   handlers: StreamHandlers,
   signal: AbortSignal,
+  groupContext?: GroupContext,
 ): Promise<void> {
   return consumeSseResponse(
     "/api/chat/stream",
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ session_id: sessionId, user_input: userInput }),
+      body: JSON.stringify({
+        session_id: sessionId,
+        user_input: userInput,
+        ...(groupContext ? { group_context: groupContext } : {}),
+      }),
       signal,
     },
     handlers,
@@ -224,7 +255,7 @@ export function subscribeSessionEvents(
     }
   };
 
-  const handle = (eventName: "async_post_done" | "eviction_done") => (e: MessageEvent<string>) => {
+  const handle = (eventName: AsyncSessionEvent["event"]) => (e: MessageEvent<string>) => {
     let parsed: Record<string, unknown> = {};
     try {
       parsed = JSON.parse(e.data) as Record<string, unknown>;
@@ -242,6 +273,11 @@ export function subscribeSessionEvents(
 
   es.addEventListener("async_post_done", handle("async_post_done") as EventListener);
   es.addEventListener("eviction_done", handle("eviction_done") as EventListener);
+  es.addEventListener("async_failed", handle("async_failed") as EventListener);
+  es.addEventListener("session_deleted", () => {
+    es.close();
+    callbacks.onStatusChange("closed");
+  });
 
   return () => {
     es.close();

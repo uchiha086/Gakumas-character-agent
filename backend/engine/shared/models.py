@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -101,6 +101,132 @@ class Lorebook(BaseModel):
     entries: list[LorebookEntry] = Field(default_factory=list)
 
 
+class AddressForms(BaseModel):
+    self_calls_other: str = ""
+    other_calls_self: str = ""
+
+
+class RelationshipEntry(BaseModel):
+    id: str
+    target_name: str
+    aliases: list[str] = Field(default_factory=list)
+    affiliation: str = ""
+    relation_type: str = ""
+    address_forms: AddressForms = Field(default_factory=AddressForms)
+    how_met_or_interacted: str = ""
+    explicit_boundaries: list[str] = Field(default_factory=list)
+    attitude_and_vibe: str = ""
+    key_shared_moments: list[str] = Field(default_factory=list)
+    source_story_ids: list[str] = Field(default_factory=list)
+    min_relationship_stage: RelationshipStage = "stranger"
+    required_flags: list[str] = Field(default_factory=list)
+    priority: int = 50
+    split: Literal["train", "dev", "blind"] = "train"
+    enabled: bool = True
+
+
+class RelationshipsPack(BaseModel):
+    version: str = "1.0.0"
+    character_id: str = ""
+    split_policy: Literal["train_only", "train_dev", "all"] = "train_only"
+    entries: list[RelationshipEntry] = Field(default_factory=list)
+
+
+class CanonEpisode(BaseModel):
+    id: str
+    story_id: str
+    story_category: str
+    title: str
+    summary: str
+    participants: list[str] = Field(default_factory=list)
+    entities: list[str] = Field(default_factory=list)
+    keywords: list[str] = Field(default_factory=list)
+    emotional_arc: str = ""
+    min_relationship_stage: RelationshipStage = "stranger"
+    required_flags: list[str] = Field(default_factory=list)
+    priority: int = 50
+    split: Literal["train", "dev", "blind"] = "train"
+    enabled: bool = True
+
+
+class CanonEpisodesPack(BaseModel):
+    version: str = "1.0.0"
+    character_id: str = ""
+    split_policy: Literal["train_only", "train_dev", "all"] = "train_only"
+    episodes: list[CanonEpisode] = Field(default_factory=list)
+
+
+class CanonHitTrace(BaseModel):
+    episode_id: str
+    story_id: str
+    title: str
+    raw_cosine: float
+    lexical_rank: int | None = None
+    score: float
+
+
+MoodGear = Literal["playful_tease", "flustered_tsukkomi", "casual_banter", "sincere_vulnerable"]
+
+
+class StyleExemplar(BaseModel):
+    id: str
+    story_id: str
+    mood_gear: MoodGear = "casual_banter"
+    situation: str
+    trigger_keywords: list[str] = Field(default_factory=list)
+    jp_source: str = ""
+    zh_exemplar: str
+    split: Literal["train", "dev", "blind"] = "train"
+    enabled: bool = True
+
+
+class StyleExemplarsPack(BaseModel):
+    version: str = "1.0.0"
+    character_id: str = ""
+    split_policy: Literal["train_only", "train_dev", "all"] = "train_only"
+    exemplars: list[StyleExemplar] = Field(default_factory=list)
+
+
+class StyleHitTrace(BaseModel):
+    exemplar_id: str
+    story_id: str
+    mood_gear: str
+    raw_cosine: float
+    lexical_rank: int | None = None
+    score: float
+
+
+class GroupMessageItem(BaseModel):
+    speaker_id: str = ""
+    speaker_name: str
+    content: str
+    timestamp: str = ""
+    reply_to_speaker: str = ""
+    is_bot: bool = False
+
+
+class GroupContext(BaseModel):
+    mode: Literal["dm", "group"] = "dm"
+    group_name: str = ""
+    speaker_id: str = ""
+    speaker_name: str = ""
+    reply_to_speaker: str = ""
+    mentioned_bot: bool = False
+    force_reply: bool = False
+    recent_messages: list[GroupMessageItem] = Field(default_factory=list)
+
+
+class WillingnessDecision(BaseModel):
+    should_reply: bool
+    score: float
+    reason: str
+
+
+class OutputBubble(BaseModel):
+    text: str
+    delay_ms: int = 0
+
+
 class SceneState(BaseModel):
     location: str = ""
     time_of_day: str = "afternoon"
@@ -147,7 +273,129 @@ class MemorySnippet(BaseModel):
     content: str
     event_date: str | None = None
     raw_cosine: float = 0.0
+    bm25_rank: int | None = None
     score: float = 0.0
+    importance: float = 0.5
+    created_at: datetime | None = None
+
+
+MemoryScope = Literal["session", "character_global"]
+EpisodicCategory = Literal[
+    "user_profile", "shared_event", "promise", "preference", "emotional_milestone"
+]
+EpisodicSource = Literal["user_fact", "mutual_promise"]
+EpisodicStatus = Literal["active", "consolidated", "expired"]
+
+
+class UserProfileSlot(BaseModel):
+    character_id: str
+    session_id: str | None = None
+    scope: MemoryScope = "session"
+    key: str
+    value: str
+    confidence: float = 0.8
+    updated_at: datetime = Field(default_factory=utc_now)
+    source_turn: int = 0
+    supersedes: str | None = None
+
+
+class Milestone(BaseModel):
+    id: str
+    character_id: str
+    session_id: str | None = None
+    scope: MemoryScope = "session"
+    title: str
+    summary: str
+    trigger_turn: int = 0
+    pinned: bool = True
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class EpisodicMemory(BaseModel):
+    id: str
+    character_id: str
+    session_id: str | None = None
+    scope: MemoryScope = "session"
+    content: str
+    category: EpisodicCategory = "shared_event"
+    source: EpisodicSource = "user_fact"
+    event_date: str | None = None
+    importance: float = 0.6
+    mention_count: int = 1
+    entities: list[str] = Field(default_factory=list)
+    status: EpisodicStatus = "active"
+    ttl_days: int | None = None
+    consolidated_into_id: str | None = None
+    created_at: datetime = Field(default_factory=utc_now)
+    last_accessed_at: datetime = Field(default_factory=utc_now)
+
+    def expired_at(self, now: datetime) -> bool:
+        return self.ttl_days is not None and now >= self.created_at + timedelta(days=self.ttl_days)
+
+
+class RagHitTrace(BaseModel):
+    memory_id: str
+    raw_cosine: float
+    bm25_rank: int | None = None
+    score: float
+
+
+class RagRetrievalMetrics(BaseModel):
+    lorebook_hits: list[str] = Field(default_factory=list)
+    relationship_hits: list[str] = Field(default_factory=list)
+    bm25_hits: list[str] = Field(default_factory=list)
+    embedding_top1_cosine: float = 0.0
+    fusion_method: str = "rrf"
+    episodic_hits: list[RagHitTrace] = Field(default_factory=list)
+    dropped_below_threshold: int = 0
+    canon_story_hits: list[CanonHitTrace] = Field(default_factory=list)
+    style_exemplar_hits: list[StyleHitTrace] = Field(default_factory=list)
+
+
+class ProfileSlotUpdateProposal(BaseModel):
+    evidence: str = ""
+    key: str
+    value: str
+    confidence: float = 0.8
+    supersedes: str | None = None
+
+
+class MilestoneProposal(BaseModel):
+    evidence: str = ""
+    title: str
+    summary: str
+
+
+class EpisodicMemoryProposal(BaseModel):
+    evidence: str = ""
+    content: str
+    category: EpisodicCategory = "shared_event"
+    source: EpisodicSource = "user_fact"
+    event_date: str | None = None
+    importance: float = 0.6
+    ttl_days: int | None = 90
+    entities: list[str] = Field(default_factory=list)
+
+
+class StateProposal(BaseModel):
+    mood: str | None = None
+    affection_delta: float = 0.0
+    scene_patch: dict[str, Any] = Field(default_factory=dict)
+    flag_updates: dict[str, Any] = Field(default_factory=dict)
+
+
+class OocReviewProposal(BaseModel):
+    ooc_detected: bool = False
+    issues: list[str] = Field(default_factory=list)
+    next_turn_anchor: str = ""
+
+
+class PostTurnAnalysisResult(BaseModel):
+    profile_slot_updates: list[ProfileSlotUpdateProposal] = Field(default_factory=list)
+    new_milestones: list[MilestoneProposal] = Field(default_factory=list)
+    new_episodic_memories: list[EpisodicMemoryProposal] = Field(default_factory=list)
+    state_proposal: StateProposal = Field(default_factory=StateProposal)
+    ooc_review: OocReviewProposal = Field(default_factory=OocReviewProposal)
 
 
 class TimeDeltaInfo(BaseModel):
@@ -167,6 +415,9 @@ class PreGateResult(BaseModel):
 
 
 class RouterDecision(BaseModel):
+    rag_query_rewrite: str = ""
+    user_emotion: str = "neutral"
+    fallback_reason: str = ""
     execution_path: ExecutionPath = "fast_path"
     intent: str = "casual_chat"
     escalated_by: str = "default"
@@ -210,7 +461,20 @@ class LatencyMetrics(BaseModel):
     visible_ttft_ms: int = 0
 
 
+class ToolCall(BaseModel):
+    name: str
+    arguments: str
+
+
+class AgentLoopTrace(BaseModel):
+    rejection_reason: str = ""
+    steps_taken: int = Field(default=0, ge=0, le=2)
+    tool_calls: list[dict[str, Any]] = Field(default_factory=list)
+    stop_reason: str = "disabled"
+
+
 class TurnTrace(BaseModel):
+    memory_journal: bool = False
     trace_id: str
     session_id: str
     character_id: str
@@ -223,15 +487,23 @@ class TurnTrace(BaseModel):
     system_prompt_hash: str = ""
     history_turn_ids: list[int] = Field(default_factory=list)
     ephemeral_tail: str = ""
+    request_hash: str = ""
+    dialogue_model: str = ""
+    sampling: dict[str, float | int] = Field(default_factory=dict)
+    agent_loop: AgentLoopTrace = Field(default_factory=AgentLoopTrace)
     time_delta: TimeDeltaInfo = Field(default_factory=TimeDeltaInfo)
     pre_gate: dict[str, Any] = Field(default_factory=dict)
     router_decision: dict[str, Any] = Field(default_factory=dict)
     lorebook_hits: list[str] = Field(default_factory=list)
+    rag_retrieval: RagRetrievalMetrics = Field(default_factory=RagRetrievalMetrics)
     inner_monologue: str = ""
     streaming_buffer_gate: StreamingGateMetrics = Field(default_factory=StreamingGateMetrics)
     post_gate: PostGateMetrics = Field(default_factory=PostGateMetrics)
+    state_gate: dict[str, Any] | None = None
     cache_metrics: CacheMetrics = Field(default_factory=CacheMetrics)
     final_output: str
+    group_willingness: dict[str, Any] | None = None
+    output_bubbles: list[OutputBubble] = Field(default_factory=list)
     latency_ms: LatencyMetrics = Field(default_factory=LatencyMetrics)
 
 
@@ -248,6 +520,8 @@ class StreamEvent(BaseModel):
         "token",
         "gate_retry",
         "message_replace",
+        "bubbles",
+        "reply_skipped",
         "trace_complete",
         "error",
     ]
@@ -257,7 +531,7 @@ class StreamEvent(BaseModel):
 class SessionAsyncEvent(BaseModel):
     event_id: int
     session_id: str
-    event: Literal["async_post_done", "eviction_done"]
+    event: Literal["async_post_done", "eviction_done", "async_failed", "session_deleted"]
     data: dict[str, Any]
     created_at: datetime = Field(default_factory=utc_now)
 
