@@ -293,6 +293,9 @@
         },
         "style_rewritten": {
           "type": "boolean"
+        },
+        "style_rewrite_error": {
+          "type": "string"
         }
       }
     },

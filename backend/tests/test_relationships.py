@@ -78,7 +78,7 @@ def _sample_pack() -> RelationshipsPack:
 
 def test_relationship_retriever_aliases_single_char_guard_and_stage_gate() -> None:
     assets = FileSystemAssetProvider(REPO_ROOT)
-    card = assets.list_characters()[0]
+    card = assets.get_character_card("fujita_kotone")
     state = assets.get_initial_state(card.id, "s_rel")
     retriever = RelationshipRetriever(RelationshipsBudgetConfig(enabled=True, max_entries=3))
     pack = _sample_pack()
@@ -130,7 +130,7 @@ def test_filter_canon_hits_for_relationship_query() -> None:
 
 def test_cjk_normalization_and_surname_fuzzy_fallback() -> None:
     assets = FileSystemAssetProvider(REPO_ROOT)
-    card = assets.list_characters()[0]
+    card = assets.get_character_card("fujita_kotone")
     state = assets.get_initial_state(card.id, "s_cjk")
     retriever = RelationshipRetriever(RelationshipsBudgetConfig(enabled=True, max_entries=3))
     pack = RelationshipsPack(
@@ -211,7 +211,7 @@ def test_cjk_normalization_and_surname_fuzzy_fallback() -> None:
 def test_prefix_cache_invariance_with_relationship_card() -> None:
     assets = FileSystemAssetProvider(REPO_ROOT)
     cfg = assets.get_config()
-    card = assets.list_characters()[0]
+    card = assets.get_character_card("fujita_kotone")
     state = assets.get_initial_state(card.id, "s_rel_cache")
     ctx = ContextOrchestrator(
         budget_config=cfg.pipeline.context_budget,
@@ -259,7 +259,7 @@ def test_group_social_posture_and_fuzzy_block_preserve_prefix_cache() -> None:
 
     assets = FileSystemAssetProvider(REPO_ROOT)
     cfg = assets.get_config()
-    card = assets.list_characters()[0]
+    card = assets.get_character_card("fujita_kotone")
     state = assets.get_initial_state(card.id, "s_grp_posture")
     ctx = ContextOrchestrator(
         budget_config=cfg.pipeline.context_budget,
@@ -307,7 +307,7 @@ def test_signature_phrase_triggers_and_zero_casual_fp() -> None:
 
     assets = FileSystemAssetProvider(REPO_ROOT)
     cfg = assets.get_config()
-    card = assets.list_characters()[0]
+    card = assets.get_character_card("fujita_kotone")
     state = assets.get_initial_state(card.id, "s_sig")
     pack = assets.get_relationships(card.id)
     retriever = RelationshipRetriever(cfg.pipeline.context_budget.relationships)
@@ -363,7 +363,7 @@ def test_ascii_word_boundary_aliases_and_peeled_tonkatsu() -> None:
 
     assets = FileSystemAssetProvider(REPO_ROOT)
     cfg = assets.get_config()
-    card = assets.list_characters()[0]
+    card = assets.get_character_card("fujita_kotone")
     state = assets.get_initial_state(card.id, "s_ascii")
     pack = assets.get_relationships(card.id)
     lore = assets.get_lorebook(card.id)

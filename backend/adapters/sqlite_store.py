@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections import OrderedDict
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
@@ -254,21 +255,38 @@ class SQLiteSessionStore:
         *,
         wal_mode: bool = True,
         tokenizer: TokenizerProtocol | None = None,
+        max_cached_sessions: int = 256,
     ) -> None:
         self._db_path = Path(db_path)
         self._wal_mode = wal_mode
         self._tokenizer = tokenizer
+        self._max_cached_sessions = max(16, max_cached_sessions)
         self._conn: aiosqlite.Connection | None = None
-        self._locks: dict[str, asyncio.Lock] = {}
+        self._read_conn: aiosqlite.Connection | None = None
+        self._locks: OrderedDict[str, asyncio.Lock] = OrderedDict()
         self._writer = asyncio.Lock()
         self._cache_epoch = 0
-        # Single-worker in-memory vector cache: (char_id, session_id) -> list[(EpisodicMemory, vec)]
-        self._vec_cache: dict[tuple[str, str], list[tuple[EpisodicMemory, np.ndarray[Any, Any]]]] = {}
+        # Bounded LRU single-worker in-memory vector cache:
+        # (char_id, session_id) -> (list[EpisodicMemory], normalized matrix (N, D) float32)
+        self._vec_cache: OrderedDict[
+            tuple[str, str], tuple[list[EpisodicMemory], np.ndarray[Any, np.dtype[np.float32]]]
+        ] = OrderedDict()
 
     @asynccontextmanager
     async def _lock_for(self, session_id: str) -> AsyncIterator[None]:
-        # The connection is shared: a commit from B must not split A's undo transaction.
-        async with self._locks.setdefault(session_id, asyncio.Lock()), self._writer:
+        lock = self._locks.get(session_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._locks[session_id] = lock
+            while len(self._locks) > self._max_cached_sessions:
+                oldest_key, oldest_lock = next(iter(self._locks.items()))
+                if oldest_lock.locked():
+                    break
+                self._locks.pop(oldest_key, None)
+        else:
+            self._locks.move_to_end(session_id)
+        # The writer connection is shared: a commit from B must not split A's undo transaction.
+        async with lock, self._writer:
             try:
                 yield
             except BaseException:
@@ -293,20 +311,36 @@ class SQLiteSessionStore:
             raise RuntimeError("SQLiteSessionStore not initialized. Call initialize() first.")
         return self._conn
 
+    def _require_read_conn(self) -> aiosqlite.Connection:
+        if self._read_conn is not None:
+            return self._read_conn
+        return self._require_conn()
+
     async def initialize(self) -> None:
-        if str(self._db_path) != ":memory:":
+        is_file = str(self._db_path) != ":memory:"
+        if is_file:
             self._db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = await aiosqlite.connect(str(self._db_path))
         conn.row_factory = aiosqlite.Row
         await conn.execute("PRAGMA foreign_keys = ON;")
-        if self._wal_mode and str(self._db_path) != ":memory:":
+        if self._wal_mode and is_file:
             await conn.execute("PRAGMA journal_mode = WAL;")
         await conn.executescript(_SCHEMA_SQL + _journal_schema())
         self._vec_cache.clear()
         await conn.commit()
         self._conn = conn
+        if is_file and self._wal_mode:
+            rconn = await aiosqlite.connect(str(self._db_path))
+            rconn.row_factory = aiosqlite.Row
+            await rconn.execute("PRAGMA query_only = ON;")
+            self._read_conn = rconn
+        else:
+            self._read_conn = None
 
     async def close(self) -> None:
+        if self._read_conn is not None:
+            await self._read_conn.close()
+            self._read_conn = None
         if self._conn is not None:
             await self._conn.close()
             self._conn = None
@@ -413,7 +447,7 @@ class SQLiteSessionStore:
         return deleted
 
     async def get_state(self, session_id: str) -> CharacterState:
-        conn = self._require_conn()
+        conn = self._require_read_conn()
         async with conn.execute(
             "SELECT * FROM session_states WHERE session_id = ?", (session_id,)
         ) as cur:
@@ -459,7 +493,7 @@ class SQLiteSessionStore:
     async def get_messages(
         self, session_id: str, *, from_turn: int = 0
     ) -> list[TurnMessage]:
-        conn = self._require_conn()
+        conn = self._require_read_conn()
         async with conn.execute(
             """
             SELECT turn_index, role, content, aborted, created_at
@@ -533,7 +567,7 @@ class SQLiteSessionStore:
         execution_path: str | None = None,
         limit: int = 50,
     ) -> list[TurnTrace]:
-        conn = self._require_conn()
+        conn = self._require_read_conn()
         sql = "SELECT trace_json FROM turn_traces WHERE session_id = ?"
         params: list[Any] = [session_id]
         if execution_path:
@@ -546,7 +580,7 @@ class SQLiteSessionStore:
         return [TurnTrace.model_validate_json(r["trace_json"]) for r in rows]
 
     async def get_trace_by_turn(self, session_id: str, turn_index: int) -> TurnTrace | None:
-        conn = self._require_conn()
+        conn = self._require_read_conn()
         async with conn.execute(
             """
             SELECT trace_json FROM turn_traces
@@ -729,7 +763,7 @@ class SQLiteSessionStore:
     async def list_profile_slots(
         self, character_id: str, session_id: str
     ) -> list[UserProfileSlot]:
-        conn = self._require_conn()
+        conn = self._require_read_conn()
         async with conn.execute(
             """
             SELECT * FROM user_profile_slots
@@ -792,8 +826,62 @@ class SQLiteSessionStore:
             await conn.commit()
         return milestone
 
-    async def list_milestones(self, character_id: str, session_id: str) -> list[Milestone]:
+    async def delete_profile_slot(
+        self, character_id: str, session_id: str, key: str
+    ) -> bool:
         conn = self._require_conn()
+        async with self._lock_for(session_id):
+            cur = await conn.execute(
+                "DELETE FROM user_profile_slots WHERE character_id = ? AND session_id = ? AND key = ? AND scope = 'session'",
+                (character_id, session_id, key),
+            )
+            await conn.commit()
+            return cur.rowcount > 0
+
+    async def deactivate_episodic_memories(
+        self, character_id: str, session_id: str, query_text: str
+    ) -> int:
+        needle = query_text.strip()
+        if not needle:
+            return 0
+        conn = self._require_conn()
+        tokens = [
+            t.replace('"', "")
+            for t in self._segment_text(character_id, needle, filter_stopwords=True)
+            if len(t.replace('"', "")) >= 2
+        ]
+        matched_ids: set[str] = set()
+        async with conn.execute(
+            """
+            SELECT id, content FROM episodic_memories
+            WHERE character_id = ? AND session_id = ? AND scope = 'session' AND status = 'active'
+            """,
+            (character_id, session_id),
+        ) as cur:
+            rows = await cur.fetchall()
+        for r in rows:
+            content = str(r["content"])
+            if needle in content or (tokens and all(tok in content for tok in tokens[:2])):
+                matched_ids.add(str(r["id"]))
+        if not matched_ids:
+            return 0
+        placeholders = ",".join("?" for _ in matched_ids)
+        ids_tuple = tuple(matched_ids)
+        async with self._lock_for(session_id):
+            await conn.execute(
+                f"UPDATE episodic_memories SET status = 'forgotten' WHERE id IN ({placeholders}) AND scope = 'session'",
+                ids_tuple,
+            )
+            await conn.execute(
+                f"DELETE FROM episodic_fts WHERE memory_id IN ({placeholders}) AND session_id = ?",
+                (*ids_tuple, session_id),
+            )
+            await conn.commit()
+        self._invalidate_vec_cache(character_id, session_id)
+        return len(matched_ids)
+
+    async def list_milestones(self, character_id: str, session_id: str) -> list[Milestone]:
+        conn = self._require_read_conn()
         async with conn.execute(
             """
             SELECT * FROM milestones
@@ -892,7 +980,7 @@ class SQLiteSessionStore:
         *,
         include_inactive: bool = False,
     ) -> list[EpisodicMemory]:
-        conn = self._require_conn()
+        conn = self._require_read_conn()
         if include_inactive:
             sql = """
                 SELECT * FROM episodic_memories
@@ -913,13 +1001,14 @@ class SQLiteSessionStore:
 
     async def _load_vec_entries(
         self, character_id: str, session_id: str
-    ) -> list[tuple[EpisodicMemory, np.ndarray[Any, Any]]]:
+    ) -> tuple[list[EpisodicMemory], np.ndarray[Any, np.dtype[np.float32]]]:
         key = (character_id, session_id)
         epoch = self._cache_epoch
         cached = self._vec_cache.get(key)
         if cached is not None:
+            self._vec_cache.move_to_end(key)
             return cached
-        conn = self._require_conn()
+        conn = self._require_read_conn()
         async with conn.execute(
             """
             SELECT * FROM episodic_memories
@@ -929,10 +1018,25 @@ class SQLiteSessionStore:
             (character_id, session_id),
         ) as cur:
             rows = await cur.fetchall()
-        entries = [(_row_to_episodic(r), _blob_to_vec(r["embedding_blob"])) for r in rows]
+        mems: list[EpisodicMemory] = []
+        vecs: list[np.ndarray[Any, np.dtype[np.float32]]] = []
+        for r in rows:
+            mems.append(_row_to_episodic(r))
+            vecs.append(_blob_to_vec(r["embedding_blob"]))
+        if vecs:
+            dim = vecs[0].shape[0]
+            if all(v.shape[0] == dim for v in vecs):
+                mat = np.vstack(vecs).astype(np.float32, copy=False)
+            else:
+                mat = np.zeros((0, 0), dtype=np.float32)
+        else:
+            mat = np.zeros((0, 0), dtype=np.float32)
+        bundle = (mems, mat)
         if epoch == self._cache_epoch:
-            self._vec_cache[key] = entries
-        return entries
+            self._vec_cache[key] = bundle
+            while len(self._vec_cache) > self._max_cached_sessions:
+                self._vec_cache.popitem(last=False)
+        return bundle
 
     async def search_episodic_vectors(
         self,
@@ -944,22 +1048,23 @@ class SQLiteSessionStore:
         now: datetime | None = None,
         private_only: bool = False,
     ) -> list[tuple[EpisodicMemory, float]]:
-        entries = await self._load_vec_entries(character_id, session_id)
-        if not entries or not query_vector:
+        mems, mat = await self._load_vec_entries(character_id, session_id)
+        if not mems or mat.size == 0 or not query_vector:
             return []
         q = np.asarray(query_vector, dtype=np.float32)
+        if q.shape[0] != mat.shape[1]:
+            return []
         q_norm = float(np.linalg.norm(q))
         if q_norm > 0:
             q = q / q_norm
-        scored: list[tuple[EpisodicMemory, float]] = []
+        # Single vectorized BLAS matvec instead of Python dot-product loop
+        sims = mat @ q
         current = now or utc_now()
-        for mem, vec in entries:
+        scored: list[tuple[EpisodicMemory, float]] = []
+        for idx, mem in enumerate(mems):
             if mem.expired_at(current) or (private_only and mem.scope != "session"):
                 continue
-            if vec.shape[0] != q.shape[0]:
-                continue
-            cos = float(np.dot(q, vec))
-            scored.append((mem, cos))
+            scored.append((mem, float(sims[idx])))
         scored.sort(key=lambda item: item[1], reverse=True)
         return scored[:top_k]
 
@@ -977,7 +1082,7 @@ class SQLiteSessionStore:
         if not safe:
             return []
         fts_query = " OR ".join(f'"{t}"' for t in safe)
-        conn = self._require_conn()
+        conn = self._require_read_conn()
         try:
             async with conn.execute(
                 """
@@ -1036,29 +1141,32 @@ class SQLiteSessionStore:
         *,
         min_cosine: float = 0.80,
     ) -> int:
-        entries = [(m, v) for m, v in await self._load_vec_entries(character_id, session_id)
-                   if m.scope == "session" and m.session_id == session_id]
-        if len(entries) < 2:
+        mems, mat = await self._load_vec_entries(character_id, session_id)
+        keep_idx = [
+            i for i, m in enumerate(mems) if m.scope == "session" and m.session_id == session_id
+        ]
+        if len(keep_idx) < 2 or mat.size == 0:
             return 0
         # Sort newest/highest-mention first so newer/stronger memories become canonical targets
-        ordered = sorted(
-            entries,
-            key=lambda item: (item[0].mention_count, item[0].last_accessed_at),
+        keep_idx.sort(
+            key=lambda i: (mems[i].mention_count, mems[i].last_accessed_at),
             reverse=True,
         )
+        sub_mat = mat[keep_idx]
+        sim_mat = sub_mat @ sub_mat.T
         merged_pairs: list[tuple[str, str]] = []  # (loser_id, target_id)
-        removed: set[str] = set()
-        for i in range(len(ordered)):
-            target_mem, target_vec = ordered[i]
-            if target_mem.id in removed:
+        removed: set[int] = set()
+        n = len(keep_idx)
+        for i in range(n):
+            if i in removed:
                 continue
-            for j in range(i + 1, len(ordered)):
-                loser_mem, loser_vec = ordered[j]
-                if loser_mem.id in removed or loser_vec.shape[0] != target_vec.shape[0]:
+            target_mem = mems[keep_idx[i]]
+            for j in range(i + 1, n):
+                if j in removed:
                     continue
-                if float(np.dot(target_vec, loser_vec)) >= min_cosine:
-                    removed.add(loser_mem.id)
-                    merged_pairs.append((loser_mem.id, target_mem.id))
+                if float(sim_mat[i, j]) >= min_cosine:
+                    removed.add(j)
+                    merged_pairs.append((mems[keep_idx[j]].id, target_mem.id))
         if not merged_pairs:
             return 0
         conn = self._require_conn()

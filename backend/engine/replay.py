@@ -12,17 +12,20 @@ from pydantic import BaseModel, Field, ValidationError
 
 from backend.engine.layer2_context_rag.context_orchestrator import (
     ContextOrchestrator,
+    _render_cultural_voice_rule,
     strip_thought_tags,
     wrap_rolling_summary,
 )
 from backend.engine.layer3_agent_loop.dialogue_runner import DialogueRunner
+from backend.engine.layer3_agent_loop.voice_rewriter import build_rewrite_messages
 from backend.engine.layer4_post_gate.streaming_gate import StreamingBufferGate
 from backend.engine.shared.errors import ContentModerationError
-from backend.engine.shared.models import CharacterState, LlmChunk
+from backend.engine.shared.models import CharacterState, LlmChunk, VoiceGuidancePlan
 from backend.engine.shared.protocols import (
     AssetProviderProtocol,
     LLMClientProtocol,
     SessionStoreProtocol,
+    VoiceModelStoreProtocol,
 )
 
 
@@ -58,6 +61,7 @@ def request_hash(messages: list[dict[str, str]], model: str, sampling: dict[str,
 async def replay_turn(
     request: ReplayRequest, *, store: SessionStoreProtocol, assets: AssetProviderProtocol,
     context: ContextOrchestrator, client: LLMClientProtocol,
+    voice_store: VoiceModelStoreProtocol | None = None,
 ) -> dict[str, Any]:
     trace = await store.get_trace_by_turn(request.session_id, request.turn_index)
     if trace is None:
@@ -135,7 +139,79 @@ async def replay_turn(
             raise ReplayUnavailable("模型重放请求失败，请检查模型配置与连接") from exc
         if status in ("blocked", "moderated"):
             output = re.sub(r"^\[expr:[a-z_]+\]\s*", "", output)
+        rewritten = False
+        if (
+            status == "passed"
+            and trace.rag_retrieval.style_rewritten
+            and voice_store is not None
+            and output.strip()
+        ):
+            try:
+                await voice_store.ensure_indexed(trace.character_id)
+                pack = voice_store.get_pack(trace.character_id)
+                active_pols = [p for p in pack.policies if p.enabled]
+                if active_pols:
+                    target_pol = next(
+                        (p for p in active_pols if p.id == trace.rag_retrieval.voice_policy_id),
+                        next((p for p in active_pols if p.is_fallback), active_pols[0]),
+                    )
+                    vg_cfg = cfg.pipeline.context_budget.voice_guidance
+                    aud_key = next(iter(pack.audience_registers.keys()), "")
+                    aud_reg = pack.audience_registers.get(aud_key)
+                    plan = VoiceGuidancePlan(
+                        policy=target_pol,
+                        audience_key=aud_key,
+                        audience_cue=aud_reg.style_cue if aud_reg is not None else "",
+                        director_cue=(
+                            f"情境：{target_pol.label}\n"
+                            f"节奏目标：{target_pol.target_sentences}\n"
+                            f"演技拍子：{' → '.join(target_pol.acting_beats)}"
+                        ),
+                        demo_pairs=target_pol.dialogue_pairs[: vg_cfg.max_demo_pairs],
+                        contrastive_examples=target_pol.contrastive_examples[:2],
+                        voice_fingerprint=pack.voice_fingerprint,
+                    )
+                    rw_msgs = build_rewrite_messages(
+                        template=assets.get_prompt_template("voice_rewriter"),
+                        card=card,
+                        cultural_voice_rule=_render_cultural_voice_rule(card),
+                        plan=plan,
+                        user_input=trace.user_input,
+                        brain_draft=output,
+                        brain_expr=result.expr_parsed or "neutral",
+                    )
+                    rw_params = {
+                        **params,
+                        "temperature": vg_cfg.rewrite_temperature,
+                        "max_tokens": vg_cfg.rewrite_max_tokens,
+                    }
+                    rw_gate = StreamingBufferGate(config=cfg, card=card, execution_path="fast_path")
+                    async for rw_raw in client.stream_chat(
+                        messages=rw_msgs,
+                        model=model,
+                        sampling=rw_params,
+                        timeout_seconds=vg_cfg.rewrite_timeout_seconds,
+                    ):
+                        rw_chunk = rw_raw if isinstance(rw_raw, LlmChunk) else LlmChunk.model_validate(rw_raw)
+                        if rw_chunk.delta:
+                            rw_gate.feed(rw_chunk.delta)
+                            if rw_gate.result.aborted_before_flush:
+                                break
+                    if not rw_gate.result.aborted_before_flush:
+                        _, rw_res = rw_gate.finish()
+                        rw_body = (
+                            rw_res.replaced_output
+                            if rw_res.replaced_output is not None
+                            else rw_res.flushed_body
+                        ).strip()
+                        if rw_body and not rw_res.post_flush_violation:
+                            output = rw_body
+                            rewritten = True
+            except Exception:
+                # Lossless fallback to Stage-1 replay draft
+                rewritten = False
         return {"output": output, "gate": status, "sampling": params,
+                "style_rewritten": rewritten,
                 "elapsed_ms": round((time.perf_counter() - start) * 1000)}
 
     return {

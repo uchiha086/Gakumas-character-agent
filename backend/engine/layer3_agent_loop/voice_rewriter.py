@@ -56,18 +56,15 @@ def build_rewrite_messages(
         else "严禁括号动作描写或星号旁白。"
     )
     sys_tpl = _extract_system_section(template)
-    replacements = {
+    sys_replacements = {
         "{{CHARACTER_NAME}}": card.name,
         "{{CULTURAL_VOICE_RULE}}": cultural_voice_rule,
         "{{ALLOWED_EXPRESSIONS}}": ", ".join(card.expressions),
         "{{USE_ACTION_NARRATION_RULE}}": narration_rule,
         "{{VOICE_FINGERPRINT}}": "\n".join(fp_lines),
-        "{{AUDIENCE_REGISTER_CUE}}": plan.audience_cue or "保持角色自然鲜活口语。",
-        "{{DIRECTOR_CUE}}": plan.director_cue,
-        "{{CONTRASTIVE_EXAMPLES}}": contr_text,
     }
     sys_rendered = sys_tpl
-    for k, v in replacements.items():
+    for k, v in sys_replacements.items():
         sys_rendered = sys_rendered.replace(k, v)
 
     messages: list[dict[str, str]] = [{"role": "system", "content": sys_rendered}]
@@ -81,9 +78,15 @@ def build_rewrite_messages(
     speaker_hint = ""
     if group_context is not None and group_context.mode == "group" and group_context.speaker_name:
         speaker_hint = f"（群聊发言人：{group_context.speaker_name}）"
-    final_user = (
-        user_tpl.replace("{{USER_INPUT}}", f"{speaker_hint}{user_input}")
-        .replace("{{BRAIN_DRAFT}}", brain_draft.strip())
-    )
+    user_replacements = {
+        "{{AUDIENCE_REGISTER_CUE}}": plan.audience_cue or "保持角色自然鲜活口语。",
+        "{{DIRECTOR_CUE}}": plan.director_cue,
+        "{{CONTRASTIVE_EXAMPLES}}": contr_text,
+        "{{USER_INPUT}}": f"{speaker_hint}{user_input}",
+        "{{BRAIN_DRAFT}}": brain_draft.strip(),
+    }
+    final_user = user_tpl
+    for k, v in user_replacements.items():
+        final_user = final_user.replace(k, v)
     messages.append({"role": "user", "content": final_user})
     return messages

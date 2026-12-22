@@ -147,6 +147,14 @@ class MemoryStoreProtocol(Protocol):
         min_cosine: float = 0.80,
     ) -> int: ...
 
+    async def delete_profile_slot(
+        self, character_id: str, session_id: str, key: str
+    ) -> bool: ...
+
+    async def deactivate_episodic_memories(
+        self, character_id: str, session_id: str, query_text: str
+    ) -> int: ...
+
 
 class CanonStoreProtocol(Protocol):
     async def ensure_indexed(self, character_id: str) -> None: ...

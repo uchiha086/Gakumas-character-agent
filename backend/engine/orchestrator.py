@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import time
 import uuid
@@ -209,8 +210,17 @@ class TurnOrchestrator:
             )
 
     async def replay(self, request: ReplayRequest) -> dict[str, Any]:
-        return await replay_turn(request, store=self._store, assets=self._assets,
-                                 context=self._context, client=self._llm)
+        return await replay_turn(
+            request,
+            store=self._store,
+            assets=self._assets,
+            context=self._context,
+            client=self._llm,
+            voice_store=self._voice_store,
+        )
+
+    def is_session_active(self, session_id: str) -> bool:
+        return session_id in self._active_sessions
 
     async def shutdown(self) -> None:
         timeout = (
@@ -425,59 +435,62 @@ class TurnOrchestrator:
         ):
             query_vector = await self._embed.embed_query(query)
 
-        if self._hybrid_rag is not None and route.need_episodic_rag:
-            episodic_hits, rag_metrics = await self._hybrid_rag.retrieve_with_metrics(
-                character_id=card.id,
-                session_id=session_id,
-                query=query,
-                top_k=cfg.pipeline.context_budget.episodic_rag.top_k,
-                lorebook_hits=lore_titles,
-                precomputed_query_vector=query_vector,
-                precomputed_vector_candidates=vec_candidates,
-                now=current_time,
-            )
-        elif self._episodic is not None and route.need_episodic_rag:
-            episodic_hits = await self._episodic.retrieve(
-                character_id=card.id,
-                session_id=session_id,
-                query=query,
-                top_k=cfg.pipeline.context_budget.episodic_rag.top_k,
-            )
+        # Run independent Layer 2 retrievers concurrently once query_vector is ready
+        async def _run_episodic() -> tuple[list[MemorySnippet], RagRetrievalMetrics | None]:
+            if self._hybrid_rag is not None and route.need_episodic_rag:
+                return await self._hybrid_rag.retrieve_with_metrics(
+                    character_id=card.id,
+                    session_id=session_id,
+                    query=query,
+                    top_k=cfg.pipeline.context_budget.episodic_rag.top_k,
+                    lorebook_hits=lore_titles,
+                    precomputed_query_vector=query_vector,
+                    precomputed_vector_candidates=vec_candidates,
+                    now=current_time,
+                )
+            if self._episodic is not None and route.need_episodic_rag:
+                return (
+                    await self._episodic.retrieve(
+                        character_id=card.id,
+                        session_id=session_id,
+                        query=query,
+                        top_k=cfg.pipeline.context_budget.episodic_rag.top_k,
+                    ),
+                    None,
+                )
+            return [], None
 
-        # Read-only Canon Story Semantic RAG (reuses Layer 1 query_vector; zero duplicate compute)
-        canon_hits: list[CanonEpisode] = []
-        canon_hit_traces: list[CanonHitTrace] = []
-        if want_canon and self._canon_retriever is not None:
-            canon_hits, canon_hit_traces = await self._canon_retriever.retrieve_with_metrics(
+        async def _run_canon() -> tuple[list[CanonEpisode], list[CanonHitTrace]]:
+            if not (want_canon and self._canon_retriever is not None):
+                return [], []
+            chits, ctraces = await self._canon_retriever.retrieve_with_metrics(
                 character_id=card.id,
                 state=working_state,
                 query=query,
                 precomputed_query_vector=query_vector,
             )
             if (rel_hits or fuzzy_rel_hits) and re.search(cfg.gates.relationship_origin_question, query):
-                canon_hits = filter_canon_hits_for_relationship_query(
-                    canon_hits, [*rel_hits, *fuzzy_rel_hits]
+                chits = filter_canon_hits_for_relationship_query(
+                    chits, [*rel_hits, *fuzzy_rel_hits]
                 )
-                kept_ids = {ep.id for ep in canon_hits}
-                canon_hit_traces = [tr for tr in canon_hit_traces if tr.episode_id in kept_ids]
-            rag_metrics.canon_story_hits = canon_hit_traces
+                kept_ids = {ep.id for ep in chits}
+                ctraces = [tr for tr in ctraces if tr.episode_id in kept_ids]
+            return chits, ctraces
 
-        # Dynamic Style Few-Shot RAG (reuses same query_vector; zero duplicate compute)
-        style_hits: list[StyleExemplar] = []
-        style_hit_traces: list[StyleHitTrace] = []
-        if want_style and self._style_retriever is not None:
-            style_hits, style_hit_traces = await self._style_retriever.retrieve_with_metrics(
+        async def _run_style() -> tuple[list[StyleExemplar], list[StyleHitTrace]]:
+            if not (want_style and self._style_retriever is not None):
+                return [], []
+            return await self._style_retriever.retrieve_with_metrics(
                 character_id=card.id,
                 state=working_state,
                 query=query,
                 precomputed_query_vector=query_vector,
             )
-            rag_metrics.style_exemplar_hits = style_hit_traces
 
-        # Corpus-learned Voice & Pragmatics Guidance Plan (reuses same query_vector!)
-        voice_plan: VoiceGuidancePlan | None = None
-        if want_voice and self._voice_guidance is not None:
-            voice_plan = await self._voice_guidance.plan_turn(
+        async def _run_voice() -> VoiceGuidancePlan | None:
+            if not (want_voice and self._voice_guidance is not None):
+                return None
+            return await self._voice_guidance.plan_turn(
                 character_id=card.id,
                 state=working_state,
                 query=query,
@@ -485,8 +498,24 @@ class TurnOrchestrator:
                 relationship_hits=[*rel_hits, *fuzzy_rel_hits],
                 precomputed_query_vector=query_vector,
             )
-            if voice_plan is not None:
-                rag_metrics.voice_policy_id = voice_plan.policy.id
+
+        (
+            (episodic_hits, hybrid_metrics),
+            (canon_hits, canon_hit_traces),
+            (style_hits, style_hit_traces),
+            voice_plan,
+        ) = await asyncio.gather(
+            _run_episodic(),
+            _run_canon(),
+            _run_style(),
+            _run_voice(),
+        )
+        if hybrid_metrics is not None:
+            rag_metrics = hybrid_metrics
+        rag_metrics.canon_story_hits = canon_hit_traces
+        rag_metrics.style_exemplar_hits = style_hit_traces
+        if voice_plan is not None:
+            rag_metrics.voice_policy_id = voice_plan.policy.id
 
         # Consume-Once next_turn_anchor check
         active_anchor = ""
@@ -759,11 +788,12 @@ class TurnOrchestrator:
             final_body = res.replaced_output if res.replaced_output is not None else res.flushed_body
             break
 
-        # Option B Stage 2: Pure-Acting Style Rewrite (zero lore legalism, lossless fallback to Stage 1)
+        # Option B Stage 2: True-Streaming Pure-Acting Style Rewrite (zero lore legalism, lossless fallback to Stage 1)
         if do_two_stage and not aborted and not used_fallback and not used_moderation_fallback and final_body.strip():
             brain_expr = final_expr
             brain_draft = final_body
             rewritten_ok = False
+            rw_streamed_to_client = False
             if stage1_clean_for_rewrite and voice_plan is not None:
                 rewrite_tpl = self._assets.get_prompt_template("voice_rewriter")
                 rewrite_msgs = build_rewrite_messages(
@@ -779,9 +809,8 @@ class TurnOrchestrator:
                 rw_gate = StreamingBufferGate(
                     config=cfg, card=card, execution_path="fast_path", hold_until_finish=False
                 )
-                rw_emitted_any = False
+                rw_emitted_token = False
                 rw_expr = brain_expr
-                rw_events_buf: list[StreamEvent] = []
                 try:
                     rw_sampling: dict[str, Any] = {
                         "temperature": vg_cfg.rewrite_temperature,
@@ -799,27 +828,42 @@ class TurnOrchestrator:
                         if disconnected is not None and disconnected.is_set():
                             aborted = True
                             break
+                        if rw_chunk.usage is not None:
+                            cache_metrics = CacheMetrics(
+                                prompt_tokens=cache_metrics.prompt_tokens + rw_chunk.usage.prompt_tokens,
+                                prompt_cache_hit_tokens=(
+                                    cache_metrics.prompt_cache_hit_tokens
+                                    + rw_chunk.usage.prompt_cache_hit_tokens
+                                ),
+                                prompt_cache_miss_tokens=(
+                                    cache_metrics.prompt_cache_miss_tokens
+                                    + rw_chunk.usage.prompt_cache_miss_tokens
+                                ),
+                                completion_tokens=(
+                                    cache_metrics.completion_tokens + rw_chunk.usage.completion_tokens
+                                ),
+                            )
                         if not rw_chunk.delta:
                             continue
                         evs = rw_gate.feed(rw_chunk.delta)
                         for ge in evs:
                             if ge.event == "expression":
                                 rw_expr = str(ge.data.get("expression", brain_expr))
-                                rw_events_buf.append(
-                                    StreamEvent(
-                                        event="expression",
-                                        data={
-                                            **ge.data,
-                                            "mood": working_state.mood,
-                                            "time_delta": td_info.model_dump(mode="json"),
-                                        },
-                                    )
+                                rw_streamed_to_client = True
+                                yield StreamEvent(
+                                    event="expression",
+                                    data={
+                                        **ge.data,
+                                        "mood": working_state.mood,
+                                        "time_delta": td_info.model_dump(mode="json"),
+                                    },
                                 )
                             elif ge.event == "token":
-                                if not rw_emitted_any:
+                                if not rw_emitted_token:
                                     visible_ttft_ms = max(1, int((time.perf_counter() - t_start) * 1000))
-                                    rw_emitted_any = True
-                                rw_events_buf.append(StreamEvent(event="token", data=ge.data))
+                                    rw_emitted_token = True
+                                rw_streamed_to_client = True
+                                yield StreamEvent(event="token", data=ge.data)
                         if rw_gate.result.aborted_before_flush:
                             break
                     if not aborted and not rw_gate.result.aborted_before_flush:
@@ -827,29 +871,30 @@ class TurnOrchestrator:
                         for fe in rw_fin:
                             if fe.event == "expression":
                                 rw_expr = str(fe.data.get("expression", rw_expr))
-                                rw_events_buf.append(
-                                    StreamEvent(
-                                        event="expression",
-                                        data={
-                                            **fe.data,
-                                            "mood": working_state.mood,
-                                            "time_delta": td_info.model_dump(mode="json"),
-                                        },
-                                    )
+                                rw_streamed_to_client = True
+                                yield StreamEvent(
+                                    event="expression",
+                                    data={
+                                        **fe.data,
+                                        "mood": working_state.mood,
+                                        "time_delta": td_info.model_dump(mode="json"),
+                                    },
                                 )
                             elif fe.event == "token":
-                                if not rw_emitted_any:
+                                if not rw_emitted_token:
                                     visible_ttft_ms = max(1, int((time.perf_counter() - t_start) * 1000))
-                                    rw_emitted_any = True
-                                rw_events_buf.append(StreamEvent(event="token", data=fe.data))
+                                    rw_emitted_token = True
+                                rw_streamed_to_client = True
+                                yield StreamEvent(event="token", data=fe.data)
                             elif fe.event == "message_replace":
-                                rw_events_buf.append(StreamEvent(event="message_replace", data=fe.data))
+                                rw_streamed_to_client = True
+                                yield StreamEvent(event="message_replace", data=fe.data)
                         rw_body = (
                             rw_res.replaced_output
                             if rw_res.replaced_output is not None
                             else rw_res.flushed_body
                         ).strip()
-                        if rw_body and not rw_res.post_flush_violation:
+                        if rw_body and (rw_streamed_to_client or not rw_res.post_flush_violation):
                             final_expr = rw_expr
                             final_body = rw_body
                             last_gate_metrics = StreamingGateMetrics(
@@ -857,18 +902,35 @@ class TurnOrchestrator:
                                 expr_parsed=rw_res.expr_parsed,
                                 expr_fallback_used=rw_res.expr_fallback_used,
                                 buffered_body_chars=rw_res.buffered_body_chars,
-                                flushed_clean=True,
+                                flushed_clean=not rw_res.post_flush_violation,
                                 aborted_and_retried=last_gate_metrics.aborted_and_retried,
+                                post_flush_violation=rw_res.post_flush_violation,
+                                replaced_output=rw_res.replaced_output,
                             )
-                            for se in rw_events_buf:
-                                yield se
                             rewritten_ok = True
                             rag_metrics.style_rewritten = True
-                except Exception:
-                    rewritten_ok = False
+                except Exception as exc:
+                    logging.getLogger(__name__).warning(
+                        "stage2_voice_rewrite_failed session=%s error=%s",
+                        session_id,
+                        type(exc).__name__,
+                        exc_info=True,
+                    )
+                    rag_metrics.style_rewrite_error = type(exc).__name__
+                    if rw_streamed_to_client:
+                        # Already emitted partial Stage-2 output; replace cleanly with Stage-1 draft
+                        final_expr = brain_expr
+                        final_body = brain_draft
+                        yield StreamEvent(
+                            event="message_replace",
+                            data={"final_text": final_body, "reason": "rewrite_stream_error"},
+                        )
+                        rewritten_ok = True
+                    else:
+                        rewritten_ok = False
 
             if not rewritten_ok and not aborted:
-                # Lossless fallback to Stage 1 validated brain draft
+                # Lossless fallback to Stage 1 validated brain draft (nothing sent yet)
                 final_expr = brain_expr
                 final_body = brain_draft
                 yield StreamEvent(

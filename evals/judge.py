@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 from typing import Any
 
@@ -80,8 +81,33 @@ def render_critic_prompt(
     return rendered
 
 
+def resolve_judge_config(
+    *,
+    default_api_key: str,
+    default_base_url: str,
+    default_model: str,
+    judge_model: str | None = None,
+    judge_base_url: str | None = None,
+    judge_api_key_env: str | None = None,
+) -> tuple[str, str, str]:
+    """Resolve judge (api_key, base_url, model), allowing cross-family OpenAI-compatible judges."""
+    resolved_model = (judge_model or os.environ.get("EVAL_JUDGE_MODEL") or default_model).strip()
+    resolved_base_url = (
+        judge_base_url or os.environ.get("EVAL_JUDGE_BASE_URL") or default_base_url
+    ).strip()
+    if judge_api_key_env:
+        resolved_key = os.environ.get(judge_api_key_env, "").strip()
+    else:
+        resolved_key = os.environ.get("EVAL_JUDGE_API_KEY", "").strip() or default_api_key
+    if not resolved_key:
+        raise RuntimeError(
+            f"Missing judge API key (checked {judge_api_key_env or 'EVAL_JUDGE_API_KEY'} and default key)"
+        )
+    return resolved_key, resolved_base_url, resolved_model
+
+
 class HeterogeneousJudge:
-    """Offline evaluator judge backed by `deepseek-reasoner` (distinct from dialogue generator)."""
+    """Offline evaluator judge backed by any OpenAI-compatible model (supports cross-family judges)."""
 
     def __init__(
         self,

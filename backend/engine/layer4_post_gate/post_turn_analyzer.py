@@ -286,6 +286,18 @@ class PostTurnAnalyzer:
                     {"key": saved.key, "value": saved.value, "supersedes": saved.supersedes}
                 )
 
+        # 1b. Explicit user forget / correction requests (session-scoped only)
+        forgotten_slots: list[str] = []
+        for req in analysis.forget_profile_keys:
+            if await self._mem.delete_profile_slot(card.id, session_id, req.target.strip()):
+                forgotten_slots.append(req.target.strip())
+                existing_keys.discard(req.target.strip())
+        forgotten_mem_count = 0
+        for req in analysis.forget_memories:
+            forgotten_mem_count += await self._mem.deactivate_episodic_memories(
+                card.id, session_id, req.target.strip()
+            )
+
         # 2. Milestones (pinned, max_pinned: 6)
         max_pinned = cfg.pipeline.context_budget.milestones.max_pinned
         added_milestones: list[str] = []
@@ -444,6 +456,8 @@ class PostTurnAnalyzer:
             "relationship_locked": rel_locked,
             "profile_updates": accepted_slots,
             "profile_rejected": rejected_slots,
+            "forgotten_slots": forgotten_slots,
+            "forgotten_memories": forgotten_mem_count,
             "new_milestones": added_milestones,
             "new_memories": new_mem_ids,
             "deduped_memories": deduped_ids,

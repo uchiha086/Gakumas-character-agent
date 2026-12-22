@@ -115,7 +115,7 @@ def _make_sample_pack(char_id: str) -> CanonEpisodesPack:
 async def test_canon_retriever_stage_flag_and_zero_fp() -> None:
     assets = FileSystemAssetProvider(REPO_ROOT)
     cfg = assets.get_config()
-    cid = assets.list_characters()[0].id
+    cid = assets.get_character_card("fujita_kotone").id
     embedder = CountingFakeEmbedder()
     tok = PerCharacterJiebaTokenizer()
     store = InMemoryCanonStore(assets=assets, embedding_provider=embedder, tokenizer=tok)
@@ -168,7 +168,7 @@ async def test_canon_retriever_stage_flag_and_zero_fp() -> None:
 @pytest.mark.asyncio
 async def test_canon_rag_prefix_freeze_single_embed_and_isolation() -> None:
     assets = FileSystemAssetProvider(REPO_ROOT)
-    cid = assets.list_characters()[0].id
+    cid = assets.get_character_card("fujita_kotone").id
     embedder = CountingFakeEmbedder()
     tok = PerCharacterJiebaTokenizer()
     sqlite_store = SQLiteSessionStore(":memory:", wal_mode=False, tokenizer=tok)
@@ -238,7 +238,7 @@ async def test_canon_rag_real_bge_recall_and_casual_zero_fp() -> None:
     if not (REPO_ROOT / "data" / "models").exists():
         pytest.skip("requires local BGE model")
     assets = FileSystemAssetProvider(REPO_ROOT)
-    cid = assets.list_characters()[0].id
+    cid = assets.get_character_card("fujita_kotone").id
     pack = assets.get_canon_episodes(cid)
     if not pack.episodes:
         pytest.skip("canon_episodes.json not populated yet")

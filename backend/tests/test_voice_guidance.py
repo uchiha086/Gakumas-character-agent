@@ -136,7 +136,7 @@ def test_voice_model_opener_diversity_and_no_slang() -> None:
 @pytest.mark.asyncio
 async def test_voice_guidance_routing_fallback_and_vector_reuse() -> None:
     assets = FileSystemAssetProvider(REPO_ROOT)
-    card = assets.list_characters()[0]
+    card = assets.get_character_card("fujita_kotone")
     state = assets.get_initial_state(card.id, "s_vg")
     embed = _FakeEmbedder()
     tok = PerCharacterJiebaTokenizer()
@@ -189,7 +189,7 @@ async def test_voice_guidance_routing_fallback_and_vector_reuse() -> None:
 @pytest.mark.asyncio
 async def test_two_stage_rewrite_and_lossless_fallback() -> None:
     assets = FileSystemAssetProvider(REPO_ROOT)
-    card = assets.list_characters()[0]
+    card = assets.get_character_card("fujita_kotone")
     store = SQLiteSessionStore(":memory:")
     await store.initialize()
     try:
@@ -264,7 +264,7 @@ async def test_two_stage_rewrite_and_lossless_fallback() -> None:
 def test_prefix_cache_invariant_with_voice_plan() -> None:
     assets = FileSystemAssetProvider(REPO_ROOT)
     cfg = assets.get_config()
-    card = assets.list_characters()[0]
+    card = assets.get_character_card("fujita_kotone")
     state = assets.get_initial_state(card.id, "s_vp_cache")
     ctx = ContextOrchestrator(
         budget_config=cfg.pipeline.context_budget,
