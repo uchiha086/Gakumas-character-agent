@@ -30,6 +30,8 @@ from backend.engine.layer4_post_gate.streaming_gate import (
 )
 from backend.engine.shared.models import CharacterState, EpisodicMemory, utc_now
 
+from evals.eval_gates import offline_threshold_failures
+
 ROOT = Path(__file__).resolve().parent.parent
 DATASETS_DIR = ROOT / "evals" / "datasets"
 DEFAULT_OUT_DIR = ROOT / "data" / "eval_runs"
@@ -388,7 +390,18 @@ async def run_offline(
     suite: str = "all",
     out_dir: Path = DEFAULT_OUT_DIR,
     require_rag: bool = False,
+    layer: str = "all",
 ) -> int:
+    if layer == "b":
+        print(
+            "Layer B behavior evaluation requires LLM generation: use --mode live for layer b "
+            "(offline mode only runs deterministic Layer A gates).",
+            file=sys.stderr,
+        )
+        return 2
+    if layer not in ("a", "all"):
+        print(f"Unsupported offline eval layer: {layer}", file=sys.stderr)
+        return 2
     assets = FileSystemAssetProvider(ROOT)
     cfg = assets.get_config()
     tokenizer = PerCharacterJiebaTokenizer()
@@ -514,7 +527,15 @@ async def run_offline(
     print(f"\nSaved raw offline report: {out_path}")
 
     any_hg_fail = any(res["failures"] for res in report["hard_gates"].values())
-    if any_hg_fail:
-        print("One or more hard-gate cases failed.", file=sys.stderr)
+    threshold_fails = offline_threshold_failures(report)
+    report["threshold_failures"] = threshold_fails
+    out_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if threshold_fails:
+        print("Offline RAG metrics below configured thresholds:", file=sys.stderr)
+        for msg in threshold_fails:
+            print(f"  - {msg}", file=sys.stderr)
+    if any_hg_fail or threshold_fails:
+        if any_hg_fail:
+            print("One or more hard-gate cases failed.", file=sys.stderr)
         return 1
     return 0

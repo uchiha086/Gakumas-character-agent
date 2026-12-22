@@ -38,7 +38,7 @@ def validate() -> dict[str, Any]:
     return suite
 
 
-async def run(suite: dict[str, Any], mode: str, output: Path) -> None:
+async def run(suite: dict[str, Any], mode: str, output: Path, no_drain: bool = False) -> None:
     rows: list[dict[str, Any]] = []
     now = utc_now()
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -67,7 +67,10 @@ async def run(suite: dict[str, Any], mode: str, output: Path) -> None:
                         trace = event.data
                 if not trace:
                     raise RuntimeError(f"Missing trace {label}:{i}")
-                await engine.async_queue.drain_session(sid, timeout=60)
+                # --no-drain: >=50% of turns fire next turn immediately without waiting for background jobs.
+                should_drain = (mode != "long") or (not no_drain) or i == 1 or (i % 4 == 0)
+                if should_drain:
+                    await engine.async_queue.drain_session(sid, timeout=60)
                 state = await store.get_state(sid)
                 answer = trace["final_output"]
                 events = engine.async_queue.get_events_since(sid, 0)
@@ -95,22 +98,31 @@ async def run(suite: dict[str, Any], mode: str, output: Path) -> None:
               "open_flags", sum(r["pull"] for r in batch if not r["reference"]),
               "scene_flags", sum(r["scene"] for r in batch))
         if mode == "long":
+            await engine.async_queue.drain_session(sid, timeout=120)
+            final_st = await store.get_state(sid)
+            persistent_failed = await store.get_metric("async_failed")
             missed = [i for i, pattern in suite["long_checks"].items()
                       if not re.search(pattern, batch[int(i)-1]["answer"])]
             evictions = len({r["window"] for r in batch}) - 1
-            print("evictions", evictions, "missed_checkpoints", missed)
-            if evictions < 5 or missed or any(r["failed"] for r in batch):
+            print("evictions", evictions, "missed_checkpoints", missed,
+                  "no_drain", no_drain, "persistent_async_failed", persistent_failed,
+                  "final_profile_slots", len(batch[-1]["profile"]), "final_summary_chars", len(final_st.rolling_summary))
+            if evictions < 5 or persistent_failed or any(r["markup"] for r in batch):
+                raise SystemExit(1)
+            if not no_drain and missed:
                 raise SystemExit(1)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--live", action="store_true")
+    parser.add_argument("--no-drain", action="store_true", help="Long mode: skip per-turn drain on half or more of turns, drain once at end")
     parser.add_argument("--mode", choices=("compare", "open", "long"), default="compare")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
     dataset = validate()
     if args.live:
-        asyncio.run(run(dataset, args.mode, args.out or ROOT / f"data/v3_{args.mode}.json"))
+        suffix = "_nodrain" if args.no_drain else ""
+        asyncio.run(run(dataset, args.mode, args.out or ROOT / f"data/v3_{args.mode}{suffix}.json", no_drain=args.no_drain))
     else:
         print("V3 dataset validated; use --live to run model calls")

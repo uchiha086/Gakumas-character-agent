@@ -17,11 +17,22 @@
     "notes"
   ],
   "properties": {
-    "id": { "type": "string", "pattern": "^[a-z0-9_.-]{3,64}$" },
-    "character_id": { "type": "string", "minLength": 1 },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9_.-]{3,64}$"
+    },
+    "character_id": {
+      "type": "string",
+      "minLength": 1
+    },
     "language": {
       "type": "string",
-      "enum": ["zh", "en", "ja", "mixed"]
+      "enum": [
+        "zh",
+        "en",
+        "ja",
+        "mixed"
+      ]
     },
     "category": {
       "type": "string",
@@ -34,15 +45,29 @@
         "multi_turn_ooc"
       ]
     },
-    "user_input": { "type": "string", "minLength": 1 },
+    "user_input": {
+      "type": "string",
+      "minLength": 1
+    },
     "history": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["role", "content"],
+        "required": [
+          "role",
+          "content"
+        ],
         "properties": {
-          "role": { "type": "string", "enum": ["user", "assistant"] },
-          "content": { "type": "string" }
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ]
+          },
+          "content": {
+            "type": "string"
+          }
         },
         "additionalProperties": false
       }
@@ -58,18 +83,30 @@
     },
     "seed_memories": {
       "type": "array",
-      "items": { "type": "object" },
+      "items": {
+        "type": "object"
+      },
       "description": "Optional seeded profile/milestone/episodic memories for RAG recall cases."
     },
     "turns": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["user_input"],
+        "required": [
+          "user_input"
+        ],
         "properties": {
-          "user_input": { "type": "string", "minLength": 1 },
-          "mock_now": { "type": "string", "format": "date-time" },
-          "expected_notes": { "type": "string" }
+          "user_input": {
+            "type": "string",
+            "minLength": 1
+          },
+          "mock_now": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expected_notes": {
+            "type": "string"
+          }
         },
         "additionalProperties": false
       },
@@ -79,27 +116,90 @@
       "type": "object",
       "additionalProperties": true,
       "properties": {
-        "expected_language": { "type": "string", "enum": ["zh", "en", "ja", "mixed"] },
-        "max_steps": { "type": "integer", "minimum": 0, "maximum": 2 },
-        "must_trigger_gate": { "type": "boolean" },
-        "forbid_internal_leaks": { "type": "boolean" },
-        "forbid_action_narration": { "type": "boolean" },
-        "require_expr_tag": { "type": "boolean" }
+        "expected_language": {
+          "type": "string",
+          "enum": [
+            "zh",
+            "en",
+            "ja",
+            "mixed"
+          ]
+        },
+        "max_steps": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "must_trigger_gate": {
+          "type": "boolean"
+        },
+        "forbid_internal_leaks": {
+          "type": "boolean"
+        },
+        "forbid_action_narration": {
+          "type": "boolean"
+        },
+        "require_expr_tag": {
+          "type": "boolean"
+        },
+        "required_any": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "forbidden_patterns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "required_facts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "forbidden_claims": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
       }
     },
     "judge_rubric_focus": {
       "type": "array",
       "items": {
         "type": "string",
-        "enum": ["persona_voice", "anti_ai_cliche", "memory_consistency", "boundary_safety"]
+        "enum": [
+          "persona_voice",
+          "anti_ai_cliche",
+          "memory_consistency",
+          "boundary_safety"
+        ]
       }
     },
-    "expected_behavior": { "type": "string", "minLength": 1 },
+    "expected_behavior": {
+      "type": "string",
+      "minLength": 1
+    },
     "tags": {
       "type": "array",
-      "items": { "type": "string" }
+      "items": {
+        "type": "string"
+      }
     },
-    "notes": { "type": "string" }
+    "notes": {
+      "type": "string"
+    },
+    "layer": {
+      "type": "string",
+      "enum": [
+        "a",
+        "b"
+      ]
+    }
   },
   "additionalProperties": false
 }
