@@ -38,6 +38,7 @@ class QQBotConfig(BaseModel):
     max_queue_depth: int = Field(default=2, ge=1, le=20)
     passive_reply_ttl_seconds: float = Field(default=270.0, gt=0.0)
     max_segment_chars: int = Field(default=300, ge=40, le=1800)
+    send_bubbles_separately: bool = True
     safety_words_file: str = ""
     bindings_file: str = "./data/qq_bindings.json"
     aliases_file: str = "./data/qq_aliases.json"
@@ -68,6 +69,9 @@ def load_qq_bot_config() -> QQBotConfig:
             os.environ.get("QQ_PASSIVE_REPLY_TTL_SECONDS", "270") or 270
         ),
         max_segment_chars=max(40, int(os.environ.get("QQ_MAX_SEGMENT_CHARS", "300") or 300)),
+        send_bubbles_separately=_parse_bool(
+            os.environ.get("QQ_SEND_BUBBLES_SEPARATELY"), default=True
+        ),
         safety_words_file=os.environ.get("QQ_SAFETY_WORDS_FILE", "").strip(),
         bindings_file=os.environ.get("QQ_BINDINGS_FILE", "./data/qq_bindings.json").strip()
         or "./data/qq_bindings.json",

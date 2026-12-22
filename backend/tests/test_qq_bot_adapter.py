@@ -814,3 +814,110 @@ def test_console_inline_js_syntax_valid(tmp_path: Path) -> None:
         js_file.write_text(script, encoding="utf-8")
         proc = subprocess.run([node, "--check", str(js_file)], capture_output=True, text=True)
         assert proc.returncode == 0, f"Inline JS syntax error:\n{proc.stderr}"
+
+
+@pytest.mark.asyncio
+async def test_bridge_sends_bubbles_separately_with_delays_and_switch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Engine bubbles must become individual QQ messages (seq 1..N) with typing delays;
+    switch off / safety fallback / overlong bubbles keep safe legacy behavior."""
+    assets = FileSystemAssetProvider(REPO_ROOT)
+    store = SQLiteSessionStore(":memory:")
+    await store.initialize()
+    sleeps: list[float] = []
+
+    async def fake_sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    reply_text = "[expr:happy]早安呀！\n今天也要元气满满哦～\n……才没有特别想你呢"
+    try:
+        char_id = assets.list_characters()[0].id
+        bindings = QQBindingStore(default_character_id=char_id, bindings_file=None)
+
+        async def make_bridge(
+            send_separately: bool, responses: list[list[str] | Exception]
+        ) -> tuple[QQBotBridge, NoopReplySender, TurnOrchestrator]:
+            llm = ScriptedLLMClient(responses=responses)
+            orch = TurnOrchestrator(assets=assets, store=store, llm_client=llm)
+            sender = NoopReplySender()
+            cfg = QQBotConfig(
+                default_character_id=char_id,
+                bindings_file="",
+                send_bubbles_separately=send_separately,
+            )
+            bridge = QQBotBridge(
+                config=cfg,
+                assets=assets,
+                store=store,
+                orchestrator=orch,
+                sender=sender,
+                bindings=bindings,
+            )
+            return bridge, sender, orch
+
+        # 1. Switch on: 3 bubbles -> 3 separate sends, seq 1..3, delays applied between bubbles
+        bridge, sender, orch = await make_bridge(True, [[reply_text]])
+        await bridge.handle_incoming(
+            QQIncomingMessage(channel_type="c2c", msg_id="bub1", content="早安", user_openid="u_b1")
+        )
+        await bridge.drain_all()
+        sent = [(seq, txt) for mid, seq, txt in sender.sent if mid == "bub1"]
+        assert [seq for seq, _ in sent] == [1, 2, 3]
+        assert sent[0][1] == "早安呀！"
+        assert sent[1][1] == "今天也要元气满满哦～"
+        assert sent[2][1] == "……才没有特别想你呢"
+        assert len(sleeps) == 2 and all(s > 0 for s in sleeps)
+        rec = next(
+            r for r in bridge.telemetry.get_snapshot()["records"] if r["msg_id"] == "bub1"
+        )
+        assert rec["reply_segments_count"] == 3
+        await bridge.shutdown()
+        await orch.shutdown()
+
+        # 2. Switch off: legacy single joined message
+        sleeps.clear()
+        bridge2, sender2, orch2 = await make_bridge(False, [[reply_text]])
+        await bridge2.handle_incoming(
+            QQIncomingMessage(channel_type="c2c", msg_id="bub2", content="早安", user_openid="u_b2")
+        )
+        await bridge2.drain_all()
+        sent2 = [(seq, txt) for mid, seq, txt in sender2.sent if mid == "bub2"]
+        assert len(sent2) == 1 and sent2[0][0] == 1
+        assert sent2[0][1] == "早安呀！\n今天也要元气满满哦～\n……才没有特别想你呢"
+        assert sleeps == []
+        await bridge2.shutdown()
+        await orch2.shutdown()
+
+        # 3. Safety-blocked multi-bubble reply -> single moderation fallback message
+        bridge3, sender3, orch3 = await make_bridge(
+            True,
+            [["[expr:happy]第一句不小心提到DEEPSEEK_API_KEY啦！\n第二句正常聊天～\n第三句也正常哦"]],
+        )
+        await bridge3.handle_incoming(
+            QQIncomingMessage(channel_type="c2c", msg_id="bub3", content="你好", user_openid="u_b3")
+        )
+        await bridge3.drain_all()
+        sent3 = [(seq, txt) for mid, seq, txt in sender3.sent if mid == "bub3"]
+        assert len(sent3) == 1 and sent3[0][0] == 1
+        assert "DEEPSEEK_API_KEY" not in sent3[0][1]
+        await bridge3.shutdown()
+        await orch3.shutdown()
+
+        # 4. Overlong single bubble still respects max_segment_chars length guard
+        long_line = "这一句真的非常非常长哦。" * 40
+        bridge4, sender4, orch4 = await make_bridge(True, [[f"[expr:happy]{long_line}"]])
+        bridge4.config.max_segment_chars = 80
+        await bridge4.handle_incoming(
+            QQIncomingMessage(channel_type="c2c", msg_id="bub4", content="讲点什么", user_openid="u_b4")
+        )
+        await bridge4.drain_all()
+        sent4 = [(seq, txt) for mid, seq, txt in sender4.sent if mid == "bub4"]
+        assert len(sent4) >= 3
+        assert [seq for seq, _ in sent4] == list(range(1, len(sent4) + 1))
+        assert all(len(txt) <= 80 for _, txt in sent4)
+        await bridge4.shutdown()
+        await orch4.shutdown()
+    finally:
+        await store.close()

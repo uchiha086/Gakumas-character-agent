@@ -394,7 +394,7 @@ class QQBotBridge:
             card = self.assets.get_character_card(char_id)
 
             token_parts: list[str] = []
-            bubble_texts: list[str] = []
+            bubbles: list[dict[str, Any]] = []
             reply_skipped = False
             replaced_text: str | None = None
             thought_seen = ""
@@ -415,8 +415,11 @@ class QQBotBridge:
                 elif evt.event == "bubbles":
                     raw_bubbles = evt.data.get("bubbles")
                     if isinstance(raw_bubbles, list):
-                        bubble_texts = [
-                            str(b.get("text", "")).strip()
+                        bubbles = [
+                            {
+                                "text": str(b.get("text", "")).strip(),
+                                "delay_ms": max(0, int(b.get("delay_ms", 0) or 0)),
+                            }
                             for b in raw_bubbles
                             if isinstance(b, dict) and str(b.get("text", "")).strip()
                         ]
@@ -455,8 +458,8 @@ class QQBotBridge:
 
             if replaced_text is not None:
                 raw_reply = replaced_text
-            elif bubble_texts:
-                raw_reply = "\n".join(bubble_texts)
+            elif bubbles:
+                raw_reply = "\n".join(str(b["text"]) for b in bubbles)
             else:
                 raw_reply = "".join(token_parts)
             clean_reply = sanitize_for_qq(raw_reply)
@@ -492,9 +495,27 @@ class QQBotBridge:
                 )
                 return
 
-            segments = split_qq_segments(clean_reply, self.config.max_segment_chars)
-            for seq, seg in segments:
-                await self.sender.send_reply(msg, seg, seq)
+            # P4.5: send engine-split bubbles as individual QQ messages with typing delays.
+            # Fallback/replace/safety-blocked single lines keep the legacy one-shot path.
+            sent_count = 0
+            mid_send_expired = False
+            use_bubbles = (
+                self.config.send_bubbles_separately
+                and bool(bubbles)
+                and replaced_text is None
+                and not blocked
+            )
+            if use_bubbles:
+                sent_count, mid_send_expired = await self._send_bubbles_individually(msg, bubbles)
+                if sent_count == 0 and not mid_send_expired:
+                    # All bubbles sanitized to empty -> fall back to the cleaned full reply
+                    for _, seg in split_qq_segments(clean_reply, self.config.max_segment_chars):
+                        sent_count += 1
+                        await self.sender.send_reply(msg, seg, sent_count)
+            else:
+                for _, seg in split_qq_segments(clean_reply, self.config.max_segment_chars):
+                    sent_count += 1
+                    await self.sender.send_reply(msg, seg, sent_count)
 
             turn_count = trace_obj.turn_index if trace_obj else None
             self.telemetry.record(
@@ -546,8 +567,9 @@ class QQBotBridge:
                     ),
                     qq_safety_blocked=blocked,
                     qq_safety_rule=matched_rule,
-                    reply_segments_count=len(segments),
+                    reply_segments_count=sent_count,
                     reply_preview=clean_reply[:160],
+                    error="passive_reply_ttl_expired_mid_send" if mid_send_expired else "",
                 ),
                 turn_count=turn_count,
             )
@@ -572,6 +594,33 @@ class QQBotBridge:
         finally:
             self._in_flight.discard(session_id)
             self._update_queue_telemetry(session_id, msg, char_id)
+
+    async def _send_bubbles_individually(
+        self, msg: QQIncomingMessage, bubbles: list[dict[str, Any]]
+    ) -> tuple[int, bool]:
+        """Send each engine bubble as its own QQ reply (incrementing msg_seq) with typing delays.
+
+        Returns (messages_sent, expired_mid_send). Per-bubble length guard reuses
+        split_qq_segments; passive reply TTL is re-checked before every send.
+        """
+        sent = 0
+        first_send = True
+        for bubble in bubbles:
+            text = sanitize_for_qq(str(bubble.get("text", "")))
+            if not text:
+                continue
+            if self._is_expired(msg):
+                return sent, True
+            delay_ms = max(0, int(bubble.get("delay_ms", 0) or 0))
+            if not first_send and delay_ms > 0:
+                await asyncio.sleep(delay_ms / 1000.0)
+                if self._is_expired(msg):
+                    return sent, True
+            for _, seg in split_qq_segments(text, self.config.max_segment_chars):
+                sent += 1
+                await self.sender.send_reply(msg, seg, sent)
+            first_send = False
+        return sent, False
 
     async def _execute_command(self, session_id: str, name: str, arg: str) -> str:
         chars = self.assets.list_characters()
@@ -1259,6 +1308,7 @@ class QQBotBridge:
             "max_queue_depth": self.config.max_queue_depth,
             "passive_reply_ttl_seconds": self.config.passive_reply_ttl_seconds,
             "max_segment_chars": self.config.max_segment_chars,
+            "send_bubbles_separately": self.config.send_bubbles_separately,
             "safety_rule_count": self.safety_filter.rule_count,
             "owner_lock_enabled": self.config.owner_lock_enabled,
             "owner_role_title": self.config.owner_role_title,
