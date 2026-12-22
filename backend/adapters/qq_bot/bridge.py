@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 import uuid
-from dataclasses import dataclass
+from collections import deque
+from dataclasses import dataclass, field
 from typing import Any, Protocol, cast
 
 from backend.adapters.qq_bot.config import QQBotConfig
@@ -32,6 +34,8 @@ from backend.engine.shared.models import (
     EpisodicCategory,
     EpisodicMemory,
     EpisodicSource,
+    GroupContext,
+    GroupMessageItem,
     Lorebook,
     LorebookEntry,
     Milestone,
@@ -74,6 +78,7 @@ class _QueuedMessage:
     session_id: str
     clean_text: str
     enqueued_at: float
+    group_recent: list[GroupMessageItem] = field(default_factory=list)
 
 
 class NoopReplySender:
@@ -128,6 +133,8 @@ class QQBotBridge:
         self._workers: dict[str, asyncio.Task[None]] = {}
         self._in_flight: set[str] = set()
         self._closing = False
+        self._group_history: dict[str, deque[GroupMessageItem]] = {}
+        self._group_chain: dict[str, tuple[str, int]] = {}
 
     def _available_char_ids(self) -> list[str]:
         return [c.id for c in self.assets.list_characters()]
@@ -316,6 +323,14 @@ class QQBotBridge:
             actor_openid=msg.actor_openid,
         )
 
+        group_recent: list[GroupMessageItem] = []
+        if msg.channel_type == "group":
+            # Snapshot history BEFORE the trigger itself enters the buffer
+            group_recent = list(self._group_history.get(msg.group_openid, ()))
+            self._observe_group(msg, clean_text)
+            if not msg.mentioned:
+                return  # plain chatter: context only, never a reply trigger
+
         # Slash commands execute immediately without waiting behind LLM turns
         cmd = parse_slash_command(clean_text)
         if cmd is not None:
@@ -370,15 +385,101 @@ class QQBotBridge:
             self._update_queue_telemetry(session_id, msg, char_id)
             return
 
+        if msg.channel_type == "group" and self._chain_capped(msg):
+            self.telemetry.record(
+                QQInvocationRecord(
+                    event_id=self.telemetry.next_event_id(),
+                    channel_type=msg.channel_type,
+                    session_id=session_id,
+                    group_openid=msg.group_openid,
+                    actor_openid=msg.actor_openid,
+                    msg_id=msg.msg_id,
+                    character_id=char_id,
+                    kind="reply",
+                    user_input=clean_text,
+                    reply_segments_count=0,
+                    reply_preview="[skipped: bot-chain cap]",
+                )
+            )
+            self._update_queue_telemetry(session_id, msg, char_id)
+            return
+
         queue.put_nowait(
             _QueuedMessage(
                 msg=msg,
                 session_id=session_id,
                 clean_text=clean_text,
                 enqueued_at=time.perf_counter(),
+                group_recent=group_recent,
             )
         )
         self._update_queue_telemetry(session_id, msg, char_id)
+
+    def _observe_group(
+        self,
+        msg: QQIncomingMessage,
+        content: str,
+        *,
+        is_bot: bool = False,
+        speaker_name: str = "",
+        speaker_id: str = "",
+    ) -> None:
+        """Append a group message to the per-group in-memory ring buffer (context only)."""
+        gid = msg.group_openid
+        buf = self._group_history.setdefault(gid, deque(maxlen=20))
+        actor = speaker_id or msg.actor_openid
+        name = speaker_name or self.aliases.get_member_alias(actor) or f"群友{actor[:6]}"
+        buf.append(
+            GroupMessageItem(
+                speaker_id=actor,
+                speaker_name=name,
+                content=content,
+                timestamp=msg.received_at.isoformat(),
+                is_bot=is_bot,
+            )
+        )
+        if not is_bot:
+            last_actor, _ = self._group_chain.get(gid, ("", 0))
+            if actor != last_actor:
+                self._group_chain[gid] = (actor, 0)
+
+    def _chain_capped(self, msg: QQIncomingMessage) -> bool:
+        """Cap consecutive same-sender reply triggers (bot ping-pong guard).
+
+        Our own replies (is_bot) do not reset the chain; any other human/bot
+        speaker interjecting does. Owners are exempt.
+        """
+        if self.config.owner_lock_enabled and self.is_owner_openid(msg.actor_openid):
+            return False
+        gid = msg.group_openid
+        actor = msg.actor_openid
+        last_actor, count = self._group_chain.get(gid, ("", 0))
+        count = count + 1 if actor == last_actor else 1
+        self._group_chain[gid] = (actor, count)
+        return count > 3
+
+    def _leading_other_mention(self, raw: str, self_name: str) -> str:
+        """First leading @ target that is not us, for GroupContext.reply_to_speaker."""
+        text = raw.strip()
+        names: list[str] = []
+        while True:
+            m = re.match(r"<@!?([A-Za-z0-9_]+)>\s*", text)
+            if m:
+                alias = self.aliases.get_member_alias(m.group(1))
+                if alias:
+                    names.append(alias)
+                text = text[m.end() :]
+                continue
+            m = re.match(r"@([^\s]+)\s*", text)
+            if m:
+                names.append(m.group(1))
+                text = text[m.end() :]
+                continue
+            break
+        for n in names:
+            if n != self_name:
+                return n
+        return ""
 
     async def _worker_loop(self, session_id: str) -> None:
         queue = self._queues[session_id]
@@ -448,10 +549,25 @@ class QQBotBridge:
                 msg.actor_openid,
                 member_alias=self.aliases.get_member_alias(msg.actor_openid),
             )
+            group_context: GroupContext | None = None
+            if msg.channel_type == "group":
+                group_context = GroupContext(
+                    mode="group",
+                    group_name=self.aliases.get_group_alias(msg.group_openid),
+                    speaker_id=msg.actor_openid,
+                    speaker_name=(
+                        self.aliases.get_member_alias(msg.actor_openid)
+                        or f"群友{msg.actor_openid[:6]}"
+                    ),
+                    reply_to_speaker=self._leading_other_mention(msg.content, card.name),
+                    mentioned_bot=True,
+                    recent_messages=item.group_recent,
+                )
             async for evt in self.orchestrator.run_turn_stream(
                 session_id=session_id,
                 user_input=item.clean_text,
                 speaker_policy=policy,
+                group_context=group_context,
             ):
                 if evt.event == "token":
                     token_parts.append(str(evt.data.get("delta", "")))
@@ -561,6 +677,16 @@ class QQBotBridge:
                     if not await self._safe_send(msg, seg, sent_count + 1):
                         break
                     sent_count += 1
+
+            if sent_count > 0 and msg.channel_type == "group":
+                # Our own reply joins group history so the model sees its last line
+                self._observe_group(
+                    msg,
+                    clean_reply,
+                    is_bot=True,
+                    speaker_name=card.name,
+                    speaker_id=f"bot:{char_id}",
+                )
 
             turn_count = trace_obj.turn_index if trace_obj else None
             self.telemetry.record(

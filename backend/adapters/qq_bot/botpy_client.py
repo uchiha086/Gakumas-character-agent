@@ -104,7 +104,7 @@ def create_botpy_client(config: QQBotConfig, bridge: QQBotBridge) -> Any:
                 self._seen_group_msgs.popitem(last=False)
             return False
 
-        async def _forward_group_message(self, message: Any) -> None:
+        async def _forward_group_message(self, message: Any, *, mentioned: bool = True) -> None:
             msg_id = str(getattr(message, "id", "") or "")
             if self._seen_group_msg(msg_id):
                 return
@@ -115,20 +115,21 @@ def create_botpy_client(config: QQBotConfig, bridge: QQBotBridge) -> Any:
                 content=str(getattr(message, "content", "") or ""),
                 group_openid=str(getattr(message, "group_openid", "") or ""),
                 member_openid=str(getattr(author, "member_openid", "") or ""),
+                mentioned=mentioned,
             )
             # Fire-and-forget task so WebSocket heartbeat is never blocked
             asyncio.create_task(bridge.handle_incoming(incoming))
 
         async def on_group_message_create(self, message: Any) -> None:
             # Full-reception mode: the platform may deliver @-bot messages only as
-            # GROUP_MESSAGE_CREATE. Forward mentions; ignore plain group chatter.
+            # GROUP_MESSAGE_CREATE. Forward everything; the bridge replies only to
+            # mentions and keeps plain chatter as group context history.
             content = str(getattr(message, "content", "") or "")
             robot = getattr(self, "robot", None)
             bot_id = str(getattr(robot, "id", "") or "")
             bot_name = str(getattr(robot, "name", "") or "")
-            if not group_content_mentions_bot(content, bot_id, bot_name):
-                return
-            await self._forward_group_message(message)
+            mentioned = group_content_mentions_bot(content, bot_id, bot_name)
+            await self._forward_group_message(message, mentioned=mentioned)
 
         async def on_c2c_message_create(self, message: Any) -> None:
             author = getattr(message, "author", None)

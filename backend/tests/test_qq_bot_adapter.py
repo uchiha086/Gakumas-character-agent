@@ -1046,6 +1046,85 @@ async def test_send_failures_keep_worker_alive_and_never_raise_into_callers() ->
 
 
 @pytest.mark.asyncio
+async def test_group_context_history_and_bot_chain_cap() -> None:
+    """Group chatter feeds GroupContext history; mentions reply; same-sender ping-pong capped."""
+    assets = FileSystemAssetProvider(REPO_ROOT)
+    store = SQLiteSessionStore(":memory:")
+    await store.initialize()
+    try:
+        char_id = assets.list_characters()[0].id
+        orch = TurnOrchestrator(assets=assets, store=store, llm_client=ScriptedLLMClient())
+        captured: list[Any] = []
+        orig_stream = orch.run_turn_stream
+
+        def spy(**kw: Any) -> Any:
+            captured.append(kw.get("group_context"))
+            return orig_stream(**kw)
+
+        orch.run_turn_stream = spy  # type: ignore[method-assign]
+        sender = NoopReplySender()
+        cfg = QQBotConfig(default_character_id=char_id, bindings_file="", aliases_file="")
+        bridge = QQBotBridge(
+            config=cfg,
+            assets=assets,
+            store=store,
+            orchestrator=orch,
+            sender=sender,
+            bindings=QQBindingStore(default_character_id=char_id, bindings_file=None),
+            aliases=QQAliasStore(aliases_file=None),
+        )
+        gid = "g_ctx"
+
+        def gmsg(mid: str, content: str, actor: str, mentioned: bool = True) -> QQIncomingMessage:
+            return QQIncomingMessage(
+                channel_type="group",
+                msg_id=mid,
+                content=content,
+                group_openid=gid,
+                member_openid=actor,
+                mentioned=mentioned,
+            )
+
+        # 1. Plain chatter: history only, never a reply trigger
+        await bridge.handle_incoming(gmsg("h1", "今天天气不错啊", "m_other", mentioned=False))
+        await bridge.drain_all()
+        assert not any(mid == "h1" for mid, _, _ in sender.sent)
+        assert captured == []
+
+        # 2. Mention trigger carries group context including prior chatter
+        await bridge.handle_incoming(gmsg("t1", "<@!bot> 你俩聊会", "m_owner"))
+        await bridge.drain_all()
+        assert len(captured) == 1
+        gc = captured[0]
+        assert gc is not None and gc.mode == "group" and gc.mentioned_bot is True
+        assert any(m.content == "今天天气不错啊" for m in gc.recent_messages)
+        assert any(mid == "t1" for mid, _, _ in sender.sent)
+
+        # 3. Our own reply joins history with is_bot=True
+        await bridge.handle_incoming(gmsg("t2", "<@!bot> 再说一句", "m_owner"))
+        await bridge.drain_all()
+        assert any(m.is_bot and m.content for m in captured[1].recent_messages)
+
+        # 4. Same non-owner sender consecutive triggers: 4th is capped
+        for i in range(4):
+            await bridge.handle_incoming(gmsg(f"c{i}", f"<@!bot> 连发{i}", "m_guest"))
+            await bridge.drain_all()
+        assert [mid for mid, _, _ in sender.sent if mid.startswith("c")] == ["c0", "c1", "c2"]
+        recs = bridge.telemetry.get_snapshot()["records"]
+        assert any(r["msg_id"] == "c3" and "bot-chain cap" in r["reply_preview"] for r in recs)
+
+        # 5. Another speaker interjects -> chain resets and replies resume
+        await bridge.handle_incoming(gmsg("h2", "插句话", "m_other", mentioned=False))
+        await bridge.handle_incoming(gmsg("c4", "<@!bot> 再来", "m_guest"))
+        await bridge.drain_all()
+        assert any(mid == "c4" for mid, _, _ in sender.sent)
+        await bridge.shutdown()
+        await orch.shutdown()
+    finally:
+        await store.close()
+
+
+@pytest.mark.asyncio
 async def test_botpy_registers_parser_for_non_at_group_events(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
