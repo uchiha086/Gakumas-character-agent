@@ -302,6 +302,62 @@ def test_group_social_posture_and_fuzzy_block_preserve_prefix_cache() -> None:
     assert "疑似提及的关联人物" in p_grp.ephemeral_tail
 
 
+def test_signature_phrase_triggers_and_zero_casual_fp() -> None:
+    from backend.engine.layer2_context_rag.relationship_retriever import matched_signature_phrase
+
+    assets = FileSystemAssetProvider(REPO_ROOT)
+    cfg = assets.get_config()
+    card = assets.list_characters()[0]
+    state = assets.get_initial_state(card.id, "s_sig")
+    pack = assets.get_relationships(card.id)
+    retriever = RelationshipRetriever(cfg.pipeline.context_budget.relationships)
+
+    # All 28 entries carry signature_phrases & signature_reaction
+    assert len(pack.entries) >= 28
+    for ent in pack.entries:
+        assert ent.signature_phrases, f"{ent.id} missing signature_phrases"
+        assert ent.signature_reaction, f"{ent.id} missing signature_reaction"
+
+    # Iconic meme routing
+    assert [e.id for e in retriever.retrieve(pack=pack, state=state, query="奇遇ですね")] == ["rel_星南"]
+    assert [e.id for e in retriever.retrieve(pack=pack, state=state, query="奇遇ね")] == ["rel_星南"]
+    assert [e.id for e in retriever.retrieve(pack=pack, state=state, query="ごきげんよう")] == ["rel_千奈"]
+    assert [e.id for e in retriever.retrieve(pack=pack, state=state, query="リトルプリンス")] == ["rel_麻央"]
+    assert [e.id for e in retriever.retrieve(pack=pack, state=state, query="パサチキ")] == ["rel_手毬"]
+    assert [e.id for e in retriever.retrieve(pack=pack, state=state, query="藤田ァ！")] == ["rel_燕"]
+
+    # Zero false positives on generic casual chat
+    for casual in ("今天天气真不错", "中午吃什么", "早安呀", "谢谢你哦", "你好"):
+        ex, fz = retriever.retrieve_with_hints(pack=pack, state=state, query=casual)
+        assert ex == [] and fz == [], f"Unexpected hit on {casual}: {[e.id for e in (*ex, *fz)]}"
+
+    # ContextOrchestrator injects ★本轮命中对方招牌台词/梗 and JP mother-tongue rule
+    sena = retriever.retrieve(pack=pack, state=state, query="奇遇ですね")[0]
+    assert matched_signature_phrase(sena, "奇遇ですね") == "奇遇ですね"
+    ctx = ContextOrchestrator(
+        budget_config=cfg.pipeline.context_budget,
+        dialogue_template=assets.get_prompt_template("dialogue_generator"),
+        eviction_template=assets.get_prompt_template("block_eviction_summarizer"),
+    )
+    td = TimeDeltaInfo(elapsed_seconds=0, gap_bucket="continuous", local_time_of_day="afternoon")
+    assembled = ctx.assemble(
+        card=card,
+        state=state,
+        history=[],
+        user_input="奇遇ですね",
+        time_delta=td,
+        time_delta_text="午后",
+        execution_path="fast_path",
+        lorebook_hits=[],
+        episodic_hits=[],
+        relationship_hits=[sena],
+        deflect_in_character=False,
+        next_turn_anchor="",
+    )
+    assert "★本轮命中对方招牌台词/梗「奇遇ですね」" in assembled.ephemeral_tail
+    assert "上语法课" in assembled.messages[0]["content"]
+
+
 def test_kotone_relationships_pack_invariants() -> None:
     rel_path = REPO_ROOT / "characters" / "fujita_kotone" / "relationships.json"
     if not rel_path.exists():

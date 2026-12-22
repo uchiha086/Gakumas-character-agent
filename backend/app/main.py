@@ -152,6 +152,7 @@ def _load_all_jieba_terms(
         for rel in rel_pack.entries:
             terms.append(rel.target_name)
             terms.extend(a for a in rel.aliases if len(a.strip()) >= 2)
+            terms.extend(p for p in rel.signature_phrases if len(p.strip()) >= 2)
         canon_pack = assets.get_canon_episodes(card.id)
         for ep in canon_pack.episodes:
             terms.append(ep.title)

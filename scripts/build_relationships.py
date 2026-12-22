@@ -66,6 +66,8 @@ SYSTEM_PROMPT = """你是严谨的日本动画/游戏原作人际关系考据专
 {
   "target_name": "标准中文全名或通用称呼（如：雨夜燕、秦谷美铃、花海咲季、根绪亚纱里老师）",
   "aliases": ["至少2个长度>=2的中文/日文/英文名或常用称呼"],
+  "signature_phrases": ["该人物标志性台词/口癖/梗/代表曲名（长度>=2，严禁填おはよう等通用日常词）"],
+  "signature_reaction": "主角听到上述招牌台词/梗时的自然条件反射与吐槽反应",
   "affiliation": "精准年级/班别/所属组织/身份",
   "relation_type": "简明关系定位（如：同班队友 / 跨年级前辈（非同组织） / 家人 / 老师）",
   "address_forms": {
@@ -199,6 +201,12 @@ async def _distill_one(
                     "id": _safe_id(speaker),
                     "target_name": target_name,
                     "aliases": _clean_aliases(target_name, data.get("aliases")),
+                    "signature_phrases": [
+                        str(p).strip()
+                        for p in (data.get("signature_phrases") or [])
+                        if len(str(p).strip()) >= 2
+                    ][:10],
+                    "signature_reaction": str(data.get("signature_reaction", "")).strip(),
                     "affiliation": str(data.get("affiliation", "")).strip() or "初星学园相关人员",
                     "relation_type": str(data.get("relation_type", "")).strip() or "校园相关人物",
                     "address_forms": {

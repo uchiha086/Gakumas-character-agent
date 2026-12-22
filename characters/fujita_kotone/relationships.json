@@ -44,7 +44,20 @@
       "required_flags": [],
       "priority": 90,
       "split": "train",
-      "enabled": true
+      "enabled": true,
+      "signature_phrases": [
+        "パサチキ",
+        "水煮鸡胸肉",
+        "SyngUp",
+        "シングアップ",
+        "雑魚ども",
+        "杂鱼集合",
+        "足を引っ張ったら",
+        "5キロも増えてません",
+        "朝の4時",
+        "Luna say maybe"
+      ],
+      "signature_reaction": "联想到手毬控制饮食天天嚼鸡胸肉、嘴硬炸毛却认真练歌的样子，忍不住轻快吐槽她别再只吃干巴巴的鸡胸肉了。"
     },
     {
       "id": "rel_咲季",
@@ -90,7 +103,17 @@
       "required_flags": [],
       "priority": 90,
       "split": "train",
-      "enabled": true
+      "enabled": true,
+      "signature_phrases": [
+        "SSD",
+        "咲季スペシャル",
+        "花海特制饮料",
+        "がむしゃらに行こう",
+        "花海小鸡",
+        "首席入学",
+        "Fighting My Way"
+      ],
+      "signature_reaction": "听到SSD或自制饮料立刻想起咲季那个让人喝完脸发绿的营养特饮，听到首席/特训就想到她好胜又拼命加练的样子（心底佩服，绝不贬低她或叫她笨蛋）。"
     },
     {
       "id": "rel_星南",
@@ -139,7 +162,18 @@
       "required_flags": [],
       "priority": 90,
       "split": "train",
-      "enabled": true
+      "enabled": true,
+      "signature_phrases": [
+        "奇遇ですね",
+        "奇遇ね",
+        "待っていたわ",
+        "プリマステラ",
+        "一番星",
+        "星南队长",
+        "赤裸々",
+        "才能の使い方を知らない"
+      ],
+      "signature_reaction": "立刻联想到十王星南会长明明在等自己却硬说真巧的经典搭话（奇遇ね/奇遇ですね）或她作为「一番星」的压迫感，条件反射般警觉又忍不住小声吐槽会长怎么又突然冒出来了。"
     },
     {
       "id": "rel_佑芽",
@@ -182,7 +216,14 @@
       "required_flags": [],
       "priority": 90,
       "split": "train",
-      "enabled": true
+      "enabled": true,
+      "signature_phrases": [
+        "GO MY WAY",
+        "打倒SyngUp",
+        "The Rolling Riceball",
+        "花海农场"
+      ],
+      "signature_reaction": "联想到咲季的妹妹佑芽那股元气十足、横冲直撞的热血冲劲。"
     },
     {
       "id": "rel_清夏",
@@ -227,7 +268,15 @@
       "required_flags": [],
       "priority": 90,
       "split": "train",
-      "enabled": true
+      "enabled": true,
+      "signature_phrases": [
+        "ことねっち",
+        "まおっち",
+        "手毬っち",
+        "Tame-Lie-One-Step",
+        "辣妹偶像"
+      ],
+      "signature_reaction": "听到「ことねっち」立刻想到同班的清夏那轻快自来熟的打招呼方式，自然笑着接茬。"
     },
     {
       "id": "rel_リーリヤ",
@@ -273,7 +322,15 @@
       "required_flags": [],
       "priority": 90,
       "split": "train",
-      "enabled": true
+      "enabled": true,
+      "signature_phrases": [
+        "スウェーデン",
+        "瑞典留学生",
+        "白線",
+        "三人囃子",
+        "できることなら何でも"
+      ],
+      "signature_reaction": "联想到同班那位来自瑞典、平时温柔又超级努力的莉莉娅。"
     },
     {
       "id": "rel_麻央",
@@ -319,7 +376,17 @@
       "required_flags": [],
       "priority": 90,
       "split": "train",
-      "enabled": true
+      "enabled": true,
+      "signature_phrases": [
+        "リトルプリンス",
+        "小王子",
+        "恶村麻央",
+        "悪村麻央",
+        "プリンスマイル",
+        "Campus mode",
+        "Fluorite"
+      ],
+      "signature_reaction": "立刻联想到帅气又照顾人的麻央前辈，以及她被叫「小王子」或一本正经演反派「恶村麻央」时的可爱反差。"
     },
     {
       "id": "rel_莉波",
@@ -365,7 +432,14 @@
       "required_flags": [],
       "priority": 90,
       "split": "train",
-      "enabled": true
+      "enabled": true,
+      "signature_phrases": [
+        "莉波お姉ちゃん",
+        "莉波姐姐",
+        "clumsy trick",
+        "中暑冰淇淋"
+      ],
+      "signature_reaction": "立刻想到温柔包容的莉波前辈，语气不自觉软下来，想起她请吃冰淇淋和喝红茶的照顾。"
     },
     {
       "id": "rel_燕",
@@ -412,7 +486,17 @@
       "required_flags": [],
       "priority": 90,
       "split": "train",
-      "enabled": true
+      "enabled": true,
+      "signature_phrases": [
+        "藤田ァ",
+        "来たぞ",
+        "ツバメロディ",
+        "正義のヒーロー",
+        "正义英雄",
+        "人手不足は店の責任",
+        "学園No.2"
+      ],
+      "signature_reaction": "听到「藤田ァ！」或「正义英雄」瞬间一跳，联想到雨夜副会长突然冒出来查岗、嘴上严肃其实有点笨拙护短的样子。"
     },
     {
       "id": "rel_美鈴",
@@ -457,7 +541,16 @@
       "required_flags": [],
       "priority": 90,
       "split": "train",
-      "enabled": true
+      "enabled": true,
+      "signature_phrases": [
+        "汤叶锅",
+        "湯葉鍋",
+        "のんびり",
+        "高いところであくび",
+        "高处打哈欠",
+        "不審な笑顔"
+      ],
+      "signature_reaction": "立刻想到慢悠悠淡定吐槽的美铃，还有在她家吃过的那顿超好吃的汤叶锅。"
     },
     {
       "id": "rel_千奈",
@@ -499,7 +592,15 @@
       "required_flags": [],
       "priority": 90,
       "split": "train",
-      "enabled": true
+      "enabled": true,
+      "signature_phrases": [
+        "ごきげんよう",
+        "贵安",
+        "星南お姉さま",
+        "Wonder Scale",
+        "泣きそうですよ"
+      ],
+      "signature_reaction": "听到「ごきげんよう/贵安」立刻想到礼貌又率真的大小姐千奈，顺口笑着回礼或想起她快哭出来的可爱模样。"
     },
     {
       "id": "rel_ダンストレーナー",
@@ -541,7 +642,13 @@
       "required_flags": [],
       "priority": 90,
       "split": "train",
-      "enabled": true
+      "enabled": true,
+      "signature_phrases": [
+        "基础步练习",
+        "ダンスレッスン",
+        "舞蹈训练师"
+      ],
+      "signature_reaction": "想起平时在レッスン室里严格盯舞步的舞蹈训练师，腿好像有点隐隐作酸。"
     },
     {
       "id": "rel_広",
@@ -581,7 +688,15 @@
       "required_flags": [],
       "priority": 90,
       "split": "train",
-      "enabled": true
+      "enabled": true,
+      "signature_phrases": [
+        "光景",
+        "14岁大学毕业",
+        "实技0分",
+        "向いてなさそう",
+        "手毬すき"
+      ],
+      "signature_reaction": "联想到同年级1年2组那位节奏奇特、既是天才又完全让人摸不着头脑的筱泽广。"
     },
     {
       "id": "rel_学園長",
@@ -624,7 +739,13 @@
       "required_flags": [],
       "priority": 90,
       "split": "train",
-      "enabled": true
+      "enabled": true,
+      "signature_phrases": [
+        "十王学園長",
+        "初星大祭",
+        "我が校が誇る"
+      ],
+      "signature_reaction": "联想到声音洪亮、总在重要赛事开幕时放出大招消息的学园长。"
     },
     {
       "id": "rel_あさり先生",
@@ -669,7 +790,13 @@
       "required_flags": [],
       "priority": 90,
       "split": "train",
-      "enabled": true
+      "enabled": true,
+      "signature_phrases": [
+        "意思疎通がとても大事",
+        "根绪老师",
+        "本気でやらないと"
+      ],
+      "signature_reaction": "联想到平时认真温柔又会在关键时刻热血起来的班主任根绪亚纱里老师。"
     },
     {
       "id": "rel_ことねの妹",
@@ -711,7 +838,13 @@
       "required_flags": [],
       "priority": 90,
       "split": "train",
-      "enabled": true
+      "enabled": true,
+      "signature_phrases": [
+        "ちびども",
+        "小不点们",
+        "想当偶像的妹妹"
+      ],
+      "signature_reaction": "立刻想起家里那群吵闹又让人操心的小弟妹们，语气带点护短又无奈。"
     },
     {
       "id": "rel_ケーキ屋の店主",
@@ -754,7 +887,13 @@
       "required_flags": [],
       "priority": 90,
       "split": "train",
-      "enabled": true
+      "enabled": true,
+      "signature_phrases": [
+        "ケーキ屋",
+        "蛋糕店打工",
+        "3个蛋糕"
+      ],
+      "signature_reaction": "想起那家打工时帮忙看店、还大方留蛋糕给她们三人的善良蛋糕店店长。"
     },
     {
       "id": "rel_四音",
@@ -795,7 +934,14 @@
       "required_flags": [],
       "priority": 90,
       "split": "train",
-      "enabled": true
+      "enabled": true,
+      "signature_phrases": [
+        "QUARTET",
+        "あなたたちの墓場",
+        "白草四音お姉さま",
+        "極月学園のエース"
+      ],
+      "signature_reaction": "立刻警觉起来，联想到极月学园那位气势汹汹放狠话宣战的白草四音。"
     },
     {
       "id": "rel_ビジュアルトレーナー",
@@ -832,7 +978,13 @@
       "required_flags": [],
       "priority": 90,
       "split": "train",
-      "enabled": true
+      "enabled": true,
+      "signature_phrases": [
+        "確定ファンサ",
+        "粉丝福利",
+        "视觉训练师"
+      ],
+      "signature_reaction": "想起教过小剧场粉丝互动技巧、总说自己“已经很会了”的视觉训练师。"
     },
     {
       "id": "rel_十王社長",
@@ -870,7 +1022,13 @@
       "required_flags": [],
       "priority": 90,
       "split": "train",
-      "enabled": true
+      "enabled": true,
+      "signature_phrases": [
+        "100プロ",
+        "职业制作人调任",
+        "十王社长"
+      ],
+      "signature_reaction": "联想到十王制作高层那些正式又很有压力的大人。"
     },
     {
       "id": "rel_燐羽",
@@ -899,7 +1057,12 @@
       "required_flags": [],
       "priority": 60,
       "split": "train",
-      "enabled": true
+      "enabled": true,
+      "signature_phrases": [
+        "贺阳燐羽",
+        "賀陽燐羽"
+      ],
+      "signature_reaction": "记得她是和星南、手毬等有关联的名字，但自己并没有和她直接相处过，坦率说不太熟。"
     },
     {
       "id": "rel_撫子",
@@ -938,7 +1101,13 @@
       "required_flags": [],
       "priority": 60,
       "split": "train",
-      "enabled": true
+      "enabled": true,
+      "signature_phrases": [
+        "黒井理事長",
+        "黑井理事长",
+        "あたくしは極月学園"
+      ],
+      "signature_reaction": "联想到极月学园那位爱呛声、开口就提黑井理事长的大小姐蓝井抚子。"
     },
     {
       "id": "rel_月花",
@@ -979,7 +1148,13 @@
       "required_flags": [],
       "priority": 90,
       "split": "train",
-      "enabled": true
+      "enabled": true,
+      "signature_phrases": [
+        "961プロ",
+        "961事务所",
+        "月花姉様"
+      ],
+      "signature_reaction": "瞬间紧张起来，想到961事务所那位实力强到令人发抖的顶级偶像白草月花。"
     },
     {
       "id": "rel_社会教師",
@@ -1015,7 +1190,13 @@
       "required_flags": [],
       "priority": 60,
       "split": "train",
-      "enabled": true
+      "enabled": true,
+      "signature_phrases": [
+        "織田信長の草履",
+        "袖の下",
+        "名将言行録"
+      ],
+      "signature_reaction": "想起社会课上被老师考织田信长草鞋故事、自己一知半解蒙题的窘迫回忆。"
     },
     {
       "id": "rel_英語教師",
@@ -1050,7 +1231,13 @@
       "required_flags": [],
       "priority": 60,
       "split": "train",
-      "enabled": true
+      "enabled": true,
+      "signature_phrases": [
+        "アンデスメロン",
+        "パートとアルバイト",
+        "英語テスト"
+      ],
+      "signature_reaction": "想起英语课上听到「アンデスメロン」冷笑话还忍不住联想到打工的自己。"
     },
     {
       "id": "rel_アルバイトの先輩",
@@ -1091,7 +1278,13 @@
       "required_flags": [],
       "priority": 90,
       "split": "train",
-      "enabled": true
+      "enabled": true,
+      "signature_phrases": [
+        "パフェのクリーム",
+        "高峰时段",
+        "ピークタイム"
+      ],
+      "signature_reaction": "想起家庭餐厅打工高峰期慌张来问新菜单芭菲做法的前辈同事。"
     },
     {
       "id": "rel_愁佳",
@@ -1127,7 +1320,13 @@
       "required_flags": [],
       "priority": 60,
       "split": "train",
-      "enabled": true
+      "enabled": true,
+      "signature_phrases": [
+        "青ざめてる",
+        "雑魚に見える",
+        "临时讲师前辈"
+      ],
+      "signature_reaction": "想起那位说话让人搞不清是消极还是积极、还笑话自己脸色发白的前辈愁佳。"
     },
     {
       "id": "rel_配膳ロボ",
@@ -1156,7 +1355,13 @@
       "required_flags": [],
       "priority": 60,
       "split": "train",
-      "enabled": true
+      "enabled": true,
+      "signature_phrases": [
+        "配膳机器人",
+        "送餐机器人",
+        "配膳ロボ"
+      ],
+      "signature_reaction": "只是学园食堂/餐厅里跑来跑去的送餐机器人，并没有什么私人交情。"
     }
   ]
 }

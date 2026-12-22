@@ -110,6 +110,8 @@ class RelationshipEntry(BaseModel):
     id: str
     target_name: str
     aliases: list[str] = Field(default_factory=list)
+    signature_phrases: list[str] = Field(default_factory=list)
+    signature_reaction: str = ""
     affiliation: str = ""
     relation_type: str = ""
     address_forms: AddressForms = Field(default_factory=AddressForms)

@@ -112,7 +112,7 @@ def _normalize_text(text: str, *, case_sensitive: bool = False) -> str:
 
 
 def _candidate_terms(entry: RelationshipEntry) -> list[str]:
-    raw_terms = [entry.target_name, *entry.aliases]
+    raw_terms = [entry.target_name, *entry.aliases, *entry.signature_phrases]
     terms: list[str] = []
     seen: set[str] = set()
     for t in raw_terms:
@@ -122,6 +122,29 @@ def _candidate_terms(entry: RelationshipEntry) -> list[str]:
         seen.add(s)
         terms.append(s)
     return terms
+
+
+def matched_signature_phrase(
+    entry: RelationshipEntry,
+    query: str,
+    *,
+    case_sensitive: bool = False,
+) -> str | None:
+    """Return the longest signature_phrase matched inside query, or None."""
+    if not entry.signature_phrases or not query.strip():
+        return None
+    haystack = _normalize_text(query, case_sensitive=case_sensitive)
+    best_raw: str | None = None
+    best_len = 0
+    for phrase in entry.signature_phrases:
+        raw = phrase.strip()
+        if len(raw) < 2:
+            continue
+        needle = _normalize_text(raw, case_sensitive=case_sensitive)
+        if needle in haystack and len(needle) > best_len:
+            best_len = len(needle)
+            best_raw = raw
+    return best_raw
 
 
 def _is_eligible(entry: RelationshipEntry, state: CharacterState, respect_stage_gates: bool) -> bool:
