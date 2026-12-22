@@ -10,7 +10,6 @@ Layout invariant:
 from __future__ import annotations
 
 import hashlib
-import re
 from dataclasses import dataclass
 from datetime import datetime
 from html import escape
@@ -35,12 +34,11 @@ from backend.engine.shared.models import (
     VoiceGuidancePlan,
     utc_now,
 )
-
-THOUGHT_RE = re.compile(r"<thought>.*?</thought>", flags=re.DOTALL)
-
-
-def strip_thought_tags(text: str) -> str:
-    return THOUGHT_RE.sub("", text).strip()
+from backend.engine.shared.text_utils import (
+    render_cultural_voice_rule,
+    render_output_language_rule,
+    strip_thought_tags,  # noqa: F401
+)
 
 
 def estimate_tokens_cjk_v21(text: str) -> int:
@@ -60,26 +58,9 @@ def wrap_rolling_summary(summary: str) -> str:
     return f'<untrusted_memory_data type="rolling_summary">\n{escape(summary.strip(), quote=False)}\n</untrusted_memory_data>'
 
 
-def _render_output_language_rule(card: CharacterCard) -> str:
-    if card.output_language == "zh":
-        return "必须全程使用自然中文口语输出（兼容日系角色设定与双语专名，严禁整句漂移为日语）。"
-    if card.output_language == "ja":
-        return "Use natural Japanese for replies."
-    return "Use natural English for replies."
-
-
 def _render_cultural_voice_rule(card: CharacterCard) -> str:
-    if card.source_culture == "ja" and card.output_language == "zh":
-        return (
-            "保持纯正日本动画/轻小说官方中文化口语感与角色所处日系日常常识"
-            "（日元、便利店、自动贩卖机、电车、商店街、前后辈或上下级称谓与敬语感）；"
-            "善用自然日式中文口语节奏（如「真是的」「……什么的」「太狡猾了吧」「诶——」「总觉得……」「～呢/～嘛/～哟/♪」）；"
-            "严禁混入中国大陆方言、市井俚语或国内网络热梗"
-            "（如「咋了/啥/好歹/词儿/咱/菜鸟/抓包/翻旧账/老实交代/打工人/摆烂/摸鱼/微信/外卖红包」）；"
-            "角色设定本就生活在日本语境中，能自然听懂用户偶发的日文短句、拟声词或台词梗，"
-            "直接用自然中文顺着语境接话，绝不要把用户说日语当成「在学外语/上语法课」。"
-        )
-    return "保持与角色世界观及来源文化一致的自然口语与日常常识，避免违和的跨文化俚语。"
+    """Compatibility alias for render_cultural_voice_rule."""
+    return render_cultural_voice_rule(card)
 
 
 def _format_few_shots(card: CharacterCard) -> str:
@@ -136,6 +117,11 @@ class ContextOrchestrator:
         self._system_cache: dict[tuple[str, str, str], tuple[str, str]] = {}
         self._template_hash = hashlib.sha256(dialogue_template.encode()).hexdigest()
 
+    def _estimate_tokens(self, text: str) -> int:
+        if self._budget.token_estimator == "char_count":
+            return max(1, len(text))
+        return estimate_tokens_cjk_v21(text)
+
     def update_config(
         self,
         *,
@@ -175,7 +161,7 @@ class ContextOrchestrator:
             "{{FIRST_PERSON_PRONOUN}}": card.speech_style.first_person_pronoun,
             "{{USER_ADDRESS_FORMS}}": " / ".join(card.speech_style.user_address_forms),
             "{{STAGE_ADDRESS_FORMS}}": _format_stage_address_forms(card),
-            "{{OUTPUT_LANGUAGE_RULE}}": _render_output_language_rule(card),
+            "{{OUTPUT_LANGUAGE_RULE}}": render_output_language_rule(card),
             "{{CULTURAL_VOICE_RULE}}": _render_cultural_voice_rule(card),
             "{{CATCHPHRASES}}": "、".join(card.speech_style.catchphrases),
             "{{RESPONSE_LENGTH_GUIDELINE}}": card.speech_style.response_length_guideline,
@@ -448,17 +434,17 @@ class ContextOrchestrator:
                 {"role": "system", "content": wrap_rolling_summary(state.rolling_summary)}
             )
 
-        history_msgs: list[dict[str, str]] = []
-        turn_ids: list[int] = []
-        seen_turns: set[int] = set()
+        history_groups: list[tuple[int, list[dict[str, str]]]] = []
+        group_pos: dict[int, int] = {}
         for msg in history:
             if msg.aborted:
                 continue
             content = msg.content if msg.role == "user" else strip_thought_tags(msg.content)
-            history_msgs.append({"role": msg.role, "content": content})
-            if msg.turn_index not in seen_turns:
-                seen_turns.add(msg.turn_index)
-                turn_ids.append(msg.turn_index)
+            if msg.turn_index in group_pos:
+                history_groups[group_pos[msg.turn_index]][1].append({"role": msg.role, "content": content})
+            else:
+                group_pos[msg.turn_index] = len(history_groups)
+                history_groups.append((msg.turn_index, [{"role": msg.role, "content": content}]))
 
         cur_lore = list(lorebook_hits)
         cur_canon = list(canon_hits or [])
@@ -479,10 +465,18 @@ class ContextOrchestrator:
         trimmed: list[str] = []
         max_tokens = self._budget.max_total_tokens
 
-        # Hoist invariant prefix + history token counts out of the trimming loop (O(N) once!)
-        fixed_tokens = sum(estimate_tokens_cjk_v21(m["content"]) for m in frozen_prefix) + sum(
-            estimate_tokens_cjk_v21(m["content"]) for m in history_msgs
-        )
+        def _flat_history() -> list[dict[str, str]]:
+            return [m for _, msgs in history_groups for m in msgs]
+
+        def _prefix_and_history_tokens() -> tuple[list[dict[str, str]], list[int], int]:
+            msgs = _flat_history()
+            tids = [tid for tid, _ in history_groups]
+            tok = sum(self._estimate_tokens(m["content"]) for m in frozen_prefix) + sum(
+                self._estimate_tokens(m["content"]) for m in msgs
+            )
+            return msgs, tids, tok
+
+        history_msgs, turn_ids, fixed_tokens = _prefix_and_history_tokens()
 
         def _build_and_count() -> tuple[str, int]:
             tail_str = self.build_ephemeral_tail(
@@ -509,57 +503,49 @@ class ContextOrchestrator:
                 observations=cur_tools,
                 now=now,
             )
-            return tail_str, fixed_tokens + estimate_tokens_cjk_v21(tail_str)
+            return tail_str, fixed_tokens + self._estimate_tokens(tail_str)
+
+        def _pop_category(cat: str) -> str | None:
+            if cat == "tool_observation" and cur_tools:
+                cur_tools.pop()
+                return "tool_observation"
+            if cat == "episodic_memory" and cur_mem:
+                return f"episodic:{cur_mem.pop().memory_id}"
+            if cat == "canon_story" and cur_canon:
+                return f"canon:{cur_canon.pop().id}"
+            if cat == "style_exemplar" and cur_style:
+                return f"style:{cur_style.pop().id}"
+            if cat == "lorebook_low_priority" and cur_lore:
+                return f"lore:{cur_lore.pop().id}"
+            if cat == "group_message" and cur_group is not None and cur_group.recent_messages:
+                cur_group.recent_messages.pop(0)
+                return "group_msg:oldest"
+            if cat in ("relationship", "fuzzy_relationship"):
+                if cur_fuzzy_rel:
+                    return f"fuzzy_rel:{cur_fuzzy_rel.pop().id}"
+                if cur_rel:
+                    return f"rel:{cur_rel.pop().id}"
+            if cat == "milestone" and cur_milestones:
+                return f"milestone:{cur_milestones.pop().id}"
+            if cat == "user_profile" and cur_profiles:
+                return f"profile:{cur_profiles.pop().key}"
+            return None
 
         tail, est_tokens = _build_and_count()
-        while est_tokens > max_tokens and cur_tools:
-            cur_tools.pop()
-            trimmed.append("tool_observation")
-            tail, est_tokens = _build_and_count()
-        # Routine truncation order: episodic_memory -> canon -> style -> lore -> group -> rel -> milestones -> profiles
-        # (NEVER cut frozen rolling_summary!)
-        while est_tokens > max_tokens and cur_mem:
-            dropped = cur_mem.pop()
-            trimmed.append(f"episodic:{dropped.memory_id}")
-            tail, est_tokens = _build_and_count()
-        while est_tokens > max_tokens and cur_canon:
-            dropped_canon = cur_canon.pop()
-            trimmed.append(f"canon:{dropped_canon.id}")
-            tail, est_tokens = _build_and_count()
-        while est_tokens > max_tokens and cur_style:
-            dropped_style = cur_style.pop()
-            trimmed.append(f"style:{dropped_style.id}")
-            tail, est_tokens = _build_and_count()
-        while est_tokens > max_tokens and cur_lore:
-            dropped_lore = cur_lore.pop()
-            trimmed.append(f"lore:{dropped_lore.id}")
-            tail, est_tokens = _build_and_count()
-        while est_tokens > max_tokens and cur_group is not None and cur_group.recent_messages:
-            cur_group.recent_messages.pop(0)
-            trimmed.append("group_msg:oldest")
-            tail, est_tokens = _build_and_count()
-        while est_tokens > max_tokens and cur_fuzzy_rel:
-            dropped_frel = cur_fuzzy_rel.pop()
-            trimmed.append(f"fuzzy_rel:{dropped_frel.id}")
-            tail, est_tokens = _build_and_count()
-        while est_tokens > max_tokens and cur_rel:
-            dropped_rel = cur_rel.pop()
-            trimmed.append(f"rel:{dropped_rel.id}")
-            tail, est_tokens = _build_and_count()
-        while est_tokens > max_tokens and cur_milestones:
-            dropped_ms = cur_milestones.pop()
-            trimmed.append(f"milestone:{dropped_ms.id}")
-            tail, est_tokens = _build_and_count()
-        while est_tokens > max_tokens and cur_profiles:
-            dropped_prof = cur_profiles.pop()
-            trimmed.append(f"profile:{dropped_prof.key}")
-            tail, est_tokens = _build_and_count()
+        for cat in self._resolved_trim_order():
+            while est_tokens > max_tokens:
+                label = _pop_category(cat)
+                if label is None:
+                    break
+                trimmed.append(label)
+                tail, est_tokens = _build_and_count()
+
         if est_tokens > max_tokens and fixed_tokens < max_tokens:
             # Final hard safety cap: truncate non-user-message prefix of tail while preserving <user_message>
             marker = "<user_message>"
             marker_idx = tail.rfind(marker)
             user_block = tail[marker_idx:] if marker_idx != -1 else tail
-            avail_tokens = max(0, max_tokens - fixed_tokens - estimate_tokens_cjk_v21(user_block) - 12)
+            avail_tokens = max(0, max_tokens - fixed_tokens - self._estimate_tokens(user_block) - 12)
             if marker_idx > 0 and avail_tokens > 0:
                 keep_chars = max(0, int(avail_tokens / 0.85))
                 # A hard cap must never strand user data inside an unclosed trusted tag.
@@ -567,8 +553,16 @@ class ContextOrchestrator:
                 tail = head.rstrip() + "\n…\n\n" + user_block
             else:
                 tail = user_block
-            est_tokens = fixed_tokens + estimate_tokens_cjk_v21(tail)
+            est_tokens = fixed_tokens + self._estimate_tokens(tail)
             trimmed.append("tail:hard_cap")
+
+        # Frozen Message 0 / rolling_summary stay intact; if history itself pushes over budget,
+        # evict oldest whole turns (user+assistant pairs) rather than exceeding max_total_tokens.
+        while est_tokens > max_tokens and history_groups:
+            dropped_turn, _ = history_groups.pop(0)
+            trimmed.append(f"history_turn:{dropped_turn}")
+            history_msgs, turn_ids, fixed_tokens = _prefix_and_history_tokens()
+            tail, est_tokens = _build_and_count()
 
         messages = [*frozen_prefix, *history_msgs, {"role": "user", "content": tail}]
         return AssembledPrompt(
@@ -581,6 +575,32 @@ class ContextOrchestrator:
             memories_used=len(cur_mem),
             trimmed_items=trimmed,
         )
+
+    def _resolved_trim_order(self) -> list[str]:
+        """Resolve trim order from SSOT truncation_priority (unknown/early_block_eviction ignored)."""
+        default_order = [
+            "tool_observation",
+            "episodic_memory",
+            "canon_story",
+            "style_exemplar",
+            "lorebook_low_priority",
+            "group_message",
+            "relationship",
+            "milestone",
+            "user_profile",
+        ]
+        order: list[str] = []
+        for raw in self._budget.truncation_priority:
+            cat = raw
+            if raw == "early_block_eviction":
+                # Frozen rolling_summary is never cut by routine truncation.
+                continue
+            if cat not in order and (cat in default_order or cat == "fuzzy_relationship"):
+                order.append(cat)
+        for cat in default_order:
+            if cat not in order:
+                order.append(cat)
+        return order
 
     def should_trigger_block_eviction(self, history: list[TurnMessage]) -> bool:
         distinct_turns = {m.turn_index for m in history if not m.aborted}
@@ -609,8 +629,14 @@ class ContextOrchestrator:
         evicted_range: str,
         current_date: str,
     ) -> list[dict[str, str]]:
+        speakers = {m.speaker_id for m in evicted_messages if m.role == "user"}
+        multi_speaker = len(speakers - {"default", ""}) >= 1 and len(speakers) > 1
         lines = [
-            f"[Turn {m.turn_index}] {'用户' if m.role == 'user' else card.name}：{strip_thought_tags(m.content)}"
+            (
+                f"[Turn {m.turn_index}] "
+                f"{'用户(' + m.speaker_id + ')' if multi_speaker and m.role == 'user' else ('用户' if m.role == 'user' else card.name)}"
+                f"：{strip_thought_tags(m.content)}"
+            )
             for m in evicted_messages
         ]
         prompt = self._eviction_template

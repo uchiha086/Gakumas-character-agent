@@ -337,6 +337,7 @@ class SQLiteSessionStore:
         self._writer = asyncio.Lock()
         self._batch_owner: asyncio.Task[Any] | None = None
         self._batch_session: str | None = None
+        self._savepoint_seq = 0
         self._cache_epoch = 0
         # Bounded LRU single-worker in-memory vector cache:
         # (char_id, session_id) -> (list[EpisodicMemory], normalized matrix (N, D) float32)
@@ -372,10 +373,25 @@ class SQLiteSessionStore:
 
     @asynccontextmanager
     async def batch_write(self, session_id: str) -> AsyncIterator[None]:
-        """Defer intermediate commits so multi-table post-turn updates commit atomically."""
+        """Defer intermediate commits so multi-table post-turn updates commit atomically.
+
+        Nested batches use a SAVEPOINT so a caught inner failure cannot commit partial inner writes.
+        """
         async with self._lock_for(session_id):
             if self._batch_owner is asyncio.current_task():
-                yield
+                if session_id != self._batch_session:
+                    raise RuntimeError("Cross-session write in memory batch")
+                conn = self._require_conn()
+                self._savepoint_seq += 1
+                sp = f"sp_batch_{self._savepoint_seq}"
+                await conn.execute(f"SAVEPOINT {sp}")
+                try:
+                    yield
+                    await conn.execute(f"RELEASE SAVEPOINT {sp}")
+                except BaseException:
+                    await conn.execute(f"ROLLBACK TO SAVEPOINT {sp}")
+                    await conn.execute(f"RELEASE SAVEPOINT {sp}")
+                    raise
                 return
             conn = self._require_conn()
             await conn.execute("BEGIN IMMEDIATE")
@@ -499,7 +515,7 @@ class SQLiteSessionStore:
                     now_iso,
                 ),
             )
-            await conn.commit()
+            await self._maybe_commit(sid)
         return SessionSummary(
             session_id=sid,
             character_id=initial_state.character_id,
@@ -548,7 +564,7 @@ class SQLiteSessionStore:
             await conn.execute("DELETE FROM episodic_memories WHERE session_id = ?", (session_id,))
             await conn.execute("DELETE FROM episodic_fts WHERE session_id = ?", (session_id,))
             cur = await conn.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
-            await conn.commit()
+            await self._maybe_commit(session_id)
             deleted = cur.rowcount > 0
         if deleted:
             self._locks.pop(session_id, None)
@@ -643,7 +659,7 @@ class SQLiteSessionStore:
     ) -> None:
         async with self._lock_for(session_id):
             await self._insert_messages(session_id, turn_index, user_content, assistant_content, aborted)
-            await self._require_conn().commit()
+            await self._maybe_commit(session_id)
 
     async def _insert_messages(self, sid: str, turn: int, user: str, assistant: str, aborted: bool,
                                speaker_id: str = "default") -> None:
@@ -658,7 +674,7 @@ class SQLiteSessionStore:
     async def save_trace(self, trace: TurnTrace) -> None:
         async with self._lock_for(trace.session_id):
             await self._insert_trace(trace)
-            await self._require_conn().commit()
+            await self._maybe_commit(trace.session_id)
 
     async def _insert_trace(self, trace: TurnTrace) -> None:
         await self._require_conn().execute(
@@ -669,15 +685,48 @@ class SQLiteSessionStore:
         )
 
     async def commit_turn(
-        self, trace: TurnTrace, assistant_content: str, sync_fields: dict[str, Any]
+        self,
+        trace: TurnTrace,
+        assistant_content: str,
+        sync_fields: dict[str, Any],
+        *,
+        base_snapshot: dict[str, Any] | None = None,
     ) -> None:
+        """Commit turn atomically with optimistic turn check and optional base-snapshot merge.
+
+        When base_snapshot is given, fields that a background async analyzer changed since the
+        turn started (mood, next_turn_anchor) are not overwritten with stale values.
+        """
         async with self._lock_for(trace.session_id):
+            conn = self._require_conn()
+            cur = await conn.execute(
+                "SELECT turn_count, mood, next_turn_anchor FROM session_states WHERE session_id = ?",
+                (trace.session_id,),
+            )
+            row = await cur.fetchone()
+            await cur.close()
+            if row is None:
+                raise SessionNotFoundError(f"Session '{trace.session_id}' not found.")
+            if int(row["turn_count"]) != trace.turn_index - 1:
+                raise SessionConflictError(
+                    f"轮次冲突：当前 turn_count={row['turn_count']}，拒绝提交 turn_index={trace.turn_index}"
+                )
+            fields = dict(sync_fields)
+            if base_snapshot is not None:
+                if "mood" in fields and row["mood"] != base_snapshot.get("mood"):
+                    fields.pop("mood", None)
+                anchor_touched = (
+                    "next_turn_anchor" in fields or "next_turn_anchor_for_turn" in fields
+                )
+                if anchor_touched and row["next_turn_anchor"] != base_snapshot.get("next_turn_anchor"):
+                    fields.pop("next_turn_anchor", None)
+                    fields.pop("next_turn_anchor_for_turn", None)
             await self._insert_messages(trace.session_id, trace.turn_index, trace.user_input,
                                         assistant_content, trace.aborted,
                                         trace.group_context.memory_owner if trace.group_context else "default")
-            await self._write_state(trace.session_id, sync_fields)
+            await self._write_state(trace.session_id, fields)
             await self._insert_trace(trace)
-            await self._require_conn().commit()
+            await self._maybe_commit(trace.session_id)
 
     async def get_traces(
         self,
@@ -848,7 +897,7 @@ class SQLiteSessionStore:
                     "UPDATE session_states SET state_version = state_version + 1, turn_count = ?, updated_at = ? WHERE session_id = ?",
                     (target_turn, now_iso, session_id),
                 )
-            await conn.commit()
+            await self._maybe_commit(session_id)
         self._invalidate_vec_cache(None, session_id)
         return await self.get_state(session_id)
 

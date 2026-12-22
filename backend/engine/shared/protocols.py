@@ -299,7 +299,12 @@ class SessionStoreProtocol(Protocol):
     async def save_trace(self, trace: TurnTrace) -> None: ...
 
     async def commit_turn(
-        self, trace: TurnTrace, assistant_content: str, sync_fields: dict[str, Any]
+        self,
+        trace: TurnTrace,
+        assistant_content: str,
+        sync_fields: dict[str, Any],
+        *,
+        base_snapshot: dict[str, Any] | None = None,
     ) -> None: ...
 
     async def get_traces(

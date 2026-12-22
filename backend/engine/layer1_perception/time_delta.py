@@ -6,22 +6,16 @@ commits them atomically to SQLite even when a turn triggers `low_info_skip`.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone, tzinfo
+from datetime import datetime, timezone, tzinfo
 from typing import Any
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from backend.engine.shared.config import TemporalHookConfig
+from backend.engine.shared.dates import resolve_timezone, to_local_time
 from backend.engine.shared.models import CharacterCard, CharacterState, TimeDeltaInfo, utc_now
 
 
 def _resolve_tz(tz_name: str) -> tzinfo:
-    try:
-        return ZoneInfo(tz_name)
-    except (ZoneInfoNotFoundError, KeyError, ValueError):
-        # Safe Windows fallback when tzdata package is unavailable
-        if tz_name == "Asia/Shanghai":
-            return timezone(timedelta(hours=8))
-        return timezone.utc
+    return resolve_timezone(tz_name)
 
 
 class TimeDeltaHook:
@@ -34,9 +28,7 @@ class TimeDeltaHook:
         self._tz = _resolve_tz(config.timezone)
 
     def local_time(self, instant: datetime) -> datetime:
-        if instant.tzinfo is None:
-            instant = instant.replace(tzinfo=timezone.utc)
-        return instant.astimezone(self._tz)
+        return to_local_time(instant, self._tz)
 
     def _map_gap_bucket(self, elapsed_minutes: float) -> str:
         buckets = self._config.gap_buckets_minutes

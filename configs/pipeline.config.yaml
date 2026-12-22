@@ -114,10 +114,16 @@ temporal_hook:
 context_budget:
   max_total_tokens: 6000
   token_estimator: "cjk_0.85_en_0.35"    # Phase 0A Spike 实测 actual/est = 0.903（约 10% 安全保守裕度）
-  truncation_priority:
+  truncation_priority:                   # 常规裁剪顺序 SSOT（冻结 rolling_summary 永不裁剪；全部裁完仍超预算才裁最旧历史整轮）
+    - "tool_observation"
     - "episodic_memory"
+    - "canon_story"
+    - "style_exemplar"
     - "lorebook_low_priority"
-    - "early_block_eviction"             # 移除冻结 rolling_summary，避免单轮裁剪击穿 Message 1 缓存
+    - "group_message"
+    - "relationship"
+    - "milestone"
+    - "user_profile"
   short_term_window_high_watermark: 16   # Block Eviction 高水位线（替代逐轮滑窗保缓存）
   evict_batch_turns: 8                   # 触发时一次批量压入滚动摘要的轮数
   memory_scope_default: "session"        # session | character_global

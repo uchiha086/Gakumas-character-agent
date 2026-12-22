@@ -11,10 +11,13 @@ Runs:
 from __future__ import annotations
 
 import argparse
+import importlib.util
+import os
 import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -37,6 +40,31 @@ def _configure_utf8_stdio() -> None:
         sys.stderr.reconfigure(encoding="utf-8")
 
 
+def _clean_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Strip IPv6 brackets in NO_PROXY entries (e.g. [::1] -> ::1) that break httpx URLPattern."""
+    env = dict(base if base is not None else os.environ)
+    for key in ("NO_PROXY", "no_proxy"):
+        if key not in env:
+            continue
+        tokens: list[str] = []
+        for raw in env[key].split(","):
+            item = raw.strip()
+            if item.startswith("[") and item.endswith("]"):
+                item = item[1:-1].strip()
+            if item and item not in tokens:
+                tokens.append(item)
+        env[key] = ",".join(tokens)
+    return env
+
+
+def _tool_cmd(tool: str) -> list[str] | None:
+    """Prefer current interpreter's module; fall back to PATH binary from another env."""
+    if importlib.util.find_spec(tool) is not None:
+        return [sys.executable, "-m", tool]
+    found = shutil.which(tool)
+    return [found] if found else None
+
+
 def _run_step(name: str, cmd: list[str]) -> CheckResult:
     start = time.perf_counter()
     proc = subprocess.run(
@@ -46,6 +74,7 @@ def _run_step(name: str, cmd: list[str]) -> CheckResult:
         text=True,
         encoding="utf-8",
         errors="replace",
+        env=_clean_env(),
     )
     elapsed_ms = int((time.perf_counter() - start) * 1000)
     if proc.returncode == 0:
@@ -90,19 +119,20 @@ def main() -> int:
             )
         )
     else:
-        tool_cmds = [
-            ("Ruff Lint", "ruff", ["ruff", "check", "backend", "scripts", "evals"]),
-            ("Mypy Typecheck", "mypy", ["mypy", "backend", "scripts", "evals"]),
-            ("Pytest Unit Tests", "pytest", ["pytest"]),
+        tool_specs = [
+            ("Ruff Lint", "ruff", ["check", "backend", "scripts", "evals"]),
+            ("Mypy Typecheck", "mypy", ["backend", "scripts", "evals"]),
+            ("Pytest Unit Tests", "pytest", []),
         ]
-        for label, binary, cmd in tool_cmds:
-            if shutil.which(binary) is None:
+        for label, binary, extra_args in tool_specs:
+            base_cmd = _tool_cmd(binary)
+            if base_cmd is None:
                 if args.strict_tools:
                     results.append(CheckResult(label, "FAIL", 0, f"{binary} not installed"))
                 else:
                     results.append(CheckResult(label, "SKIP", 0, f"{binary} not installed"))
             else:
-                results.append(_run_step(label, cmd))
+                results.append(_run_step(label, [*base_cmd, *extra_args]))
 
     print("\n### Local Gate Summary")
     print("| Check | Status | Time | Detail |")

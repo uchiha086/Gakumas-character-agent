@@ -24,7 +24,7 @@ Lower layers must never import higher layers:
 1. `shared` (rank 0) — Protocols, DTOs, config models, error types.
 2. `layer1_perception` (rank 1) — `PreGate`, local clock + mood decay, group willingness and routing. No runtime location, activity or schedule. Phatic turns skip vectors, rewrite and external lookup.
 3. `layer2_context_rag` (rank 2) — `LorebookRetriever` (stage/flag-gated, per-character `jieba.Tokenizer()`), `EpisodicMemoryRetriever` (FTS5 + BGE + pure-cosine admission + RRF), read-only `CanonStoryRetriever` (canon episode semantic RAG), `ContextOrchestrator` (prefix-cache array + Block Eviction).
-4. `layer3_agent_loop` (rank 3) — `fast_path` / `deep_inline`, single generation by default. Optional voice rewrite keeps acting guidance exclusive to Stage 2.
+4. `layer3_agent_loop` (rank 3) — `fast_path` / `deep_inline`, single generation by default. Optional voice rewrite keeps acting guidance exclusive to Stage 2. L3+L4 streaming/gate/rewrite stage lives in `engine/dialogue_pipeline.py` (composition root); post-turn job in `layer4_post_gate/post_turn_job.py`.
 5. `layer4_post_gate` (rank 4) — Streaming buffer gate (strip unexpected `<thought>` in `fast_path`; `message_replace` text-only), asymmetric `StateTransitionGate` (with demotion hysteresis), unified async `PostTurnAnalyzer` (`max_tokens: 1000`, 2-3 turns context, `flag_updates`).
 
 Boundary rules (enforced by `scripts/check_architecture.py` via AST once `backend/` exists):

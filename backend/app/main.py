@@ -176,6 +176,23 @@ def _load_all_jieba_terms(
         tokenizer.load_character_terms(card.id, terms)
 
 
+def normalize_no_proxy_env(environ: dict[str, str] | None = None) -> None:
+    """Strip brackets from bracketed IPv6 NO_PROXY entries (e.g. [::1] -> ::1) for httpx clients."""
+    env = os.environ if environ is None else environ
+    for key in ("NO_PROXY", "no_proxy"):
+        raw = env.get(key)
+        if not raw:
+            continue
+        tokens: list[str] = []
+        for part in raw.split(","):
+            item = part.strip()
+            if item.startswith("[") and item.endswith("]"):
+                item = item[1:-1].strip()
+            if item and item not in tokens:
+                tokens.append(item)
+        env[key] = ",".join(tokens)
+
+
 def create_app(
     *,
     root: Path = REPO_ROOT,
@@ -188,6 +205,7 @@ def create_app(
     pipeline_overrides: dict[str, Any] | None = None,
 ) -> FastAPI:
     load_dotenv_file(root)
+    normalize_no_proxy_env()
     assets = FileSystemAssetProvider(root, pipeline_overrides=pipeline_overrides)
     cfg = assets.get_config()
     tokenizer = PerCharacterJiebaTokenizer()
@@ -329,9 +347,9 @@ def create_app(
     async def delete_session(session_id: str) -> dict[str, Any]:
         try:
             with orchestrator.reserve_session(session_id):
-                await orchestrator.async_queue.drain_session(session_id)
+                await orchestrator.drain_session_jobs(session_id)
                 deleted = await store.delete_session(session_id)
-                await orchestrator.async_queue.retire(session_id)
+                await orchestrator.retire_session_jobs(session_id)
         except (SessionConflictError, asyncio.TimeoutError) as exc:
             raise HTTPException(409, detail="会话正在处理其他操作") from exc
         if not deleted:
@@ -345,11 +363,13 @@ def create_app(
         except SessionNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-        if orchestrator.is_session_active(req.session_id):
+        try:
+            orchestrator.acquire_session(req.session_id)
+        except SessionConflictError as exc:
             raise HTTPException(
                 status_code=409,
                 detail=f"Session '{req.session_id}' already has an active turn.",
-            )
+            ) from exc
 
         disconnected = asyncio.Event()
 
@@ -360,6 +380,7 @@ def create_app(
                     user_input=req.user_input,
                     disconnected=disconnected,
                     group_context=req.group_context,
+                    pre_reserved=True,
                 ):
                     if req.incremental_bubbles and evt.event in ("token", "bubbles"):
                         continue
@@ -370,6 +391,8 @@ def create_app(
                 yield _format_sse("error", {"code": "conflict", "message": str(exc)})
             except Exception as exc:
                 yield _format_sse("error", {"code": "internal_error", "message": str(exc)})
+            finally:
+                orchestrator.release_session(req.session_id)
 
         return TurnResponse(event_gen(), disconnected)
 
@@ -392,8 +415,8 @@ def create_app(
             last_id = int(last_event_id_header)
 
         async def event_gen() -> AsyncIterator[str]:
-            missed = orchestrator.async_queue.get_events_since(session_id, last_id)
-            sub = orchestrator.async_queue.subscribe(session_id)
+            missed = orchestrator.get_session_events_since(session_id, last_id)
+            sub = orchestrator.subscribe_session_events(session_id)
             try:
                 for evt in missed:
                     yield _format_sse(evt.event, evt.data, event_id=evt.event_id)
@@ -411,7 +434,7 @@ def create_app(
             except (asyncio.TimeoutError, asyncio.CancelledError):
                 return
             finally:
-                orchestrator.async_queue.unsubscribe(session_id, sub)
+                orchestrator.unsubscribe_session_events(session_id, sub)
 
         return StreamingResponse(event_gen(), media_type="text/event-stream")
 
@@ -422,18 +445,20 @@ def create_app(
         except SessionNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-        if orchestrator.is_session_active(session_id):
+        try:
+            orchestrator.acquire_session(session_id)
+        except SessionConflictError as exc:
             raise HTTPException(
                 status_code=409,
                 detail=f"Session '{session_id}' already has an active turn.",
-            )
+            ) from exc
 
         disconnected = asyncio.Event()
 
         async def event_gen() -> AsyncIterator[str]:
             try:
                 async for evt in orchestrator.regenerate_last_turn(
-                    session_id=session_id, disconnected=disconnected,
+                    session_id=session_id, disconnected=disconnected, pre_reserved=True,
                 ):
                     if incremental_bubbles and evt.event in ("token", "bubbles"):
                         continue
@@ -442,6 +467,8 @@ def create_app(
                     yield _format_sse(evt.event, evt.data)
             except (SessionConflictError, asyncio.TimeoutError) as exc:
                 yield _format_sse("error", {"code": "conflict", "message": str(exc)})
+            finally:
+                orchestrator.release_session(session_id)
 
         return TurnResponse(event_gen(), disconnected)
 
@@ -469,7 +496,7 @@ def create_app(
     async def patch_state(session_id: str, req: PatchStateRequest) -> dict[str, Any]:
         try:
             with orchestrator.reserve_session(session_id):
-                await orchestrator.async_queue.drain_session(session_id)
+                await orchestrator.drain_session_jobs(session_id)
                 updates = req.updates.model_dump(exclude_unset=True)
                 if "scene" in updates or "expression" in updates:
                     current = await store.get_state(session_id)
@@ -561,10 +588,9 @@ def create_app(
     @app.post("/api/config/reload")
     async def reload_config() -> dict[str, Any]:
         async with reload_lock:
+            timeout_s = assets.get_config().pipeline.async_post_processing.graceful_shutdown_timeout_seconds
             try:
-                await orchestrator.async_queue.drain_all(
-                    cfg.pipeline.async_post_processing.graceful_shutdown_timeout_seconds
-                )
+                await orchestrator.drain_all_jobs(timeout_s)
             except asyncio.TimeoutError as exc:
                 raise HTTPException(409, detail="后台任务尚未排空") from exc
             # No await between checking readers and swapping assets on the single event loop.
@@ -590,4 +616,10 @@ def create_app(
     return app
 
 
-app = create_app()
+def __getattr__(name: str) -> Any:
+    """Lazily build the default ASGI app for uvicorn without side effects on module import."""
+    if name == "app":
+        instance = create_app()
+        globals()["app"] = instance
+        return instance
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

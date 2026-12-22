@@ -18,15 +18,13 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from backend.engine.layer1_perception.time_delta import TimeDeltaHook
-from backend.engine.layer2_context_rag.context_orchestrator import strip_thought_tags
 from backend.engine.layer4_post_gate.memory_evidence import ground_analysis
-from backend.engine.layer4_post_gate.streaming_gate import (
+from backend.engine.layer4_post_gate.state_transition_gate import (
     StateTransitionGate,
     validate_profile_slot,
 )
 from backend.engine.shared.config import RuntimeConfig
-from backend.engine.shared.dates import resolved_dates
+from backend.engine.shared.dates import resolved_dates, to_local_time
 from backend.engine.shared.models import (
     CharacterCard,
     CharacterState,
@@ -44,6 +42,7 @@ from backend.engine.shared.protocols import (
     MemoryStoreProtocol,
     SessionStoreProtocol,
 )
+from backend.engine.shared.text_utils import strip_thought_tags
 
 
 def _derive_allowed_flags(config: RuntimeConfig, lorebook: Lorebook) -> set[str]:
@@ -91,6 +90,9 @@ class PostTurnAnalyzer:
         self._mem = memory_store
         self._embed = embedding_provider
         self._state_gate = StateTransitionGate(config)
+
+    def _timezone(self) -> str:
+        return self._config.pipeline.temporal_hook.timezone
 
     def update_config(self, config: RuntimeConfig, prompt_template: str) -> None:
         self._config = config
@@ -175,7 +177,7 @@ class PostTurnAnalyzer:
         speaker_id: str = "default",
         speaker_name: str = "",
     ) -> dict[str, Any]:
-        current = TimeDeltaHook(self._config.pipeline.temporal_hook).local_time(now or utc_now())
+        current = to_local_time(now or utc_now(), self._timezone())
         current_date = current.strftime("%Y-%m-%d")
         cfg = self._config
         state = await self._store.get_state(session_id)
@@ -426,9 +428,19 @@ class PostTurnAnalyzer:
             col_updates["mood"] = analysis.state_proposal.mood
         if applied_flags:
             col_updates["custom_flags"] = new_flags
-        if analysis.ooc_review.next_turn_anchor.strip():
-            col_updates["next_turn_anchor"] = analysis.ooc_review.next_turn_anchor.strip()[:120]
-            col_updates["next_turn_anchor_for_turn"] = turn_index + 1
+        anchor_text = analysis.ooc_review.next_turn_anchor.strip()
+        if anchor_text and speaker_id == "default":
+            anchor_for = turn_index + 1
+            # Skip anchors whose target turn (plus 1-turn grace) has already passed, and never
+            # overwrite a newer anchor targeting a later turn.
+            too_late = state.turn_count > anchor_for
+            newer_exists = (
+                state.next_turn_anchor_for_turn is not None
+                and state.next_turn_anchor_for_turn > anchor_for
+            )
+            if not too_late and not newer_exists:
+                col_updates["next_turn_anchor"] = anchor_text[:120]
+                col_updates["next_turn_anchor_for_turn"] = anchor_for
 
         await self._store.update_state_columns(session_id, col_updates)
 

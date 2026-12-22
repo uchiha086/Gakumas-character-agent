@@ -62,7 +62,6 @@ def main() -> None:
                     "group_context": {"mode":"group", "speaker_id":speaker, "speaker_name":name,
                                       "mentioned_bot":mentioned, "recent_messages":list(recent)},
                 }
-                recent.append({"speaker_id":speaker,"speaker_name":name,"content":text})
                 parts: list[str] = []
                 completed = False
                 with client.stream("POST", "/api/chat/stream", json=body) as response:
@@ -83,6 +82,8 @@ def main() -> None:
                                 completed = not data["aborted"]
                 # Platform sends cannot be retracted: wait for the final replacement gate.
                 if completed:
+                    # Only mirror committed turns into local context; skips/errors stay uncommitted.
+                    recent.append({"speaker_id":speaker,"speaker_name":name,"content":text})
                     for part in parts:
                         action = {"action":"send_group_msg", "params":{
                             "group_id":group, "message":part, "auto_escape":True,

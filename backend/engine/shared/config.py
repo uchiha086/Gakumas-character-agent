@@ -240,7 +240,17 @@ class ContextBudgetConfig(BaseModel):
     max_total_tokens: int = 6000
     token_estimator: str = "cjk_0.85_en_0.35"
     truncation_priority: list[str] = Field(
-        default_factory=lambda: ["episodic_memory", "lorebook_low_priority", "early_block_eviction"]
+        default_factory=lambda: [
+            "tool_observation",
+            "episodic_memory",
+            "canon_story",
+            "style_exemplar",
+            "lorebook_low_priority",
+            "group_message",
+            "relationship",
+            "milestone",
+            "user_profile",
+        ]
     )
     short_term_window_high_watermark: int = 16
     evict_batch_turns: int = 8
