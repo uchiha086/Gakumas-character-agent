@@ -128,6 +128,86 @@ def test_filter_canon_hits_for_relationship_query() -> None:
     assert [e.id for e in kept] == ["ep_rel"]
 
 
+def test_cjk_normalization_and_surname_fuzzy_fallback() -> None:
+    assets = FileSystemAssetProvider(REPO_ROOT)
+    card = assets.list_characters()[0]
+    state = assets.get_initial_state(card.id, "s_cjk")
+    retriever = RelationshipRetriever(RelationshipsBudgetConfig(enabled=True, max_entries=3))
+    pack = RelationshipsPack(
+        version="1.0.0",
+        character_id="test_char",
+        split_policy="train_only",
+        entries=[
+            RelationshipEntry(
+                id="rel_misuzu",
+                target_name="秦谷美铃",
+                aliases=["秦谷美铃", "美鈴"],  # traditional Kanji only!
+                affiliation="1年2组",
+                relation_type="不同班同学",
+                explicit_boundaries=["与主角不同班"],
+                priority=80,
+            ),
+            RelationshipEntry(
+                id="rel_saki",
+                target_name="花海咲季",
+                aliases=["花海咲季", "咲季"],
+                affiliation="1年1组",
+                relation_type="同班队友",
+                explicit_boundaries=["绝不叫她笨蛋"],
+                priority=90,
+            ),
+            RelationshipEntry(
+                id="rel_ume",
+                target_name="花海佑芽",
+                aliases=["花海佑芽", "佑芽"],
+                affiliation="1年2组",
+                relation_type="不同班同学",
+                explicit_boundaries=["与主角不同班"],
+                priority=85,
+            ),
+            RelationshipEntry(
+                id="rel_shion",
+                target_name="白草四音",
+                aliases=["白草四音", "四音"],
+                affiliation="极月学园",
+                relation_type="对手",
+                explicit_boundaries=["不同校"],
+                priority=70,
+            ),
+            RelationshipEntry(
+                id="rel_tsukika",
+                target_name="白草月花",
+                aliases=["白草月花", "月花"],
+                affiliation="961事务所",
+                relation_type="对手",
+                explicit_boundaries=["不同事务所"],
+                priority=65,
+            ),
+        ],
+    )
+
+    # Simplified "美铃" matches Traditional alias "美鈴"
+    exact_m, fuzzy_m = retriever.retrieve_with_hints(
+        pack=pack, state=state, query="你和美铃是什么关系"
+    )
+    assert [e.id for e in exact_m] == ["rel_misuzu"]
+    assert fuzzy_m == []
+
+    # Homophone nickname "花海小鸡" falls back to 2-char surname fuzzy hits
+    exact_h, fuzzy_h = retriever.retrieve_with_hints(
+        pack=pack, state=state, query="你认识花海小鸡吗"
+    )
+    assert exact_h == []
+    assert [e.id for e in fuzzy_h] == ["rel_saki", "rel_ume"]
+
+    # Exact hit on "白草四音" does NOT pull in "白草月花" via shared surname
+    exact_b, fuzzy_b = retriever.retrieve_with_hints(
+        pack=pack, state=state, query="你和白草四音熟吗"
+    )
+    assert [e.id for e in exact_b] == ["rel_shion"]
+    assert fuzzy_b == []
+
+
 def test_prefix_cache_invariance_with_relationship_card() -> None:
     assets = FileSystemAssetProvider(REPO_ROOT)
     cfg = assets.get_config()
@@ -172,6 +252,54 @@ def test_prefix_cache_invariance_with_relationship_card() -> None:
     assert "[人物关系硬事实与边界" in p_rel.ephemeral_tail
     assert "主角不是学生会成员" in p_rel.ephemeral_tail
     assert "否定边界" in p_plain.messages[0]["content"]
+
+
+def test_group_social_posture_and_fuzzy_block_preserve_prefix_cache() -> None:
+    from backend.engine.shared.models import GroupContext
+
+    assets = FileSystemAssetProvider(REPO_ROOT)
+    cfg = assets.get_config()
+    card = assets.list_characters()[0]
+    state = assets.get_initial_state(card.id, "s_grp_posture")
+    ctx = ContextOrchestrator(
+        budget_config=cfg.pipeline.context_budget,
+        dialogue_template=assets.get_prompt_template("dialogue_generator"),
+        eviction_template=assets.get_prompt_template("block_eviction_summarizer"),
+    )
+    td = TimeDeltaInfo(elapsed_seconds=0, gap_bucket="continuous", local_time_of_day="afternoon")
+    rel = _sample_pack().entries[0]
+
+    p_dm = ctx.assemble(
+        card=card,
+        state=state,
+        history=[],
+        user_input="嗨",
+        time_delta=td,
+        time_delta_text="午后",
+        execution_path="fast_path",
+        lorebook_hits=[],
+        episodic_hits=[],
+        deflect_in_character=False,
+        next_turn_anchor="",
+    )
+    p_grp = ctx.assemble(
+        card=card,
+        state=state,
+        history=[],
+        user_input="你认识花海小鸡吗",
+        time_delta=td,
+        time_delta_text="午后",
+        execution_path="fast_path",
+        lorebook_hits=[],
+        episodic_hits=[],
+        fuzzy_relationship_hits=[rel],
+        group_context=GroupContext(mode="group", group_name="测试群", speaker_name="群友A"),
+        deflect_in_character=False,
+        next_turn_anchor="",
+    )
+    assert p_dm.system_prompt_hash == p_grp.system_prompt_hash
+    assert "群聊社交姿态" in p_grp.ephemeral_tail
+    assert "疑似提及的关联人物" in p_grp.ephemeral_tail
 
 
 def test_kotone_relationships_pack_invariants() -> None:

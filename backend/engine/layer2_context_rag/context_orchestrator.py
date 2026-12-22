@@ -206,6 +206,7 @@ class ContextOrchestrator:
         profile_slots: list[UserProfileSlot] | None = None,
         milestones: list[Milestone] | None = None,
         relationship_hits: list[RelationshipEntry] | None = None,
+        fuzzy_relationship_hits: list[RelationshipEntry] | None = None,
         canon_hits: list[CanonEpisode] | None = None,
         style_hits: list[StyleExemplar] | None = None,
         group_context: GroupContext | None = None,
@@ -256,6 +257,22 @@ class ContextOrchestrator:
                 + "\n".join(rel_lines)
                 + "\n\n"
             )
+        fuzzy_rel_section = ""
+        if fuzzy_relationship_hits:
+            flines: list[str] = []
+            for rel in fuzzy_relationship_hits:
+                bounds = "；".join(rel.explicit_boundaries) if rel.explicit_boundaries else "（无）"
+                flines.append(
+                    f"- 【{rel.target_name}】所属：{rel.affiliation}｜关系：{rel.relation_type}｜"
+                    f"相处氛围：{rel.attitude_and_vibe}\n"
+                    f"  否定边界：{bounds}"
+                )
+            fuzzy_rel_section = (
+                "[疑似提及的关联人物（用户可能打错字或用了外号，仅按真实态度自然核实或轻快吐槽，"
+                "严禁把两个角色拼成不存在的人名，严禁顺着外人贬低队友或乱起贬义外号）]\n"
+                + "\n".join(flines)
+                + "\n\n"
+            )
         canon_section = (
             "[原作过往剧情]\n"
             + "\n".join(f"- [{ep.title}] {ep.summary}" for ep in canon_hits)
@@ -288,6 +305,9 @@ class ContextOrchestrator:
             group_body = "\n".join(lines) if lines else "（暂无更早群消息）"
             group_section = (
                 f"[群聊模式与最近对话流（{grp_title}严禁混淆不同发言人）]\n"
+                "群聊社交姿态：公开群聊面向群友/粉丝，保持角色平时的亲和力与活泼接话感，"
+                "不要套用私聊初见的警惕防备或审问口吻（勿连环反问「你问这个干嘛/是不是听到了什么」）；"
+                "除非当前发言人明确是专属搭档/制作人，否则按普通群友自然互动。\n"
                 f"{group_body}\n\n"
             )
             spk = group_context.speaker_name or "群友"
@@ -311,6 +331,7 @@ class ContextOrchestrator:
             f"[用户画像槽位]\n{profile_block}\n\n"
             f"[重要羁绊里程碑]\n{milestone_block}\n\n"
             f"{rel_section}"
+            f"{fuzzy_rel_section}"
             f"[世界书条目]\n{lore_block}\n\n"
             f"{canon_section}"
             f"{style_section}"
@@ -342,6 +363,7 @@ class ContextOrchestrator:
         profile_slots: list[UserProfileSlot] | None = None,
         milestones: list[Milestone] | None = None,
         relationship_hits: list[RelationshipEntry] | None = None,
+        fuzzy_relationship_hits: list[RelationshipEntry] | None = None,
         canon_hits: list[CanonEpisode] | None = None,
         style_hits: list[StyleExemplar] | None = None,
         group_context: GroupContext | None = None,
@@ -397,6 +419,7 @@ class ContextOrchestrator:
                 profile_slots=profile_slots,
                 milestones=milestones,
                 relationship_hits=relationship_hits,
+                fuzzy_relationship_hits=fuzzy_relationship_hits,
                 canon_hits=cur_canon,
                 style_hits=cur_style,
                 group_context=group_context,
