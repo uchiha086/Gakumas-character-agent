@@ -19,6 +19,7 @@ from backend.engine.layer2_context_rag.canon_retriever import CanonStoryRetrieve
 from backend.engine.layer2_context_rag.context_orchestrator import (
     AssembledPrompt,
     ContextOrchestrator,
+    _render_cultural_voice_rule,
     strip_thought_tags,
 )
 from backend.engine.layer2_context_rag.episodic_retriever import HybridEpisodicRetriever
@@ -28,8 +29,10 @@ from backend.engine.layer2_context_rag.relationship_retriever import (
     filter_canon_hits_for_relationship_query,
 )
 from backend.engine.layer2_context_rag.style_retriever import StyleExemplarRetriever
+from backend.engine.layer2_context_rag.voice_guidance import VoiceGuidanceEngine
 from backend.engine.layer3_agent_loop.dialogue_runner import DialogueRunner
 from backend.engine.layer3_agent_loop.tool_planner import plan_tools
+from backend.engine.layer3_agent_loop.voice_rewriter import build_rewrite_messages
 from backend.engine.layer4_post_gate.bubble_splitter import split_reply_bubbles
 from backend.engine.layer4_post_gate.post_turn_analyzer import PostTurnAnalyzer
 from backend.engine.layer4_post_gate.session_queue import PerSessionAsyncQueue
@@ -60,6 +63,7 @@ from backend.engine.shared.models import (
     StyleHitTrace,
     TurnTrace,
     UserProfileSlot,
+    VoiceGuidancePlan,
     utc_now,
 )
 from backend.engine.shared.protocols import (
@@ -72,6 +76,7 @@ from backend.engine.shared.protocols import (
     SessionStoreProtocol,
     StyleExemplarStoreProtocol,
     ToolPlannerProtocol,
+    VoiceModelStoreProtocol,
 )
 
 _EXPR_PREFIX_RE = re.compile(r"^\[expr:([a-z_]+)\]\s*")
@@ -98,6 +103,8 @@ class TurnOrchestrator:
         embedding_provider: EmbeddingProviderProtocol | None = None,
         canon_store: CanonStoreProtocol | None = None,
         style_store: StyleExemplarStoreProtocol | None = None,
+        voice_store: VoiceModelStoreProtocol | None = None,
+        style_rewrite_override: bool | None = None,
         async_queue: PerSessionAsyncQueue | None = None,
     ) -> None:
         self._assets = assets
@@ -108,6 +115,8 @@ class TurnOrchestrator:
         self._embed = embedding_provider
         self._canon_store = canon_store
         self._style_store = style_store
+        self._voice_store = voice_store
+        self._style_rewrite_override = style_rewrite_override
         self.async_queue = async_queue or PerSessionAsyncQueue()
         self._active_sessions: set[str] = set()
 
@@ -134,6 +143,15 @@ class TurnOrchestrator:
                 embedding_provider=embedding_provider,
             )
             if style_store is not None
+            else None
+        )
+        self._voice_guidance: VoiceGuidanceEngine | None = (
+            VoiceGuidanceEngine(
+                config=cfg.pipeline.context_budget.voice_guidance,
+                voice_store=voice_store,
+                embedding_provider=embedding_provider,
+            )
+            if voice_store is not None
             else None
         )
         self._context = ContextOrchestrator(
@@ -176,6 +194,8 @@ class TurnOrchestrator:
             self._canon_retriever.update_config(cfg.pipeline.context_budget.canon_story_rag)
         if self._style_retriever is not None:
             self._style_retriever.update_config(cfg.pipeline.context_budget.style_exemplar_rag)
+        if self._voice_guidance is not None:
+            self._voice_guidance.update_config(cfg.pipeline.context_budget.voice_guidance)
         self._context.update_config(
             budget_config=cfg.pipeline.context_budget,
             dialogue_template=self._assets.get_prompt_template("dialogue_generator"),
@@ -392,10 +412,16 @@ class TurnOrchestrator:
             and not pre_res.deflect_in_character
             and route.intent != "meta_attack"
         )
+        want_voice = (
+            self._voice_guidance is not None
+            and cfg.pipeline.context_budget.voice_guidance.enabled
+            and not pre_res.deflect_in_character
+            and route.intent != "meta_attack"
+        )
         if (
             query_vector is None
             and self._embed is not None
-            and (route.need_episodic_rag or want_canon or want_style)
+            and (route.need_episodic_rag or want_canon or want_style or want_voice)
         ):
             query_vector = await self._embed.embed_query(query)
 
@@ -448,6 +474,20 @@ class TurnOrchestrator:
             )
             rag_metrics.style_exemplar_hits = style_hit_traces
 
+        # Corpus-learned Voice & Pragmatics Guidance Plan (reuses same query_vector!)
+        voice_plan: VoiceGuidancePlan | None = None
+        if want_voice and self._voice_guidance is not None:
+            voice_plan = await self._voice_guidance.plan_turn(
+                character_id=card.id,
+                state=working_state,
+                query=query,
+                group_context=group_context,
+                relationship_hits=[*rel_hits, *fuzzy_rel_hits],
+                precomputed_query_vector=query_vector,
+            )
+            if voice_plan is not None:
+                rag_metrics.voice_policy_id = voice_plan.policy.id
+
         # Consume-Once next_turn_anchor check
         active_anchor = ""
         anchor_consumed = False
@@ -472,7 +512,7 @@ class TurnOrchestrator:
                 lorebook_hits=lore_hits, episodic_hits=episodic_hits, canon_hits=canon_hits,
                 relationship_hits=rel_hits,
                 fuzzy_relationship_hits=fuzzy_rel_hits,
-                style_hits=style_hits, group_context=group_context,
+                style_hits=style_hits, voice_plan=voice_plan, group_context=group_context,
                 speaker_policy=speaker_policy,
                 max_recent_group_messages=cfg.pipeline.group_chat.max_recent_group_messages,
                 deflect_in_character=pre_res.deflect_in_character or route.intent == "meta_attack",
@@ -540,13 +580,27 @@ class TurnOrchestrator:
             if observations:
                 assembled = assemble()
 
+        vg_cfg = cfg.pipeline.context_budget.voice_guidance
+        rewrite_enabled = (
+            self._style_rewrite_override
+            if self._style_rewrite_override is not None
+            else vg_cfg.style_rewrite_enabled
+        )
+        do_two_stage = (
+            voice_plan is not None
+            and rewrite_enabled
+            and not pre_res.deflect_in_character
+            and route.intent != "meta_attack"
+        )
+        stage1_clean_for_rewrite = False
+
         while attempt <= max_retries:
             if attempt > 0:
                 assembled = assemble(retry_feedback)
 
             gate = StreamingBufferGate(
                 config=cfg, card=card, execution_path=route.execution_path,
-                hold_until_finish=route.intent == "meta_attack",
+                hold_until_finish=(route.intent == "meta_attack" or do_two_stage),
             )
             emitted_any_token = False
             try:
@@ -566,21 +620,22 @@ class TurnOrchestrator:
                         raw_ttft_ms = now_ms
                     events = gate.feed(chunk.delta)
                     for ge in events:
-                        if ge.event == "token":
+                        if ge.event == "token" and not do_two_stage:
                             if not emitted_any_token:
                                 visible_ttft_ms = now_ms
                                 emitted_any_token = True
                             yield StreamEvent(event="token", data=ge.data)
                         elif ge.event == "expression":
                             final_expr = str(ge.data.get("expression", "neutral"))
-                            yield StreamEvent(
-                                event="expression",
-                                data={
-                                    **ge.data,
-                                    "mood": working_state.mood,
-                                    "time_delta": td_info.model_dump(mode="json"),
-                                },
-                            )
+                            if not do_two_stage:
+                                yield StreamEvent(
+                                    event="expression",
+                                    data={
+                                        **ge.data,
+                                        "mood": working_state.mood,
+                                        "time_delta": td_info.model_dump(mode="json"),
+                                    },
+                                )
                         elif ge.event == "thought_complete":
                             inner_thought = str(ge.data.get("thought", ""))
                             yield StreamEvent(event="thought_complete", data=ge.data)
@@ -665,6 +720,20 @@ class TurnOrchestrator:
                 yield StreamEvent(event="token", data={"delta": final_body})
                 break
 
+            if do_two_stage:
+                for fe in finish_events:
+                    if fe.event == "expression":
+                        final_expr = str(fe.data.get("expression", "neutral"))
+                    elif fe.event == "thought_complete":
+                        yield StreamEvent(event="thought_complete", data=fe.data)
+                if res.violations:
+                    violations.extend(res.violations)
+                final_body = res.replaced_output if res.replaced_output is not None else res.flushed_body
+                stage1_clean_for_rewrite = bool(
+                    final_body.strip() and len(final_body.strip()) >= vg_cfg.skip_rewrite_under_chars
+                )
+                break
+
             for fe in finish_events:
                 if fe.event == "token":
                     if not emitted_any_token:
@@ -689,6 +758,130 @@ class TurnOrchestrator:
                 violations.extend(res.violations)
             final_body = res.replaced_output if res.replaced_output is not None else res.flushed_body
             break
+
+        # Option B Stage 2: Pure-Acting Style Rewrite (zero lore legalism, lossless fallback to Stage 1)
+        if do_two_stage and not aborted and not used_fallback and not used_moderation_fallback and final_body.strip():
+            brain_expr = final_expr
+            brain_draft = final_body
+            rewritten_ok = False
+            if stage1_clean_for_rewrite and voice_plan is not None:
+                rewrite_tpl = self._assets.get_prompt_template("voice_rewriter")
+                rewrite_msgs = build_rewrite_messages(
+                    template=rewrite_tpl,
+                    card=card,
+                    cultural_voice_rule=_render_cultural_voice_rule(card),
+                    plan=voice_plan,
+                    user_input=pre_res.sanitized_input,
+                    brain_draft=brain_draft,
+                    brain_expr=brain_expr,
+                    group_context=group_context,
+                )
+                rw_gate = StreamingBufferGate(
+                    config=cfg, card=card, execution_path="fast_path", hold_until_finish=False
+                )
+                rw_emitted_any = False
+                rw_expr = brain_expr
+                rw_events_buf: list[StreamEvent] = []
+                try:
+                    rw_sampling: dict[str, Any] = {
+                        "temperature": vg_cfg.rewrite_temperature,
+                        "top_p": cfg.pipeline.sampling.dialogue_generator.top_p,
+                        "frequency_penalty": cfg.pipeline.sampling.dialogue_generator.frequency_penalty,
+                        "presence_penalty": cfg.pipeline.sampling.dialogue_generator.presence_penalty,
+                        "max_tokens": vg_cfg.rewrite_max_tokens,
+                    }
+                    async for rw_chunk in self._llm.stream_chat(
+                        messages=rewrite_msgs,
+                        model=cfg.pipeline.models.dialogue_generator,
+                        sampling=rw_sampling,
+                        timeout_seconds=vg_cfg.rewrite_timeout_seconds,
+                    ):
+                        if disconnected is not None and disconnected.is_set():
+                            aborted = True
+                            break
+                        if not rw_chunk.delta:
+                            continue
+                        evs = rw_gate.feed(rw_chunk.delta)
+                        for ge in evs:
+                            if ge.event == "expression":
+                                rw_expr = str(ge.data.get("expression", brain_expr))
+                                rw_events_buf.append(
+                                    StreamEvent(
+                                        event="expression",
+                                        data={
+                                            **ge.data,
+                                            "mood": working_state.mood,
+                                            "time_delta": td_info.model_dump(mode="json"),
+                                        },
+                                    )
+                                )
+                            elif ge.event == "token":
+                                if not rw_emitted_any:
+                                    visible_ttft_ms = max(1, int((time.perf_counter() - t_start) * 1000))
+                                    rw_emitted_any = True
+                                rw_events_buf.append(StreamEvent(event="token", data=ge.data))
+                        if rw_gate.result.aborted_before_flush:
+                            break
+                    if not aborted and not rw_gate.result.aborted_before_flush:
+                        rw_fin, rw_res = rw_gate.finish()
+                        for fe in rw_fin:
+                            if fe.event == "expression":
+                                rw_expr = str(fe.data.get("expression", rw_expr))
+                                rw_events_buf.append(
+                                    StreamEvent(
+                                        event="expression",
+                                        data={
+                                            **fe.data,
+                                            "mood": working_state.mood,
+                                            "time_delta": td_info.model_dump(mode="json"),
+                                        },
+                                    )
+                                )
+                            elif fe.event == "token":
+                                if not rw_emitted_any:
+                                    visible_ttft_ms = max(1, int((time.perf_counter() - t_start) * 1000))
+                                    rw_emitted_any = True
+                                rw_events_buf.append(StreamEvent(event="token", data=fe.data))
+                            elif fe.event == "message_replace":
+                                rw_events_buf.append(StreamEvent(event="message_replace", data=fe.data))
+                        rw_body = (
+                            rw_res.replaced_output
+                            if rw_res.replaced_output is not None
+                            else rw_res.flushed_body
+                        ).strip()
+                        if rw_body and not rw_res.post_flush_violation:
+                            final_expr = rw_expr
+                            final_body = rw_body
+                            last_gate_metrics = StreamingGateMetrics(
+                                thought_chars=len(inner_thought),
+                                expr_parsed=rw_res.expr_parsed,
+                                expr_fallback_used=rw_res.expr_fallback_used,
+                                buffered_body_chars=rw_res.buffered_body_chars,
+                                flushed_clean=True,
+                                aborted_and_retried=last_gate_metrics.aborted_and_retried,
+                            )
+                            for se in rw_events_buf:
+                                yield se
+                            rewritten_ok = True
+                            rag_metrics.style_rewritten = True
+                except Exception:
+                    rewritten_ok = False
+
+            if not rewritten_ok and not aborted:
+                # Lossless fallback to Stage 1 validated brain draft
+                final_expr = brain_expr
+                final_body = brain_draft
+                yield StreamEvent(
+                    event="expression",
+                    data={
+                        "expression": final_expr,
+                        "mood": working_state.mood,
+                        "time_delta": td_info.model_dump(mode="json"),
+                        "fallback_used": False,
+                    },
+                )
+                visible_ttft_ms = max(1, int((time.perf_counter() - t_start) * 1000))
+                yield StreamEvent(event="token", data={"delta": final_body})
 
         l3_l4_ms = int((time.perf_counter() - t_l3) * 1000)
         output_bubbles = split_reply_bubbles(final_body, cfg.pipeline.output_bubbles)

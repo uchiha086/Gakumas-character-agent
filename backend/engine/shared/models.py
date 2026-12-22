@@ -198,6 +198,75 @@ class StyleHitTrace(BaseModel):
     score: float
 
 
+class VoiceDialoguePair(BaseModel):
+    other: str
+    reply: str
+    jp_ref: str = ""
+    story_id: str = ""
+
+
+class ContrastiveExample(BaseModel):
+    bad_ai: str
+    good_character: str
+    why: str
+
+
+class AudienceRegister(BaseModel):
+    line_count: int = 0
+    median_chars: float = 20.0
+    style_cue: str = ""
+    sample_endings: list[str] = Field(default_factory=list)
+
+
+class VoiceFingerprint(BaseModel):
+    char_length_p25: float = 15.0
+    char_length_median: float = 21.0
+    char_length_p75: float = 27.0
+    short_burst_ratio: float = 0.35
+    punctuation_rates: dict[str, float] = Field(default_factory=dict)
+    core_voice_traits: list[str] = Field(default_factory=list)
+
+
+class VoicePolicy(BaseModel):
+    id: str
+    label: str
+    trigger_keywords: list[str] = Field(default_factory=list)
+    situation_summary: str = ""
+    audience_default: str = "producer"
+    target_sentences: str = "1~2句短句"
+    target_chars_range: list[int] = Field(default_factory=lambda: [8, 42])
+    acting_beats: list[str] = Field(default_factory=list)
+    sentence_patterns: list[str] = Field(default_factory=list)
+    avoid_patterns: list[str] = Field(default_factory=list)
+    dialogue_pairs: list[VoiceDialoguePair] = Field(default_factory=list)
+    contrastive_examples: list[ContrastiveExample] = Field(default_factory=list)
+    source_story_ids: list[str] = Field(default_factory=list)
+    is_fallback: bool = False
+    enabled: bool = True
+
+
+class VoiceModelPack(BaseModel):
+    version: str = "1.0.0"
+    character_id: str = ""
+    split_policy: Literal["train_only", "train_dev", "all"] = "train_only"
+    corpus_stats: dict[str, int] = Field(default_factory=dict)
+    voice_fingerprint: VoiceFingerprint = Field(default_factory=VoiceFingerprint)
+    audience_registers: dict[str, AudienceRegister] = Field(default_factory=dict)
+    policies: list[VoicePolicy] = Field(default_factory=list)
+    global_anti_patterns: list[str] = Field(default_factory=list)
+    source_story_ids: list[str] = Field(default_factory=list)
+
+
+class VoiceGuidancePlan(BaseModel):
+    policy: VoicePolicy
+    audience_key: str = "producer"
+    audience_cue: str = ""
+    director_cue: str = ""
+    demo_pairs: list[VoiceDialoguePair] = Field(default_factory=list)
+    contrastive_examples: list[ContrastiveExample] = Field(default_factory=list)
+    voice_fingerprint: VoiceFingerprint = Field(default_factory=VoiceFingerprint)
+
+
 class GroupMessageItem(BaseModel):
     speaker_id: str = ""
     speaker_name: str
@@ -366,6 +435,8 @@ class RagRetrievalMetrics(BaseModel):
     dropped_below_threshold: int = 0
     canon_story_hits: list[CanonHitTrace] = Field(default_factory=list)
     style_exemplar_hits: list[StyleHitTrace] = Field(default_factory=list)
+    voice_policy_id: str = ""
+    style_rewritten: bool = False
 
 
 class ProfileSlotUpdateProposal(BaseModel):

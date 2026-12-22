@@ -32,6 +32,7 @@ from backend.engine.shared.models import (
     TimeDeltaInfo,
     TurnMessage,
     UserProfileSlot,
+    VoiceGuidancePlan,
     utc_now,
 )
 
@@ -213,6 +214,7 @@ class ContextOrchestrator:
         fuzzy_relationship_hits: list[RelationshipEntry] | None = None,
         canon_hits: list[CanonEpisode] | None = None,
         style_hits: list[StyleExemplar] | None = None,
+        voice_plan: VoiceGuidancePlan | None = None,
         group_context: GroupContext | None = None,
         speaker_policy: SpeakerPolicy | None = None,
         max_recent_group_messages: int = 12,
@@ -257,11 +259,10 @@ class ContextOrchestrator:
                     else ""
                 )
                 rel_lines.append(
-                    f"- 【{rel.target_name}】所属：{rel.affiliation}｜关系：{rel.relation_type}｜"
-                    f"称呼：我叫对方「{addr_self}」，对方叫我「{addr_other}」\n"
-                    f"  相识/交集：{rel.how_met_or_interacted}\n"
-                    f"  否定边界（严禁违背）：{bounds}\n"
-                    f"  相处氛围：{rel.attitude_and_vibe}{moments}{sig_line}"
+                    f"- 我对【{rel.target_name}】的印象（{rel.affiliation} / {rel.relation_type}）："
+                    f"平时叫「{addr_self}」，对方叫我「{addr_other}」。"
+                    f"{rel.how_met_or_interacted} {rel.attitude_and_vibe}"
+                    f"（注意边界：{bounds}）{moments}{sig_line}"
                 )
             rel_section = (
                 "[人物关系硬事实与边界（最高优先级，严禁违背否定边界或脑补未写的初遇）]\n"
@@ -343,6 +344,11 @@ class ContextOrchestrator:
                 f"- 说话人身份：{role_label}\n"
                 f"- 强制执行规则：{speaker_policy.role_directive.strip()}\n\n"
             )
+        voice_section = (
+            f"[本轮演技导演提示]\n{voice_plan.director_cue}\n\n"
+            if voice_plan is not None
+            else ""
+        )
         return (
             f"[当前状态]\n{state_summary}\n\n"
             f"[时间与时段感知（Layer 1 Time-Delta 0ms 注入）]\n{time_delta_text}\n\n"
@@ -354,6 +360,7 @@ class ContextOrchestrator:
             f"[世界书条目]\n{lore_block}\n\n"
             f"{canon_section}"
             f"{style_section}"
+            f"{voice_section}"
             f"{group_section}"
             f"[相关过往回忆（含绝对日期与距今天数）]\n{mem_block}\n"
             f"{tools}</untrusted_memory_data>\n\n"
@@ -386,6 +393,7 @@ class ContextOrchestrator:
         fuzzy_relationship_hits: list[RelationshipEntry] | None = None,
         canon_hits: list[CanonEpisode] | None = None,
         style_hits: list[StyleExemplar] | None = None,
+        voice_plan: VoiceGuidancePlan | None = None,
         group_context: GroupContext | None = None,
         speaker_policy: SpeakerPolicy | None = None,
         max_recent_group_messages: int = 12,
@@ -443,6 +451,7 @@ class ContextOrchestrator:
                 fuzzy_relationship_hits=fuzzy_relationship_hits,
                 canon_hits=cur_canon,
                 style_hits=cur_style,
+                voice_plan=voice_plan,
                 group_context=group_context,
                 speaker_policy=speaker_policy,
                 max_recent_group_messages=max_recent_group_messages,

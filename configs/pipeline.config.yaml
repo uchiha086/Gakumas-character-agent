@@ -157,6 +157,17 @@ context_budget:
     min_semantic_similarity: 0.45        # 动态口语语感范例库：复用 Layer 1 单次 embed_query
     lexical_min_cosine_floor: 0.38
     rrf_k: 60
+  voice_guidance:
+    enabled: true
+    style_rewrite_enabled: true          # Option B: 大脑出事实草稿 -> 纯演技改写器演绎角色口语
+    min_semantic_similarity: 0.42
+    lexical_min_cosine_floor: 0.34
+    rrf_k: 60
+    max_demo_pairs: 3
+    rewrite_temperature: 0.90
+    rewrite_max_tokens: 160
+    rewrite_timeout_seconds: 12.0
+    skip_rewrite_under_chars: 0
 
 # P4.5: 多人群聊回复意愿门控与防刷屏冷却（仅 mode="group" 生效）
 group_chat:

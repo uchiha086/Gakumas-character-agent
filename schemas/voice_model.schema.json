@@ -1,0 +1,177 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://anime-character-agent.local/schemas/voice_model.schema.json",
+  "title": "VoiceModelPack",
+  "description": "Character-agnostic corpus-learned voice fingerprint, audience registers, and conditioned pragmatic acting policies (train-only by default).",
+  "type": "object",
+  "required": [
+    "version",
+    "character_id",
+    "split_policy",
+    "corpus_stats",
+    "voice_fingerprint",
+    "audience_registers",
+    "policies",
+    "global_anti_patterns",
+    "source_story_ids"
+  ],
+  "properties": {
+    "version": { "type": "string", "default": "1.0.0" },
+    "character_id": { "type": "string", "minLength": 1 },
+    "split_policy": {
+      "type": "string",
+      "enum": ["train_only", "train_dev", "all"],
+      "default": "train_only"
+    },
+    "corpus_stats": {
+      "type": "object",
+      "required": ["train_stories", "train_lines", "train_scenes"],
+      "properties": {
+        "train_stories": { "type": "integer", "minimum": 0 },
+        "train_lines": { "type": "integer", "minimum": 0 },
+        "train_scenes": { "type": "integer", "minimum": 0 },
+        "feedback_samples": { "type": "integer", "minimum": 0, "default": 0 }
+      }
+    },
+    "voice_fingerprint": {
+      "type": "object",
+      "required": [
+        "char_length_p25",
+        "char_length_median",
+        "char_length_p75",
+        "short_burst_ratio",
+        "punctuation_rates",
+        "core_voice_traits"
+      ],
+      "properties": {
+        "char_length_p25": { "type": "number", "minimum": 0 },
+        "char_length_median": { "type": "number", "minimum": 0 },
+        "char_length_p75": { "type": "number", "minimum": 0 },
+        "short_burst_ratio": { "type": "number", "minimum": 0, "maximum": 1 },
+        "punctuation_rates": {
+          "type": "object",
+          "additionalProperties": { "type": "number", "minimum": 0, "maximum": 1 }
+        },
+        "core_voice_traits": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "audience_registers": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/audience_register" }
+    },
+    "policies": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/voice_policy" }
+    },
+    "global_anti_patterns": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "source_story_ids": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    }
+  },
+  "$defs": {
+    "audience_register": {
+      "type": "object",
+      "required": ["line_count", "median_chars", "style_cue", "sample_endings"],
+      "properties": {
+        "line_count": { "type": "integer", "minimum": 0 },
+        "median_chars": { "type": "number", "minimum": 0 },
+        "style_cue": { "type": "string", "minLength": 1 },
+        "sample_endings": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "dialogue_pair": {
+      "type": "object",
+      "required": ["other", "reply"],
+      "properties": {
+        "other": { "type": "string", "minLength": 1 },
+        "reply": { "type": "string", "minLength": 1 },
+        "jp_ref": { "type": "string", "default": "" },
+        "story_id": { "type": "string", "default": "" }
+      }
+    },
+    "contrastive_example": {
+      "type": "object",
+      "required": ["bad_ai", "good_character", "why"],
+      "properties": {
+        "bad_ai": { "type": "string", "minLength": 1 },
+        "good_character": { "type": "string", "minLength": 1 },
+        "why": { "type": "string", "minLength": 1 }
+      }
+    },
+    "voice_policy": {
+      "type": "object",
+      "required": [
+        "id",
+        "label",
+        "trigger_keywords",
+        "situation_summary",
+        "audience_default",
+        "target_sentences",
+        "target_chars_range",
+        "acting_beats",
+        "sentence_patterns",
+        "avoid_patterns",
+        "dialogue_pairs",
+        "contrastive_examples",
+        "source_story_ids",
+        "is_fallback",
+        "enabled"
+      ],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "label": { "type": "string", "minLength": 1 },
+        "trigger_keywords": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "situation_summary": { "type": "string", "minLength": 2 },
+        "audience_default": { "type": "string", "minLength": 1 },
+        "target_sentences": { "type": "string", "minLength": 1 },
+        "target_chars_range": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "integer", "minimum": 1 }
+        },
+        "acting_beats": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "sentence_patterns": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "avoid_patterns": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "dialogue_pairs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/dialogue_pair" }
+        },
+        "contrastive_examples": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/contrastive_example" }
+        },
+        "source_story_ids": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "is_fallback": { "type": "boolean", "default": false },
+        "enabled": { "type": "boolean", "default": true }
+      }
+    }
+  }
+}

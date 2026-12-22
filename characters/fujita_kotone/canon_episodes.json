@@ -1,8 +1,60 @@
 {
   "version": "1.0.0",
   "character_id": "fujita_kotone",
-  "split_policy": "train_only",
+  "split_policy": "all",
   "episodes": [
+    {
+      "id": "ep_adv_cidol-amao-3-001_03",
+      "story_id": "adv_cidol-amao-3-001_03",
+      "story_category": "cidol",
+      "title": "麻央的夏日回忆与最后一场宿舍祭",
+      "summary": "麻央在宿舍举办同时进行烧烤、卡拉OK、切西瓜、烟花、试胆和流水素面的夏日活动，现场一片混乱。制作人送来饮料和点心，麻央坦白活动名义上是为新生，实则是自己作为三年级生想在最后夏天于宿舍留下回忆，因此有些贪心。制作人肯定这将成为美好回忆，随后琴音喊麻央去放烟花，麻央应声前往。",
+      "participants": [
+        "麻央",
+        "制作人",
+        "藤田琴音",
+        "清夏",
+        "咲季",
+        "佑芽",
+        "手毬",
+        "広",
+        "美鈴",
+        "リーリヤ",
+        "莉波"
+      ],
+      "entities": [
+        "麻央（麻央）",
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "清夏（清夏）",
+        "咲季（咲季）",
+        "佑芽（佑芽）",
+        "手毬（手毬）",
+        "広（広）",
+        "美鈴（美鈴）",
+        "リーリヤ（リーリヤ）",
+        "莉波（莉波）",
+        "スイカ割り（切西瓜）",
+        "バーベキュー（烧烤）",
+        "カラオケライブ（卡拉OK演唱会）"
+      ],
+      "keywords": [
+        "切西瓜",
+        "烧烤",
+        "卡拉OK",
+        "烟花",
+        "试胆",
+        "流水素面",
+        "最后夏天",
+        "宿舍回忆"
+      ],
+      "emotional_arc": "热闹混乱→坦白不舍→被肯定后释然",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 80,
+      "split": "blind",
+      "enabled": true
+    },
     {
       "id": "ep_adv_cidol-amao-3-007_02",
       "story_id": "adv_cidol-amao-3-007_02",
@@ -149,6 +201,105 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_cidol-fktn-3-000_02",
+      "story_id": "adv_cidol-fktn-3-000_02",
+      "story_category": "cidol",
+      "title": "咲季点拨琴音唱出自我赞歌",
+      "summary": "藤田琴音在练习歌曲D段旋律时，因歌词“能做到、有人相信我”过于积极而难以代入，陷入苦恼。花海咲季突然出现并听完歌词，指出这首歌只有琴音能唱，并点明她无法同步的原因：缺少比任何人都强的自夸心情。咲季认为琴音即使怯懦也依然最爱自己，应毫无保留地唱出自我赞歌。琴音虽嘴硬吐槽，却承认咲季说得没错，意识到不必勉强迎合明快曲调，重新振作开始练习“自己的歌”。",
+      "participants": [
+        "藤田琴音",
+        "花海咲季"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "花海咲季（花海咲季）",
+        "Dメロ（D段旋律）",
+        "『できるできるできる、そうだ』（能做到能做到能做到，没错）",
+        "『信じてくれる人がいる』（有相信你的人）",
+        "『世界で一番可愛い』（世界第一可爱）",
+        "『あたしの歌』（我的歌）"
+      ],
+      "keywords": [
+        "D段旋律难唱",
+        "歌词无法代入",
+        "咲季突然出现",
+        "自夸心情不足",
+        "自我赞歌",
+        "承认说得没错",
+        "重新振作练习"
+      ],
+      "emotional_arc": "苦恼卡壳→被点破后嘴硬→认同并振作",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 82,
+      "split": "blind",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_cidol-fktn-3-000_03",
+      "story_id": "adv_cidol-fktn-3-000_03",
+      "story_category": "cidol",
+      "title": "新曲披露前，藤田琴音的真实自我",
+      "summary": "新曲披露前，藤田琴音确认歌曲会一般发售并拿到版税后兴奋不已，坦言自己内心紧张、既弱气又自恋，曾为配合积极曲风而空转。制作人告诉她不必勉强，按自己的方式唱就是正解。琴音领悟到弱气、紧张和贪心都可以原样唱进歌里，于是决定把全部可爱之处传达给粉丝，干劲十足地登台。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田ことね（藤田琴音）",
+        "プロデューサー（制作人）",
+        "新曲（新曲）",
+        "印税（版税）",
+        "一般販売（一般发售）"
+      ],
+      "keywords": [
+        "新曲披露",
+        "一般发售确认",
+        "版税",
+        "内心紧张",
+        "弱气自恋",
+        "空转",
+        "按自己方式唱",
+        "干劲MAX"
+      ],
+      "emotional_arc": "紧张不安→被肯定后释然→干劲十足",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 82,
+      "split": "blind",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_cidol-fktn-3-001_01",
+      "story_id": "adv_cidol-fktn-3-001_01",
+      "story_category": "cidol",
+      "title": "藤田琴音的自搜烦恼与演出改进",
+      "summary": "藤田琴音在休息日因搜索自己演出评价而情绪低落，向制作人倾诉看到差评后的受伤与自责。制作人建议她休息，但她坚持想了解观众不满之处，并坦言希望所有付费观众都能享受演出。制作人认可她的认真态度，决定提前讨论演出改进方案，琴音欣然接受。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（ふじた ことね）",
+        "制作人（プロデューサー）",
+        "エゴサ（自搜）",
+        "ライブ（演出）"
+      ],
+      "keywords": [
+        "自搜评价",
+        "差评受伤",
+        "向制作人倾诉",
+        "希望观众享受",
+        "提前讨论改进"
+      ],
+      "emotional_arc": "懊恼自责→被理解后嘴硬掩饰→积极投入改进",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 82,
+      "split": "blind",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_cidol-fktn-3-001_02",
       "story_id": "adv_cidol-fktn-3-001_02",
       "story_category": "cidol",
@@ -212,6 +363,37 @@
       "required_flags": [],
       "priority": 84,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_cidol-fktn-3-002_01",
+      "story_id": "adv_cidol-fktn-3-002_01",
+      "story_category": "cidol",
+      "title": "夏休假的强制放松与美容体验",
+      "summary": "暑假日程商谈中，制作人得知藤田琴音打算整个假期打工赚钱、没有朋友出游安排，便带她来到昂贵的温泉度假村。琴音因费用高昂而抗拒，制作人表示这是必要经费，并告知已预约美容护理。琴音听到取消会产生取消费用后，虽嘴上抱怨奢侈，仍被迫前往，最后嘴硬地喊着要变得闪闪发亮。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "スパリゾート（温泉度假村）",
+        "エステ（美容护理）"
+      ],
+      "keywords": [
+        "暑假日程商谈",
+        "打工赚钱计划",
+        "温泉度假村",
+        "美容护理预约",
+        "取消费用",
+        "必要经费"
+      ],
+      "emotional_arc": "抗拒奢侈→被取消费吓到→嘴硬妥协",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 81,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -310,6 +492,40 @@
       "required_flags": [],
       "priority": 82,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_cidol-fktn-3-006_02",
+      "story_id": "adv_cidol-fktn-3-006_02",
+      "story_category": "cidol",
+      "title": "提前体验圣诞约会",
+      "summary": "制作人指出偶像需要积累体验节日活动的经验，藤田琴音坦言自己往年只和家人过节或打工，担心无法唱好圣诞歌曲。制作人全盘肯定她的经历，并提议趁知名度尚低提前体验普通圣诞。得知天川今晚点灯后，琴音意识到这是约会邀请，内心慌乱又兴奋，嘴上故作矜持，随即催促出发，宣布今夜制作人是她的男友，两人开始圣诞约会。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（ふじたことね）",
+        "制作人（プロデューサー）",
+        "天川（あまかわ）",
+        "圣诞（クリスマス）",
+        "イルミネーション（彩灯）"
+      ],
+      "keywords": [
+        "圣诞体验",
+        "偶像经验",
+        "打工过节",
+        "全盘肯定",
+        "天川点灯",
+        "约会邀请",
+        "假装男友",
+        "圣诞约会出发"
+      ],
+      "emotional_arc": "自嘲不安→被肯定后嘴硬暗爽→慌乱兴奋",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 82,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -421,6 +637,109 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_cidol-fktn-3-007_03",
+      "story_id": "adv_cidol-fktn-3-007_03",
+      "story_category": "cidol",
+      "title": "决赛前夜的手作奖牌补给",
+      "summary": "在《FINALE》优胜演唱会前，制作人提醒藤田琴音保持专注。琴音抱怨制作人曾以“准备辅助轮”为由把父亲带来当惊喜，让她又气又感动；随后她以“爱情释放过度、需要补给”为由撒娇索吻，期待制作人慌乱。制作人却让她站直仰头，为她戴上孩子们亲手制作的新奖牌，并递上手镜。琴音发现不是预想的展开，但被这份爱意填满，宣布要拿出“本気の本気のちょー本気”，以《Campus mode!!》让全场都爱上自己。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "FINALE",
+        "Campus mode!!",
+        "手作りメダル（手作奖牌）",
+        "手鏡（手镜）"
+      ],
+      "keywords": [
+        "优胜演唱会",
+        "辅助轮",
+        "父亲惊喜",
+        "爱情补给",
+        "手作奖牌",
+        "手镜",
+        "本気の本気",
+        "Campus mode!!"
+      ],
+      "emotional_arc": "抱怨撒娇→期待落空→被奖牌填满→斗志全开",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 82,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_cidol-fktn-3-011_01",
+      "story_id": "adv_cidol-fktn-3-011_01",
+      "story_category": "cidol",
+      "title": "藤田琴音的H.I.F三人组合之梦",
+      "summary": "藤田琴音一早兴奋地向制作人讲述自己梦见参加夏季H.I.F并顺利通过选拔，醒来后仍心情清爽。制作人鼓励她处于最佳状态，并请求分析梦境以作参考。琴音透露梦中自己与另外两人组成三人组合挑战H.I.F，经历多次争吵后终于接近“一番星”，但不确定是否夺冠。制作人听后突然僵住，对“组合”这一想法感到意外，并燃起与梦中制作人较劲的竞争心，要求琴音详细说明。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "H.I.F",
+        "一番星（一番星）",
+        "ユニット（组合）"
+      ],
+      "keywords": [
+        "H.I.F出场梦",
+        "选拔考试通过",
+        "三人组合",
+        "多次争吵",
+        "一番星",
+        "梦分析",
+        "制作人竞争心"
+      ],
+      "emotional_arc": "兴奋得意→被追问后怀念困惑→制作人燃起竞争心",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 82,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_cidol-fktn-3-011_02",
+      "story_id": "adv_cidol-fktn-3-011_02",
+      "story_category": "cidol",
+      "title": "梦境告白与才能再评价",
+      "summary": "藤田琴音向制作人讲述梦中与星南、咲季、手毬组成组合并共同成长的经历，因梦境过于真实而对现实中的她们产生距离感困惑。制作人借此重新评估琴音才能，承认此前低估其歌唱力，将评价从0.4,100,100修正为2,100,100，并肯定其歌唱已成为武器。琴音欣喜之余，制作人感叹在梦境组合方案上被超越，琴音激动地打断并告白：比梦中的制作人更喜欢眼前的制作人。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田ことね（藤田琴音）",
+        "プロデューサー（制作人）",
+        "星南先輩（星南前辈）",
+        "咲季（咲季）",
+        "手毬（手毬）",
+        "Vocal（歌唱）",
+        "Dance（舞蹈）",
+        "Visual（视觉）"
+      ],
+      "keywords": [
+        "梦境组合",
+        "才能再评价",
+        "歌唱力上达",
+        "距离感困惑",
+        "制作人告白",
+        "一莲托生"
+      ],
+      "emotional_arc": "困惑不安→被肯定后欣喜→激动告白",
+      "min_relationship_stage": "close",
+      "required_flags": [],
+      "priority": 83,
+      "split": "blind",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_cidol-fktn-3-011_03",
       "story_id": "adv_cidol-fktn-3-011_03",
       "story_category": "cidol",
@@ -489,6 +808,112 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_cidol-fktn-3-013_02",
+      "story_id": "adv_cidol-fktn-3-013_02",
+      "story_category": "cidol",
+      "title": "妹妹的免费偶像之路与琴音的嫉妒",
+      "summary": "藤田琴音的妹妹在偶像体验会中表现亮眼，获得免费正式训练机会，琴音既为姐姐身份感到骄傲，又因妹妹可能超越自己而焦躁。她模仿妹妹得意语气后更生气，向制作人坦白真正恐惧：妹妹若突然出道，可能抢走制作人。制作人断言这绝无可能，并拿出专为让琴音成为百万富翁而准备的歌曲作为证明，称不会给花心者。琴音害羞地承认这是好曲子。",
+      "participants": [
+        "藤田琴音",
+        "制作人",
+        "琴音的妹妹（模仿）"
+      ],
+      "entities": [
+        "藤田ことね（藤田琴音）",
+        "プロデューサー（制作人）",
+        "ことねの妹（琴音的妹妹）",
+        "初星学園（初星学园）",
+        "アイドル体験会（偶像体验会）"
+      ],
+      "keywords": [
+        "妹妹免费训练",
+        "无课金偶像之路",
+        "姐姐的嫉妒",
+        "抢走制作人",
+        "百万富翁之歌",
+        "证明不会花心"
+      ],
+      "emotional_arc": "骄傲又嫉妒→坦白不安→被证明后害羞认可",
+      "min_relationship_stage": "close",
+      "required_flags": [],
+      "priority": 82,
+      "split": "blind",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_cidol-fktn-3-013_03",
+      "story_id": "adv_cidol-fktn-3-013_03",
+      "story_category": "cidol",
+      "title": "百万富翁偶像与婚约戒指的约定",
+      "summary": "藤田琴音向制作人展示新曲演唱成果，制作人称赞她进步神速、已能用歌声吸引粉丝。琴音表示这首歌充满制作人的爱，唱起来勇气涌现、不安消散，仿佛被制作人全力夸奖。她模仿妹妹的挑逗台词，却自信宣称自己因被爱而免疫。制作人鼓励她提高自我肯定感就能变有钱，提出以百万美元为目标，进而邀她一起成为亿万富翁。琴音将“一起成为亿万富翁”误听成求婚，兴奋回应要成为亿万富翁偶像，并约定届时用超大宝石做婚约戒指。",
+      "participants": [
+        "藤田琴音",
+        "制作人",
+        "藤田琴音的妹妹（模仿）"
+      ],
+      "entities": [
+        "藤田ことね（藤田琴音）",
+        "プロデューサー（制作人）",
+        "ことねの妹（琴音的妹妹）",
+        "百万長者アイドル（百万富翁偶像）",
+        "億万長者（亿万富翁）",
+        "婚約指輪（婚约戒指）"
+      ],
+      "keywords": [
+        "新曲演唱展示",
+        "制作人夸奖进步",
+        "模仿妹妹挑逗",
+        "自我肯定感提升",
+        "百万美元目标",
+        "亿万富翁邀约",
+        "误听成求婚",
+        "宝石婚约戒指"
+      ],
+      "emotional_arc": "自信展示→被夸暗爽→误听求婚→兴奋回应",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 82,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_cidol-fktn-3-016_01",
+      "story_id": "adv_cidol-fktn-3-016_01",
+      "story_category": "cidol",
+      "title": "藤田琴音与咲季手毬共演前的忐忑",
+      "summary": "藤田琴音从咲季和手毬本人处得知下次演出将三人共演，既兴奋又不安。她回忆自己曾因两人是顶尖偶像而自卑，如今能与她们平等交锋感到自豪，却又担心自己表现落后、被粉丝比较，更怕让认可自己的两人失望。制作人先以“藤田琴音最可爱”安抚，随后指出共演目的是共享粉丝，要求她用足以说服手毬粉丝的歌声和迷住咲季粉丝的舞蹈来证明自己，琴音被这份“期待以上”的要求吓得惨叫。",
+      "participants": [
+        "藤田琴音",
+        "制作人",
+        "花海咲季",
+        "月村手毬"
+      ],
+      "entities": [
+        "藤田ことね（藤田琴音）",
+        "花海咲季",
+        "月村手毬",
+        "プロデューサー（制作人）",
+        "ライブ（演出）",
+        "共演（共演）"
+      ],
+      "keywords": [
+        "共演通知",
+        "自卑回忆",
+        "平等交锋",
+        "粉丝比较",
+        "怕被失望",
+        "共享粉丝",
+        "歌声要求",
+        "舞蹈要求"
+      ],
+      "emotional_arc": "兴奋期待→坦白不安→被安抚→被高要求吓到",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 83,
+      "split": "blind",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_cidol-fktn-3-016_02",
       "story_id": "adv_cidol-fktn-3-016_02",
       "story_category": "cidol",
@@ -550,6 +975,44 @@
       "required_flags": [],
       "priority": 81,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_cidol-fktn-3-019_01",
+      "story_id": "adv_cidol-fktn-3-019_01",
+      "story_category": "cidol",
+      "title": "藤田琴音与《GO MY WAY!!》的惊喜",
+      "summary": "制作人向藤田琴音报告好消息，琴音误以为是之前咨询的借记卡找到了，结果制作人推荐了初星借记卡或千奈银行借记卡。随后制作人展示琴音的演唱会资料，琴音发现歌单上写着《GO MY WAY!!》，惊喜地确认自己将演唱这首憧憬的歌曲，兴奋不已。制作人表示可以随时申请其他想唱的歌，琴音却因害怕自己欲望膨胀而不敢直接要求，希望由制作人主动提议，并害羞地撒娇。制作人笑着答应会不时准备惊喜，琴音开心回应。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "初星学園（初星学园）",
+        "初星デビットカード（初星借记卡）",
+        "チナバンク・デビットカード（千奈银行借记卡）",
+        "倉本千奈（仓本千奈）",
+        "GO MY WAY!!",
+        "ゲンキトリッパー",
+        "キラメキラリ"
+      ],
+      "keywords": [
+        "借记卡推荐",
+        "演唱会资料",
+        "歌单确认",
+        "GO MY WAY!!",
+        "惊喜演唱",
+        "申请许可",
+        "撒娇请求",
+        "准备惊喜"
+      ],
+      "emotional_arc": "误以为借记卡→发现歌单惊喜→兴奋憧憬→害羞撒娇",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 82,
+      "split": "blind",
       "enabled": true
     },
     {
@@ -670,6 +1133,45 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_cidol-hski-3-012_02",
+      "story_id": "adv_cidol-hski-3-012_02",
+      "story_category": "cidol",
+      "title": "咲季的合同练习与猪排和解",
+      "summary": "咲季邀请手毬和琴音参加自主练习，结束后感谢两人。手毬和琴音表示互相帮助是应该的。咲季提议今后继续合作，并问是否觉得三人关系变好了，琴音吐槽刚为猪排的事吵架。手毬坚持要吃厚切里脊猪排，咲季答应做一次符合要求的。手毬解释是制作人建议咲季与实力者合同练习，咲季称赞手毬是中等部第一，也肯定琴音的实力。琴音内心因被咲季夸奖而非常开心。最后三人确认是竞争对手但彼此喜欢，决定在考试前组成共同战线，琴音喊出目标顶级偶像的口号。",
+      "participants": [
+        "花海咲季",
+        "月村手毬",
+        "藤田琴音"
+      ],
+      "entities": [
+        "花海咲季（花海咲季）",
+        "月村手毬（月村手毬）",
+        "藤田琴音（藤田琴音）",
+        "プロデューサー（制作人）",
+        "ヒレカツ（里脊猪排）",
+        "ロースカツ（里脊猪排）",
+        "合同レッスン（合同练习）",
+        "中等部ナンバーワン（中等部第一）",
+        "トップアイドル（顶级偶像）"
+      ],
+      "keywords": [
+        "自主练习",
+        "猪排争执",
+        "合同练习提议",
+        "制作人建议",
+        "实力认可",
+        "竞争对手宣言",
+        "共同战线",
+        "顶级偶像口号"
+      ],
+      "emotional_arc": "吐槽拌嘴→被夸后暗喜→热血结盟",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 81,
+      "split": "dev",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_cidol-hski-3-015_03",
       "story_id": "adv_cidol-hski-3-015_03",
       "story_category": "cidol",
@@ -739,6 +1241,123 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_cidol-ssmk-3-018_01",
+      "story_id": "adv_cidol-ssmk-3-018_01",
+      "story_category": "cidol",
+      "title": "一番星清夏的烦恼与风纪危机",
+      "summary": "清夏成为『一番星』后人气暴涨，被同学围住请教化妆、时尚和舞蹈，忙得连午饭都吃不上。制作人前来关心，清夏表示自己很开心，想回应大家想改变自己的勇气，并决心以自己方式让初星学园热闹起来。但制作人告知教师们的烦恼：憧憬清夏的学生纷纷ギャル化，甚至开始比拼裙子长度，清夏慌忙跑去制止。",
+      "participants": [
+        "清夏",
+        "制作人",
+        "リーリヤ",
+        "ことね",
+        "手毬",
+        "咲季",
+        "アイドル科の生徒A",
+        "アイドル科の生徒B",
+        "アイドル科の生徒C",
+        "アイドル科の生徒D"
+      ],
+      "entities": [
+        "紫雲清夏（紫云清夏）",
+        "『一番星』（一番星）",
+        "初星学園（初星学园）",
+        "ギャル（辣妹）",
+        "『神童』（神童）",
+        "プロデューサー（制作人）"
+      ],
+      "keywords": [
+        "メイクのコツ",
+        "ファッション相談",
+        "ダンスレッスン",
+        "昼休み",
+        "ギャル化",
+        "スカートの短さ",
+        "風紀の乱れ",
+        "止めに行く"
+      ],
+      "emotional_arc": "被依赖的充实→被关心后坦率→得知风纪问题后慌张",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 80,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_cidol-ttmr-3-000_01",
+      "story_id": "adv_cidol-ttmr-3-000_01",
+      "story_category": "cidol",
+      "title": "月村手毬的新曲试唱",
+      "summary": "制作人将下一场演唱会首次披露的新曲demo交给月村手毬。手毬以老练姿态接过歌词，听完后认可歌曲有力且值得一唱，但担心歌词中扭曲女孩的性格与自己相差太大、难以投入感情。制作人咳嗽后建议她自然演唱，手毬表示要用歌唱力压过差异，并承诺在演唱会前完成。随后她忍不住哼唱，被藤田琴音和花海咲季发现，嘴上逞强却当场清唱，被琴音吐槽浮夸。",
+      "participants": [
+        "月村手毬",
+        "制作人",
+        "藤田琴音",
+        "花海咲季"
+      ],
+      "entities": [
+        "月村手毬（月村手毬）",
+        "藤田琴音（藤田ことね）",
+        "花海咲季（花海咲季）",
+        "制作人（プロデューサー）",
+        "デモ音源（demo音源）",
+        "ライブ（演唱会）"
+      ],
+      "keywords": [
+        "新曲demo交付",
+        "首次披露演唱会",
+        "歌词性格差异",
+        "自然体演唱",
+        "歌唱力压过",
+        "清唱展示",
+        "琴音吐槽浮夸"
+      ],
+      "emotional_arc": "老练冷静→担心难投入→逞强自信→被撞见后嘴硬暗爽",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 80,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_cidol-ttmr-3-000_02",
+      "story_id": "adv_cidol-ttmr-3-000_02",
+      "story_category": "cidol",
+      "title": "宿舍夜半歌声与手毬的胆怯",
+      "summary": "有村麻央受寮生委托调查夜间歌声传闻，询问藤田琴音是否在夜里开窗听音乐，琴音否认。琴音因害怕幽灵，主动约花海咲季一起去大浴场，被咲季看穿自己才是害怕的人，慌忙用毛虫转移话题。之后琴音独自苦恼制作人不来帮忙，麻央出现，以自己怕幽灵为由邀她一起洗澡，琴音答应，心想麻央是好人，并决定为演出努力。",
+      "participants": [
+        "藤田琴音",
+        "有村麻央",
+        "花海咲季",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "有村麻央（有村麻央）",
+        "花海咲季（花海咲季）",
+        "制作人（プロデューサー）",
+        "女子寮（女子寮）",
+        "大浴場（大浴场）",
+        "ライブ（演出）"
+      ],
+      "keywords": [
+        "夜间歌声传闻",
+        "寮生咨询",
+        "幽灵恐惧",
+        "约去大浴场",
+        "被咲季看穿",
+        "毛虫转移话题",
+        "制作人未出现",
+        "麻央邀约洗澡"
+      ],
+      "emotional_arc": "害怕幽灵→嘴硬掩饰→被看穿慌张→被麻央温柔接纳后安心",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 80,
+      "split": "blind",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_cidol-ttmr-3-002_01",
       "story_id": "adv_cidol-ttmr-3-002_01",
       "story_category": "cidol",
@@ -773,6 +1392,71 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_csprt-1-0002_01",
+      "story_id": "adv_csprt-1-0002_01",
+      "story_category": "csprt",
+      "title": "咲季的SSD提案与琴音的敷衍",
+      "summary": "舞蹈训练结束后，教练指出藤田琴音体力仍需锻炼。花海咲季质问琴音是否已辞掉兼职，琴音含糊其辞，咲季便提出为她制作专属SSD来改善体能。琴音内心嫌麻烦，却用夸张的感谢和撒娇敷衍过去，声称自己已恢复元气并主动要求再练一次。咲季虽半信半疑，仍为琴音振作而高兴；琴音则暗自庆幸咲季好糊弄。",
+      "participants": [
+        "藤田琴音",
+        "花海咲季",
+        "舞蹈教练"
+      ],
+      "entities": [
+        "藤田ことね（藤田琴音）",
+        "花海咲季",
+        "ダンストレーナー（舞蹈教练）",
+        "SSD"
+      ],
+      "keywords": [
+        "舞蹈训练结束",
+        "体力不足",
+        "兼职辞职",
+        "制作SSD",
+        "撒娇敷衍",
+        "主动加练"
+      ],
+      "emotional_arc": "疲惫低落→被追问心虚→夸张撒娇蒙混→暗自庆幸",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 66,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_csprt-1-0002_02",
+      "story_id": "adv_csprt-1-0002_02",
+      "story_category": "csprt",
+      "title": "被星南追着跑的琴音",
+      "summary": "星南追着琴音跑，琴音慌忙向篠澤広求助，让她帮忙指路躲藏。広如实指了方向，星南道谢后离开。琴音回来后抱怨星南天天追着自己，怀疑对方搞错了成绩，広却指出星南连自己的名字都知道，也许只是琴音没意识到自己的才能。琴音嘴上否认，道谢后离开，心里却嘀咕着“没意识到而已？不可能”。",
+      "participants": [
+        "篠澤広",
+        "星南",
+        "藤田琴音"
+      ],
+      "entities": [
+        "篠澤広（篠泽广）",
+        "星南（星南）",
+        "藤田琴音（藤田琴音）"
+      ],
+      "keywords": [
+        "星南追琴音",
+        "琴音求助躲藏",
+        "広指路",
+        "星南道谢",
+        "琴音抱怨被追",
+        "怀疑成绩搞错",
+        "広指出才能",
+        "琴音嘴硬否认"
+      ],
+      "emotional_arc": "慌张求助→被点破后嘴硬否认",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 65,
+      "split": "blind",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_csprt-1-0003_02",
       "story_id": "adv_csprt-1-0003_02",
       "story_category": "csprt",
@@ -802,6 +1486,37 @@
       "required_flags": [],
       "priority": 66,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_csprt-1-0006_01",
+      "story_id": "adv_csprt-1-0006_01",
+      "story_category": "csprt",
+      "title": "藤田琴音与莉莉娅的绕口令特训",
+      "summary": "藤田琴音和莉莉娅进行发声训练，内容是绕口令。琴音先安抚紧张的莉莉娅，说这是基础练习且自己会陪着，随后让莉莉娅先试。莉莉娅磕磕绊绊地念“青蛙蹦跳”绕口令，多次卡壳，琴音鼓励她再来一次。莉莉娅勉强念到一半又出错，琴音忍不住吐槽这已经不算绕口令，而且完全没说对。",
+      "participants": [
+        "藤田琴音",
+        "莉莉娅"
+      ],
+      "entities": [
+        "藤田琴音（fujita_kotone）",
+        "リーリヤ（莉莉娅）",
+        "ボイトレ（发声训练）",
+        "早口言葉（绕口令）"
+      ],
+      "keywords": [
+        "发声训练",
+        "绕口令练习",
+        "莉莉娅卡壳",
+        "琴音鼓励",
+        "再来一次",
+        "吐槽没说对"
+      ],
+      "emotional_arc": "轻松鼓励→莉莉娅紧张卡壳→琴音吐槽收场",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 65,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -865,6 +1580,72 @@
       "required_flags": [],
       "priority": 65,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_csprt-2-0002_01",
+      "story_id": "adv_csprt-2-0002_01",
+      "story_category": "csprt",
+      "title": "琴音逃避寮长检查，走廊打扫意外获赞",
+      "summary": "藤田琴音因赶着去打工，在走廊撞见寮长麻央。麻央询问走廊打扫是否完成，琴音声称已擦得锃亮，随后以打工为由匆忙离开。麻央本想检查却没能拦住，感叹琴音总顾着打工而忽视学生本分，但亲自查看后发现走廊确实一尘不染，意外认可琴音其实很可靠。",
+      "participants": [
+        "藤田琴音",
+        "麻央"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "麻央（麻央）",
+        "寮长（寮長）",
+        "打工（バイト）",
+        "走廊打扫（廊下の掃除）"
+      ],
+      "keywords": [
+        "赶去打工",
+        "寮长拦人",
+        "走廊打扫",
+        "声称擦得锃亮",
+        "匆忙离开",
+        "检查发现一尘不染",
+        "意外认可可靠"
+      ],
+      "emotional_arc": "心虚敷衍→匆忙逃离→被意外认可",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 65,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_csprt-2-0002_02",
+      "story_id": "adv_csprt-2-0002_02",
+      "story_category": "csprt",
+      "title": "食堂菜单问卷与饮食观之争",
+      "summary": "藤田琴音打工后赶去上课，饿着肚子在食堂纠结菜单，被寮长麻央叫住。麻央提醒她食堂菜单问卷还没提交，并主张偶像应自己管理卡路里、不能只吃喜欢的东西。琴音先反射性地对麻央说“げっ”，道歉后反驳说吃喜欢的东西对身体更好，勉强吃健康食物反而会积压压力、损害健康。麻央被说得一时语塞，承认也有道理。",
+      "participants": [
+        "藤田琴音",
+        "麻央"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "麻央（麻央）",
+        "食堂（食堂）",
+        "メニューのアンケート（菜单问卷）",
+        "寮長（寮长）"
+      ],
+      "keywords": [
+        "食堂菜单问卷",
+        "未提交",
+        "卡路里自我管理",
+        "只吃喜欢的东西",
+        "压力与健康",
+        "寮长提醒",
+        "反射性失礼"
+      ],
+      "emotional_arc": "饿到烦躁→被寮长抓包心虚→嘴硬反驳→说服对方",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 66,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -962,6 +1743,68 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_csprt-2-0015_02",
+      "story_id": "adv_csprt-2-0015_02",
+      "story_category": "csprt",
+      "title": "食堂点餐的意外共餐",
+      "summary": "手毬在食堂纠结于半份炸猪排饭与豆腐汉堡定食之间，因下午有舞蹈课而犹豫卡路里。藤田琴音突然出现催促她买食券，手毬慌乱中误按了炸猪排饭按钮。琴音表示自己要点豆腐汉堡定食，手毬发现那正是自己原本想点的。琴音提议两人分食以平衡卡路里，手毬虽嘴上抱怨为何要一起吃，琴音却已抢先占好座位，手毬只能慌忙跟上。",
+      "participants": [
+        "手毬",
+        "藤田琴音"
+      ],
+      "entities": [
+        "ハーフカツ丼（半份炸猪排饭）",
+        "豆腐ハンバーグ定食（豆腐汉堡定食）",
+        "ダンスレッスン（舞蹈课）",
+        "食券（食券）"
+      ],
+      "keywords": [
+        "食堂点餐",
+        "卡路里纠结",
+        "误按按钮",
+        "分食提议",
+        "抢先占座"
+      ],
+      "emotional_arc": "纠结犹豫→被吓到慌乱→嘴硬抱怨→无奈跟上",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 65,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_csprt-2-0016_01",
+      "story_id": "adv_csprt-2-0016_01",
+      "story_category": "csprt",
+      "title": "咲季被冰饮吓到与难喝新品的误会",
+      "summary": "咲季在练习中状态良好，正为下一场舞台鼓劲时，被藤田琴音突然用冰饮贴脸吓得尖叫。琴音吐槽偶像不该发出这种声音，并递上打工店的新品饮料作为回礼。咲季喝下后直言超级难喝，琴音反问是不是味觉有问题，咲季则半开玩笑地表示看清了琴音对自己的看法。",
+      "participants": [
+        "花海咲季",
+        "藤田琴音"
+      ],
+      "entities": [
+        "花海咲季（花海咲季）",
+        "藤田琴音（藤田ことね）",
+        "スペシャルドリンク（特制饮料）",
+        "新商品ドリンク（新品饮料）"
+      ],
+      "keywords": [
+        "冰饮贴脸",
+        "尖叫",
+        "差し入れ",
+        "新品饮料",
+        "难喝",
+        "味觉吐槽",
+        "打工店"
+      ],
+      "emotional_arc": "练习专注→被吓惊叫→收到饮料略感激→喝后嫌弃→被吐槽后嘴硬反击",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 65,
+      "split": "blind",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_csprt-2-0016_02",
       "story_id": "adv_csprt-2-0016_02",
       "story_category": "csprt",
@@ -1029,6 +1872,41 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_csprt-2-0025_02",
+      "story_id": "adv_csprt-2-0025_02",
+      "story_category": "csprt",
+      "title": "祭典偶遇十王会长",
+      "summary": "学园祭典上，十王星南巡视确认学生没有过度放纵，被摊贩热情赠送苹果糖和炒面。她凭直觉察觉到藤田琴音的气息，琴音试图用棉花糖遮脸却已吃完，被星南当场发现。星南称相遇是命运，并因琴音关注自己而兴奋，误以为琴音愿意组队；琴音慌忙否认并拒绝，星南则笑称她只是害羞。",
+      "participants": [
+        "十王星南",
+        "藤田琴音",
+        "店员A",
+        "店员B"
+      ],
+      "entities": [
+        "十王星南（十王星南）",
+        "藤田琴音（藤田ことね）",
+        "十王会長（十王会长）",
+        "りんご飴（苹果糖）",
+        "わたあめ（棉花糖）",
+        "焼きそば（炒面）"
+      ],
+      "keywords": [
+        "祭典偶遇",
+        "气息察觉",
+        "棉花糖遮脸",
+        "命运论",
+        "组队邀请",
+        "害羞拒绝"
+      ],
+      "emotional_arc": "琴音紧张躲藏→被识破后嘴硬否认→星南兴奋误读",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 65,
+      "split": "blind",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_csprt-2-0027_02",
       "story_id": "adv_csprt-2-0027_02",
       "story_category": "csprt",
@@ -1061,6 +1939,39 @@
       "required_flags": [],
       "priority": 65,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_csprt-2-0028_01",
+      "story_id": "adv_csprt-2-0028_01",
+      "story_category": "csprt",
+      "title": "打工归途的芒草相遇",
+      "summary": "藤田琴音打工结束，感叹今天赚了不少，途中发现秋日芒草。佑芽突然出现吓了她一跳，原来佑芽正在挑选芒草想向姐姐炫耀。佑芽认真比较长短和蓬松度，最终选好一株，还顺手送给琴音一株。琴音先道谢，随即吐槽自己哪有空玩。",
+      "participants": [
+        "藤田琴音",
+        "佑芽"
+      ],
+      "entities": [
+        "藤田琴音（fujita_kotone）",
+        "佑芽（佑芽）",
+        "ススキ（芒草）",
+        "お姉ちゃん（姐姐）"
+      ],
+      "keywords": [
+        "打工结束",
+        "赚了不少",
+        "发现芒草",
+        "佑芽突然出现",
+        "挑选芒草",
+        "向姐姐炫耀",
+        "分给琴音",
+        "吐槽没空玩"
+      ],
+      "emotional_arc": "疲惫放松→被吓到→无奈吐槽",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 66,
+      "split": "blind",
       "enabled": true
     },
     {
@@ -1098,6 +2009,38 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_csprt-2-0036_01",
+      "story_id": "adv_csprt-2-0036_01",
+      "story_category": "csprt",
+      "title": "琴音教莉莉娅自然微笑",
+      "summary": "莉莉娅因被训练员指出笑容僵硬而苦恼，向琴音请教如何自然微笑。琴音起初推辞，但被莉莉娅称赞笑容可爱后答应帮忙。莉莉娅展示笑容后，琴音觉得像初星的笑容，莉莉娅因此大受打击，琴音则安慰她并决定全力指导。",
+      "participants": [
+        "莉莉娅",
+        "藤田琴音"
+      ],
+      "entities": [
+        "リーリヤ（莉莉娅）",
+        "藤田琴音（fujita_kotone）",
+        "トレーナー（训练员）",
+        "はつみちゃん（初星）"
+      ],
+      "keywords": [
+        "笑容僵硬",
+        "请教微笑",
+        "称赞可爱",
+        "展示笑容",
+        "像初星",
+        "大受打击",
+        "决定指导"
+      ],
+      "emotional_arc": "苦恼求助→被称赞后害羞→受打击→振作指导",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 66,
+      "split": "dev",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_csprt-2-0036_02",
       "story_id": "adv_csprt-2-0036_02",
       "story_category": "csprt",
@@ -1131,6 +2074,70 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_csprt-2-0038_01",
+      "story_id": "adv_csprt-2-0038_01",
+      "story_category": "csprt",
+      "title": "严格舞蹈训练与运动饮料",
+      "summary": "藤田琴音在舞蹈训练中因动作稍慢被教练严厉指出，节奏虽好但动作幅度不足。休息时教练外出买来运动饮料递给她，自称对学生很温柔，琴音内心吐槽这算哪门子温柔。教练随后坦言平时不会请喝饮料，这次是想犒劳努力的琴音。琴音表示训练时间宝贵，想尽量提高质量，教练称赞其心态后重新开始训练。",
+      "participants": [
+        "藤田琴音",
+        "舞蹈教练"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "ダンストレーナー（舞蹈教练）",
+        "スポーツドリンク（运动饮料）",
+        "レッスン（训练课）"
+      ],
+      "keywords": [
+        "舞蹈训练",
+        "动作幅度不足",
+        "休息十分钟",
+        "买运动饮料",
+        "犒劳努力",
+        "训练时间宝贵",
+        "重新开始训练"
+      ],
+      "emotional_arc": "疲惫抱怨→被请饮料惊讶→内心吐槽→被肯定后认真表态",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 66,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_csprt-2-0038_02",
+      "story_id": "adv_csprt-2-0038_02",
+      "story_category": "csprt",
+      "title": "舞蹈训练中的心态调整",
+      "summary": "藤田琴音在舞蹈练习中再次失误，因紧张而动作僵硬。舞蹈教练建议她放松，并强调将舞蹈练到身体自然记住的程度。琴音询问是否有捷径，教练回答只能反复练习，并进一步指出练习时应想象观众和正式演出的场景，而非只为练习而练习。琴音领悟后重新振作，教练也略显不好意思地恢复训练。",
+      "participants": [
+        "藤田琴音",
+        "舞蹈教练"
+      ],
+      "entities": [
+        "藤田琴音（fujita_kotone）",
+        "ダンストレーナー（舞蹈教练）",
+        "ダンス（舞蹈）",
+        "レッスン（练习）"
+      ],
+      "keywords": [
+        "舞蹈失误",
+        "放松心态",
+        "身体记忆",
+        "反复练习",
+        "想象观众",
+        "正式演出",
+        "练习重启"
+      ],
+      "emotional_arc": "失误焦躁→被点拨后领悟振作",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 66,
+      "split": "dev",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_csprt-2-0042_01",
       "story_id": "adv_csprt-2-0042_01",
       "story_category": "csprt",
@@ -1159,6 +2166,38 @@
       "required_flags": [],
       "priority": 65,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_csprt-2-0048_01",
+      "story_id": "adv_csprt-2-0048_01",
+      "story_category": "csprt",
+      "title": "清夏与琴音的可爱穿搭约定",
+      "summary": "琴音和清夏一起看衣服，琴音觉得清夏适合可爱系服装，清夏因身高和害羞而犹豫。琴音坚持要帮清夏挑可爱衣服，清夏最终害羞答应，并反问琴音是不是很热。琴音内心觉得清夏可爱得过分，随后提出让清夏教自己化妆技巧作为交换，清夏爽快答应要把琴音变成辣妹。",
+      "participants": [
+        "藤田琴音",
+        "清夏"
+      ],
+      "entities": [
+        "藤田琴音（fujita_kotone）",
+        "清夏（清夏）",
+        "可爱系服装（可愛い服）",
+        "化妆视频（メイク動画）",
+        "辣妹（ギャル）"
+      ],
+      "keywords": [
+        "可爱服装",
+        "身高顾虑",
+        "害羞答应",
+        "挑选衣服",
+        "化妆技巧",
+        "辣妹改造"
+      ],
+      "emotional_arc": "犹豫害羞→被坚持打动→嘴硬暗爽",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 66,
+      "split": "blind",
       "enabled": true
     },
     {
@@ -1229,6 +2268,43 @@
       "required_flags": [],
       "priority": 66,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_csprt-2-0050_02",
+      "story_id": "adv_csprt-2-0050_02",
+      "story_category": "csprt",
+      "title": "采购与逛街的比价日常",
+      "summary": "宿舍备品告急，麻央前辈求助，咲季原本答应代买却因训练师委托无法到场，藤田琴音与手毬只好两人分担采购。清单包括洗衣液、柔顺剂、拖把和零食，琴音为省钱反复比价，甚至折返先前店铺。买完必需品后，手毬提议顺便看衣服，琴音欣然同行；两人互相夸赞对方适合的裙子，琴音心动想买，却又想起别家更便宜，急忙跑回去比较。手毬由此察觉琴音购物时总在精打细算。",
+      "participants": [
+        "藤田琴音",
+        "手毬",
+        "花海咲季",
+        "麻央"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "手毬（手毬）",
+        "花海咲季（花海咲季）",
+        "麻央（麻央）",
+        "寮の備品（宿舍备品）",
+        "トレーナー（训练师）"
+      ],
+      "keywords": [
+        "宿舍备品采购",
+        "咲季临时缺席",
+        "两人分担购物",
+        "反复比价",
+        "折返店铺",
+        "顺便看衣服",
+        "互相夸赞裙子",
+        "犹豫是否购买"
+      ],
+      "emotional_arc": "采购压力→比价满足→逛街兴奋→犹豫纠结",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 66,
+      "split": "blind",
       "enabled": true
     },
     {
@@ -1363,6 +2439,39 @@
       "required_flags": [],
       "priority": 65,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_csprt-2-0070_01",
+      "story_id": "adv_csprt-2-0070_01",
+      "story_category": "csprt",
+      "title": "洗衣房里的香味与嗅探",
+      "summary": "佑芽在洗衣房小心搬运积攒的衣物，被藤田琴音撞见并调侃她偷懒不洗衣服、汗湿衣物会发霉。佑芽急忙辩解这是自己和姐姐一天的量。琴音也来洗衣服，佑芽闻到她身上有香味，琴音解释是新买的时尚衣物洗涤剂。佑芽兴奋地凑近不停嗅闻，琴音被当成小狗一样嗅来嗅去，羞恼地喊她离远点。",
+      "participants": [
+        "佑芽",
+        "藤田琴音"
+      ],
+      "entities": [
+        "佑芽（佑芽）",
+        "藤田琴音（藤田ことね）",
+        "お姉ちゃん（姐姐）",
+        "新しいオシャレ着用洗剤（新买的时尚衣物洗涤剂）",
+        "洗濯機（洗衣机）"
+      ],
+      "keywords": [
+        "洗衣房",
+        "积攒的衣物",
+        "发霉警告",
+        "姐姐的衣物",
+        "时尚衣物洗涤剂",
+        "凑近嗅闻",
+        "被当小狗"
+      ],
+      "emotional_arc": "被调侃心虚→闻到香味兴奋凑近→被嫌弃羞恼",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 65,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -1640,6 +2749,40 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_csprt-3-0000_01",
+      "story_id": "adv_csprt-3-0000_01",
+      "story_category": "csprt",
+      "title": "咲季特制便当与朋友宣言",
+      "summary": "藤田琴音吃完花海咲季亲手做的便当后道谢，咲季表示愿意每天为她定制营养菜单。琴音担心付不起钱，咲季却强调两人是“朋友”，为朋友做什么都无所谓。手毬吐槽咲季刻意炫耀，琴音猜测她是在向妹妹证明自己有朋友，咲季慌忙否认后继续高调宣称和朋友吃便当很开心。手毬沉默片刻，最终轻声附和“也许吧”。",
+      "participants": [
+        "藤田琴音",
+        "花海咲季",
+        "手毬"
+      ],
+      "entities": [
+        "藤田琴音（fujita_kotone）",
+        "花海咲季（咲季）",
+        "手毬（手毬）",
+        "完全食（完全食）",
+        "特制献立（特制菜单）"
+      ],
+      "keywords": [
+        "便当完食",
+        "每天定制菜单",
+        "朋友宣言",
+        "妹妹证明",
+        "刻意炫耀",
+        "手毬吐槽",
+        "开心附和"
+      ],
+      "emotional_arc": "感激道谢→被朋友宣言打动→吐槽拆台→手毬沉默后认同",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 65,
+      "split": "blind",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_csprt-3-0000_02",
       "story_id": "adv_csprt-3-0000_02",
       "story_category": "csprt",
@@ -1745,6 +2888,40 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_csprt-3-0002_01",
+      "story_id": "adv_csprt-3-0002_01",
+      "story_category": "csprt",
+      "title": "手毬怒斥咲季的蛇肉便当",
+      "summary": "手毬怒气冲冲地找咲季算账，称自己一直吃咲季做的减肥便当，却发现食材里有最讨厌的蛇。咲季解释蛇肉味道营养俱佳且是安全食用，还劝手毬只看营养数值。手毬完全无法接受，转而发现藤田琴音在一旁偷笑。琴音表示庆幸自己没和她们组队，以事不关己的态度调侃，让手毬更加恼火。",
+      "participants": [
+        "手毬",
+        "咲季",
+        "藤田琴音"
+      ],
+      "entities": [
+        "手毬（手毬）",
+        "咲季（咲季）",
+        "藤田琴音（藤田ことね）",
+        "蛇（ヘビ）",
+        "减肥便当（ダイエット用のお弁当）"
+      ],
+      "keywords": [
+        "蛇肉便当",
+        "减肥便当",
+        "食材发现",
+        "怒斥咲季",
+        "营养数值",
+        "琴音偷笑",
+        "庆幸未组队"
+      ],
+      "emotional_arc": "暴怒质问→被劝更怒→见琴音偷笑无奈",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 65,
+      "split": "dev",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_csprt-3-0002_02",
       "story_id": "adv_csprt-3-0002_02",
       "story_category": "csprt",
@@ -1809,6 +2986,72 @@
       "required_flags": [],
       "priority": 66,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_csprt-3-0013_01",
+      "story_id": "adv_csprt-3-0013_01",
+      "story_category": "csprt",
+      "title": "十王会长深夜的接送邀请",
+      "summary": "藤田琴音结束打工后疲惫地准备回家，十王会长突然出现，声称是偶然相遇。琴音指出会长刚才还以客人身份来过店里，怀疑对方是特意等候。会长不承认，转而以琴音疲惫为由邀请她坐车回家。琴音感到不安，后退并婉拒离开。会长目送她离去，独自感叹当制作人真难。",
+      "participants": [
+        "藤田琴音",
+        "十王星南"
+      ],
+      "entities": [
+        "藤田琴音（ふじたことね）",
+        "十王星南（じゅうおうせいなん）",
+        "十王会长（十王会長）",
+        "制作人（プロデューサー）"
+      ],
+      "keywords": [
+        "打工结束",
+        "十王会长出现",
+        "出待ち质疑",
+        "偶然相遇",
+        "邀请坐车",
+        "感到危险",
+        "婉拒离开",
+        "制作人感叹"
+      ],
+      "emotional_arc": "疲惫放松→被堵住警惕→不安退缩→会长无奈感叹",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 65,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_csprt-3-0013_02",
+      "story_id": "adv_csprt-3-0013_02",
+      "story_category": "csprt",
+      "title": "星南的招募宣言与琴音的吐槽",
+      "summary": "星南突然叫来藤田琴音，重申自己曾说过要当制作人把她培养成顶级偶像，并强调琴音是她第一个想培养的孩子。琴音多次确认这是否认真，星南坚定回答是认真的，还提到也向其他有潜力的人发出了邀请，但琴音是特别的。琴音却吐槽星南招募方式太不现实、让人害怕，星南被说得慌乱，反问自己该怎么办。",
+      "participants": [
+        "星南",
+        "藤田琴音"
+      ],
+      "entities": [
+        "星南（星南）",
+        "藤田琴音（藤田ことね）",
+        "十王会長（十王会长）",
+        "プロデューサー（制作人）",
+        "トップアイドル（顶级偶像）"
+      ],
+      "keywords": [
+        "突然叫来",
+        "招募宣言",
+        "成为制作人",
+        "顶级偶像",
+        "特别的孩子",
+        "招募方式不现实",
+        "吐槽害怕"
+      ],
+      "emotional_arc": "琴音困惑质疑→星南坚定认真→琴音吐槽→星南慌乱",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 65,
+      "split": "blind",
       "enabled": true
     },
     {
@@ -2084,6 +3327,71 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_csprt-3-0022_02",
+      "story_id": "adv_csprt-3-0022_02",
+      "story_category": "csprt",
+      "title": "麻央的折叠伞与雨中后辈",
+      "summary": "突降暴雨，麻央因常备折叠伞而从容，途中撞见没带伞、浑身湿透的藤田琴音。琴音正要去打工，麻央提出把伞借给她，琴音因担心前辈淋雨而拒绝，但麻央以“不能让可爱的后辈淋雨”为由把伞塞给她后离开。琴音望着前辈背影，感叹“初星的小王子”果然名不虚传。",
+      "participants": [
+        "麻央",
+        "藤田琴音"
+      ],
+      "entities": [
+        "麻央（麻央）",
+        "藤田琴音（藤田ことね）",
+        "初星学園（初星学园）",
+        "リトルプリンス（小王子）",
+        "折り畳み傘（折叠伞）"
+      ],
+      "keywords": [
+        "突降暴雨",
+        "没带伞",
+        "借伞",
+        "打工途中",
+        "淋湿",
+        "拒绝好意",
+        "小王子"
+      ],
+      "emotional_arc": "狼狈慌张→被前辈照顾后嘴硬感激",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 65,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_csprt-3-0022_03",
+      "story_id": "adv_csprt-3-0022_03",
+      "story_category": "csprt",
+      "title": "麻央寮长抱走打瞌睡的琴音",
+      "summary": "连日阴雨中，麻央发现藤田琴音在沙发上打瞌睡，叫醒后得知她因打扫和打工疲劳而睡着。麻央担心她影响日常生活，以寮长身份决定让她休息，并亲自打扫。琴音被麻央公主抱时感到害羞，但最终接受安排。",
+      "participants": [
+        "麻央",
+        "藤田琴音"
+      ],
+      "entities": [
+        "麻央（まお）",
+        "藤田琴音（ふじた ことね）",
+        "寮長（りょうちょう）",
+        "ソファ（沙发）",
+        "お姫様抱っこ（公主抱）"
+      ],
+      "keywords": [
+        "连日下雨",
+        "沙发打瞌睡",
+        "打工疲劳",
+        "寮长关心",
+        "公主抱",
+        "打扫代劳"
+      ],
+      "emotional_arc": "困倦迷糊→被抱起的害羞慌乱",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 65,
+      "split": "blind",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_csprt-3-0024_01",
       "story_id": "adv_csprt-3-0024_01",
       "story_category": "csprt",
@@ -2151,6 +3459,77 @@
       "required_flags": [],
       "priority": 66,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_csprt-3-0024_03",
+      "story_id": "adv_csprt-3-0024_03",
+      "story_category": "csprt",
+      "title": "补考合格后的感谢与宿舍风波",
+      "summary": "藤田琴音因补考合格，向十王星南道谢，星南表示自己没帮上忙但祝贺她。花海咲季（莉波）也祝贺琴音，星南得知两人同住宿舍后开玩笑说也要住宿舍，让琴音感到害怕。莉波追问琴音成绩不佳的原因，琴音承认是学习不足，莉波指出可能是工作太多导致没时间学习，并提议一起查找苦学生救济制度。琴音非常感激，夸莉波照顾后辈，星南则假装生气说莉波背叛了自己，莉波惊讶。",
+      "participants": [
+        "藤田琴音",
+        "十王星南",
+        "花海咲季"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "十王星南（十王星南）",
+        "花海咲季（花海咲季）",
+        "追試（补考）",
+        "寮（宿舍）",
+        "苦学生救済制度（苦学生救济制度）"
+      ],
+      "keywords": [
+        "补考合格",
+        "道谢",
+        "宿舍同住",
+        "学习不足",
+        "工作过多",
+        "苦学生救济制度",
+        "后辈照顾",
+        "背叛玩笑"
+      ],
+      "emotional_arc": "感激道谢→轻松调侃→担忧追问→惊喜感激→玩笑吃醋",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 65,
+      "split": "blind",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_csprt-3-0029_01",
+      "story_id": "adv_csprt-3-0029_01",
+      "story_category": "csprt",
+      "title": "琴音提议河原游玩反击佑芽炫耀",
+      "summary": "暑假前仍要训练，藤田琴音抱怨太热太累，手毬指出这是自己选的路。咲季却因妹妹佑芽去朋友家留宿、炫耀宽敞练习室和泳池而闷闷不乐，甚至说比试镜落选还懊恼。琴音提议用河原游玩来反击炫耀，手毬吐槽她只是想乘凉，琴音却笑称手毬也很期待。咲季最终燃起斗志，决定让佑芽见识姐姐更享受夏天。",
+      "participants": [
+        "藤田琴音",
+        "花海咲季",
+        "手毬"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "花海咲季（花海咲季）",
+        "手毬（手毬）",
+        "佑芽（佑芽）",
+        "河原（河原）",
+        "レッスン（训练）"
+      ],
+      "keywords": [
+        "暑假前训练",
+        "抱怨太热",
+        "佑芽留宿炫耀",
+        "练习室与泳池",
+        "提议河原游玩",
+        "反击炫耀",
+        "咲季燃起斗志"
+      ],
+      "emotional_arc": "疲惫抱怨→被提议逗乐→燃起反击斗志",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 65,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -2253,6 +3632,38 @@
       "required_flags": [],
       "priority": 65,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_csprt-3-0039_01",
+      "story_id": "adv_csprt-3-0039_01",
+      "story_category": "csprt",
+      "title": "晨跑偶遇会长星南",
+      "summary": "藤田琴音清晨跑步时被会长星南搭话，星南表示想一起跑。琴音发现星南已尾随自己一段时间，内心吐槽像跟踪狂。星南以顶级偶像标准建议每天跑十圈，琴音觉得不可能，让星南先走。琴音刚松口气，星南跑完一圈又出现在她面前，琴音震惊于对方速度之快。",
+      "participants": [
+        "藤田琴音",
+        "星南"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "星南（星南）",
+        "晨跑（ランニング）",
+        "顶级偶像（トップアイドル）"
+      ],
+      "keywords": [
+        "晨跑",
+        "尾随",
+        "基础体力",
+        "十圈",
+        "先走",
+        "再次相遇",
+        "速度震惊"
+      ],
+      "emotional_arc": "疲惫敷衍→被尾随震惊→吐槽无奈→松口气→再度震惊",
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "priority": 66,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -2462,6 +3873,80 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_csprt-3-0057_03",
+      "story_id": "adv_csprt-3-0057_03",
+      "story_category": "csprt",
+      "title": "如果三人组成组合会怎样",
+      "summary": "咲季做的料理获得手毬和琴音的一致好评，气氛融洽。琴音忽然提起清夏曾建议三人组队的事，好奇若真组成组合会如何。手毬断言绝对行不通，因为咲季会把自己的想法强加于人；咲季反驳手毬也会把组合卷入麻烦。两人当场吵起来，琴音看着她们，暗自庆幸没组队，否则自己的心理状态恐怕会撑不住。",
+      "participants": [
+        "藤田琴音",
+        "花海咲季",
+        "手毬",
+        "清夏"
+      ],
+      "entities": [
+        "藤田琴音（ふじた ことね）",
+        "花海咲季（はなみ さき）",
+        "手毬（てまり）",
+        "清夏（きよか）",
+        "ユニット（组合）"
+      ],
+      "keywords": [
+        "咲季的料理获好评",
+        "回忆清夏提议组队",
+        "假设三人组队",
+        "手毬断言行不通",
+        "咲季与手毬争吵",
+        "琴音庆幸没组队"
+      ],
+      "emotional_arc": "轻松融洽→好奇假设→争吵升级→琴音暗自后怕",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 65,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_csprt-3-0059_01",
+      "story_id": "adv_csprt-3-0059_01",
+      "story_category": "csprt",
+      "title": "大富翁游戏中的一亿彩票与友情升温",
+      "summary": "四人玩大富翁游戏，藤田琴音抽到彩票中奖一亿而兴奋不已，随后手毬、清夏接连触发CD出道和写真集发售事件，各从全员收取5000万庆祝金，导致琴音的一亿瞬间归零，她变成空壳般失落。咲季催促继续，リーリヤ抽到购买等身大フィギュア支付一亿，却坚称实质免费并认真宣言要赢咲季，手毬被她的气势吓到。清夏笑称游戏让彼此更亲近了。",
+      "participants": [
+        "藤田琴音",
+        "手毬",
+        "清夏",
+        "リーリヤ",
+        "咲季"
+      ],
+      "entities": [
+        "藤田琴音（ふじた ことね）",
+        "手毬（てまり）",
+        "清夏（すみか）",
+        "リーリヤ",
+        "咲季（さき）",
+        "宝くじ（彩票）",
+        "CDデビュー（CD出道）",
+        "写真集（写真集）",
+        "等身大フィギュア（等身大模型）"
+      ],
+      "keywords": [
+        "彩票中奖一亿",
+        "CD出道庆祝金",
+        "写真集发售庆祝金",
+        "一亿归零",
+        "购买等身大模型",
+        "实质免费宣言",
+        "游戏友情升温"
+      ],
+      "emotional_arc": "狂喜→被扣钱后失落→恢复热闹",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 65,
+      "split": "dev",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_csprt-3-0059_02",
       "story_id": "adv_csprt-3-0059_02",
       "story_category": "csprt",
@@ -2494,6 +3979,74 @@
       "required_flags": [],
       "priority": 65,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_csprt-3-0065_01",
+      "story_id": "adv_csprt-3-0065_01",
+      "story_category": "csprt",
+      "title": "美铃质问琴音与手毬的关系",
+      "summary": "琴音一早准备做便当，美铃突然出现并追问她为何给手毬做便当。琴音被美铃的压迫感吓到，解释这是收费便当服务，并称自己爱的是钱而非手毬。美铃提及琴音曾对手毬说“我爱你”，琴音慌忙否认，美铃则以冷淡的“まあ”回应，气氛微妙。",
+      "participants": [
+        "藤田琴音",
+        "秦谷美铃",
+        "花海咲季"
+      ],
+      "entities": [
+        "藤田ことね（藤田琴音）",
+        "秦谷美鈴（秦谷美铃）",
+        "花海咲季（花海咲季）",
+        "お弁当（便当）",
+        "有料お弁当サービス（收费便当服务）"
+      ],
+      "keywords": [
+        "便当制作",
+        "收费便当服务",
+        "关系质问",
+        "我爱你发言",
+        "金钱宣言",
+        "冷淡回应"
+      ],
+      "emotional_arc": "轻松自得→被质问惊慌→嘴硬否认→心虚收场",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 66,
+      "split": "blind",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_csprt-3-0065_02",
+      "story_id": "adv_csprt-3-0065_02",
+      "story_category": "csprt",
+      "title": "美铃的便当订阅提案与共同制作",
+      "summary": "美铃清晨找到藤田琴音，提议将“藤田琴音有偿便当服务”改为订阅制，并由自己每天准备食材、代替琴音为手毬做便当。琴音认为收钱却不做事无法接受，追问后得知美铃正与手毬吵架，才想出这种迂回作战。琴音劝她直接和好，美铃却表示做不到。最终琴音提出一起为手毬做便当，美铃惊讶地觉得琴音很亲切，琴音则嘴硬说同住宿舍的伙伴互相帮忙很正常。",
+      "participants": [
+        "美铃",
+        "藤田琴音",
+        "手毬"
+      ],
+      "entities": [
+        "藤田ことね（藤田琴音）",
+        "美鈴（美铃）",
+        "手毬（手毬）",
+        "藤田ことね有料お弁当サービス（藤田琴音有偿便当服务）",
+        "サブスクリプション（订阅制）",
+        "お弁当（便当）"
+      ],
+      "keywords": [
+        "有偿便当服务",
+        "订阅制提案",
+        "代替制作便当",
+        "与手毬吵架",
+        "拒绝收钱不做事",
+        "一起做便当",
+        "宿舍伙伴"
+      ],
+      "emotional_arc": "惊讶困惑→拒绝不合理交易→得知吵架后提议合作→嘴硬掩饰善意",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 66,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -2562,6 +4115,81 @@
       "required_flags": [],
       "priority": 65,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_csprt-3-0068_02",
+      "story_id": "adv_csprt-3-0068_02",
+      "story_category": "csprt",
+      "title": "甜品店里的配膳机器人",
+      "summary": "藤田琴音与花海咲季、手毬在甜品店享用30%折扣的甜点。琴音提到自家孩子想再和咲季、手毬一起玩，咲季提议下次叫上佑芽等人一起踢五人制足球。配膳机器人送来甜点后，琴音说摸它的头它会高兴，手毬便试着抚摸，机器人先露出笑脸，随后却变成不高兴的表情。琴音指出它似乎不喜欢，手毬惊讶反问为什么。",
+      "participants": [
+        "藤田琴音",
+        "手毬",
+        "花海咲季",
+        "配膳机器人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "手毬（手毬）",
+        "花海咲季（花海咲季）",
+        "配膳机器人（配膳ロボ）",
+        "佑芽（佑芽）",
+        "五人制足球（フットサル）"
+      ],
+      "keywords": [
+        "30%折扣甜点",
+        "自家孩子想一起玩",
+        "邀请佑芽踢五人制足球",
+        "配膳机器人送餐",
+        "摸头互动",
+        "机器人表情变化",
+        "手毬反问"
+      ],
+      "emotional_arc": "轻松闲聊→好奇尝试→被嫌弃后惊讶",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 65,
+      "split": "blind",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_csprt-3-0068_03",
+      "story_id": "adv_csprt-3-0068_03",
+      "story_category": "csprt",
+      "title": "妹妹突袭学园参观，琴音带路吃学食",
+      "summary": "藤田琴音的妹妹申请了初星学园学校参观，在公告板前看地图时被花海咲季和手毬发现。妹妹解释并非要报考，而是想看看姐姐平时在学校做什么。咲季带她到学食找到琴音，琴音惊讶妹妹突然出现，手毬调侃是来检查她有没有好好过校园生活。咲季提醒琴音别让妹妹担心，琴音嘴上说没办法，还是提议一起去学食，妹妹开心答应，咲季推荐了偶像丼。",
+      "participants": [
+        "花海咲季",
+        "手毬",
+        "藤田琴音的妹妹",
+        "藤田琴音"
+      ],
+      "entities": [
+        "初星学園（初星学园）",
+        "学校見学（学校参观）",
+        "学食（学食）",
+        "アイドル丼（偶像丼）",
+        "藤田琴音（藤田琴音）",
+        "花海咲季（花海咲季）",
+        "手毬（手毬）",
+        "ことねの妹（琴音的妹妹）"
+      ],
+      "keywords": [
+        "学校参观申请",
+        "公告板前看地图",
+        "妹妹突袭学食",
+        "姐姐日常观察",
+        "手毬调侃检查",
+        "咲季提醒别担心",
+        "一起吃饭提议",
+        "偶像丼推荐"
+      ],
+      "emotional_arc": "惊讶妹妹突袭→嘴硬无奈→提议聚餐的温柔",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 65,
+      "split": "blind",
       "enabled": true
     },
     {
@@ -2643,6 +4271,39 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_csprt-3-0070_03",
+      "story_id": "adv_csprt-3-0070_03",
+      "story_category": "csprt",
+      "title": "副会长的补习约定与联动周边",
+      "summary": "藤田琴音打工结束后疲惫不堪，副会长燕以“偶然”为由等候并递上甜饮。燕提醒琴音不可荒废学业，并透露已知其中间考试不及格，表示关心她的人不止自己。琴音起初因受照顾而犹豫，但在燕以学生会立场坚持下，坦白下周有补考，请求帮忙复习，并拿出客人给的《天威无峰西尔维斯塔》家庭餐厅联动周边作为谢礼。燕认出周边后收下，约定明天放学后图书馆见。琴音暗自得意，觉得副会长会喜欢才一直留着。",
+      "participants": [
+        "藤田琴音",
+        "燕"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "燕（燕）",
+        "天威無峰シルヴェスタ（天威无峰西尔维斯塔）",
+        "ファミレスコラボグッズ（家庭餐厅联动周边）",
+        "図書室（图书室）"
+      ],
+      "keywords": [
+        "打工结束",
+        "甜饮",
+        "中间考试不及格",
+        "补考",
+        "请求补习",
+        "联动周边谢礼",
+        "图书馆约定"
+      ],
+      "emotional_arc": "疲惫放松→被揭短心虚→受助感激→暗自得意",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 66,
+      "split": "dev",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_csprt-3-0075_01",
       "story_id": "adv_csprt-3-0075_01",
       "story_category": "csprt",
@@ -2706,6 +4367,47 @@
       "required_flags": [],
       "priority": 65,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_csprt-3-0075_03",
+      "story_id": "adv_csprt-3-0075_03",
+      "story_category": "csprt",
+      "title": "千奈与佑芽广送蝴蝶结饼干",
+      "summary": "千奈在调理实习课上做了蝴蝶结形状的饼干，与佑芽、广一起送给藤田琴音，作为对琴音此前送她发饰形状饼干的回礼。琴音发现饼干是自己蝴蝶结的形状，又惊又喜，随后被突然出现的佑芽和广吓了一跳。手毬和咲季也被香味吸引过来，佑芽还特意给姐姐咲季准备了加了蛋白粉的饼干。琴音看着热闹的场面，感慨学园生活真不无聊，千奈也开心地表示能跨班级交流很愉快。",
+      "participants": [
+        "千奈",
+        "佑芽",
+        "广",
+        "手毬",
+        "咲季",
+        "藤田琴音"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "千奈（千奈）",
+        "佑芽（佑芽）",
+        "広（広）",
+        "手毬（手毬）",
+        "咲季（咲季）",
+        "リボン型のクッキー（蝴蝶结形饼干）",
+        "調理実習（调理实习）",
+        "プロテイン（蛋白粉）"
+      ],
+      "keywords": [
+        "调理实习",
+        "蝴蝶结饼干",
+        "回礼",
+        "三人合作",
+        "突然出现",
+        "蛋白粉饼干",
+        "跨班级交流"
+      ],
+      "emotional_arc": "惊喜感动→被吓一跳→感慨学园生活有趣",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 65,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -2783,6 +4485,108 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_csprt-3-0087_03",
+      "story_id": "adv_csprt-3-0087_03",
+      "story_category": "csprt",
+      "title": "初星寮的清扫与寮长交接",
+      "summary": "藤田琴音与花海咲季在厨房打扫，麻央病愈归来想继续寮长工作，被两人劝去休息。琴音好奇寮长如何决定，麻央说明自己因受前辈照顾而主动立候补，想回报后辈。最后麻央以冰淇淋犒劳大家。",
+      "participants": [
+        "藤田琴音",
+        "花海咲季",
+        "麻央"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "花海咲季（花海咲季）",
+        "麻央（麻央）",
+        "初星寮（初星寮）",
+        "寮長（寮长）"
+      ],
+      "keywords": [
+        "厨房打扫",
+        "感冒痊愈",
+        "寮长工作交接",
+        "立候补理由",
+        "前辈恩情",
+        "冰淇淋犒劳"
+      ],
+      "emotional_arc": "轻松协作→关心劝阻→感慨回忆→温暖收尾",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 65,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_csprt-3-0098_01",
+      "story_id": "adv_csprt-3-0098_01",
+      "story_category": "csprt",
+      "title": "星南会长的手作角色便当",
+      "summary": "藤田琴音因与憧憬的星南会长共进午餐而紧张又期待。星南因执行委员工作迟到，并带来亲手制作的豪华便当，还特意做成琴音脸部的角色便当。琴音看到后既惊讶又因自己的普通便当感到自卑，但星南表示自己的便当内容也很普通。琴音品尝后觉得美味，内心因偶像为自己做便当而激动不已。",
+      "participants": [
+        "藤田琴音",
+        "星南"
+      ],
+      "entities": [
+        "藤田琴音（fujita_kotone）",
+        "星南（星南）",
+        "角色便当（キャラ弁）",
+        "手料理（手料理）",
+        "燕（燕）"
+      ],
+      "keywords": [
+        "共进午餐",
+        "手作便当",
+        "角色便当",
+        "执行委员迟到",
+        "便当自卑",
+        "品尝美味"
+      ],
+      "emotional_arc": "紧张期待→惊讶自卑→感动美味",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 66,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_csprt-3-0102_01",
+      "story_id": "adv_csprt-3-0102_01",
+      "story_category": "csprt",
+      "title": "手毬的关东煮与一体感",
+      "summary": "手毬为咲季、佑芽和琴音煮了关东煮，咲季和佑芽开心地挑选食材，琴音则吐槽她们像亲子对话。咲季发现竹轮麸是碳水化合物，手毬解释这是回忆的味道，咲季便不再多言。吃完后，手毬询问大家是否感受到围坐关东煮带来的最高一体感，佑芽虽不太明白但想起漫画里说伙伴要同吃一锅饭，咲季也认同一起围锅能提升一体感。琴音向手毬道谢，手毬强调是关东煮而非火锅才重要，最后咲季宣布要用锅建立的羁绊展现最佳表演。",
+      "participants": [
+        "手毬",
+        "咲季",
+        "佑芽",
+        "藤田琴音"
+      ],
+      "entities": [
+        "手毬（手毬）",
+        "咲季（咲季）",
+        "佑芽（佑芽）",
+        "藤田琴音（藤田ことね）",
+        "おでん（关东煮）",
+        "ちくわぶ（竹轮麸）",
+        "一体感（一体感）"
+      ],
+      "keywords": [
+        "关东煮",
+        "竹轮麸",
+        "回忆的味道",
+        "一体感",
+        "同吃一锅饭",
+        "围锅",
+        "表演"
+      ],
+      "emotional_arc": "轻松吐槽→被回忆触动→认同羁绊→斗志昂扬",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 65,
+      "split": "blind",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_csprt-3-0102_02",
       "story_id": "adv_csprt-3-0102_02",
       "story_category": "csprt",
@@ -2851,6 +4655,72 @@
       "required_flags": [],
       "priority": 65,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_csprt-3-0113_01",
+      "story_id": "adv_csprt-3-0113_01",
+      "story_category": "csprt",
+      "title": "琴音邀星南去水族馆",
+      "summary": "藤田琴音突然约星南见面，星南到场后发现琴音紧张，误以为她要转投其他制作人而惊慌。琴音先道歉，随后提出为感谢平日照顾，邀请星南一起去水族馆。星南误听成约会邀请而兴奋，琴音被“约会”一词吓到，星南却欣然答应并称今天是纪念日，琴音吐槽她太夸张。",
+      "participants": [
+        "星南",
+        "藤田琴音"
+      ],
+      "entities": [
+        "星南（星南）",
+        "藤田琴音（藤田ことね）",
+        "水族馆（水族館）",
+        "制作人（プロデューサー）"
+      ],
+      "keywords": [
+        "突然约见",
+        "紧张道歉",
+        "转投其他制作人误会",
+        "水族馆邀请",
+        "感谢平日照顾",
+        "约会误会",
+        "纪念日宣言"
+      ],
+      "emotional_arc": "紧张误会→惊慌失落→惊喜兴奋→被吐槽夸张",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 65,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_csprt-3-0113_02",
+      "story_id": "adv_csprt-3-0113_02",
+      "story_category": "csprt",
+      "title": "莉波赠水族馆门票助琴音邀星南",
+      "summary": "藤田琴音因无法对星南前辈坦率而烦恼，担心自己面对憧憬对象会紧张。莉波发现她心事重重后上前关心，琴音坦白烦恼。莉波将商店街抽奖得到的水族馆门票送给琴音，建议她借此邀请星南。琴音起初觉得浪费，但被莉波“可爱后辈开心就好”的心意打动，道谢并决心努力尝试。",
+      "participants": [
+        "藤田琴音",
+        "莉波",
+        "星南"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "莉波（莉波）",
+        "星南先輩（星南前辈）",
+        "水族館（水族馆）",
+        "商店街の福引（商店街抽奖）"
+      ],
+      "keywords": [
+        "无法坦率",
+        "星南前辈",
+        "莉波关心",
+        "水族馆门票",
+        "商店街抽奖",
+        "邀请星南",
+        "决心尝试"
+      ],
+      "emotional_arc": "烦恼纠结→被关心后坦白→收到门票感动→决心努力",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 66,
+      "split": "blind",
       "enabled": true
     },
     {
@@ -2963,6 +4833,46 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_dear_amao_012",
+      "story_id": "adv_dear_amao_012",
+      "story_category": "dear",
+      "title": "麻央与后辈们的N.I.A.觉悟",
+      "summary": "麻央在迷你演唱会结束后，与制作人复盘成功，并决定增加与粉丝直接接触的机会。深夜回宿舍途中，她发现一年级生莉莉娅在独自跑步训练，得知对方为N.I.A.拼命努力后，麻央反思自己不该以年龄为由劝阻，并分享了自己想成为“只属于自己的王子”的梦想。回到宿舍，她遇到为参加N.I.A.而调整打工的琴音，主动提出帮忙却被琴音以“前辈应该优先自己的训练，我们是竞争对手”为由拒绝。麻央被点醒，承认自己过于天真，决心在舞台上全力对决。",
+      "participants": [
+        "有村麻央",
+        "莉莉娅",
+        "制作人",
+        "藤田琴音",
+        "女の子A",
+        "女の子B"
+      ],
+      "entities": [
+        "有村麻央（有村麻央）",
+        "リーリヤ（莉莉娅）",
+        "藤田ことね（藤田琴音）",
+        "プロデューサー（制作人）",
+        "初星学園（初星学园）",
+        "N.I.A（NEXT IDOL AUDITION）",
+        "プリンス麻央イリュージョン（王子麻央幻象）",
+        "ミニライブ（迷你演唱会）"
+      ],
+      "keywords": [
+        "迷你演唱会成功",
+        "深夜跑步训练",
+        "王子梦想",
+        "N.I.A.参赛",
+        "拒绝前辈帮助",
+        "竞争对手宣言",
+        "舞台全力对决"
+      ],
+      "emotional_arc": "疲惫但满足→对后辈的关心与反思→被点醒后振作",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 87,
+      "split": "blind",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_dear_amao_021",
       "story_id": "adv_dear_amao_021",
       "story_category": "dear",
@@ -3045,6 +4955,90 @@
       "required_flags": [],
       "priority": 85,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_dear_amao_027",
+      "story_id": "adv_dear_amao_027",
+      "story_category": "dear",
+      "title": "冬之H.I.F的约定与革命宣言",
+      "summary": "星南在H.I.F夺冠，麻央虽败却向十王社长宣言将在冬之H.I.F取胜。制作人坦承夏赛无胜算，获社长认可。星南私下确认麻央决心，麻央承诺带她离开塔顶。庆功宴上麻央强撑笑容，独处时向莉波崩溃大哭。次日制作人提出“王子麻央革命”计划，两人立下必胜约定。",
+      "participants": [
+        "麻央",
+        "制作人",
+        "星南",
+        "十王社长",
+        "清夏",
+        "手毬",
+        "莉波",
+        "学园长",
+        "咲季",
+        "藤田琴音"
+      ],
+      "entities": [
+        "有村麻央（有村麻央）",
+        "十王星南（十王星南）",
+        "十王社長（十王社长）",
+        "H.I.F（H.I.F）",
+        "一番星（一番星）",
+        "P.M.R（P.M.R）",
+        "プリンス麻央革命（王子麻央革命）",
+        "初星学園（初星学园）"
+      ],
+      "keywords": [
+        "H.I.F優勝",
+        "冬のH.I.F宣言",
+        "十王社長評価",
+        "星南との対決約束",
+        "王子様発言",
+        "移籍延期パーティー",
+        "莉波の前で号泣",
+        "プリンス麻央革命"
+      ],
+      "emotional_arc": "不甘隐忍→强撑笑容→独处崩溃→重燃斗志",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 85,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_dear_amao_032",
+      "story_id": "adv_dear_amao_032",
+      "story_category": "dear",
+      "title": "选拔突破与寮长恩返",
+      "summary": "麻央通过选拔考试后与燕互相鼓励，燕称赞她的夹克。制作人祝贺麻央并讨论写真集选照，麻央回忆N.I.A.迷你演唱会、大阪演出和寮欢迎会，制作人指出被爱是偶像最重要的品质。随后麻央与琴音打扫寮，琴音问起寮长动机，麻央说是为了回报前辈们的照顾，并提到星南对初星学园的恩返。琴音表示想站在星南身边，麻央认同这是最好的恩返。",
+      "participants": [
+        "麻央",
+        "燕",
+        "制作人",
+        "藤田琴音"
+      ],
+      "entities": [
+        "有村麻央（有村麻央）",
+        "燕（燕）",
+        "藤田琴音（藤田琴音）",
+        "星南（星南）",
+        "莉波（莉波）",
+        "初星学园（初星学園）",
+        "选拔考试（選抜試験）",
+        "H.I.F本战（H.I.F本戦）",
+        "N.I.A",
+        "一番星（一番星）"
+      ],
+      "keywords": [
+        "选拔考试突破",
+        "袖口刺绣",
+        "写真集选照",
+        "寮长恩返",
+        "星南的恩返",
+        "站在星南身边"
+      ],
+      "emotional_arc": "怀念感恩→被肯定后坚定",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 86,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -3162,6 +5156,162 @@
       "required_flags": [],
       "priority": 86,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_dear_atbm_024",
+      "story_id": "adv_dear_atbm_024",
+      "story_category": "dear",
+      "title": "燕为星南献上独演，星南撤回引退",
+      "summary": "制作人安排十王星南独自观看雨夜燕的演出。燕以新曲《クライアイ》向星南传达心意，并质问其是否真心想放弃偶像。星南承认后悔，但认为能力值已达上限无法超越燕。燕以自身败给月花为例，指出偶像魅力不止于数值，并表明即使星南不在也会继续偶像之路。星南最终意识到自己不想被燕抛下，决定撤回引退，以真正对手的身份继续偶像生涯。",
+      "participants": [
+        "十王星南",
+        "雨夜燕",
+        "制作人",
+        "藤田琴音"
+      ],
+      "entities": [
+        "十王星南（十王星南）",
+        "雨夜燕（雨夜燕）",
+        "藤田琴音（藤田琴音）",
+        "制作人（プロデューサー）",
+        "クライアイ（新曲《クライアイ》）",
+        "H.I.F（H.I.F本戦）",
+        "N.I.A（N.I.A）",
+        "初星学園（初星学園）",
+        "月花（月花）"
+      ],
+      "keywords": [
+        "独演ライブ",
+        "新曲披露",
+        "能力値上限",
+        "引退撤回",
+        "ライバル宣言",
+        "アイドル続行"
+      ],
+      "emotional_arc": "困惑抗拒→被触动承认后悔→不甘被抛下→决心撤回引退",
+      "min_relationship_stage": "friend",
+      "required_flags": [],
+      "priority": 85,
+      "split": "blind",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_dear_atbm_026",
+      "story_id": "adv_dear_atbm_026",
+      "story_category": "dear",
+      "title": "H.I.F夏战落败与冬之约定",
+      "summary": "H.I.F当日，雨夜燕在制作人支持下自信出战，与星南、藤田琴音同台竞技。燕虽强化了舞蹈，但最终不敌星南，未能夺得『一番星』。落败后燕心情复杂，既为星南的闪耀高兴，又因自己无力而焦躁，并向制作人道歉。制作人提及曾以死相偿的约定，燕慌忙阻止，制作人承诺冬之H.I.F必让她成为『一番星』，燕则宣言要超越星南，让制作人再也不能说离开的话。",
+      "participants": [
+        "雨夜燕",
+        "制作人",
+        "十王星南",
+        "藤田琴音",
+        "学园长"
+      ],
+      "entities": [
+        "Hatsuboshi IDOL FESTIVAL（H.I.F）",
+        "雨夜燕（雨夜燕）",
+        "十王星南（十王星南）",
+        "藤田琴音（藤田ことね）",
+        "花海咲季（花海咲季）",
+        "花海佑芽（花海佑芽）",
+        "一番星（一番星）",
+        "学园长（学園長）"
+      ],
+      "keywords": [
+        "H.I.F夏战",
+        "一番星争夺",
+        "雨夜燕落败",
+        "十王星南夺冠",
+        "藤田琴音参赛",
+        "死之约定",
+        "冬之H.I.F再战"
+      ],
+      "emotional_arc": "自信昂扬→落败复杂→被约定触动→燃起斗志",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 85,
+      "split": "blind",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_dear_atbm_033",
+      "story_id": "adv_dear_atbm_033",
+      "story_category": "dear",
+      "title": "雨夜燕的毕业巡礼与藤田琴音的约定",
+      "summary": "雨夜燕在毕业前巡访初星学园，先到练习室查看美铃等人准备『SyngUp!』解散演唱会的情况，并受托将『H.I.F』的期待托付给燕。随后燕检查新生学生会的工作，叮嘱千奈与佑芽守护学园传统。途中遇到藤田琴音，燕肯定她夺得『舞道场』并成长为强敌，坦言自己曾羡慕星南对琴音的看重，正式承认琴音是自己的对手。琴音则表明本战要站上舞台、绝不认输。最后星南现身，燕宣告将履行约定，击败星南成为『一番星』。",
+      "participants": [
+        "雨夜燕",
+        "藤田琴音",
+        "花海咲季",
+        "仓本千奈",
+        "星南",
+        "美铃",
+        "手毬",
+        "燐羽"
+      ],
+      "entities": [
+        "雨夜燕（雨夜燕）",
+        "藤田琴音（藤田琴音）",
+        "星南（星南）",
+        "美铃（美铃）",
+        "手毬（手毬）",
+        "燐羽（燐羽）",
+        "千奈（千奈）",
+        "佑芽（佑芽）",
+        "初星学园（初星学園）",
+        "『SyngUp!』解散演唱会（『SyngUp!』解散ライブ）",
+        "『H.I.F』（『H.I.F』）",
+        "『舞道场』（『舞道場』）",
+        "『一番星』（『一番星』）"
+      ],
+      "keywords": [
+        "毕业前巡访学园",
+        "解散演唱会准备",
+        "新生学生会交接",
+        "承认藤田琴音为对手",
+        "本战出场的约定",
+        "一番星称号"
+      ],
+      "emotional_arc": "前辈的审视与托付→坦白羡慕→正式认可对手",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 87,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_dear_fktn_001",
+      "story_id": "adv_dear_fktn_001",
+      "story_category": "dear",
+      "title": "藤田琴音被制作人科学生挖角",
+      "summary": "制作人科学生根据事前情报找到打工结束的藤田琴音，提出要制作她。琴音起初怀疑是搭讪，并质疑对方为何选成绩不好的自己。制作人解释成绩取决于担当偶像的活跃，因此选择她。琴音内心因久违被夸奖而狂喜，但冷静后仍怀疑对方是否可信，最终决定抓住机会，接受邀请并宣言要成为大富翁。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田ことね（藤田琴音）",
+        "プロデューサー科（制作人科）",
+        "初星学園（初星学园）",
+        "スカウト（挖角）"
+      ],
+      "keywords": [
+        "挖角",
+        "制作人科",
+        "打工结束",
+        "成绩质疑",
+        "搭讪误会",
+        "久违夸奖",
+        "接受邀请",
+        "梦想"
+      ],
+      "emotional_arc": "惊讶怀疑→被夸暗喜→冷静权衡→决心接受",
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "priority": 88,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -3332,6 +5482,39 @@
       "required_flags": [],
       "priority": 89,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_dear_fktn_007",
+      "story_id": "adv_dear_fktn_007",
+      "story_category": "dear",
+      "title": "初ライブ前夜：自信を取り戻す特訓",
+      "summary": "制作人告知藤田琴音初ライブ已定，但直言她唱功未达偶像标准，若不改进将失败。琴音因多年被批唱功差而缺乏自信，制作人指出阻碍进步的原因除身体状态外还有“自信不足”，并重新定义ライブ是传达魅力的场所，不必仅靠歌声。琴音虽嘴硬反驳，但被制作人肯定舞蹈与外貌后逐渐振作，决定每天特训，并请求制作人一直在身边夸奖自己，因为“虽然不信自己，但相信帮助过自己的制作人”。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "初ライブ（初ライブ）",
+        "歌の特訓（歌の特訓）",
+        "トップアイドル（トップアイドル）"
+      ],
+      "keywords": [
+        "初ライブ決定",
+        "歌が下手",
+        "自信不足",
+        "魅力を伝える",
+        "褒め言葉",
+        "毎日特訓",
+        "そばで見ていて"
+      ],
+      "emotional_arc": "不安と卑下→反発しつつも肯定され→やる気MAX",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 89,
+      "split": "blind",
       "enabled": true
     },
     {
@@ -3512,6 +5695,80 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_dear_fktn_012",
+      "story_id": "adv_dear_fktn_012",
+      "story_category": "dear",
+      "title": "十王会长与藤田琴音误会解除",
+      "summary": "藤田琴音在制作人安排下与十王星南会面，起初因会长曾多次强行挖角、给钱、蹲守等行为而极度警惕。制作人解释会长是真心认可琴音才能，星南也承认自己挖角方式笨拙并道歉。琴音得知会长曾想帮助自己却未能及时察觉，最终双方解除误会、互相致谢。随后星南宣布学生会将协助琴音宣传，并让琴音暂时跟随自己行动；制作人因出差将琴音托付给星南，琴音虽不安仍答应等待制作人归来。",
+      "participants": [
+        "藤田琴音",
+        "制作人",
+        "十王星南"
+      ],
+      "entities": [
+        "藤田ことね（藤田琴音）",
+        "十王星南（十王星南）",
+        "プロデューサー（制作人）",
+        "生徒会（学生会）",
+        "ファーストライブ（首次演唱会）",
+        "佑芽（佑芽）",
+        "美鈴（美铃）",
+        "千奈（千奈）"
+      ],
+      "keywords": [
+        "十王会长会面",
+        "挖角误会",
+        "强行挖角行为",
+        "真心认可才能",
+        "会长道歉",
+        "学生会协助宣传",
+        "制作人出差托付",
+        "琴音答应等待"
+      ],
+      "emotional_arc": "惊恐警惕→得知真相后动摇→释然感谢→不安但答应等待",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 88,
+      "split": "blind",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_dear_fktn_013",
+      "story_id": "adv_dear_fktn_013",
+      "story_category": "dear",
+      "title": "藤田琴音向十王星南宣战",
+      "summary": "藤田琴音向十王星南打听制作人出差的事，星南以秘密为由拒绝透露，并提及两人曾就“谁能更好地爱并引导藤田琴音”进行胜负。星南质疑制作人让琴音参加N.I.A是次善之策，制作人则断言琴音会以一年级身份夺得“一番星”。琴音坦白自己是星南的资深粉丝，从小看着星南成长，因此宣战心情沉重而恐惧，但最终仍宣言要打倒星南成为“一番星”。星南感受到琴音境遇的重量，接受挑战。",
+      "participants": [
+        "藤田琴音",
+        "十王星南",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "十王星南（十王星南）",
+        "制作人（プロデューサー）",
+        "N.I.A",
+        "一番星（一番星）",
+        "初星学園（初星学园）"
+      ],
+      "keywords": [
+        "制作人出差",
+        "秘密",
+        "胜负",
+        "N.I.A参加",
+        "一番星宣言",
+        "资深粉丝",
+        "宣战",
+        "接受挑战"
+      ],
+      "emotional_arc": "好奇追问→被拒不甘→坦白沉重→宣战恐惧→坚定接受",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 88,
+      "split": "dev",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_dear_fktn_014",
       "story_id": "adv_dear_fktn_014",
       "story_category": "dear",
@@ -3587,6 +5844,40 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_dear_fktn_016",
+      "story_id": "adv_dear_fktn_016",
+      "story_category": "dear",
+      "title": "藤田琴音大胜后坦言无实感",
+      "summary": "藤田琴音在大型选拔赛中击败极月学园精锐与夺冠热门偶像后，兴奋地向制作人报告胜利。她坦言直到上台前还在想各种事，但跳舞时完全忘了竞争，只希望观众享受舞台，回过神来已获胜。制作人问她是否开心，她肯定回答，制作人肯定她诚实的态度正是可爱之处。琴音害羞后冷静下来，确认自己真的赢了，制作人指出她早就有才能，并告知N.I.A排名急升，鼓励她以夺冠候选身份继续努力。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田ことね（藤田琴音）",
+        "プロデューサー（制作人）",
+        "極月学園（极月学园）",
+        "N.I.A",
+        "『一番星』（一番星）",
+        "星南先輩（星南前辈）"
+      ],
+      "keywords": [
+        "选拔赛胜利",
+        "无实感",
+        "观众笑容",
+        "诚实回答",
+        "才能肯定",
+        "排名急升",
+        "夺冠候选"
+      ],
+      "emotional_arc": "兴奋报告→困惑无实感→被肯定后害羞→冷静确认胜利",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 87,
+      "split": "blind",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_dear_fktn_017",
       "story_id": "adv_dear_fktn_017",
       "story_category": "dear",
@@ -3622,6 +5913,148 @@
       "required_flags": [],
       "priority": 88,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_dear_fktn_018",
+      "story_id": "adv_dear_fktn_018",
+      "story_category": "dear",
+      "title": "藤田琴音舞台前家人惊喜",
+      "summary": "藤田琴音在N.I.A最终战前因胜负心过重而焦虑，向制作人坦白自己最重视的是让观众享受舞台。制作人指出她状态已近最佳，并引导她看向观众席——父母和孩子们竟来到现场。原来制作人借出差安排了这场惊喜，重现家人话语带来的自信。琴音感动又气恼，要求制作人在她引退前不许谈恋爱，随后斗志昂扬地宣布要献上最棒的演出。",
+      "participants": [
+        "藤田琴音",
+        "制作人",
+        "琴音的父亲",
+        "琴音的母亲",
+        "孩子们"
+      ],
+      "entities": [
+        "藤田ことね（藤田琴音）",
+        "プロデューサー（制作人）",
+        "初星学園（初星学园）",
+        "N.I.A",
+        "ライブ（演唱会）"
+      ],
+      "keywords": [
+        "啖呵を切る",
+        "自己分析",
+        "ベストコンディション",
+        "家族サプライズ",
+        "恋人禁止",
+        "最高のライブ"
+      ],
+      "emotional_arc": "焦虑自嘲→惊喜感动→气恼嘴硬→斗志昂扬",
+      "min_relationship_stage": "close",
+      "required_flags": [],
+      "priority": 88,
+      "split": "blind",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_dear_fktn_019",
+      "story_id": "adv_dear_fktn_019",
+      "story_category": "dear",
+      "title": "一番星宣言与H.I.F的约定",
+      "summary": "藤田琴音在『N.I.A』中战胜顶级偶像并夺冠，但向星南坦言自己并不认为已超越『一番星』。星南确认琴音是自己心中的明星，也承认琴音是自己的明星。琴音要求纠正世间的认知偏差，宣称要打倒十王星南成为『一番星』再登顶顶级偶像。星南被这份执着触动，决定在见证琴音舞台后挑战世界顶点，并宣告将在『H.I.F』以『一番星』身份等待琴音。",
+      "participants": [
+        "藤田琴音",
+        "十王星南"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "十王星南（十王星南）",
+        "『N.I.A』",
+        "『一番星』",
+        "『H.I.F』",
+        "顶级偶像（トップアイドル）"
+      ],
+      "keywords": [
+        "N.I.A夺冠",
+        "一番星称号",
+        "挑战十王星南",
+        "H.I.F约定",
+        "顶级偶像宣言",
+        "纠正认知偏差"
+      ],
+      "emotional_arc": "谦逊自省→坚定宣战→相互认可与期待",
+      "min_relationship_stage": "friend",
+      "required_flags": [],
+      "priority": 86,
+      "split": "blind",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_dear_fktn_020",
+      "story_id": "adv_dear_fktn_020",
+      "story_category": "dear",
+      "title": "父亲真相与星南的约定",
+      "summary": "藤田琴音与父亲重逢后，得知父亲为不让家人担心而假装抛弃家庭，情绪激动地责备父母。制作人解释自己通过家计不自然和信任父亲为人找到了他，琴音又气又感动，要求制作人出席藤田家祝贺派对并重新介绍家人。随后琴音告知已与十王星南约定在H.I.F对决，制作人表示在N.I.A实现了理想制作，鼓励她击败最强对手成为顶级偶像，琴音请求制作人继续夸奖自己，誓言超越自己的明星。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "十王星南（十王星南）",
+        "H.I.F（H.I.F）",
+        "N.I.A（N.I.A）",
+        "藤田家（藤田家）"
+      ],
+      "keywords": [
+        "父亲真相",
+        "家计不自然",
+        "祝贺派对",
+        "家人介绍",
+        "星南约定",
+        "顶级偶像对决",
+        "理想制作",
+        "请求夸奖"
+      ],
+      "emotional_arc": "感动责备→气恼撒娇→泪流感激→斗志昂扬",
+      "min_relationship_stage": "close",
+      "required_flags": [],
+      "priority": 89,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_dear_fktn_021",
+      "story_id": "adv_dear_fktn_021",
+      "story_category": "dear",
+      "title": "藤田琴音的恋爱作战与妹妹的助攻",
+      "summary": "藤田琴音在家向妹妹炫耀自己作为偶像的成就，并透露自己向制作人实质告白，但两人仅牵过手。她计划在藤田家庆祝派对上让妹妹装哭挽留制作人留宿，以推进恋情。派对后制作人因“不能留宿担当偶像家”而离开，计划失败。琴音懊恼自己没敢确认告白是否算婚约，赌气说要专注H.I.F，却立刻接到制作人邀约看星南前辈演唱会，瞬间喜笑颜开，妹妹无奈表示随她喜欢。",
+      "participants": [
+        "藤田琴音",
+        "藤田琴音的妹妹",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "藤田琴音的妹妹（ことねの妹）",
+        "制作人（プロデューサー）",
+        "NEXT IDOL AUDITION",
+        "一番星",
+        "FINALE",
+        "H.I.F",
+        "星南先輩",
+        "藤田家"
+      ],
+      "keywords": [
+        "偶像引退前不谈恋爱",
+        "实质告白",
+        "牵手",
+        "庆祝派对",
+        "妹妹装哭挽留",
+        "制作人拒绝留宿",
+        "没敢确认婚约",
+        "演唱会邀约"
+      ],
+      "emotional_arc": "得意炫耀→计划失败懊恼→接到邀约瞬间狂喜",
+      "min_relationship_stage": "friend",
+      "required_flags": [],
+      "priority": 90,
+      "split": "blind",
       "enabled": true
     },
     {
@@ -3661,6 +6094,116 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_dear_fktn_023",
+      "story_id": "adv_dear_fktn_023",
+      "story_category": "dear",
+      "title": "H.I.F出战确定与藤田琴音的自信与不安",
+      "summary": "制作人告知藤田琴音已确定出战『H.I.F』本战，琴音因未参加选拔考试而紧张，担心若表现不佳无法面对『N.I.A』的偶像与粉丝。制作人肯定她是准『一番星』、准『トップアイドル』，琴音听后情绪高涨，但仍坦言对战胜十王星南没有自信。她表示既超自信又超没自信，却觉得这种挑战憧憬对象的状态正是自己想要的，并请求制作人每天尽情宠她。",
+      "participants": [
+        "藤田琴音",
+        "制作人",
+        "十王星南"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "十王星南（十王星南）",
+        "H.I.F（H.I.F）",
+        "N.I.A（N.I.A）",
+        "一番星（一番星）",
+        "トップアイドル（顶级偶像）"
+      ],
+      "keywords": [
+        "H.I.F本战出场确定",
+        "未参加选拔考试",
+        "网络质疑优胜是侥幸",
+        "制作人肯定实力",
+        "十王星南成为顶级偶像",
+        "挑战憧憬对象",
+        "请求每天被宠"
+      ],
+      "emotional_arc": "紧张不安→被肯定后振奋→对强敌仍无自信但期待挑战",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 88,
+      "split": "blind",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_dear_fktn_024",
+      "story_id": "adv_dear_fktn_024",
+      "story_category": "dear",
+      "title": "H.I.F当日：藤田琴音的从容与期待",
+      "summary": "H.I.F当日，藤田琴音异常放松，称紧张已在昨日结束，因这是人生最重要的舞台，必须全力享受。她自信表示要让观众爱上自己。演出后，她透露家人应援是秘策，并指出星南成为顶级偶像后，H.I.F已变为争夺顶级偶像的大会，初星学园整体水平提升。她决定切换心态，以粉丝身份欣赏对手演出，并主动为制作人解说。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田ことね（藤田琴音）",
+        "Hatsuboshi IDOL FESTIVAL（初星偶像节）",
+        "H.I.F",
+        "FINALE",
+        "星南先輩（星南前辈）",
+        "一番星（一番星）",
+        "トップアイドル（顶级偶像）",
+        "初星学園（初星学园）"
+      ],
+      "keywords": [
+        "H.I.F当日",
+        "紧张已结束",
+        "家人应援秘策",
+        "星南成为顶级偶像",
+        "H.I.F赛制变化",
+        "初星学园整体升级",
+        "切换心态欣赏对手",
+        "主动解说"
+      ],
+      "emotional_arc": "从容自信→演出后兴奋→理性分析→期待欣赏",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 89,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_dear_fktn_025",
+      "story_id": "adv_dear_fktn_025",
+      "story_category": "dear",
+      "title": "H.I.F完败后的不甘与共泣",
+      "summary": "在H.I.F舞台上，藤田琴音与制作人目睹十王星南的压倒性演出后完败。琴音虽自认发挥出100分并让轻视者闭嘴，却仍因未能触及星南而深感不甘，怀疑自己是否够格成为其对手。制作人询问她是否开心、是否懊悔，琴音先答开心，后坦承懊悔到想哭，甚至无心参加庆功。制作人表示自己也本打算独自哭泣，提议一起哭，琴音应允。",
+      "participants": [
+        "藤田琴音",
+        "制作人",
+        "学園長",
+        "十王星南"
+      ],
+      "entities": [
+        "藤田ことね（藤田琴音）",
+        "十王星南（十王星南）",
+        "学園長（学园长）",
+        "H.I.F（H.I.F）",
+        "N.I.A（N.I.A）",
+        "雨夜先輩（雨夜前辈）",
+        "花海咲季（花海咲季）"
+      ],
+      "keywords": [
+        "H.I.F完败",
+        "十王星南演出",
+        "一番星",
+        "N.I.A优胜者",
+        "100分ライブ",
+        "不甘落泪",
+        "一起哭"
+      ],
+      "emotional_arc": "完败失落→强撑自夸→坦承不甘→约定共泣",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 87,
+      "split": "dev",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_dear_fktn_026",
       "story_id": "adv_dear_fktn_026",
       "story_category": "dear",
@@ -3691,6 +6234,162 @@
       "required_flags": [],
       "priority": 89,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_dear_fktn_027",
+      "story_id": "adv_dear_fktn_027",
+      "story_category": "dear",
+      "title": "与星南的宣战布告与对价之约",
+      "summary": "藤田琴音与十王星南久别重逢，星南称赞琴音还清债务后自信焕发，并宣告自己已成为配得上她的『一番星』。琴音嘴上抱怨被星南碾压，内心却憧憬不已，向星南宣战。随后琴音向制作人吐露幸福到不真实的不安，制作人要求她支付“对价”——实现自己的梦想，即成为顶级偶像。琴音欣然应允，却因被直呼其名而心动，懊悔自己曾说过“一次就好”。",
+      "participants": [
+        "藤田琴音",
+        "十王星南",
+        "制作人"
+      ],
+      "entities": [
+        "藤田ことね（藤田琴音）",
+        "十王星南（十王星南）",
+        "H.I.F（H.I.F）",
+        "初星学園（初星学园）",
+        "一番星（一番星）",
+        "プロデューサー（制作人）"
+      ],
+      "keywords": [
+        "还清债务",
+        "宣战布告",
+        "一番星",
+        "对价",
+        "成为顶级偶像",
+        "直呼其名",
+        "不安",
+        "梦想"
+      ],
+      "emotional_arc": "自信昂扬→被肯定后嘴硬暗爽→幸福不安→心动懊悔",
+      "min_relationship_stage": "close",
+      "required_flags": [],
+      "priority": 89,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_dear_fktn_028",
+      "story_id": "adv_dear_fktn_028",
+      "story_category": "dear",
+      "title": "H.I.F前夜：自信与再发现",
+      "summary": "制作人与藤田琴音为即将到来的『H.I.F』开会。琴音因与星南的宣战布告而斗志昂扬，列举了粉丝认可、还清债务、对手认可等成功体验。制作人指出这些是积累的自信，但要求她继续积累成功体验，并重新发现『作为偶像重要的东西』。琴音虽表示不完全理解，但决定像往常一样相信制作人和自己，全力前进。",
+      "participants": [
+        "藤田琴音",
+        "制作人",
+        "星南"
+      ],
+      "entities": [
+        "藤田ことね（藤田琴音）",
+        "星南（星南）",
+        "H.I.F（H.I.F）",
+        "初星学園（初星学园）",
+        "トップアイドル（顶级偶像）"
+      ],
+      "keywords": [
+        "H.I.F会议",
+        "宣战布告",
+        "自信积累",
+        "成功体验",
+        "再发现",
+        "偶像重要之物",
+        "借金完済",
+        "星南竞争"
+      ],
+      "emotional_arc": "斗志昂扬→被要求更多自信而困惑→决心信任前行",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 89,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_dear_fktn_029",
+      "story_id": "adv_dear_fktn_029",
+      "story_category": "dear",
+      "title": "赏金猎人琴音的舞道场挑战",
+      "summary": "制作人提出与莉波、麻央合同训练并展示琴音偶像活动报酬，琴音因收入可视化而狂喜，却被手毬用千奈的巨额收入击碎自我肯定感。制作人建议她挑战六大 audition 之一的『舞道场』，以赏金为动力重燃斗志。正当琴音自称『赏金猎人』时，燕突然闯入并宣言决斗，自称是十王星南的对手。",
+      "participants": [
+        "藤田琴音",
+        "制作人",
+        "花海咲季",
+        "十王星南",
+        "雨夜燕",
+        "莉波",
+        "麻央",
+        "清夏",
+        "手毬",
+        "千奈",
+        "佑芽",
+        "あさり先生"
+      ],
+      "entities": [
+        "藤田ことね（藤田琴音）",
+        "プロデューサー（制作人）",
+        "雨夜燕（雨夜燕）",
+        "十王星南（十王星南）",
+        "舞道場（舞道场）",
+        "六大オーディション（六大 audition）",
+        "初星学園（初星学园）",
+        "選抜試験（选拔考试）",
+        "一番星（一番星）"
+      ],
+      "keywords": [
+        "合同训练",
+        "报酬可视化",
+        "自我肯定感崩坏",
+        "六大 audition",
+        "舞道场",
+        "赏金猎人",
+        "决斗宣言"
+      ],
+      "emotional_arc": "狂喜膨胀→被击沉→重燃斗志→遭遇决斗",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 90,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_dear_fktn_030",
+      "story_id": "adv_dear_fktn_030",
+      "story_category": "dear",
+      "title": "雨夜燕的决斗状与藤田琴音的觉悟",
+      "summary": "雨夜燕突然向藤田琴音递交决斗状，自称十王星南的对手，斥责琴音缺乏斗争心。琴音虽紧张，仍因敬爱燕而接受决斗。燕坦言琴音已实现自己未能达成的伟业，故要夺回骄傲。琴音在制作人引导下意识到偶像没有“中间目标”，决定不再纠结决斗，而是全力投入即将到来的“舞道场”演出，向粉丝展现自己的“Yellow Big Bang！”。",
+      "participants": [
+        "藤田琴音",
+        "雨夜燕",
+        "制作人"
+      ],
+      "entities": [
+        "雨夜燕（雨夜燕）",
+        "藤田ことね（藤田琴音）",
+        "十王星南（十王星南）",
+        "白草月花（白草月花）",
+        "N.I.A（N.I.A）",
+        "H.I.F（H.I.F）",
+        "舞道場（舞道场）",
+        "Yellow Big Bang！（Yellow Big Bang！）",
+        "初星学園（初星学园）"
+      ],
+      "keywords": [
+        "决斗状",
+        "十王星南的对手",
+        "斗争心不足",
+        "N.I.A优胜",
+        "舞道场赏金",
+        "中间目标",
+        "Yellow Big Bang！"
+      ],
+      "emotional_arc": "紧张畏缩→被肯定后感动→自虐动摇→重拾觉悟",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 90,
+      "split": "blind",
       "enabled": true
     },
     {
@@ -3731,6 +6430,44 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_dear_fktn_032",
+      "story_id": "adv_dear_fktn_032",
+      "story_category": "dear",
+      "title": "藤田琴音全胜晋级，挑战美道场二冠",
+      "summary": "藤田琴音在选抜試験全胜后向燕报告，燕肯定其成长并约定本战再会。回到制作人处，琴音感慨终于回到挑战梦想的起点，感谢制作人让她能普通地做偶像。制作人提议挑战六大 audition『美道场』争夺二冠，琴音因奖金而兴奋应战，并坦言自己越来越爱钱，因为钱能保护家人、增加选择、证明工作价值。制作人认可她的欲望，期待她演唱那首曲子，琴音自信表示会展现世界第一的可爱。",
+      "participants": [
+        "藤田琴音",
+        "燕",
+        "制作人"
+      ],
+      "entities": [
+        "藤田ことね（藤田琴音）",
+        "燕（燕）",
+        "プロデューサー（制作人）",
+        "選抜試験（选拔考试）",
+        "H.I.F（H.I.F）",
+        "美道場（美道场）",
+        "VocaL master（VocaL master）",
+        "VisuaL master（VisuaL master）",
+        "十王星南（十王星南）"
+      ],
+      "keywords": [
+        "选抜試験全胜",
+        "本战约定",
+        "美道场挑战",
+        "二冠目标",
+        "奖金激励",
+        "爱钱宣言",
+        "那首曲子"
+      ],
+      "emotional_arc": "感慨回归→被肯定后兴奋→为奖金燃起斗志→坦然爱钱",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 91,
+      "split": "dev",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_dear_fktn_033",
       "story_id": "adv_dear_fktn_033",
       "story_category": "dear",
@@ -3768,6 +6505,43 @@
       "required_flags": [],
       "priority": 89,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_dear_fktn_034",
+      "story_id": "adv_dear_fktn_034",
+      "story_category": "dear",
+      "title": "妹妹的憧憬与一番星之约",
+      "summary": "H.I.F前夜，藤田琴音接到妹妹电话。妹妹因被称作“藤田ことね的妹妹”而受关注，却因在重要时刻打扰姐姐而道歉。琴音安慰她，妹妹鼓起勇气告白：自己的憧憬是藤田ことね，而非十王星南，并说姐姐的付出让自己觉得现在的辛苦是天堂。琴音深受触动，约定明天让妹妹看到自己成为“一番星”。次日，琴音向咲季和手毬提及约定，咲季以“互相做出好工作”鼓励，手毬则表达羡慕与认可，三人互相激励后，琴音奔赴舞台。",
+      "participants": [
+        "藤田琴音",
+        "藤田琴音的妹妹",
+        "花海咲季",
+        "手毬"
+      ],
+      "entities": [
+        "藤田ことね（藤田琴音）",
+        "藤田ことねの妹（藤田琴音的妹妹）",
+        "花海咲季（花海咲季）",
+        "手毬（手毬）",
+        "十王星南（十王星南）",
+        "H.I.F（H.I.F）",
+        "一番星（一番星）",
+        "1年1組（1年1班）"
+      ],
+      "keywords": [
+        "妹妹来电",
+        "憧憬告白",
+        "一番星约定",
+        "H.I.F前夜",
+        "互相鼓励",
+        "同班同学认可"
+      ],
+      "emotional_arc": "嘴硬调侃→被妹妹告白击中→感动燃起斗志",
+      "min_relationship_stage": "friend",
+      "required_flags": [],
+      "priority": 87,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -3817,11 +6591,48 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_dear_fktn_036",
+      "story_id": "adv_dear_fktn_036",
+      "story_category": "dear",
+      "title": "一番星授与式与藤田琴音的感言",
+      "summary": "初星学园举办Hatsuboshi IDOL FESTIVAL，学园长宣布藤田琴音夺冠并授予“一番星”称号。星南坦言自己虽败犹感满足，承认琴音已超越自己，并提议两人以朋友相称。琴音感动落泪，随后在台上向粉丝致谢，回忆从无名到夺冠的历程，最后以“目指せ！億万長者のトップアイドル！”收尾。",
+      "participants": [
+        "学园长",
+        "十王星南",
+        "藤田琴音",
+        "琴音粉丝"
+      ],
+      "entities": [
+        "Hatsuboshi IDOL FESTIVAL（初星偶像祭）",
+        "一番星（一番星）",
+        "十王星南（十王星南）",
+        "藤田琴音（藤田ことね）",
+        "初星学園（初星学园）",
+        "N.I.A（N.I.A）"
+      ],
+      "keywords": [
+        "一番星授与式",
+        "H.I.F优胜",
+        "星南承认败北",
+        "朋友称呼提议",
+        "琴音落泪",
+        "粉丝致谢",
+        "中等部落魄经历",
+        "亿万美元偶像宣言"
+      ],
+      "emotional_arc": "星南释然欣慰→琴音感动落泪→台上热情告白",
+      "min_relationship_stage": "close",
+      "required_flags": [],
+      "priority": 89,
+      "split": "dev",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_dear_fktn_037",
       "story_id": "adv_dear_fktn_037",
       "story_category": "dear",
       "title": "一番星与封印的恋心",
-      "summary": "藤田琴音实现梦想成为『一番星』后向制作人告白，但随即宣布为成为顶级偶像而封印恋情。她将这份恋心视为武器，并半开玩笑地宣战未来恋人候选。制作人指出单方面表达无法获得认同，琴音承认自己不擅长恋爱，但坚持这是作为顶级偶像启程的仪式，并献上专属粉丝服务。最后她感谢制作人当年的发掘，誓言让制作人幸福，请求继续支持。",
+      "summary": "藤田琴音实现梦想成为『一番星』后向制作人告白，但随即宣布为成为顶级偶像而封印恋情。她提到自己曾冲口要求制作人「在我偶像引退之前，绝对不准找恋人」，随后又嘴硬改口说那句话算了、请对方自由恋爱，并半开玩笑地向未来恋人候选宣战。制作人指出单方面表达无法获得认同，琴音自嘲是「恋爱弱者」，坚持这是迈向顶级偶像启程的仪式，献上专属粉丝服务，最后感谢当年发掘并誓言让制作人幸福。",
       "participants": [
         "藤田琴音",
         "制作人"
@@ -3840,13 +6651,57 @@
         "宣战布告",
         "专属粉丝服务",
         "恩返し",
-        "顶级偶像誓言"
+        "顶级偶像誓言",
+        "引退前不准找恋人",
+        "谈恋爱约定",
+        "恋爱弱者"
       ],
       "emotional_arc": "梦想成真的激动→告白后强行封印的逞强→被看穿后的嘴硬→最终坦率感谢与依赖",
       "min_relationship_stage": "close",
       "required_flags": [],
       "priority": 92,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_dear_fktn_037-01",
+      "story_id": "adv_dear_fktn_037-01",
+      "story_category": "dear",
+      "title": "H.I.F优胜演出后，芹菜点名藤田琴音",
+      "summary": "H.I.F优胜演出刚结束，愁佳在舞台侧感动落泪，おぼろ赞叹『一番星』的精彩。芹菜突然现身，调侃愁佳在MC中说过自己坏话，愁佳慌忙辩解并称敬意百分百。随后芹菜望向舞台，称藤田琴音是最前沿的『一番星』，并说会在100プロ等她。另有神秘人物表示想尽快见到初星学园的『一番星』，并向制作人问好。",
+      "participants": [
+        "愁佳",
+        "おぼろ",
+        "芹菜",
+        "藤田琴音",
+        "制作人",
+        "神秘人物"
+      ],
+      "entities": [
+        "H.I.F（H.I.F）",
+        "一番星（一番星）",
+        "藤田ことね（藤田琴音）",
+        "初星学園（初星学园）",
+        "100プロ（100プロ）",
+        "芹菜（芹菜）",
+        "愁佳（愁佳）",
+        "おぼろ（おぼろ）"
+      ],
+      "keywords": [
+        "H.I.F优胜演出",
+        "舞台侧落泪",
+        "芹菜突然现身",
+        "MC说坏话",
+        "敬意百分百",
+        "最前沿的一番星",
+        "100プロ等待",
+        "神秘人物问好"
+      ],
+      "emotional_arc": "感动落泪→被调侃慌张→被点名期待",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 85,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -3968,6 +6823,41 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_dear_jsna_003",
+      "story_id": "adv_dear_jsna_003",
+      "story_category": "dear",
+      "title": "星南的初次视频直播企划",
+      "summary": "制作人提议十王星南尝试视频直播，以积累制作人经验并挖掘其魅力。星南决定邀请期待的新生藤田琴音进行对谈，并称其“偶像力量”高达100000。星南亲自去招募，却因抽象告白和直接塞钱两次吓跑琴音。制作人示范成功招募后，星南既佩服又因被比下去而含泪说讨厌制作人，之后一直瞪着他。",
+      "participants": [
+        "十王星南",
+        "制作人",
+        "藤田琴音"
+      ],
+      "entities": [
+        "十王星南（十王星南）",
+        "藤田ことね（藤田琴音）",
+        "プロデューサー（制作人）",
+        "アイドルパワー（偶像力量）",
+        "動画配信（视频直播）",
+        "スカウト（招募）"
+      ],
+      "keywords": [
+        "视频直播企划",
+        "偶像力量100000",
+        "招募藤田琴音",
+        "抽象告白吓跑",
+        "塞钱被拒",
+        "制作人示范招募",
+        "星南含泪说讨厌"
+      ],
+      "emotional_arc": "自信满满→招募失败困惑→被示范后不甘含泪",
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "priority": 85,
+      "split": "dev",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_dear_jsna_004",
       "story_id": "adv_dear_jsna_004",
       "story_category": "dear",
@@ -3998,6 +6888,45 @@
       "required_flags": [],
       "priority": 88,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_dear_jsna_013",
+      "story_id": "adv_dear_jsna_013",
+      "story_category": "dear",
+      "title": "星南的邀请：成为我的偶像",
+      "summary": "星南在学生会室召见藤田琴音，先说明N.I.A新规则，再展示自己作为非正式制作人培养花海佑芽、秦谷美铃、仓本千奈的成果，正式邀请琴音参赛并担任其制作人。琴音因自认成绩差、是劣等生而困惑，星南却肯定她已凭自身突破定期公演选拔，并愿以“一番星”之名担保。琴音列举同伴们的帮助，星南表示也想推她一把。琴音最终激动答应，改口称“星南制作人”，星南内心狂喜。",
+      "participants": [
+        "星南",
+        "藤田琴音",
+        "花海佑芽",
+        "秦谷美铃",
+        "仓本千奈"
+      ],
+      "entities": [
+        "星南（星南）",
+        "藤田琴音（藤田ことね）",
+        "N.I.A（N.I.A）",
+        "生徒会室（学生会室）",
+        "一番星（一番星）",
+        "花海佑芽（花海佑芽）",
+        "秦谷美铃（秦谷美鈴）",
+        "倉本千奈（仓本千奈）"
+      ],
+      "keywords": [
+        "学生会室召见",
+        "N.I.A新规则",
+        "非正式制作人",
+        "劣等生自嘲",
+        "定期公演选拔突破",
+        "一番星誓言",
+        "星南制作人"
+      ],
+      "emotional_arc": "困惑自卑→被肯定后动摇→激动应允",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 87,
+      "split": "blind",
       "enabled": true
     },
     {
@@ -4156,6 +7085,122 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_dear_jsna_019",
+      "story_id": "adv_dear_jsna_019",
+      "story_category": "dear",
+      "title": "星南的祝福与下克上宣言",
+      "summary": "星南在比赛中战胜顶级偶像后，千奈、佑芽和琴音前来祝贺。星南称赞一年级生的表现，佑芽因未能进入FINALE而懊悔，千奈则反思自身实力不足并立志成为一流偶像。星南肯定琴音等人的胜利，并期待她们在H.I.F中打破常规。琴音等人宣言要在H.I.F中下克上，星南表示将全力迎战，鼓励她们战胜自己成为顶级偶像。",
+      "participants": [
+        "星南",
+        "千奈",
+        "佑芽",
+        "藤田琴音"
+      ],
+      "entities": [
+        "星南（星南）",
+        "千奈（千奈）",
+        "佑芽（佑芽）",
+        "藤田琴音（藤田ことね）",
+        "FINALE（FINALE）",
+        "H.I.F（H.I.F）",
+        "N.I.A（N.I.A）",
+        "極月学園（极月学园）",
+        "倉本（仓本）"
+      ],
+      "keywords": [
+        "祝贺胜利",
+        "FINALE落选懊悔",
+        "实力反思",
+        "H.I.F下克上宣言",
+        "顶级偶像挑战",
+        "全力迎战"
+      ],
+      "emotional_arc": "祝贺欣慰→懊悔不甘→反思立志→斗志昂扬",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 85,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_dear_jsna_023",
+      "story_id": "adv_dear_jsna_023",
+      "story_category": "dear",
+      "title": "星南与琴音的家族秘密与约定",
+      "summary": "星南急切询问藤田琴音家庭问题的进展，制作人已找到琴音失踪父亲的下落。星南想立刻告知琴音，但制作人担心琴音因大会临近而愧疚，两人决定暂时保密。琴音随后兴奋报告父亲已回家，并举办N.I.A优胜与家庭再会庆祝派对。派对后琴音追问星南是否暗中帮忙，星南承认后请求她暂时忘掉，琴音答应但要求H.I.F结束后再正式面对这份心情，并宣言将以最佳状态迎战。",
+      "participants": [
+        "十王星南",
+        "制作人",
+        "藤田琴音",
+        "琴音的妹妹们"
+      ],
+      "entities": [
+        "十王星南（十王星南）",
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "H.I.F（H.I.F）",
+        "N.I.A（N.I.A）",
+        "藤田家（藤田家）",
+        "生徒会室（学生会室）"
+      ],
+      "keywords": [
+        "父亲失踪",
+        "家庭债务",
+        "寻找下落",
+        "暂时保密",
+        "父亲归来",
+        "庆祝派对",
+        "追问真相",
+        "H.I.F约定"
+      ],
+      "emotional_arc": "急切担忧→秘密共谋→感动幸福→被追问后坦白→约定未来",
+      "min_relationship_stage": "friend",
+      "required_flags": [],
+      "priority": 88,
+      "split": "blind",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_dear_jsna_024",
+      "story_id": "adv_dear_jsna_024",
+      "story_category": "dear",
+      "title": "星南赠曲与制作人的自夸",
+      "summary": "H.I.F临近，制作人询问星南担当偶像的完成度。星南向藤田琴音、佑芽、千奈赠送特别制作的乐曲，并透露使用了仓本集团的支援。琴音因曲目过于豪华而恐惧，但在星南鼓励下听完后，感到乐曲完全理解自己，决心不再畏缩。佑芽和千奈也各自表达决心。星南确认三人完美掌握乐曲后，反问制作人其担当偶像的完成度，制作人表示想自夸她们的反应和表现，星南因害羞而制止。",
+      "participants": [
+        "制作人",
+        "星南",
+        "藤田琴音",
+        "佑芽",
+        "千奈"
+      ],
+      "entities": [
+        "H.I.F",
+        "星南プロデューサー",
+        "藤田ことね",
+        "佑芽",
+        "千奈",
+        "倉本グループ",
+        "N.I.A",
+        "初星アイドル"
+      ],
+      "keywords": [
+        "H.I.F临近",
+        "星南赠送乐曲",
+        "仓本集团支援",
+        "琴音恐惧",
+        "琴音理解乐曲",
+        "佑芽决心",
+        "千奈决心",
+        "制作人自夸"
+      ],
+      "emotional_arc": "琴音恐惧畏缩→被乐曲理解后自信",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 87,
+      "split": "dev",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_dear_jsna_027",
       "story_id": "adv_dear_jsna_027",
       "story_category": "dear",
@@ -4281,6 +7326,49 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_dear_jsna_032",
+      "story_id": "adv_dear_jsna_032",
+      "story_category": "dear",
+      "title": "十王星南的担当偶像们与一番星",
+      "summary": "十王星南与燕对战后险胜，向制作人抱怨选拔考试中差点输掉，却难掩对担当偶像成长的喜悦。六大 audition『舞道场』开幕，佑芽与千奈的表演惊艳观众，藤田琴音以《The Cute!!!》获得标题。赛后会议上，琴音因获得标题而兴奋不已，承认自己还无法将这种心情称为自信，但确信自己做出了让观众微笑的好工作。星南肯定三人的成长，并坦言自己才是收获最多的人，确信『制作人兼偶像』是自己的最佳形态。琴音等人则表达了对星南的感谢，并宣言要成为『一番星』。",
+      "participants": [
+        "十王星南",
+        "制作人",
+        "燕",
+        "花海佑芽",
+        "仓本千奈",
+        "藤田琴音"
+      ],
+      "entities": [
+        "十王星南（十王星南）",
+        "藤田琴音（藤田ことね）",
+        "花海佑芽（花海佑芽）",
+        "仓本千奈（倉本千奈）",
+        "燕（燕）",
+        "初星学園（初星学园）",
+        "六大オーディション『舞道場』（六大 audition『舞道场』）",
+        "『選抜試験』（选拔考试）",
+        "『H.I.F』本戦（H.I.F 本战）",
+        "『The Cute!!!』（The Cute!!!）",
+        "『一番星』（一番星）"
+      ],
+      "keywords": [
+        "选拔考试险胜",
+        "舞道场开幕",
+        "The Cute!!! 标题获得",
+        "赛后会议",
+        "自信的疑问",
+        "制作人兼偶像",
+        "感谢与宣言"
+      ],
+      "emotional_arc": "险胜后嘴硬抱怨→见证成长感动→被感谢后欣慰",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 86,
+      "split": "blind",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_dear_jsna_035",
       "story_id": "adv_dear_jsna_035",
       "story_category": "dear",
@@ -4358,6 +7446,42 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_dear_jsna_037",
+      "story_id": "adv_dear_jsna_037",
+      "story_category": "dear",
+      "title": "星南的遗产与永恒契约",
+      "summary": "星南在败北后由后辈们推着追上离场的制作人，发现他独自哭泣。制作人坦言在偶像面前不能落泪，只能在分别后为梦想成真而哭。星南决定今后每次梦想成真都陪他一起哭，并阐述自己作为顶点前辈要留给后辈的“遗产”——成为“一番星”的宿敌。随后她以笨拙的招募口吻请求制作人继续与自己追梦，被纠正后改以强势宣言“成为我的东西”，缔结永远契约，立志成为顶级制作人兼世界第一偶像，并约定将两人的故事流传后世。",
+      "participants": [
+        "星南",
+        "制作人",
+        "藤田琴音"
+      ],
+      "entities": [
+        "十王星南（十王星南）",
+        "プロデューサー（制作人）",
+        "藤田ことね（藤田琴音）",
+        "初星学園（初星学园）",
+        "一番星（一番星）",
+        "トップアイドル（顶级偶像）"
+      ],
+      "keywords": [
+        "败北后追赶",
+        "制作人落泪",
+        "一番星的宿敌",
+        "学园遗产",
+        "招募失败",
+        "永远契约",
+        "顶级制作人宣言",
+        "童话流传"
+      ],
+      "emotional_arc": "担忧追查→发现眼泪→决意共哭→强势缔约",
+      "min_relationship_stage": "close",
+      "required_flags": [],
+      "priority": 85,
+      "split": "blind",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_dear_ttmr_013",
       "story_id": "adv_dear_ttmr_013",
       "story_category": "dear",
@@ -4399,6 +7523,89 @@
       "required_flags": [],
       "priority": 85,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_dear_ttmr_035",
+      "story_id": "adv_dear_ttmr_035",
+      "story_category": "dear",
+      "title": "决战前夜：月村手毬的应援与称呼",
+      "summary": "决赛前，制作人向手毬转达其父母想出版“如何培养手毬”一书的荒唐请求，手毬要求严厉拒绝。随后清夏、リーリヤ、ことね、撫子、四音、燐羽等伙伴到场应援，燐羽买错应援色引发手毬吐槽，但四音揭穿她其实也买了蓝色。手毬在众人鼓励下决心展现最佳状态，并请求制作人直呼其名送她上场，制作人喊出“月村，去成为顶级偶像吧”，手毬回应“我去了，制作人”。",
+      "participants": [
+        "月村手毬",
+        "制作人",
+        "燐羽",
+        "四音",
+        "清夏",
+        "リーリヤ",
+        "ことね",
+        "撫子"
+      ],
+      "entities": [
+        "月村手毬（月村手毬）",
+        "プロデューサー（制作人）",
+        "燐羽（燐羽）",
+        "四音（四音）",
+        "清夏（清夏）",
+        "リーリヤ（リーリヤ）",
+        "ことね（ことね）",
+        "撫子（撫子）",
+        "トップアイドル（顶级偶像）",
+        "美鈴（美铃）",
+        "十王星南（十王星南）"
+      ],
+      "keywords": [
+        "父母出书请求",
+        "伙伴到场应援",
+        "应援色买错",
+        "蓝色应援棒",
+        "直呼其名",
+        "顶级偶像决战"
+      ],
+      "emotional_arc": "烦躁吐槽→被应援感动→嘴硬害羞→斗志昂扬",
+      "min_relationship_stage": "friend",
+      "required_flags": [],
+      "priority": 85,
+      "split": "blind",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_event_001_main-01",
+      "story_id": "adv_event_001_main-01",
+      "story_category": "event",
+      "title": "初星学园1年1组首次自我介绍与懇亲会",
+      "summary": "初星学园1年1组新生自我介绍时，月村手毬警告新生不要拖后腿，花海咲季以首席身份回击，气氛紧张。藤田琴音出面打圆场，希望大家和睦相处。放学后，紫云清夏向葛城リーリヤ抱怨班级氛围糟糕，并追问リーリヤ的烦恼；リーリヤ坦言自己不想输，因此感到困扰。清夏表示理解，随即宣布举办全班懇亲会，要求全员参加。",
+      "participants": [
+        "葛城リーリヤ",
+        "紫云清夏",
+        "月村手毬",
+        "花海咲季",
+        "藤田琴音"
+      ],
+      "entities": [
+        "初星学園（初星学园）",
+        "1年1組（1年1组）",
+        "アイドル科（偶像科）",
+        "葛城リーリヤ（葛城リーリヤ）",
+        "紫雲清夏（紫云清夏）",
+        "月村手毬（月村手毬）",
+        "花海咲季（花海咲季）",
+        "藤田ことね（藤田琴音）"
+      ],
+      "keywords": [
+        "自我介绍",
+        "手毬警告新生",
+        "咲季回击",
+        "琴音打圆场",
+        "清夏抱怨班级氛围",
+        "リーリヤ坦言不想输",
+        "宣布懇亲会"
+      ],
+      "emotional_arc": "班级气氛紧张→清夏追问后理解リーリヤ→积极筹办懇亲会",
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "priority": 72,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -4478,6 +7685,43 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_event_001_main-05",
+      "story_id": "adv_event_001_main-05",
+      "story_category": "event",
+      "title": "一年一班教室派对与重新自我介绍",
+      "summary": "清夏提议举办教室派对以加深班级亲睦。藤田琴音率先重新自我介绍，宣言要成为赚大钱的偶像，手毬批评其低俗，琴音反呛并逼手毬也重来。手毬为之前刺人的态度道歉，提议全班用昵称互称，但被琴音吐槽距离感太强，最终改为直呼名字。咲季提议用派对游戏一决胜负，众人虽目标各异，仍约定一年间在必要时互相合作。",
+      "participants": [
+        "清夏",
+        "藤田琴音",
+        "手毬",
+        "咲季",
+        "リーリヤ"
+      ],
+      "entities": [
+        "藤田ことね（藤田琴音）",
+        "清夏",
+        "手毬",
+        "咲季",
+        "リーリヤ",
+        "1年1組（一年一班）",
+        "教室パーティー（教室派对）"
+      ],
+      "keywords": [
+        "教室派对",
+        "重新自我介绍",
+        "昵称提案",
+        "道歉",
+        "派对游戏",
+        "一年间合作"
+      ],
+      "emotional_arc": "嘴硬挑衅→被吐槽后尴尬→道歉缓和→约定合作",
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "priority": 73,
+      "split": "dev",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_event_003_main-01",
       "story_id": "adv_event_003_main-01",
       "story_category": "event",
@@ -4548,6 +7792,81 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_event_004_main-02",
+      "story_id": "adv_event_004_main-02",
+      "story_category": "event",
+      "title": "祭典走散后的射的胜负与合流约定",
+      "summary": "祭典人潮中，藤田琴音、花海咲季与葛城莉莉娅走散，清夏与手毬也不见踪影。咲季主张发消息合流，莉莉娅却想回去找人。琴音体谅莉莉娅的不安，咲季则拉她玩套圈并完胜。琴音用激将法让咲季意识到对新手全力取胜不妥，咲季改为先教莉莉娅射的再比，并约定若莉莉娅赢就去找手毬她们。莉莉娅感谢琴音，向咲季请求指导。",
+      "participants": [
+        "藤田琴音",
+        "花海咲季",
+        "葛城莉莉娅",
+        "清夏"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "花海咲季（花海咲季）",
+        "葛城莉莉娅（葛城リーリヤ）",
+        "清夏（清夏）",
+        "手毬（手毬）",
+        "懇親会（联谊会）",
+        "わなげ（套圈）",
+        "ラムネ（波子汽水）",
+        "射的（射的）"
+      ],
+      "keywords": [
+        "祭典走散",
+        "套圈完胜",
+        "波子汽水开瓶",
+        "激将法",
+        "射的指导",
+        "胜负约定",
+        "合流条件"
+      ],
+      "emotional_arc": "走散不安→被胜负心牵制→被点醒后调整→感谢并期待",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 74,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_event_004_main-03",
+      "story_id": "adv_event_004_main-03",
+      "story_category": "event",
+      "title": "咲季的射击特训与走散疑云",
+      "summary": "咲季在祭典射击摊前指导リーリヤ，因与佑芽的胜负心而认真教学。リーリヤ从脱靶到逐渐进步，咲季坚持三本胜负并继续教她轮投。藤田琴音吐槽咲季过于较真，同时担心走散的清夏和佑芽是否在独自享乐。",
+      "participants": [
+        "花海咲季",
+        "葛城リーリヤ",
+        "藤田琴音"
+      ],
+      "entities": [
+        "花海咲季（花海咲季）",
+        "葛城リーリヤ（葛城リーリヤ）",
+        "藤田琴音（藤田琴音）",
+        "佑芽（佑芽）",
+        "清夏（清夏）",
+        "射的（射击游戏）",
+        "輪投げ（套圈）"
+      ],
+      "keywords": [
+        "射击教学",
+        "三本胜负",
+        "肘部支撑",
+        "目视靶子",
+        "轮投练习",
+        "走散寻找",
+        "胜负心"
+      ],
+      "emotional_arc": "认真教学→较真不服输→吐槽疲惫",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 74,
+      "split": "dev",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_event_004_main-04",
       "story_id": "adv_event_004_main-04",
       "story_category": "event",
@@ -4585,6 +7904,44 @@
       "required_flags": [],
       "priority": 74,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_event_004_main-05",
+      "story_id": "adv_event_004_main-05",
+      "story_category": "event",
+      "title": "河原花火与朋友之约",
+      "summary": "清夏与手毬旁观咲季、ことね、リーリヤ的投球对决后现身。咲季要求リーリヤ继续练习、来年再战；リーリヤ则希望与两人成为朋友，被咲季以“已是朋友”驳回，改请她们多教日本的事。ことね用胜场换来河原烟花，手毬本不想参加，却被リーリヤ一句邀请说动，嘴硬称是自己想去。咲季为遵守约定调整训练，众人一同前往河原，咲季仍向リーリヤ宣战。",
+      "participants": [
+        "藤田琴音",
+        "清夏",
+        "花海咲季",
+        "リーリヤ",
+        "手毬"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "清夏（清夏）",
+        "花海咲季（花海咲季）",
+        "リーリヤ（葛城リーリヤ）",
+        "手毬（月村手毬）",
+        "河原（河原）",
+        "花火（花火）",
+        "ボール投げ（投球游戏）"
+      ],
+      "keywords": [
+        "投球对决",
+        "朋友之约",
+        "河原烟花",
+        "训练调整",
+        "邀请手毬",
+        "来年再战"
+      ],
+      "emotional_arc": "嘴硬抗拒→被邀请后动摇→勉强答应",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 73,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -4667,6 +8024,46 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_event_008_main-02",
+      "story_id": "adv_event_008_main-02",
+      "story_category": "event",
+      "title": "手毬的粉丝与SNS视频作战",
+      "summary": "手毬在活动现场被粉丝客C认出，对方表示从SyngUp!时期就支持她。手毬因久违登台而紧张，回应生硬，险些把粉丝赶走。花海咲季和藤田琴音及时打圆场，琴音邀请客C观看下午三人演出，手毬勉强说出希望对方来听。咲季提议“超越会长”的作战会议，提出叫电视台来，被手毬吐槽不现实。客D拍下视频想发SNS，咲季同意，琴音担心炎上，手毬却决定抓住所有机会，同意上传。",
+      "participants": [
+        "手毬",
+        "花海咲季",
+        "藤田琴音",
+        "客C",
+        "客D"
+      ],
+      "entities": [
+        "手毬（手毬）",
+        "花海咲季（花海咲季）",
+        "藤田琴音（藤田琴音）",
+        "SyngUp!（SyngUp!）",
+        "美鈴（美鈴）",
+        "燐羽（燐羽）",
+        "会長（会长）",
+        "SNS（SNS）"
+      ],
+      "keywords": [
+        "粉丝认出",
+        "SyngUp!旧粉",
+        "紧张冷场",
+        "邀请看演出",
+        "超越会长作战",
+        "电视台提议",
+        "SNS视频上传",
+        "炎上担忧"
+      ],
+      "emotional_arc": "紧张僵硬→被圆场后勉强示好→决意抓住机会",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 73,
+      "split": "blind",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_event_008_main-03",
       "story_id": "adv_event_008_main-03",
       "story_category": "event",
@@ -4705,6 +8102,49 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_event_008_main-04",
+      "story_id": "adv_event_008_main-04",
+      "story_category": "event",
+      "title": "SSD热潮与琴音的坚持",
+      "summary": "活动摊位前粉丝激增，手毬和咲季应对不暇，琴音主动引导人群并协调工作人员。咲季发现琴音四处奔波已显疲态，但琴音嘴硬不肯休息，坚持要撑到舞台。手毬和咲季安排琴音坐下休息，观众也喊出应援。琴音吐露想超越会长、认真当偶像的决心，手毬感动后提议让琴音喝下SSD。",
+      "participants": [
+        "藤田琴音",
+        "花海咲季",
+        "手毬",
+        "观众们",
+        "客G",
+        "客H",
+        "客I",
+        "客J",
+        "客K"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "花海咲季（花海咲季）",
+        "手毬（手毬）",
+        "SSD",
+        "アニメイト（Animate）",
+        "SNS",
+        "CG疑惑",
+        "ステージ（舞台）"
+      ],
+      "keywords": [
+        "粉丝激增",
+        "引导人群",
+        "琴音疲惫",
+        "拒绝休息",
+        "观众应援",
+        "超越会长",
+        "SSD提议"
+      ],
+      "emotional_arc": "疲惫硬撑→被关心后嘴硬→吐露真心→被提议SSD惊愕",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 75,
+      "split": "blind",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_event_008_main-05",
       "story_id": "adv_event_008_main-05",
       "story_category": "event",
@@ -4738,6 +8178,92 @@
       "required_flags": [],
       "priority": 74,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_event_009_main-01",
+      "story_id": "adv_event_009_main-01",
+      "story_category": "event",
+      "title": "圣诞蛋糕店兼职招募风波",
+      "summary": "藤田琴音看到圣诞蛋糕店兼职招募，被高薪吸引，但店主告知只有她一人应募，若凑不齐三人将取消出店。琴音先找咲季和手毬，两人以训练和怕吃蛋糕为由拒绝；又找同学也因圣诞安排全灭。琴音沮丧时，莉莉娅小声想应募却被忽略，清夏鼓励莉莉娅一起再去找琴音。",
+      "participants": [
+        "藤田琴音",
+        "蛋糕店店主",
+        "花海咲季",
+        "手毬",
+        "莉莉娅",
+        "清夏",
+        "同学A",
+        "同学B"
+      ],
+      "entities": [
+        "藤田ことね（藤田琴音）",
+        "ケーキ屋の店主（蛋糕店店主）",
+        "咲季（花海咲季）",
+        "手毬",
+        "リーリヤ（莉莉娅）",
+        "清夏",
+        "クリスマスイベント（圣诞活动）",
+        "ケーキ屋のアルバイト（蛋糕店兼职）"
+      ],
+      "keywords": [
+        "圣诞蛋糕店兼职",
+        "高薪招募",
+        "凑不齐三人",
+        "咲季拒绝",
+        "手毬拒绝",
+        "同学全灭",
+        "莉莉娅想应募",
+        "清夏鼓励"
+      ],
+      "emotional_arc": "兴奋期待→被拒沮丧→全灭绝望→忽略莉莉娅",
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "priority": 75,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_event_009_main-02",
+      "story_id": "adv_event_009_main-02",
+      "story_category": "event",
+      "title": "藤田琴音招募圣诞蛋糕店帮手",
+      "summary": "藤田琴音为圣诞蛋糕店活动招募帮手，先向千奈、佑芽、広三人询问。千奈因家庭派对婉拒，広虽有意但体力不支晕倒，佑芽主动代替并想与琴音更亲近。琴音随后继续寻找第二人，佑芽提议问美铃但被其怕冷拒绝。另一边，人见人怕的リーリヤ在清夏鼓励下，决定鼓起勇气追上琴音，争取蛋糕店打工机会。",
+      "participants": [
+        "藤田琴音",
+        "花海佑芽",
+        "広",
+        "千奈",
+        "美鈴",
+        "リーリヤ",
+        "清夏",
+        "ケーキ屋の店主"
+      ],
+      "entities": [
+        "藤田琴音（ふじたことね）",
+        "花海佑芽（はなかい うめ）",
+        "広（ひろ）",
+        "千奈（ちな）",
+        "美鈴（みすず）",
+        "リーリヤ",
+        "清夏（きよか）",
+        "ケーキ屋の店主（蛋糕店店主）",
+        "クリスマスイベント（圣诞活动）"
+      ],
+      "keywords": [
+        "圣诞蛋糕店打工招募",
+        "千奈家庭派对婉拒",
+        "広体力不支晕倒",
+        "佑芽主动代替",
+        "美铃怕冷拒绝",
+        "リーリヤ人见人怕",
+        "清夏鼓励追人"
+      ],
+      "emotional_arc": "招募受挫不安→佑芽加入稍安心→リーリヤ犹豫后鼓起勇气",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 73,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -4944,6 +8470,45 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_event_012_main-03",
+      "story_id": "adv_event_012_main-03",
+      "story_category": "event",
+      "title": "清夏的舞蹈恐惧与咲季的援手",
+      "summary": "清夏在舞蹈练习中因身体不适暂停，咲季和リーリヤ关心她。咲季回忆起清夏曾隐瞒症状的往事，清夏感谢咲季一直以来的帮助。故事回溯到入学初期，清夏充满干劲，但逐渐对舞蹈产生违和感并演变为恐惧，最终在练习中崩溃，开始逃避舞蹈课并对リーリヤ撒谎。咲季发现清夏的异常，直接指出她“说谎的眼睛”，追问下清夏坦白。咲季表示因为视清夏为值得竞争的对手，想帮助她，并强调她们是朋友。",
+      "participants": [
+        "清夏",
+        "咲季",
+        "リーリヤ",
+        "ダンストレーナー",
+        "ことね"
+      ],
+      "entities": [
+        "清夏（清夏）",
+        "咲季（咲季）",
+        "リーリヤ（リーリヤ）",
+        "ダンストレーナー（舞蹈教练）",
+        "ことね（ことね）",
+        "紫雲（紫雲）",
+        "ダンスレッスン（舞蹈课）"
+      ],
+      "keywords": [
+        "舞蹈恐惧",
+        "隐瞒症状",
+        "逃避练习",
+        "说谎",
+        "咲季追问",
+        "朋友互助",
+        "入学初期",
+        "崩溃"
+      ],
+      "emotional_arc": "隐瞒恐惧→被揭穿后坦白→感激朋友支持",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 72,
+      "split": "dev",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_event_014_main-05",
       "story_id": "adv_event_014_main-05",
       "story_category": "event",
@@ -4990,6 +8555,43 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_event_016_main-01",
+      "story_id": "adv_event_016_main-01",
+      "story_category": "event",
+      "title": "福引券引发的运动中心邀约",
+      "summary": "咲季与佑芽购物后参加商店街福引，咲季抽中运动中心10张票券，分一半给佑芽让她与学生会朋友玩。次日咲季将票券送给琴音和手毬，琴音请求带上妹妹，咲季欣然同意。手毬担心被排除在外，确认自己也在人数内后安心。",
+      "participants": [
+        "花海咲季",
+        "花海佑芽",
+        "藤田琴音",
+        "手毬",
+        "店员"
+      ],
+      "entities": [
+        "花海咲季（花海咲季）",
+        "花海佑芽（花海佑芽）",
+        "藤田琴音（藤田ことね）",
+        "手毬（手毬）",
+        "スポセン（运动中心）",
+        "福引き（福引抽奖）",
+        "生徒会（学生会）"
+      ],
+      "keywords": [
+        "福引抽奖",
+        "运动中心票券",
+        "姐妹购物",
+        "学生会朋友",
+        "带妹妹同行",
+        "手毬确认人数"
+      ],
+      "emotional_arc": "轻松竞争→分享喜悦→琴音请求时体贴→手毬不安后安心",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 73,
+      "split": "dev",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_event_016_main-02",
       "story_id": "adv_event_016_main-02",
       "story_category": "event",
@@ -5026,6 +8628,44 @@
       "required_flags": [],
       "priority": 74,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_event_016_main-03",
+      "story_id": "adv_event_016_main-03",
+      "story_category": "event",
+      "title": "手毬教琴音妹妹打棒球",
+      "summary": "手毬在活动中教琴音的妹妹打棒球，因不擅长与孩子相处而紧张，妹妹屡屡打不中。手毬想起燐羽曾教自己握棒挥棒，便耐心鼓励妹妹继续练习。妹妹透露琴音在家常夸手毬唱歌好、对自己严格却温柔，并真心尊敬她；手毬也向妹妹坦白琴音虽初印象不佳，但舞跳得好、非常努力。最终妹妹成功击球，琴音目睹后似乎理解了咲季的心情。",
+      "participants": [
+        "手毬",
+        "琴音的妹妹",
+        "燐羽",
+        "咲季",
+        "琴音"
+      ],
+      "entities": [
+        "手毬（手毬）",
+        "ことねの妹（琴音的妹妹）",
+        "燐羽（燐羽）",
+        "咲季（咲季）",
+        "ことね（琴音）",
+        "バット（球棒）"
+      ],
+      "keywords": [
+        "教打棒球",
+        "握棒挥棒",
+        "打不中球",
+        "燐羽的教导",
+        "琴音妹妹透露",
+        "琴音尊敬手毬",
+        "成功击球",
+        "琴音理解咲季"
+      ],
+      "emotional_arc": "紧张不擅长→被妹妹感谢后耐心→得知琴音真心话后暗喜",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 72,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -5103,6 +8743,47 @@
       "required_flags": [],
       "priority": 73,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_event_017_main-03",
+      "story_id": "adv_event_017_main-03",
+      "story_category": "event",
+      "title": "星南会长与伙伴们的假日汉堡店之行",
+      "summary": "莉波组织四人久违出游，星南提议去藤田琴音打工的汉堡店。琴音见到众人惊喜，星南点单时误将菜单上的“Happy Wink 0元”当作商品，被麻央解围。用餐时星南首次吃照烧汉堡，被燕指出嘴角沾酱，又被麻央调侃粉丝会惊讶。星南坦言放学后和朋友吃快餐是梦想，但作为偶像这样的时光所剩无几，仍要记住普通人的心情。最后她感谢莉波促成这次珍贵青春体验。",
+      "participants": [
+        "星南",
+        "麻央",
+        "莉波",
+        "燕",
+        "藤田琴音"
+      ],
+      "entities": [
+        "星南（星南）",
+        "麻央（麻央）",
+        "莉波（莉波）",
+        "燕（燕）",
+        "藤田琴音（藤田ことね）",
+        "初星学园（初星学園）",
+        "一番星（一番星）",
+        "Happy Wink（ハッピーウインク）",
+        "照烧汉堡（照り焼きバーガー）"
+      ],
+      "keywords": [
+        "假日出游",
+        "偶像商店",
+        "琴音打工汉堡店",
+        "误点Happy Wink",
+        "照烧汉堡初体验",
+        "嘴角沾酱",
+        "放学后快餐梦想",
+        "青春时光感慨"
+      ],
+      "emotional_arc": "期待兴奋→点单尴尬→被调侃害羞→感慨珍惜",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 72,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -5187,6 +8868,76 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_event_019_main-03",
+      "story_id": "adv_event_019_main-03",
+      "story_category": "event",
+      "title": "三人同室与双床房的意外",
+      "summary": "咲季、手毬、ことね三人前往演出地，途中咲季透露自己一直为妹妹佑芽做训练后援，被手毬吐槽是妹控。到达住宿地后，ことね发现三人同室且只有两张床，大为震惊；手毬虽表面平静，内心却担心晚上睡不着。随后三人顺利敲定演出构成，咲季自然地将各自优势整合，让手毬能全力唱歌、ことね的舞蹈和粉丝服务得以发挥，两人暗自认可咲季的统筹能力。最后手毬发现房间只有两张床，三人一同愕然。",
+      "participants": [
+        "花海咲季",
+        "藤田琴音",
+        "月村手毬"
+      ],
+      "entities": [
+        "花海咲季（花海咲季）",
+        "藤田琴音（藤田ことね）",
+        "月村手毬（月村手毬）",
+        "花海佑芽（花海佑芽）",
+        "セトリ（演出曲目单）",
+        "リハ（彩排）"
+      ],
+      "keywords": [
+        "妹妹训练后援",
+        "三人同室",
+        "两张床",
+        "演出构成敲定",
+        "体力恢复",
+        "舞蹈与粉丝服务",
+        "姐姐统筹"
+      ],
+      "emotional_arc": "震惊抗拒→勉强接受→暗自认可→再度愕然",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 74,
+      "split": "blind",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_event_019_main-04",
+      "story_id": "adv_event_019_main-04",
+      "story_category": "event",
+      "title": "三人同床的青春回忆",
+      "summary": "因单人间无空房，手毬、咲季、ことね三人被迫同住一室，面临两人同床的窘境。猜拳决定时咲季秒睡，最终手毬与ことね同床。次日三人互相爆料：咲季睡相极差、手毬睡觉爱贴人且脚冷、ことね说梦话自称姐姐。三人虽抱怨不断，却都承认偶尔这样并不无聊，甚至有点青春感，最后决定将这份“过剩的青春成分”分享给观众。",
+      "participants": [
+        "藤田琴音",
+        "花海咲季",
+        "手毬"
+      ],
+      "entities": [
+        "藤田琴音（fujita_kotone）",
+        "花海咲季（花海咲季）",
+        "手毬（手毬）",
+        "修学旅行（修学旅行）",
+        "青春成分（青春成分）"
+      ],
+      "keywords": [
+        "单人间无空房",
+        "猜拳决定同床",
+        "咲季秒睡",
+        "睡相极差",
+        "说梦话叫姐姐",
+        "脚冷当汤婆子",
+        "青春成分过剩",
+        "分享给观众"
+      ],
+      "emotional_arc": "尴尬抗拒→互相爆料→嘴硬承认偶尔不错",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 74,
+      "split": "blind",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_event_019_main-05",
       "story_id": "adv_event_019_main-05",
       "story_category": "event",
@@ -5223,6 +8974,42 @@
       "required_flags": [],
       "priority": 73,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_event_022_main-01",
+      "story_id": "adv_event_022_main-01",
+      "story_category": "event",
+      "title": "麻央发烧，琴音照顾",
+      "summary": "麻央为夏季H.I.F拼命练习，被舞蹈教练劝休息仍坚持，最终因过度疲劳发烧倒在雨中。琴音发现后扶她回宿舍，发现她发烧，主动照顾她，换毛巾、提醒补水保湿。琴音发现麻央房间整洁，还看到“背伸ばしマシン”但决定无视。麻央羡慕琴音有姐妹，琴音则说照顾小孩很辛苦。麻央自责体调管理失败，琴音安慰她并去便利店买药，麻央要求留灯。",
+      "participants": [
+        "麻央",
+        "琴音",
+        "舞蹈教练"
+      ],
+      "entities": [
+        "有村麻央（有村麻央）",
+        "藤田琴音（藤田ことね）",
+        "ダンストレーナー（舞蹈教练）",
+        "H.I.F（H.I.F）",
+        "グングン背伸ばしマシン（背伸ばしマシン）",
+        "初星学園（初星学园）",
+        "選抜試験（选拔考试）"
+      ],
+      "keywords": [
+        "过度练习",
+        "发烧倒下",
+        "琴音照顾",
+        "背伸ばしマシン",
+        "姐妹羡慕",
+        "体调管理自责",
+        "留灯"
+      ],
+      "emotional_arc": "拼命坚持→发烧虚弱→被照顾后自责→稍感温暖",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 74,
+      "split": "blind",
       "enabled": true
     },
     {
@@ -5338,6 +9125,41 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_event_022_main-05",
+      "story_id": "adv_event_022_main-05",
+      "story_category": "event",
+      "title": "麻央与琴音的甜品秘密及星南演唱会",
+      "summary": "麻央与藤田琴音吃完甜品后，麻央坦白自己其实喜欢甜食，但担心破坏帅气王子形象而隐瞒。琴音认为粉丝会更喜欢真实的麻央，并鼓励她展现素颜。随后两人前往星南的演唱会，麻央因过去逃避观看星南演出而内心挣扎，但在琴音陪伴下直面舞台。星南的表演让麻央意识到自己不能再逃避，决定正视星南和自己，琴音称赞她此刻非常帅气。",
+      "participants": [
+        "藤田琴音",
+        "麻央",
+        "星南"
+      ],
+      "entities": [
+        "藤田琴音 (fujita_kotone)",
+        "麻央 (mao)",
+        "星南 (seina)",
+        "パフェお好み焼き (芭菲御好烧)",
+        "ライブハウス (Livehouse)",
+        "『一番星』 (《一番星》)"
+      ],
+      "keywords": [
+        "甜品秘密",
+        "王子形象",
+        "粉丝反应",
+        "星南演唱会",
+        "逃避心理",
+        "直面自我",
+        "琴音鼓励"
+      ],
+      "emotional_arc": "隐瞒不安→被鼓励后动摇→逃避愧疚→直面后坚定",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 75,
+      "split": "dev",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_event_026_main-01",
       "story_id": "adv_event_026_main-01",
       "story_category": "event",
@@ -5375,6 +9197,75 @@
       "required_flags": [],
       "priority": 73,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_event_026_main-02",
+      "story_id": "adv_event_026_main-02",
+      "story_category": "event",
+      "title": "765致敬衣装与晨练约定",
+      "summary": "咲季、佑芽和琴音收到致敬765事务所的演出服，三人试穿后互相称赞。琴音看到镜子里的自己，意识到这份准备背后是许多人的期待与支持，感到责任与压力，但也涌起兴奋。手毬提到若演出成功，自己也可能有机会登台。咲季提议将这份经验传递下去，并邀请大家明早一起晨练。琴音虽有些意外，但最终斗志昂扬地接受。",
+      "participants": [
+        "花海咲季",
+        "花海佑芽",
+        "藤田琴音",
+        "手毬"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "花海咲季（花海咲季）",
+        "花海佑芽（花海佑芽）",
+        "手毬（手毬）",
+        "765プロ（765事务所）",
+        "GO MY WAY!!（GO MY WAY!!）",
+        "衣装（演出服）"
+      ],
+      "keywords": [
+        "衣装到货",
+        "试穿称赞",
+        "765致敬设计",
+        "责任与压力",
+        "手毬的期待",
+        "晨练约定"
+      ],
+      "emotional_arc": "期待兴奋→感动沉默→压力与斗志交织→燃起干劲",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 73,
+      "split": "blind",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_event_026_main-03",
+      "story_id": "adv_event_026_main-03",
+      "story_category": "event",
+      "title": "三人研究《GO MY WAY!!》",
+      "summary": "佑芽、咲季与藤田琴音为首次课程一起观看前辈演唱会录像，研究《GO MY WAY!!》的表演。琴音起初吐槽“第765回鉴赏会”，但看到想去的演出后投入其中。三人被前辈的舞台感染，讨论指法、眨眼和歌词，琴音坦言“成为最喜欢的自己”很难，自己也曾因比较而焦虑。最终三人决定不单纯模仿，而是寻找属于自己的《GO MY WAY!!》。",
+      "participants": [
+        "佑芽",
+        "咲季",
+        "藤田琴音"
+      ],
+      "entities": [
+        "GO MY WAY!!（GO MY WAY!!）",
+        "佑芽（佑芽）",
+        "咲季（咲季）",
+        "藤田琴音（藤田琴音）"
+      ],
+      "keywords": [
+        "第765回鉴赏会",
+        "首次课程",
+        "观看前辈演唱会录像",
+        "指法研究",
+        "歌词共鸣",
+        "比较焦虑",
+        "寻找自己的GO MY WAY"
+      ],
+      "emotional_arc": "吐槽抗拒→沉浸感动→坦白焦虑→坚定决心",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 73,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -5717,6 +9608,56 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_live_fktn_001_start-01-01",
+      "story_id": "adv_live_fktn_001_start-01-01",
+      "story_category": "live",
+      "title": "藤田琴音送别观众",
+      "summary": "在演出结束后的送别环节，藤田琴音向离场的观众热情道别，用轻快亲切的语气说“玩得开心哦——！”，展现出她作为偶像对观众的热情与体贴。剧情简短，仅呈现她送别观众的一幕，没有其他人物登场或额外事件。",
+      "participants": [
+        "藤田琴音"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）"
+      ],
+      "keywords": [
+        "演出结束",
+        "送别观众",
+        "偶像问候",
+        "观众离场"
+      ],
+      "emotional_arc": "热情亲切→轻快送别",
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "priority": 52,
+      "split": "blind",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_live_fktn_001_start-02-01",
+      "story_id": "adv_live_fktn_001_start-02-01",
+      "story_category": "live",
+      "title": "藤田琴音登台前的深呼吸",
+      "summary": "演出即将开始，藤田琴音在后台独自深呼吸平复心情，随后以“藤田琴音，我出发了！”为自己打气，鼓起勇气走向舞台。",
+      "participants": [
+        "藤田琴音"
+      ],
+      "entities": [
+        "藤田ことね（藤田琴音）"
+      ],
+      "keywords": [
+        "登台前",
+        "深呼吸",
+        "自我打气",
+        "演出开始"
+      ],
+      "emotional_arc": "紧张平复→鼓足勇气登台",
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "priority": 52,
+      "split": "dev",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_live_fktn_001_start-03-01",
       "story_id": "adv_live_fktn_001_start-03-01",
       "story_category": "live",
@@ -5739,6 +9680,32 @@
       "required_flags": [],
       "priority": 52,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_live_fktn_001_start-04-01",
+      "story_id": "adv_live_fktn_001_start-04-01",
+      "story_category": "live",
+      "title": "琴音的身体沉重与动摇",
+      "summary": "在演出前的准备阶段，藤田琴音感到身体异常沉重，低声抱怨“身体好重……”，随后又自我否定地说“可能不行了”。她因身体状态不佳而陷入动摇与退缩，尚未得到他人回应，剧情在琴音的不安中结束。",
+      "participants": [
+        "藤田琴音"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）"
+      ],
+      "keywords": [
+        "身体沉重",
+        "演出前",
+        "状态不佳",
+        "自我否定",
+        "动摇退缩"
+      ],
+      "emotional_arc": "身体不适→自我怀疑与退缩",
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "priority": 52,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -5772,6 +9739,106 @@
       "required_flags": [],
       "priority": 60,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pevent_001_fktn_activity_002",
+      "story_id": "adv_pevent_001_fktn_activity_002",
+      "story_category": "pevent",
+      "title": "琴音为孩子们挑选出游地点",
+      "summary": "藤田琴音为明天带孩子们出游挑选地点，向制作人咨询。制作人依次提议动物园、游乐园和野餐：动物园因去过多次而犹豫，但想到孩子们会喜欢大象便决定再去；游乐园因孩子们会各自跑散、自己照顾不过来而否决；野餐则让琴音眼前一亮，但随即担心家里冰箱装不下食材，于是撒娇邀请制作人一起去购物。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "动物园（動物園）",
+        "游乐园（遊園地）",
+        "野餐（ピクニック）",
+        "购物（買物）"
+      ],
+      "keywords": [
+        "挑选出游地点",
+        "带孩子们玩",
+        "动物园看大象",
+        "游乐园照顾不过来",
+        "公园野餐",
+        "冰箱食材不够",
+        "邀请一起购物"
+      ],
+      "emotional_arc": "纠结犹豫→灵光一现→担心食材→撒娇求助",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 61,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pevent_001_fktn_activity_003",
+      "story_id": "adv_pevent_001_fktn_activity_003",
+      "story_category": "pevent",
+      "title": "藤田琴音的休息日约会",
+      "summary": "制作人因慰劳藤田琴音而让她自由选择休息日去处，琴音却坚持要跟随制作人想去的地方。制作人提出学园散步、公园闲逛或逛街等选项，琴音起初嫌这些活动不够有趣，但得知制作人偶尔喜欢安静度过时间后，便表示自己也可以接受，并兴致勃勃地拉着制作人前往公园，还模仿制作人“只是看看走走”的做法，气氛轻松愉快。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "学园（学園）",
+        "公园（公園）",
+        "橱窗购物（ウィンドウショッピング）"
+      ],
+      "keywords": [
+        "休息日",
+        "慰劳",
+        "选择去处",
+        "学园散步",
+        "公园闲逛",
+        "橱窗购物",
+        "安静度过",
+        "模仿"
+      ],
+      "emotional_arc": "主动撒娇→嫌选项无趣→妥协接受→兴致勃勃",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 61,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pevent_001_fktn_activity_004",
+      "story_id": "adv_pevent_001_fktn_activity_004",
+      "story_category": "pevent",
+      "title": "藤田琴音与打工的约定",
+      "summary": "藤田琴音为挑选下一份兼职而烦恼，向制作人询问意见。制作人提醒她曾约定不再打工，琴音才想起此事，虽嘴上说会等待工作，却仍忍不住想选高薪兼职。制作人表示将安排密集课程与工作，琴音慌忙请求手下留情，并坦言自己并不讨厌挑选兼职。制作人再次强调现在有比打工更重要的事，琴音虽认同，却因长期打工而心神不宁。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "兼职（バイト）",
+        "课程（レッスン）",
+        "工作（お仕事）"
+      ],
+      "keywords": [
+        "挑选兼职",
+        "不再打工的约定",
+        "高薪兼职",
+        "密集课程安排",
+        "请求手下留情",
+        "心神不宁"
+      ],
+      "emotional_arc": "烦恼挑选→被提醒后慌张→嘴硬请求→认同却不安",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 61,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -5905,6 +9972,37 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_pevent_001_fktn_activity_009",
+      "story_id": "adv_pevent_001_fktn_activity_009",
+      "story_category": "pevent",
+      "title": "琴音的折扣心算特技",
+      "summary": "制作人向藤田琴音提问1935日元打35%折扣是多少，琴音立刻答出1257日元。制作人惊讶于她的心算特技，琴音得意地说自己对钱很敏感，并希望制作人给她介绍能发挥这项特技的工作。制作人追问方法，琴音却说没有方法，只是“自然就知道是1257日元”，制作人感叹这是才能。琴音先开心地自夸，随后又急忙提醒制作人别这么说，强调自己是想作为偶像大赚一笔。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "折扣计算（割引計算）",
+        "偶像（アイドル）"
+      ],
+      "keywords": [
+        "1935日元",
+        "35%折扣",
+        "1257日元",
+        "心算特技",
+        "赚钱",
+        "偶像收入"
+      ],
+      "emotional_arc": "得意自夸→被夸后害羞→急忙强调赚钱目标",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 61,
+      "split": "blind",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_pevent_001_fktn_activity_010",
       "story_id": "adv_pevent_001_fktn_activity_010",
       "story_category": "pevent",
@@ -5996,6 +10094,39 @@
       "required_flags": [],
       "priority": 61,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pevent_001_fktn_activity_013",
+      "story_id": "adv_pevent_001_fktn_activity_013",
+      "story_category": "pevent",
+      "title": "藤田琴音憧憬女仆咖啡厅",
+      "summary": "藤田琴音来到女仆咖啡厅，兴奋地大赞女仆可爱，并遗憾自己没在这里打过工，还考虑是否适合偶像卵。制作人建议活用学校环境，琴音半信半疑，制作人鼓励她通过试镜就能现场体验。琴音害羞窃喜，制作人开玩笑说让她以女仆偶像出道，琴音嘴上说会立刻走红，实际很享受。最后制作人让她今天好好学习，琴音才反应过来不是来玩的，虽抱怨但仍答应，并希望制作人每天来。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "女仆咖啡厅（メイド喫茶）",
+        "初星学园（初星学園）",
+        "试镜（オーディション）"
+      ],
+      "keywords": [
+        "女仆咖啡厅",
+        "女仆可爱",
+        "偶像卵",
+        "初星学园",
+        "试镜现场体验",
+        "女仆偶像出道",
+        "每天通学"
+      ],
+      "emotional_arc": "兴奋憧憬→被鼓励后害羞窃喜→嘴硬抱怨但接受",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 61,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -6091,6 +10222,38 @@
       "required_flags": [],
       "priority": 61,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pevent_001_fktn_activity_017-01",
+      "story_id": "adv_pevent_001_fktn_activity_017-01",
+      "story_category": "pevent",
+      "title": "扭蛋机前的犹豫与选择",
+      "summary": "藤田琴音与制作人路过一排扭蛋机，琴音惊叹种类繁多，表示自己从未玩过，并兴致勃勃地提议想看制作人扭一次。制作人选择尝试，琴音开心地表示期待；随后制作人又提到扭蛋有中奖与落空之分，从性价比考虑不如直接购买，琴音立刻认同并觉得这很重要。最后琴音转而思考该给孩子们买什么伴手礼。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（{user}）",
+        "扭蛋机（ガシャ）",
+        "伴手礼（お土産）"
+      ],
+      "keywords": [
+        "扭蛋机",
+        "种类繁多",
+        "从未玩过",
+        "想看制作人扭",
+        "性价比",
+        "直接购买",
+        "孩子伴手礼"
+      ],
+      "emotional_arc": "好奇兴奋→期待观看→认同提醒→转向伴手礼",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 60,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -6190,6 +10353,39 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_pevent_001_fktn_activity_019",
+      "story_id": "adv_pevent_001_fktn_activity_019",
+      "story_category": "pevent",
+      "title": "琴音的收入与请客约定",
+      "summary": "藤田琴音拿到工作报酬后兴奋地表示要请弟弟妹妹们吃好吃的，并打算存钱，因学费尚未攒够而暂缓给自己奖励。制作人提出代替她请客作为奖励，琴音开心地表示会更努力、让家人安心，并邀请制作人一起到家里和孩子们热闹庆祝。她坦言现在还不能安心花钱，要赚更多钱，最后反过来拜托制作人多接工作。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "工作报酬（お仕事のおカネ）",
+        "学费（授業料）",
+        "弟弟妹妹们（ちびども）"
+      ],
+      "keywords": [
+        "工作报酬到账",
+        "请弟弟妹妹吃好吃的",
+        "存钱",
+        "学费未攒够",
+        "制作人请客奖励",
+        "邀请到家里庆祝",
+        "多接工作"
+      ],
+      "emotional_arc": "拿到报酬兴奋→被请客后开心撒娇→仍想多赚钱",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 61,
+      "split": "blind",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_pevent_001_fktn_activity_020",
       "story_id": "adv_pevent_001_fktn_activity_020",
       "story_category": "pevent",
@@ -6225,6 +10421,42 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_pevent_001_fktn_school_001",
+      "story_id": "adv_pevent_001_fktn_school_001",
+      "story_category": "pevent",
+      "title": "藤田琴音的学习辅导课",
+      "summary": "初星学园老师あさり先生要求制作人协助辅导藤田琴音学习，琴音得知要补习后一脸不情愿，坦言自己“全部都不会”。制作人提出像打工一样分步骤学习，先把握实力再按科目顺序推进，琴音听后觉得可以理解。随后开始英语练习，制作人指出她三单现s的粗心错误较多，建议养成注意习惯，老师称赞两人迅速找到薄弱点。",
+      "participants": [
+        "藤田琴音",
+        "制作人",
+        "あさり先生"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（{user}）",
+        "あさり先生（あさり老师）",
+        "初星学園（初星学园）",
+        "英語（英语）",
+        "三単現のs（第三人称单数s）"
+      ],
+      "keywords": [
+        "学习辅导",
+        "补习",
+        "打工比喻",
+        "分步骤学习",
+        "英语练习",
+        "三单现s",
+        "粗心错误",
+        "老师称赞"
+      ],
+      "emotional_arc": "不情愿退缩→被比喻说服→配合学习",
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "priority": 60,
+      "split": "blind",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_pevent_001_fktn_school_002",
       "story_id": "adv_pevent_001_fktn_school_002",
       "story_category": "pevent",
@@ -6255,6 +10487,40 @@
       "required_flags": [],
       "priority": 60,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pevent_001_fktn_school_003",
+      "story_id": "adv_pevent_001_fktn_school_003",
+      "story_category": "pevent",
+      "title": "藤田琴音对自身才能的困惑",
+      "summary": "藤田琴音因成绩不佳而怀疑自己是否真有才能，向あさり先生请教自己为何能升学。あさり先生将问题转给制作人，制作人选择“请相信自己的才能”，并凑近强调她确实有才能但缺乏自信。琴音被近距离吓到，嘴上抱怨却表示会相信。制作人进一步说明，只有全力以赴后回望才能看清自己的路，琴音被触动。あさり先生感叹青春，琴音最终表示相信制作人。",
+      "participants": [
+        "藤田琴音",
+        "制作人",
+        "あさり先生"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "あさり先生（あさり老师）",
+        "才能（才能）",
+        "進学（升学）"
+      ],
+      "keywords": [
+        "升学",
+        "才能",
+        "成绩差",
+        "自信",
+        "制作人凑近",
+        "相信制作人",
+        "青春"
+      ],
+      "emotional_arc": "自我怀疑→被逼近肯定后慌乱嘴硬→最终选择相信",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 61,
+      "split": "blind",
       "enabled": true
     },
     {
@@ -6457,6 +10723,42 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_pevent_001_fktn_school_010",
+      "story_id": "adv_pevent_001_fktn_school_010",
+      "story_category": "pevent",
+      "title": "打工偶像的保险课",
+      "summary": "あさり老师以正在打工的藤田琴音为例，讲解偶像收入与保险制度。她提问厚生年金、健康保险、雇用保险三种中，学生不必缴纳哪一种。选择雇用保险料时，老师肯定回答并说明学生原则上不能加入雇用保险，毕业后则需缴纳；选错时则纠正并强调其他两种学生期间也要缴。老师提醒制作人也应记住这些生活常识，并鼓励大家学习保险制度。",
+      "participants": [
+        "藤田琴音",
+        "あさり老师",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "あさり老师（あさり先生）",
+        "初星学园（初星学園）",
+        "雇用保险料（雇用保険料）",
+        "厚生年金保险料（厚生年金保険料）",
+        "健康保险料（健康保険料）"
+      ],
+      "keywords": [
+        "打工偶像",
+        "保险制度提问",
+        "雇用保险料",
+        "学生免缴",
+        "毕业后缴纳",
+        "厚生年金",
+        "健康保险",
+        "生活常识"
+      ],
+      "emotional_arc": "课堂问答→答对受肯定→被提醒学习生活常识",
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "priority": 60,
+      "split": "dev",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_pevent_001_fktn_school_011",
       "story_id": "adv_pevent_001_fktn_school_011",
       "story_category": "pevent",
@@ -6525,6 +10827,36 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_pevent_002_fktn_sales_1-001-02",
+      "story_id": "adv_pevent_002_fktn_sales_1-001-02",
+      "story_category": "pevent",
+      "title": "琴音的新品饮料促销",
+      "summary": "藤田琴音在活动现场推销新商品饮料，制作人前来鼓励。琴音表示这是工作所以会拼命努力，并凭借打工经验以惊人速度售出饮料。制作人称赞她状态不错，或承诺准备奖励，琴音因此干劲更足，对奖励充满期待。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "新商品饮料（新商品のドリンク）"
+      ],
+      "keywords": [
+        "新品饮料促销",
+        "打工经验",
+        "饮料售罄",
+        "制作人鼓励",
+        "奖励承诺",
+        "干劲提升"
+      ],
+      "emotional_arc": "干劲十足→被夸奖后更兴奋期待",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 60,
+      "split": "dev",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_pevent_002_fktn_sales_1-002-01",
       "story_id": "adv_pevent_002_fktn_sales_1-002-01",
       "story_category": "pevent",
@@ -6559,6 +10891,41 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_pevent_002_fktn_sales_1-002-02",
+      "story_id": "adv_pevent_002_fktn_sales_1-002-02",
+      "story_category": "pevent",
+      "title": "N.I.A联动咖啡厅宣传",
+      "summary": "藤田琴音邀请制作人来到N.I.A出场偶像的联动咖啡厅，通过眼神示意让制作人选择饮品。制作人选择藤田琴音的联动饮品后，琴音开心地介绍饮品外观可爱、营养满分且味道有保证，并请制作人多拍照。制作人感叹客流量惊人、宣传效果拔群，琴音则继续热情推荐低卡路里的饮品。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田ことね（藤田琴音）",
+        "花海咲季",
+        "月村手毬",
+        "N.I.A",
+        "コラボカフェ（联动咖啡厅）",
+        "コラボドリンク（联动饮品）"
+      ],
+      "keywords": [
+        "联动咖啡厅",
+        "N.I.A出场偶像",
+        "选择联动饮品",
+        "拍照宣传",
+        "营养满分",
+        "低卡路里",
+        "客流量惊人",
+        "宣传效果"
+      ],
+      "emotional_arc": "期待示意→被选中后开心热情推荐",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 60,
+      "split": "dev",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_pevent_002_fktn_sales_1-003-01",
       "story_id": "adv_pevent_002_fktn_sales_1-003-01",
       "story_category": "pevent",
@@ -6586,6 +10953,69 @@
       "required_flags": [],
       "priority": 60,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pevent_002_fktn_sales_1-003-02",
+      "story_id": "adv_pevent_002_fktn_sales_1-003-02",
+      "story_category": "pevent",
+      "title": "藤田琴音的采访练习与鼓励",
+      "summary": "藤田琴音为饮料PR活动担任采访员，向制作人展示开场白并询问表现如何。制作人肯定她无需练习、状态不错，琴音却撒娇说必须被夸奖才有自信。制作人进一步表示采访工作很适合她，琴音先是开心地表示会继续努力，随后又叮嘱制作人一定要好好看着她。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田ことね（藤田琴音）",
+        "インタビュアー（采访员）",
+        "ドリンクのPRイベント（饮料PR活动）"
+      ],
+      "keywords": [
+        "采访练习",
+        "饮料PR活动",
+        "开场白展示",
+        "请求夸奖",
+        "获得自信",
+        "工作适合",
+        "叮嘱守望"
+      ],
+      "emotional_arc": "紧张求肯定→被夸奖后开心撒娇",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 60,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pevent_002_fktn_sales_1-004-01",
+      "story_id": "adv_pevent_002_fktn_sales_1-004-01",
+      "story_category": "pevent",
+      "title": "游乐园演出主持的临场准备",
+      "summary": "藤田琴音接到游乐园演出主持工作，向制作人请教主持要点。制作人提醒她临机应变、观察观众反应并注意时长，琴音自信表示会灵活应对。正式演出时，制作人肯定她按台本推进，琴音回应会像偶像演出一样随机应变，若时间超了请制作人给信号。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "游乐园演出（遊園地のショー）",
+        "主持（司会）"
+      ],
+      "keywords": [
+        "游乐园演出",
+        "主持工作",
+        "临机应变",
+        "观众反应",
+        "控制时长",
+        "台本推进",
+        "超时信号"
+      ],
+      "emotional_arc": "请教时的认真→被肯定后的自信雀跃",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 60,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -6618,6 +11048,68 @@
       "required_flags": [],
       "priority": 60,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pevent_002_fktn_sales_1-005-01",
+      "story_id": "adv_pevent_002_fktn_sales_1-005-01",
+      "story_category": "pevent",
+      "title": "超市试饮推销千振汽水",
+      "summary": "藤田琴音接到超市试饮区宣传的工作，到场后发现要推销的是外观可疑的“千振汽水”，当场抱怨。制作人提出先试饮、自己试喝或一起想卖点，琴音最终硬着头皮喝下，并决心想出绝对能卖出去的宣传语。制作人感叹看到了她的职业精神，琴音则因制作人为她做到这种地步而动摇，也喝下汽水。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "千振汽水（センブリソーダ）",
+        "超市试饮区（スーパーの試飲コーナー）"
+      ],
+      "keywords": [
+        "超市试饮宣传",
+        "千振汽水",
+        "试饮",
+        "卖点宣传语",
+        "职业精神"
+      ],
+      "emotional_arc": "嫌弃抗拒→硬着头皮试饮→被认可后决心推销",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 60,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pevent_002_fktn_sales_1-005-02",
+      "story_id": "adv_pevent_002_fktn_sales_1-005-02",
+      "story_category": "pevent",
+      "title": "苦味汽水试饮推销",
+      "summary": "藤田琴音接到超市试饮区宣传苦味汽水的工作，看到外观可疑的饮料后强烈抗拒。制作人提出先试饮、自己试喝或构思卖点三个选项。琴音硬着头皮喝下后，汽水竟以惊人速度售罄；她因制作人为自己付出而感动，也主动试饮或构思卖点，最终推销大获成功。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "センブリソーダ（苦味汽水）",
+        "スーパーの試飲コーナー（超市试饮区）"
+      ],
+      "keywords": [
+        "试饮推销",
+        "苦味汽水",
+        "超市宣传",
+        "抗拒试喝",
+        "硬着头皮喝下",
+        "汽水售罄",
+        "构思卖点"
+      ],
+      "emotional_arc": "抗拒嫌弃→硬着头皮试饮→因制作人付出而感动→积极推销",
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "priority": 60,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -6884,6 +11376,38 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_pevent_002_fktn_sales_2-004-01",
+      "story_id": "adv_pevent_002_fktn_sales_2-004-01",
+      "story_category": "pevent",
+      "title": "藤田琴音广播公开收录彩排",
+      "summary": "藤田琴音请求制作人陪同进行广播公开收录的彩排。制作人朗读听众来信，内容涉及挑食、与兄弟姐妹吵架、钱不够花等烦恼。琴音逐一认真回应：建议尝试不同吃法、吵架后要好好和好、积极思考增加收入的方法。制作人观察到她回答时很贴心，整体反响良好。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "广播公开收录（ラジオの公開収録）",
+        "彩排（リハーサル）",
+        "听众来信（お便り）"
+      ],
+      "keywords": [
+        "广播公开收录彩排",
+        "朗读听众来信",
+        "挑食烦恼",
+        "兄弟姐妹吵架",
+        "钱不够花",
+        "贴心回应"
+      ],
+      "emotional_arc": "请求协助→认真回应→获得好评",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 60,
+      "split": "dev",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_pevent_002_fktn_sales_2-004-02",
       "story_id": "adv_pevent_002_fktn_sales_2-004-02",
       "story_category": "pevent",
@@ -6912,6 +11436,101 @@
       "required_flags": [],
       "priority": 60,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pevent_002_fktn_sales_2-005-01",
+      "story_id": "adv_pevent_002_fktn_sales_2-005-01",
+      "story_category": "pevent",
+      "title": "藤田琴音挑战儿童体操教室",
+      "summary": "制作人告知藤田琴音今天要参加儿童体操教室，并表示并不担心。琴音虽因被信任而高兴，却忍不住要求制作人给些建议。制作人给出三种建议：像和家人相处一样、元气快乐地、把孩子们当作未来的粉丝。琴音选择以元气快乐的方式应对，并调侃照顾自家小鬼和孩子们哪个更麻烦。制作人称赞她习惯应付孩子，琴音则干劲十足地表示会不输给孩子们地努力，还提到孩子们将来可能会来看自己的演唱会。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（{user}）",
+        "儿童体操教室（子どもたちとの体操教室）",
+        "演唱会（ライブ）"
+      ],
+      "keywords": [
+        "儿童体操教室",
+        "给建议",
+        "像家人一样",
+        "元气快乐",
+        "未来粉丝",
+        "照顾孩子",
+        "演唱会"
+      ],
+      "emotional_arc": "被信任高兴→要求建议→干劲十足",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 60,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pevent_002_fktn_sales_2-005-02",
+      "story_id": "adv_pevent_002_fktn_sales_2-005-02",
+      "story_category": "pevent",
+      "title": "藤田琴音与孩子们的体操教室",
+      "summary": "制作人表示对琴音与孩子们互动的体操教室并不担心，琴音虽高兴被信任却主动索要建议。制作人给出“像和家人相处一样”“元气快乐地”“当作未来的粉丝”等选项，琴音以玩笑回应并自信表示会不输给孩子们地努力。制作人感叹她竟能和孩子们如此亲近，琴音则期待他们将来能来看自己的演唱会。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（{user}）",
+        "体操教室（体操教室）",
+        "演唱会（ライブ）"
+      ],
+      "keywords": [
+        "体操教室",
+        "孩子们",
+        "索要建议",
+        "家人相处",
+        "未来粉丝",
+        "演唱会"
+      ],
+      "emotional_arc": "被信任的欣喜→主动求建议→自信干劲",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 60,
+      "split": "blind",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pevent_002_fktn_sales_2-006-01",
+      "story_id": "adv_pevent_002_fktn_sales_2-006-01",
+      "story_category": "pevent",
+      "title": "步行拉力赛的提示危机",
+      "summary": "在步行拉力赛活动中，藤田琴音负责向参与者提供下一站提示，却突然忘记内容，内心慌张地向制作人求助。制作人根据选择用提示卡、手势或旁观方式帮她解围。琴音最终顺利说出“蜂鸟”提示，或引导参与者观察他人姿势、与周围人合作思考，成功化解危机。制作人虽一度担心，但见她顺利过关后放下心来。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "步行拉力赛活动（ウォークラリーイベント）",
+        "蜂鸟（ハチドリ）"
+      ],
+      "keywords": [
+        "步行拉力赛",
+        "提示卡",
+        "手势传达",
+        "蜂鸟提示",
+        "观察姿势",
+        "合作思考",
+        "危机化解"
+      ],
+      "emotional_arc": "慌张求助→顺利解围后放松",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 60,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -6949,6 +11568,36 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_pevent_002_fktn_sales_3-001-01",
+      "story_id": "adv_pevent_002_fktn_sales_3-001-01",
+      "story_category": "pevent",
+      "title": "形象视频拍摄中的放松时光",
+      "summary": "制作人告知藤田琴音今天是形象视频拍摄，让她放松度过。琴音因是工作而无法放松，觉得没事做会不安。制作人提出散步、读书或睡觉三个选项，琴音分别以积极或勉强接受的态度回应。拍摄结束后，制作人确认拍到了好画面，并关心她是否得到放松。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（{user}）",
+        "イメージビデオ（形象视频）"
+      ],
+      "keywords": [
+        "形象视频拍摄",
+        "放松度过",
+        "散步",
+        "读书",
+        "睡觉",
+        "拍摄结束"
+      ],
+      "emotional_arc": "工作紧张不安→被安排放松后积极应对",
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "priority": 60,
+      "split": "blind",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_pevent_002_fktn_sales_3-001-02",
       "story_id": "adv_pevent_002_fktn_sales_3-001-02",
       "story_category": "pevent",
@@ -6977,6 +11626,67 @@
       "required_flags": [],
       "priority": 60,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pevent_002_fktn_sales_3-002-01",
+      "story_id": "adv_pevent_002_fktn_sales_3-002-01",
+      "story_category": "pevent",
+      "title": "藤田琴音的按摩体验工作",
+      "summary": "藤田琴音接到一份只需接受按摩就能获得报酬的工作，感叹这是难得的好差事。制作人提醒她这既是缓解日常疲劳的机会，也是为店铺做宣传的工作，并让她好好享受按摩。琴音表示会认真体验，以便之后能说出感想，还坦言这种地方自己绝对舍不得花钱来。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "マッサージ（按摩）",
+        "レッスン（课程训练）"
+      ],
+      "keywords": [
+        "按摩体验工作",
+        "获得报酬",
+        "缓解疲劳",
+        "店铺宣传",
+        "说出感想",
+        "自费舍不得"
+      ],
+      "emotional_arc": "疲惫放松→感叹好差事→认真体验",
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "priority": 60,
+      "split": "blind",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pevent_002_fktn_sales_3-002-02",
+      "story_id": "adv_pevent_002_fktn_sales_3-002-02",
+      "story_category": "pevent",
+      "title": "琴音的按摩宣传体验",
+      "summary": "藤田琴音参加按摩店宣传拍摄工作，起初感叹既能享受按摩又能赚钱。制作人提醒这是工作，琴音表示会认真体验并反馈感想。拍摄中制作人认为照片效果很好、宣传效果出众，琴音也兴奋地表示这种地方自己绝对舍不得花钱来。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "マッサージ（按摩）",
+        "宣伝（宣传）",
+        "レッスン（课程训练）"
+      ],
+      "keywords": [
+        "按摩体验",
+        "宣传拍摄",
+        "工作报酬",
+        "疲劳缓解",
+        "照片效果",
+        "自费消费"
+      ],
+      "emotional_arc": "疲惫放松→兴奋感叹→认真配合工作",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 60,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -7009,6 +11719,71 @@
       "required_flags": [],
       "priority": 60,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pevent_002_fktn_sales_3-003-02",
+      "story_id": "adv_pevent_002_fktn_sales_3-003-02",
+      "story_category": "pevent",
+      "title": "水族馆导航配音的声线选择",
+      "summary": "藤田琴音为水族馆导航配音做准备，台本已熟读但不确定该用何种声线。制作人给出三种选择：可爱、沉稳或自然。琴音根据选择分别以“超可爱导航”或“自然本色”回应，并自信表示能带来治愈效果。制作人感叹这或许能增加来场者，琴音则展现出对配音工作的认真与期待。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "水族馆（水族館）",
+        "导航配音（ナビゲーションボイス）",
+        "台本（台本）"
+      ],
+      "keywords": [
+        "水族馆导航配音",
+        "台本熟读",
+        "声线选择",
+        "可爱声线",
+        "自然体",
+        "治愈效果",
+        "来场者增加"
+      ],
+      "emotional_arc": "紧张不确定→被引导后自信投入",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 60,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pevent_002_fktn_sales_3-004-01",
+      "story_id": "adv_pevent_002_fktn_sales_3-004-01",
+      "story_category": "pevent",
+      "title": "瑜伽体验课与课程选择",
+      "summary": "藤田琴音参加瑜伽体验课，被告知可自选课程，便向制作人询问推荐。制作人从“ゆるゆる”“すっきり”“ぴかぴか”三个课程中任选其一，琴音带着好奇去确认课程内容。体验过程中不时传来悲鸣，但结束后她表示身心都变得清爽，并追问制作人是否想看“闪闪发光的自己”，展现出期待被认可又略带嘴硬的心理。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "瑜伽体验课（ヨガの体験レッスン）",
+        "ゆるゆるコース（轻松课程）",
+        "すっきりコース（清爽课程）",
+        "ぴかぴかコース（闪亮课程）"
+      ],
+      "keywords": [
+        "瑜伽体验课",
+        "课程选择",
+        "悲鸣",
+        "身心清爽",
+        "闪闪发光",
+        "制作人推荐"
+      ],
+      "emotional_arc": "好奇询问→体验中惨叫→清爽后期待被夸",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 60,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -7206,6 +11981,38 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_pevent_002_fktn_sales_4-001-02",
+      "story_id": "adv_pevent_002_fktn_sales_4-001-02",
+      "story_category": "pevent",
+      "title": "N.I.A迷你演出前的粉丝动员",
+      "summary": "藤田琴音得知除自己外还有N.I.A出场者参加迷你演出，看到现场人数众多，感叹N.I.A关注度惊人，并意识到这是赚取粉丝的大好机会。制作人鼓励她把握机会、把观众都变成粉丝，琴音干劲十足地表示要赚取未来自己的财产，还嘴硬回应制作人抬高门槛，承诺会让全场为自己着迷，请制作人好好看着。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "N.I.A（N.I.A）",
+        "迷你演出（ミニライブ）"
+      ],
+      "keywords": [
+        "N.I.A出场者",
+        "迷你演出",
+        "观众人数",
+        "赚取粉丝",
+        "未来财产",
+        "抬高门槛",
+        "全场着迷"
+      ],
+      "emotional_arc": "惊讶紧张→被鼓励后干劲十足、嘴硬逞强",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 60,
+      "split": "blind",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_pevent_002_fktn_sales_4-002-01",
       "story_id": "adv_pevent_002_fktn_sales_4-002-01",
       "story_category": "pevent",
@@ -7237,6 +12044,40 @@
       "required_flags": [],
       "priority": 60,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pevent_002_fktn_sales_4-002-02",
+      "story_id": "adv_pevent_002_fktn_sales_4-002-02",
+      "story_category": "pevent",
+      "title": "藤田琴音与毕业偶像前辈的座谈前紧张",
+      "summary": "藤田琴音即将参加与学园毕业生、人气偶像前辈的座谈秀，因对方身份而紧张到觉得“恐れ多い”。制作人鼓励她擅长与前辈交流、可爱不输人、藤田一定能做好，琴音表示会尽力而为。制作人感叹她已与前辈熟络、建立了良好联系，琴音嘴上抱怨“别马上说这种话”，但承认因此有了些自信，并因信任沉重而决心加油。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "学园毕业生（学園の卒業生）",
+        "人气偶像前辈（人気アイドルの先輩）",
+        "座谈秀（トークショー）"
+      ],
+      "keywords": [
+        "座谈秀",
+        "学园毕业生",
+        "人气偶像前辈",
+        "紧张",
+        "恐れ多い",
+        "建立联系",
+        "信任沉重",
+        "加油"
+      ],
+      "emotional_arc": "紧张畏缩→被鼓励后嘴硬暗爽→重拾自信",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 60,
+      "split": "blind",
       "enabled": true
     },
     {
@@ -7301,6 +12142,39 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_pevent_002_fktn_sales_4-004-01",
+      "story_id": "adv_pevent_002_fktn_sales_4-004-01",
+      "story_category": "pevent",
+      "title": "藤田琴音的电影观后感活动",
+      "summary": "活动要求观看电影后发表感想，藤田琴音得知影片讲述逆袭故事后，预感自己会非常投入。制作人提醒她准备毛巾或期待她坦率感想，她嘴硬否认会哭，担心活动前眼睛肿。制作人注意到她兴致勃勃地评论感想，她则邀请制作人之后悄悄分享观后感，并开心表示能在电影院观影很奢侈，要尽情享受。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "映画（电影）",
+        "イベント（活动）",
+        "映画館（电影院）"
+      ],
+      "keywords": [
+        "电影观后感活动",
+        "逆袭故事",
+        "准备毛巾",
+        "否认会哭",
+        "眼睛肿",
+        "悄悄分享感想",
+        "电影院观影"
+      ],
+      "emotional_arc": "兴致勃勃→被调侃后嘴硬否认→期待分享",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 60,
+      "split": "dev",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_pevent_002_fktn_sales_4-004-02",
       "story_id": "adv_pevent_002_fktn_sales_4-004-02",
       "story_category": "pevent",
@@ -7330,6 +12204,101 @@
       "required_flags": [],
       "priority": 60,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pevent_002_fktn_sales_4-005-01",
+      "story_id": "adv_pevent_002_fktn_sales_4-005-01",
+      "story_category": "pevent",
+      "title": "游戏节目拍摄前的游戏选择",
+      "summary": "制作人告知藤田琴音今天要拍摄视频网站的游戏节目。琴音表示被问想玩什么游戏但还在犹豫，向制作人征求意见。制作人给出三种选择：琴音对奖牌游戏想到奖牌若变成钱就燃起斗志，对抓娃娃机期待抓到可爱玩偶，对舞蹈游戏则自信能拿高分。最终制作人认为琴音享受了游戏，视频效果不错。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（{user}）",
+        "メダルゲーム（奖牌游戏）",
+        "クレーンゲーム（抓娃娃机）",
+        "ダンスゲーム（舞蹈游戏）"
+      ],
+      "keywords": [
+        "游戏节目拍摄",
+        "游戏选择犹豫",
+        "奖牌游戏",
+        "抓娃娃机",
+        "舞蹈游戏",
+        "视频效果"
+      ],
+      "emotional_arc": "犹豫不决→被选项激发斗志与期待",
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "priority": 60,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pevent_002_fktn_sales_4-005-02",
+      "story_id": "adv_pevent_002_fktn_sales_4-005-02",
+      "story_category": "pevent",
+      "title": "游戏节目拍摄前的游戏选择",
+      "summary": "制作人告知藤田琴音今天要拍摄视频网站的游戏节目。琴音表示被问到想玩什么游戏，但自己还在犹豫，于是向制作人征求意见。制作人给出三种游戏选项，琴音分别对每种游戏作出反应：觉得奖牌游戏像在数钱很燃，觉得抓娃娃机抓到可爱玩偶会情绪高涨，也自信表示擅长跳舞游戏、或许能打出高分。制作人则感叹视频播放量竟然涨到这种程度。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（{user}）",
+        "メダルゲーム（奖牌游戏）",
+        "クレーンゲーム（抓娃娃机）",
+        "ダンスゲーム（跳舞游戏）",
+        "動画サイト（视频网站）"
+      ],
+      "keywords": [
+        "游戏节目拍摄",
+        "选择游戏",
+        "奖牌游戏",
+        "抓娃娃机",
+        "跳舞游戏",
+        "视频播放量"
+      ],
+      "emotional_arc": "犹豫不决→对选项兴奋自信",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 60,
+      "split": "blind",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pevent_002_fktn_sales_4-006-01",
+      "story_id": "adv_pevent_002_fktn_sales_4-006-01",
+      "story_category": "pevent",
+      "title": "藤田琴音的首次签名会",
+      "summary": "制作人注意到藤田琴音在签名会前心情极佳，琴音兴奋地表示这是正经的偶像工作。制作人鼓励她享受活动，并承诺会争取更多工作。签名会顺利结束后，琴音开心地称赞制作人很会调动她的干劲，还撒娇地拜托下次也继续安排。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "签名会（サイン会）"
+      ],
+      "keywords": [
+        "签名会",
+        "偶像工作",
+        "粉丝交流",
+        "干劲",
+        "争取工作",
+        "撒娇"
+      ],
+      "emotional_arc": "兴奋期待→被鼓励后干劲十足→开心撒娇",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 60,
+      "split": "blind",
       "enabled": true
     },
     {
@@ -7434,6 +12403,93 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_pgrowth_001_fktn_01",
+      "story_id": "adv_pgrowth_001_fktn_01",
+      "story_category": "pgrowth",
+      "title": "舞蹈教练肯定藤田琴音的进步",
+      "summary": "舞蹈教练指出藤田琴音近期的舞蹈动作越来越有力度，并肯定她原本底子就好，鼓励她继续提升。藤田琴音开心道谢，心里想着要把这份夸奖向制作人炫耀，展现出被认可后的得意与雀跃。",
+      "participants": [
+        "藤田琴音",
+        "舞蹈教练"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "ダンストレーナー（舞蹈教练）",
+        "プロデューサー（制作人）"
+      ],
+      "keywords": [
+        "舞蹈训练",
+        "动作力度提升",
+        "教练夸奖",
+        "底子好",
+        "继续提升",
+        "向制作人炫耀"
+      ],
+      "emotional_arc": "被夸奖后开心雀跃→得意想炫耀",
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "priority": 55,
+      "split": "blind",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pgrowth_001_fktn_02",
+      "story_id": "adv_pgrowth_001_fktn_02",
+      "story_category": "pgrowth",
+      "title": "被夸“有天赋”的琴音",
+      "summary": "视觉训练师在训练中夸奖藤田琴音“一天比一天好”，并说她“有天赋”，鼓励她保持状态。琴音表面开心地回应，内心却困惑地琢磨“有天赋”到底指什么，带着不解结束了这次训练。",
+      "participants": [
+        "藤田琴音",
+        "视觉训练师"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "ビジュアルトレーナー（视觉训练师）"
+      ],
+      "keywords": [
+        "视觉训练",
+        "被夸奖",
+        "有天赋",
+        "保持状态",
+        "内心困惑"
+      ],
+      "emotional_arc": "被夸奖后开心回应→暗自困惑不解",
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "priority": 55,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pgrowth_001_fktn_03",
+      "story_id": "adv_pgrowth_001_fktn_03",
+      "story_category": "pgrowth",
+      "title": "舞蹈教练的意外认可",
+      "summary": "舞蹈教练对藤田琴音的成长感到惊讶，坦言自己此前低估了她的实力，并称赞她“很努力”。琴音先是礼貌道谢，内心却因被夸得太过而慌乱害羞，嘴上吐槽“夸得太过了”，表现出被肯定后的动摇与暗喜。",
+      "participants": [
+        "藤田琴音",
+        "舞蹈教练"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "ダンストレーナー（舞蹈教练）"
+      ],
+      "keywords": [
+        "舞蹈训练",
+        "成长评价",
+        "教练认可",
+        "低估实力",
+        "被夸奖",
+        "害羞反应"
+      ],
+      "emotional_arc": "惊讶受宠→慌乱害羞→嘴硬暗喜",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 55,
+      "split": "dev",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_pstory_001_fktn_after-audition-final-failure-01",
       "story_id": "adv_pstory_001_fktn_after-audition-final-failure-01",
       "story_category": "pstory",
@@ -7462,6 +12518,40 @@
       "required_flags": [],
       "priority": 79,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pstory_001_fktn_after-audition-final-normal-01",
+      "story_id": "adv_pstory_001_fktn_after-audition-final-normal-01",
+      "story_category": "pstory",
+      "title": "藤田琴音通过试镜后的自信宣言",
+      "summary": "藤田琴音在试镜中合格，兴奋地向制作人展示自己最可爱的一面。制作人称赞她的表演并表达早已看好她作为顶级偶像原石的潜力，琴音虽觉得与期待的话不同但仍被击中。她一度因得意而自嘲只是暂时膨胀，被制作人笑后佯怒，随后认真表示这次发挥出前所未有的实力，感到梦想触手可及，并首次鼓起勇气邀请制作人期待她的正式演出。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "试镜（オーディション）",
+        "正式演出（本番のライブ）",
+        "顶级偶像原石（トップアイドルの原石）"
+      ],
+      "keywords": [
+        "试镜合格",
+        "表演获赞",
+        "被夸可爱",
+        "原石评价",
+        "得意自嘲",
+        "佯怒",
+        "梦想触手可及",
+        "邀请期待演出"
+      ],
+      "emotional_arc": "兴奋得意→被肯定后害羞嘴硬→认真燃起斗志",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 80,
+      "split": "blind",
       "enabled": true
     },
     {
@@ -7563,6 +12653,38 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_pstory_001_fktn_after-audition-mid-failure-01",
+      "story_id": "adv_pstory_001_fktn_after-audition-mid-failure-01",
+      "story_category": "pstory",
+      "title": "试镜落选后的嘴硬与不安",
+      "summary": "藤田琴音在试镜中不合格，制作人告知结果后，她嘴上迅速宣布“沮丧结束”，声称人生已到悬崖边没空消沉，要立刻再战。制作人指出她恢复得快或只是空元気，琴音承认自己其实害怕被制作人看限，但制作人表示不会因这点挫折放弃她。琴音因此觉得沮丧很傻，反过来要求制作人安慰自己，被拒绝后赌气同意开始反省会。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "试镜（オーディション）",
+        "反省会（反省会）"
+      ],
+      "keywords": [
+        "试镜不合格",
+        "落选通知",
+        "迅速振作",
+        "空元気",
+        "害怕被看限",
+        "安慰要求",
+        "反省会"
+      ],
+      "emotional_arc": "强装振作→坦白不安→被肯定后嘴硬撒娇",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 79,
+      "split": "blind",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_pstory_001_fktn_after-audition-mid-normal-01",
       "story_id": "adv_pstory_001_fktn_after-audition-mid-normal-01",
       "story_category": "pstory",
@@ -7660,6 +12782,71 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_pstory_001_fktn_after-audition-mid-normal-04",
+      "story_id": "adv_pstory_001_fktn_after-audition-mid-normal-04",
+      "story_category": "pstory",
+      "title": "藤田琴音勉强合格后的不甘与斗志",
+      "summary": "藤田琴音在试镜中以勉强合格的结果通过第一关，起初兴奋地要求制作人夸奖。制作人肯定她的努力，但也指出她本可瞄准更高目标，并提醒她若想成为顶级偶像就不能满足于现状。琴音被这份信任刺痛，从得意转为不甘，嘴硬抱怨制作人抬高门槛，最终燃起以第一名为目标继续努力的斗志。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "试镜（オーディション）",
+        "顶级偶像（トップアイドル）"
+      ],
+      "keywords": [
+        "试镜合格",
+        "第一关突破",
+        "要求夸奖",
+        "自我评价低",
+        "瞄准更高目标",
+        "第一名",
+        "不甘心",
+        "燃起斗志"
+      ],
+      "emotional_arc": "兴奋得意→被高期待刺痛→不甘嘴硬→燃起斗志",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 79,
+      "split": "blind",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pstory_001_fktn_after-step-1-normal-01",
+      "story_id": "adv_pstory_001_fktn_after-step-1-normal-01",
+      "story_category": "pstory",
+      "title": "藤田琴音练习失误与制作人鼓励",
+      "summary": "制作人担心藤田琴音的状态，来到练习室发现她因舞蹈最后一步失误而懊恼。制作人表示一直在旁观看，并称赞她的舞蹈很帅气，琴音得意地附和，但被指出最后失误后嘴硬辩解。制作人表示信任她的才能与实力，琴音觉得信赖沉重却又开心，被突然夸奖到心跳加速。制作人承诺以后先铺垫再夸，并称发掘琴音是人生最大妙招，琴音害羞地表示自己才是幸运，最后宣言要努力报恩。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田ことね（藤田琴音）",
+        "プロデューサー（制作人）",
+        "ダンス（舞蹈）"
+      ],
+      "keywords": [
+        "舞蹈练习失误",
+        "制作人旁观",
+        "帅气舞蹈称赞",
+        "信任才能",
+        "突然夸奖",
+        "心跳加速",
+        "人生最大妙招",
+        "报恩宣言"
+      ],
+      "emotional_arc": "懊恼失误→被夸得意→嘴硬害羞→感动报恩",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 79,
+      "split": "dev",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_pstory_001_fktn_after-step-1-normal-02",
       "story_id": "adv_pstory_001_fktn_after-step-1-normal-02",
       "story_category": "pstory",
@@ -7689,6 +12876,102 @@
       "required_flags": [],
       "priority": 80,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pstory_001_fktn_after-step-1-normal-03",
+      "story_id": "adv_pstory_001_fktn_after-step-1-normal-03",
+      "story_category": "pstory",
+      "title": "藤田琴音过度训练与制作人的严厉提醒",
+      "summary": "制作人发现藤田琴音训练后疲惫不堪，险些摔倒，便严厉告诫她不能因松懈导致受伤。琴音起初试图用笑容和借口搪塞，被制作人坚持要求休息并禁止继续训练，她不满地结束训练离开。制作人意识到自己尚未被信任，但坚持安全第一。最终琴音在制作人解释可能无法实现梦想后，承认自己想法浅薄并道谢，制作人也庆幸及时阻止了事故。",
+      "participants": [
+        "制作人",
+        "藤田琴音"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "寮（宿舍）",
+        "レッスン（训练）"
+      ],
+      "keywords": [
+        "过度训练",
+        "疲惫摔倒",
+        "严厉警告",
+        "禁止训练",
+        "回宿舍休息",
+        "道歉道谢",
+        "预防事故"
+      ],
+      "emotional_arc": "疲惫敷衍→被训斥不满→理解后道歉感谢",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 79,
+      "split": "blind",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pstory_001_fktn_after-step-2-normal-01",
+      "story_id": "adv_pstory_001_fktn_after-step-2-normal-01",
+      "story_category": "pstory",
+      "title": "藤田琴音的满分舞蹈与不满足",
+      "summary": "制作人观看藤田琴音练习舞蹈，琴音自信地展示并询问评价。制作人盛赞其舞蹈质量在学园内难逢敌手，琴音嘴上说被夸过头，实则暗爽并主动要求再跳一次。制作人随后提醒：偶像舞台没有满分，追求顶级偶像不能以100分满足。琴音认真接受，同时坦言被夸奖非常开心，但也强调自己实力仍不足、不会因状态好而松懈。制作人暗自认可她的才能、意欲与不骄不躁，琴音则追问制作人是否在听。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "舞蹈（ダンス）",
+        "顶级偶像（トップアイドル）",
+        "学园（学園）"
+      ],
+      "keywords": [
+        "舞蹈练习",
+        "满分评价",
+        "再跳一次",
+        "舞台没有满分",
+        "实力不足",
+        "不松懈",
+        "被夸奖开心"
+      ],
+      "emotional_arc": "自信展示→被盛赞暗爽→被提醒后认真自省",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 79,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pstory_001_fktn_after-step-2-normal-02",
+      "story_id": "adv_pstory_001_fktn_after-step-2-normal-02",
+      "story_category": "pstory",
+      "title": "藤田琴音申请增加训练量",
+      "summary": "藤田琴音完成常规训练后毫无疲惫感，主动向制作人申请增加训练量。制作人起初担心她尚未完全恢复，只同意循序渐进地加量，琴音兴奋地宣称“高强度训练解禁”。她解释训练是为了成为“能赚钱的自己”和更有魅力的仪式，干劲十足。制作人提醒她别受伤，琴音立刻去找训练师商量，制作人又担心她过劳而改口限制，琴音撒娇恳求，最终获得“只加一点点”的许可，得意地感谢制作人。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "训练师（トレーナー）",
+        "高强度训练（ハードレッスン）"
+      ],
+      "keywords": [
+        "增加训练量",
+        "高强度训练解禁",
+        "过劳担心",
+        "训练师商量",
+        "撒娇恳求",
+        "只加一点点"
+      ],
+      "emotional_arc": "干劲满满→被限制后撒娇→得逞暗爽",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 80,
+      "split": "blind",
       "enabled": true
     },
     {
@@ -7822,6 +13105,39 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_pstory_001_fktn_ending-normal-02",
+      "story_id": "adv_pstory_001_fktn_ending-normal-02",
+      "story_category": "pstory",
+      "title": "藤田琴音偿还伙食费与收入提升",
+      "summary": "藤田琴音找到制作人，坚持要偿还本月伙食费，称自己手头紧时经常收到制作人给的手作便当和水果等食材，现在拿到演出费想结清。制作人担心被人看到，提议换地方，并出示明细只收实际金额，琴音惊讶于被看透收入。她拿出资料证明付完伙食费也没问题，制作人确认后收下。随后制作人告知收入提升但工作会增加，琴音兴奋地表示离给老家寄钱的日子更近了，干劲十足。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "伙食费（食費）",
+        "演出费（ギャラ）",
+        "手作便当（手作りのお弁当）",
+        "老家寄钱（実家に仕送り）"
+      ],
+      "keywords": [
+        "偿还伙食费",
+        "手作便当",
+        "收入明细",
+        "收入提升",
+        "工作增加",
+        "给老家寄钱"
+      ],
+      "emotional_arc": "认真还钱→被看透收入惊讶→收入提升兴奋干劲十足",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 79,
+      "split": "dev",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_pstory_001_fktn_ending-normal-03",
       "story_id": "adv_pstory_001_fktn_ending-normal-03",
       "story_category": "pstory",
@@ -7917,6 +13233,94 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_pstory_001_fktn_ending-true-01",
+      "story_id": "adv_pstory_001_fktn_ending-true-01",
+      "story_category": "pstory",
+      "title": "藤田琴音的真结局告白",
+      "summary": "藤田琴音主动找制作人，郑重感谢对方从初遇起就不断肯定自己的才能、不因缺点而抛弃自己，并相信连自己都不相信的自己。制作人回应称自己是她的粉丝兼制作人。琴音指出制作人从初见起就对自己“超喜欢”，却总用有距离感的说法。她宣布将梦想更新为“成为世界第一偶像并成为超大富豪”，最后害羞地告白：自己像喜欢钱一样喜欢制作人，今后也请多关照。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田ことね（藤田琴音）",
+        "プロデューサー（制作人）",
+        "トップアイドル（顶级偶像）",
+        "世界一のアイドル（世界第一偶像）"
+      ],
+      "keywords": [
+        "重要的话",
+        "人生改变",
+        "才能肯定",
+        "梦想更新",
+        "世界第一偶像",
+        "超大富豪",
+        "像喜欢钱一样喜欢",
+        "今后也请多关照"
+      ],
+      "emotional_arc": "郑重感谢→嘴硬调侃→害羞告白",
+      "min_relationship_stage": "close",
+      "required_flags": [],
+      "priority": 81,
+      "split": "blind",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pstory_001_fktn_opening-normal-01",
+      "story_id": "adv_pstory_001_fktn_opening-normal-01",
+      "story_category": "pstory",
+      "title": "藤田琴音初次实力展示",
+      "summary": "制作人要求藤田琴音先展示真实实力，琴音因缺乏自信而提醒对方不要抱太大期待，随后紧张地完成了展示。制作人道谢并宣布正式开始，琴音以略显慌张的语气回应，整体呈现初遇时的拘谨与不安。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（{user}）"
+      ],
+      "keywords": [
+        "实力展示",
+        "初次见面",
+        "不要期待",
+        "正式开始",
+        "紧张回应"
+      ],
+      "emotional_arc": "紧张不安→勉强展示→拘谨回应",
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "priority": 78,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pstory_001_fktn_opening-normal-02",
+      "story_id": "adv_pstory_001_fktn_opening-normal-02",
+      "story_category": "pstory",
+      "title": "藤田琴音干劲满满的问候",
+      "summary": "制作人向藤田琴音道早安并称赞她的问候很有精神，琴音爽快回应，表示自己正以成为能赚钱的偶像为目标，干劲十足地准备努力。整体是初识阶段的日常互动，琴音展现出积极、直率又带点小算盘的干劲。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）"
+      ],
+      "keywords": [
+        "早安问候",
+        "被称赞",
+        "赚钱偶像目标",
+        "干劲宣言"
+      ],
+      "emotional_arc": "元气满满→被肯定后更加起劲",
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "priority": 78,
+      "split": "blind",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_pstory_001_fktn_opening-normal-03",
       "story_id": "adv_pstory_001_fktn_opening-normal-03",
       "story_category": "pstory",
@@ -7976,6 +13380,67 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_pstory_001_fktn_opening-normal-05",
+      "story_id": "adv_pstory_001_fktn_opening-normal-05",
+      "story_category": "pstory",
+      "title": "琴音偷看存折充能干劲",
+      "summary": "制作人发现藤田琴音正盯着存折看，便出声询问。琴音先是一惊，随后笑着解释自己是在给干劲“充电”。她坦白梦想是成为顶级偶像并变成大富翁，因此今天也完成了“充电”，元气满满地表示要努力加油。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（{user}）",
+        "存折（預金通帳）",
+        "顶级偶像（トップアイドル）"
+      ],
+      "keywords": [
+        "偷看存折",
+        "干劲充电",
+        "成为顶级偶像",
+        "变成大富翁",
+        "元气满满"
+      ],
+      "emotional_arc": "被撞见后慌张→坦白梦想后元气满满",
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "priority": 78,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pstory_001_fktn_opening-true-01",
+      "story_id": "adv_pstory_001_fktn_opening-true-01",
+      "story_category": "pstory",
+      "title": "藤田琴音的通账与干劲",
+      "summary": "制作人注意到藤田琴音拿着存款通账，询问她梦想的进展，并顺势提出新的课程建议。琴音看着通账余额心情大好，感叹做偶像真好，收到制作人的祝贺后干劲更足。制作人解释新技能能增加通账余额，琴音立刻答应参加。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "預金通帳（存款通账）",
+        "新しいレッスン（新课程）"
+      ],
+      "keywords": [
+        "存款通账",
+        "梦想进展",
+        "新课程提案",
+        "制作人祝贺",
+        "增加余额",
+        "答应参加"
+      ],
+      "emotional_arc": "看到余额心情大好→被祝贺后干劲十足",
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "priority": 78,
+      "split": "dev",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_pstory_001_fktn_opening-true-02",
       "story_id": "adv_pstory_001_fktn_opening-true-02",
       "story_category": "pstory",
@@ -8004,6 +13469,39 @@
       "required_flags": [],
       "priority": 78,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pstory_002_fktn_after-audition-a-normal-02",
+      "story_id": "adv_pstory_002_fktn_after-audition-a-normal-02",
+      "story_category": "pstory",
+      "title": "藤田琴音试镜合格与排名上升",
+      "summary": "制作人通知藤田琴音试镜合格，琴音兴奋欢呼，立刻询问排名能否上升。制作人确认排名将大幅上升，琴音欣喜若狂，称赞排名系统能直观看到粉丝喜爱，并直言能闻到钱的味道。她表示每超越一个熟悉的名字，报酬就上涨，攒学费继续当偶像的日子更近了，因此决心更加努力，最后向制作人撒娇确认。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "试镜（オーディション）",
+        "排名系统（ランキング）",
+        "学费（学費）",
+        "报酬（ギャラ）"
+      ],
+      "keywords": [
+        "试镜合格",
+        "排名上升",
+        "报酬上涨",
+        "攒学费",
+        "超越熟悉名字",
+        "继续当偶像"
+      ],
+      "emotional_arc": "兴奋欢呼→算计排名与报酬→决心更努力",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 79,
+      "split": "blind",
       "enabled": true
     },
     {
@@ -8105,6 +13603,164 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_pstory_002_fktn_after-audition-final-failure-01",
+      "story_id": "adv_pstory_002_fktn_after-audition-final-failure-01",
+      "story_category": "pstory",
+      "title": "试镜落选后的互相安慰",
+      "summary": "藤田琴音在重要试镜中落败，向制作人哭诉自己没能摆脱劣等生身份、没能真正成为偶像，情绪崩溃。制作人先以“藤田琴音不会因这点逆境低头”调侃，随后反说自己作为制作人失格、活着没价值，比琴音更消沉。琴音被吓到，反过来拼命安慰制作人，让他振作起来。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田ことね（藤田琴音）",
+        "プロデューサー（制作人）",
+        "オーディション（试镜）",
+        "アイドル（偶像）"
+      ],
+      "keywords": [
+        "试镜落败",
+        "劣等生",
+        "成为偶像",
+        "制作人失格",
+        "互相安慰",
+        "振作起来"
+      ],
+      "emotional_arc": "崩溃自责→被调侃后反被吓到→反过来拼命安慰",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 79,
+      "split": "blind",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pstory_002_fktn_after-audition-final-normal-01",
+      "story_id": "adv_pstory_002_fktn_after-audition-final-normal-01",
+      "story_category": "pstory",
+      "title": "合格后的直播与临近的演出",
+      "summary": "藤田琴音在试镜合格后主动联系制作人，以轻松语气报告喜讯。制作人正在回看演出录像并整理改进点，琴音调侃制作人一如既往地关心担当偶像。随后制作人提到“那场演出”临近，琴音坦言自己依旧没有自信，但制作人表示正因她这样说才更让人信赖；琴音回应说正因为有推自己一把的人，才会产生“干吧”的干劲。最后制作人表示要讲今天演出的精彩之处来进一步提振气氛，琴音开心地应下。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "试镜（オーディション）",
+        "演出（ライブ）"
+      ],
+      "keywords": [
+        "试镜合格",
+        "回看演出录像",
+        "整理改进点",
+        "临近的演出",
+        "坦言没有自信",
+        "被推一把",
+        "提振气氛"
+      ],
+      "emotional_arc": "轻松报喜→坦言不安→被肯定后重燃干劲",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 79,
+      "split": "blind",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pstory_002_fktn_after-audition-mid-failure-01",
+      "story_id": "adv_pstory_002_fktn_after-audition-mid-failure-01",
+      "story_category": "pstory",
+      "title": "落选后的约定与重燃斗志",
+      "summary": "藤田琴音在试镜落选后反复向制作人道歉，制作人指出N.I.A尚未结束、不必过早消沉。琴音坦言自己并非沮丧，而是原本打算合格后接受夸奖，如今落空感到不甘。制作人承诺下次合格时加倍夸奖，琴音立刻恢复元气，约定后干劲十足地表示要努力准备下一次试镜。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "N.I.A（N.I.A）",
+        "试镜（オーディション）"
+      ],
+      "keywords": [
+        "试镜落选",
+        "反复道歉",
+        "N.I.A尚未结束",
+        "不甘心",
+        "加倍夸奖约定",
+        "重燃斗志"
+      ],
+      "emotional_arc": "愧疚消沉→坦白不甘→被约定鼓舞后元气恢复",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 78,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pstory_002_fktn_before-audition-a-normal-01",
+      "story_id": "adv_pstory_002_fktn_before-audition-a-normal-01",
+      "story_category": "pstory",
+      "title": "藤田琴音与制作人的出差约定",
+      "summary": "藤田琴音因制作人即将出差而情绪低落，坦言自己害怕分离，并提及父亲离开的往事。制作人承诺不会离开她，即使出差也必定返回，并答应每天打电话。琴音确认约定后恢复元气，还提出今后在试镜取得好成绩的日子会主动打电话，作为与制作人分开时的练习。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "出差（出張）",
+        "试镜（オーディション）",
+        "电话（電話）"
+      ],
+      "keywords": [
+        "出差",
+        "分离不安",
+        "父亲离开",
+        "约定返回",
+        "每天电话",
+        "试镜好结果",
+        "练习"
+      ],
+      "emotional_arc": "低落不安→被承诺后安心→恢复元气并主动约定",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 79,
+      "split": "blind",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pstory_002_fktn_before-audition-b-normal-01",
+      "story_id": "adv_pstory_002_fktn_before-audition-b-normal-01",
+      "story_category": "pstory",
+      "title": "星南的赛前激励与琴音的回应",
+      "summary": "试镜前，星南主动询问藤田琴音的状态，并模仿制作人的口吻鼓励她，称对手虽强但按平时发挥就不会输。琴音先下意识应声，随即吐槽星南态度像制作人；星南笑着解释面对琴音时忍不住兴起，还设想若当初成功挖角，每次试镜都会这样互动。琴音强调自己的制作人只有一个，但也坦率表示被尊敬的偶像激励很开心。星南送她出发，琴音精神饱满地回应。",
+      "participants": [
+        "星南",
+        "藤田琴音"
+      ],
+      "entities": [
+        "星南（星南）",
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "试镜（オーディション）"
+      ],
+      "keywords": [
+        "试镜前问候",
+        "模仿制作人态度",
+        "挖角假设",
+        "唯一制作人宣言",
+        "被偶像激励",
+        "赛前送行"
+      ],
+      "emotional_arc": "紧张应声→吐槽星南→嘴硬否认→坦率开心",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 78,
+      "split": "dev",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_pstory_002_fktn_ending-normal-02",
       "story_id": "adv_pstory_002_fktn_ending-normal-02",
       "story_category": "pstory",
@@ -8136,6 +13792,34 @@
       "required_flags": [],
       "priority": 79,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_pstory_002_fktn_opening-normal-02",
+      "story_id": "adv_pstory_002_fktn_opening-normal-02",
+      "story_category": "pstory",
+      "title": "藤田琴音干劲满满的早晨",
+      "summary": "制作人向藤田琴音问早并询问状态，琴音表示身心都非常轻松，随后以金钱、名誉和粉丝为目标，高喊自己的名字宣布全力出发，展现出积极昂扬的干劲。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田ことね（藤田琴音）",
+        "プロデューサー（制作人）"
+      ],
+      "keywords": [
+        "早晨问候",
+        "状态确认",
+        "身心轻松",
+        "金钱名誉粉丝",
+        "全力出发"
+      ],
+      "emotional_arc": "轻松愉快→斗志昂扬",
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "priority": 78,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -8233,6 +13917,35 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_pstory_003_fktn_selection-normal-02",
+      "story_id": "adv_pstory_003_fktn_selection-normal-02",
+      "story_category": "pstory",
+      "title": "选拔考试前的干劲宣言",
+      "summary": "选拔考试即将开始，制作人向藤田琴音打招呼并提议继续努力赚钱。琴音以充满活力的语气回应，表示这个方针让她干劲十足，还豪言要拼命赚钱、一路往上爬。整体气氛轻松积极，琴音对赚钱和成名的目标表现出强烈热情与自信。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "选拔考试（選抜試験）"
+      ],
+      "keywords": [
+        "选拔考试",
+        "赚钱方针",
+        "成り上がり",
+        "干劲十足",
+        "打招呼"
+      ],
+      "emotional_arc": "轻松问候→被方针点燃干劲，自信满满",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 78,
+      "split": "dev",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_startup_2024_user-bd-01_fktn-01",
       "story_id": "adv_startup_2024_user-bd-01_fktn-01",
       "story_category": "startup",
@@ -8290,6 +14003,60 @@
       "required_flags": [],
       "priority": 45,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_tutorial_first_fktn-01",
+      "story_id": "adv_tutorial_first_fktn-01",
+      "story_category": "tutorial",
+      "title": "藤田琴音的新人宣言",
+      "summary": "初出茅庐的藤田琴音以充满活力的姿态向制作人自我介绍，请求对方好好注视自己努力的样子，并大声喊出“藤田琴音，会加油的！”，展现出新人偶像积极向上、渴望被认可的心情。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田ことね（藤田琴音）",
+        "プロデューサー（制作人）"
+      ],
+      "keywords": [
+        "新人自我介绍",
+        "努力宣言",
+        "请求注视",
+        "偶像起步"
+      ],
+      "emotional_arc": "元气满满→渴望被认可",
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "priority": 40,
+      "split": "blind",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_tutorial_first_fktn-02",
+      "story_id": "adv_tutorial_first_fktn-02",
+      "story_category": "tutorial",
+      "title": "藤田琴音立志争取更多练习时间",
+      "summary": "藤田琴音在练习后表示还想再往上提升一点，并意识到必须确保足够的课程练习时间。她以积极语气给自己打气，展现出对进步的渴望与行动决心。",
+      "participants": [
+        "藤田琴音"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "レッスン（课程练习）"
+      ],
+      "keywords": [
+        "再往上提升",
+        "确保练习时间",
+        "课程练习",
+        "自我打气",
+        "追求进步"
+      ],
+      "emotional_arc": "积极进取→下定决心确保练习时间",
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "priority": 40,
+      "split": "blind",
       "enabled": true
     },
     {
@@ -8398,6 +14165,71 @@
       "required_flags": [],
       "priority": 77,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_unit_01-01_05",
+      "story_id": "adv_unit_01-01_05",
+      "story_category": "unit",
+      "title": "藤田琴音与花海咲季的舞蹈对决",
+      "summary": "制作人阻止走廊奔跑的藤田琴音，并带她找到拒绝组队的咲季。琴音表面配合，内心嫌弃咲季傲慢。制作人提出让琴音在咲季最擅长的舞蹈上对决，以证明自己不是累赘。咲季自信应战，并约定若自己输了就加入组合，若赢了制作人就要成为她专属的制作人。琴音虽震惊于制作人的大胆安排，但感受到被信任，决定全力以赴，并叮嘱制作人输了也别抛弃她。",
+      "participants": [
+        "藤田琴音",
+        "制作人",
+        "花海咲季"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "花海咲季（花海咲季）",
+        "制作人（プロデューサー）",
+        "舞蹈对决（ダンス勝負）",
+        "舞蹈练习室（ダンスレッスン室）"
+      ],
+      "keywords": [
+        "走廊奔跑",
+        "组队邀请",
+        "舞蹈对决",
+        "证明实力",
+        "专属制作人",
+        "被信任"
+      ],
+      "emotional_arc": "嫌弃不满→震惊不安→被信任后决心应战",
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "priority": 79,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_unit_01-01_06",
+      "story_id": "adv_unit_01-01_06",
+      "story_category": "unit",
+      "title": "藤田琴音与制作人的舞蹈对决约定",
+      "summary": "制作人擅自决定让藤田琴音与入学考试首席的新生进行舞蹈对决，琴音因成绩不佳而极度不安，直言自己毫无自信。制作人承认现在比会输，但断言明后天必胜，并解释琴音已有三年实力积累，短期特训无效。随后制作人带琴音前往保健室，称那里有床，令琴音陷入慌乱与误解。",
+      "participants": [
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "制作人（プロデューサー）",
+        "保健室（保健室）",
+        "入学試験首席（入学考试首席）"
+      ],
+      "keywords": [
+        "舞蹈对决",
+        "入学考试首席",
+        "自信不足",
+        "明后天必胜",
+        "保健室",
+        "床",
+        "特训无效"
+      ],
+      "emotional_arc": "愤怒抗议→坦白不安→被带往保健室后慌乱误解",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 77,
+      "split": "blind",
       "enabled": true
     },
     {
@@ -8644,6 +14476,117 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_unit_01-02_02",
+      "story_id": "adv_unit_01-02_02",
+      "story_category": "unit",
+      "title": "中心与队长之争：同居课题",
+      "summary": "制作人提出先定中心再定组合名，手毬、咲季、琴音为谁当中心激烈争执，咲季提议按年功序列并自称姐姐被吐槽。手毬误以为琴音留级，琴音向咲季抱怨。制作人笑看后宣布为加深相互理解，三人需同居并在月底前自行决定中心与队长人选，三人震惊。",
+      "participants": [
+        "制作人",
+        "花海咲季",
+        "月村手毬",
+        "藤田琴音"
+      ],
+      "entities": [
+        "プロデューサー/制作人",
+        "花海咲季/花海咲季",
+        "月村手毬/月村手毬",
+        "藤田ことね/藤田琴音",
+        "センター/中心位",
+        "ユニット名/组合名",
+        "リーダー/队长",
+        "年功序列/年功序列",
+        "共同生活/同居"
+      ],
+      "keywords": [
+        "组合名",
+        "中心位决定",
+        "年功序列",
+        "姐姐称呼",
+        "留级误会",
+        "同居课题",
+        "队长人选",
+        "月底期限"
+      ],
+      "emotional_arc": "争执较劲→被吐槽后恼火→得知同居课题震惊",
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "priority": 77,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_unit_01-02_03",
+      "story_id": "adv_unit_01-02_03",
+      "story_category": "unit",
+      "title": "三人同居生活开始与作息冲突",
+      "summary": "制作人安排咲季、手毬、琴音三人同住宿舍以加深了解。咲季主动承担三餐，声称特制料理能打造理想偶像身体，并说服手毬和琴音接受。晚餐时琴音发现咲季因早起而将晚饭时间提前，且要求晚上8点前睡觉，对夜归和娱乐受限感到无奈，内心对一年同居生活充满不安。",
+      "participants": [
+        "藤田琴音",
+        "花海咲季",
+        "手毬",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音",
+        "花海咲季",
+        "手毬",
+        "プロデューサー",
+        "寮",
+        "特製手料理"
+      ],
+      "keywords": [
+        "同居生活",
+        "三餐担当",
+        "早起作息",
+        "晚饭时间",
+        "夜归限制",
+        "宿舍费",
+        "姐姐称呼"
+      ],
+      "emotional_arc": "惊讶吐槽→接受料理→对作息无奈不安",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 77,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_unit_01-02_04",
+      "story_id": "adv_unit_01-02_04",
+      "story_category": "unit",
+      "title": "合宿夜谈：冷手与暖脚",
+      "summary": "合宿夜晚，藤田琴音洗完澡发现手毬已关灯并铺好被褥，两人因被褥凌乱和衣物散落拌嘴，咲季则早已熟睡。熄灯后手毬无意识碰到琴音，琴音抱怨其手脚冰凉；手毬解释自己冷え性，以前室友会准备汤婆子，但如今与对方吵架不便去取。琴音嘴上声明不会照顾她，手毬却把冰凉的脚贴上来，琴音吐槽她根本没听懂。",
+      "participants": [
+        "藤田琴音",
+        "手毬",
+        "花海咲季"
+      ],
+      "entities": [
+        "藤田琴音（ふじたことね）",
+        "手毬（てまり）",
+        "花海咲季（はなみさき）",
+        "湯たんぽ（汤婆子）",
+        "冷え性（畏寒体质）"
+      ],
+      "keywords": [
+        "合宿",
+        "关灯",
+        "铺被褥",
+        "衣物散落",
+        "捏鼻子",
+        "手脚冰凉",
+        "汤婆子",
+        "吵架中"
+      ],
+      "emotional_arc": "拌嘴嫌弃→得知畏寒后嘴硬→被贴脚气恼",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 77,
+      "split": "blind",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_unit_01-02_05",
       "story_id": "adv_unit_01-02_05",
       "story_category": "unit",
@@ -8676,6 +14619,81 @@
       "required_flags": [],
       "priority": 79,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_unit_01-02_06",
+      "story_id": "adv_unit_01-02_06",
+      "story_category": "unit",
+      "title": "清晨领土侵犯与邻室初遇",
+      "summary": "清晨藤田琴音被压醒，发现手毬和咲季睡进自己被窝，怒斥两人领土侵犯。咲季催促全员晨练，琴音累得抱怨，手毬以努力不足讽刺，琴音反唇相讥，手毬坦承自己还需努力。回房后遇到同班邻室紫云清夏与葛城莉莉亚，咲季邀她们晨跑被婉拒。手毬想以忠告劝退，被琴音拉走避免关系恶化。清夏提醒早上别大声喧哗，琴音道歉后仍嘴硬说讨厌队友。",
+      "participants": [
+        "藤田琴音",
+        "花海咲季",
+        "手毬",
+        "紫云清夏",
+        "葛城莉莉亚"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "花海咲季（花海咲季）",
+        "手毬（手毬）",
+        "紫云清夏（紫雲清夏）",
+        "葛城莉莉亚（葛城リーリヤ）",
+        "朝練（晨练）",
+        "布団（被褥）"
+      ],
+      "keywords": [
+        "领土侵犯",
+        "晨练",
+        "体力不足",
+        "邻室初遇",
+        "劝退忠告",
+        "大声喧哗",
+        "嘴硬讨厌"
+      ],
+      "emotional_arc": "被压醒愤怒→晨练疲惫→被讽刺嘴硬→拉走队友后仍嘴硬",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 77,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_unit_01-02_07",
+      "story_id": "adv_unit_01-02_07",
+      "story_category": "unit",
+      "title": "中心与队长之争及同床异梦",
+      "summary": "藤田琴音提议讨论中心与队长的决定方式，花海咲季自信认为会被敬仰而献上中心位，手毬则断言绝不可能敬仰她。琴音提出投票方案，若未决则每日重投，20日前用猜拳强制决定。咲季全力入睡，琴音为避开手毬而请求睡在咲季旁边，并替手毬取来热水袋，手毬别扭道谢。琴音提及手毬前室友态度恶劣，手毬表示自己也不懂那孩子的心思。最终琴音虽远离手毬，却被咲季的体温热得睡不着，感叹咲季像暖炉。",
+      "participants": [
+        "藤田琴音",
+        "手毬",
+        "花海咲季",
+        "？？？"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "手毬（手毬）",
+        "花海咲季（花海咲季）",
+        "？？？（元ルームメイト）",
+        "センター（中心位）",
+        "リーダー（队长）",
+        "ゆたんぽ（热水袋）"
+      ],
+      "keywords": [
+        "中心位决定",
+        "队长投票",
+        "猜拳强制决定",
+        "全力睡眠",
+        "热水袋代取",
+        "前室友地雷",
+        "体温过热"
+      ],
+      "emotional_arc": "轻松提议→嘴硬互怼→别扭道谢→被热到无奈",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 79,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -8822,6 +14840,43 @@
       "required_flags": [],
       "priority": 76,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_unit_01-02_12",
+      "story_id": "adv_unit_01-02_12",
+      "story_category": "unit",
+      "title": "咲季的谜之营养餐与手毬的饮食抗议",
+      "summary": "手毬向咲季抱怨每天每餐都被迫吃奇怪的食物，虽然感谢饮料有效，但无法忍受咲季做的帕萨帕萨鸡肉、西兰花、谜之糊状物和补充剂等一成不变的菜单，认为味觉和外观毫无变化。咲季反驳自己注重营养均衡，并解释特制餐盘沟槽是为了精确计量糊状物。两人争吵升级，手毬怒吼“我们不是机器，是人类”。麻央寮长闻声赶来，ことね谎称是演剧练习，麻央允许她们继续但要求有事商量。ことね内心后悔为了出人头地而和这两人组队。",
+      "participants": [
+        "手毬",
+        "咲季",
+        "麻央",
+        "ことね"
+      ],
+      "entities": [
+        "手毬（手毬）",
+        "咲季（咲季）",
+        "麻央（麻央）",
+        "ことね（ことね）",
+        "特製プレート（特制餐盘）",
+        "サプリメント（补充剂）",
+        "寮長（寮长）"
+      ],
+      "keywords": [
+        "饮食抗议",
+        "谜之糊状物",
+        "特制餐盘",
+        "营养餐",
+        "演剧练习",
+        "寮长介入",
+        "组队后悔"
+      ],
+      "emotional_arc": "忍耐不满→爆发怒吼→被调解后无奈",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 76,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -9091,6 +15146,81 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_unit_01-03_09",
+      "story_id": "adv_unit_01-03_09",
+      "story_category": "unit",
+      "title": "选拔特训与Re;IRIS命名",
+      "summary": "为备战选拔考试，手毬指导佑芽呼吸控制，教学渐入佳境；咲季舞蹈进步，琴音调侃。佑芽坦言要在选拔中与十王会长一决胜负，琴音质疑其胜算，佑芽坚持全力争胜、输了就哭。制作人到来后宣布组合名称为『Re;IRIS』，众人期待。",
+      "participants": [
+        "手毬",
+        "佑芽",
+        "咲季",
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "手毬（手毬）",
+        "佑芽（佑芽）",
+        "咲季（咲季）",
+        "藤田琴音（ことね）",
+        "制作人（プロデューサー）",
+        "十王会长（十王会長）",
+        "Re;IRIS（Re;IRIS）",
+        "选拔考试（選抜試験）"
+      ],
+      "keywords": [
+        "呼吸控制特训",
+        "手毬教学进步",
+        "咲季舞蹈提升",
+        "佑芽挑战十王会长",
+        "琴音质疑胜算",
+        "制作人宣布组合名",
+        "Re;IRIS"
+      ],
+      "emotional_arc": "紧张特训→认真教学→惊讶质疑→坚定斗志→期待命名",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 77,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_unit_01-03_10",
+      "story_id": "adv_unit_01-03_10",
+      "story_category": "unit",
+      "title": "Re;IRIS的命名由来",
+      "summary": "组合名确定为『Re;IRIS』后，咲季提议猜由来，手毬和琴音先联想到鸢尾花有毒，被制作人否认。咲季解释为虹之女神，手毬说花坚韧不凋，琴音则想以演出回报粉丝与工作人员。制作人最终说出自己的愿望：如花般不屈、如女神般歌唱、如虹般返还希望。三人听后认可，咲季宣言要亲手实现制作人的愿望。",
+      "participants": [
+        "花海咲季",
+        "月村手毬",
+        "藤田琴音",
+        "制作人"
+      ],
+      "entities": [
+        "Re;IRIS（Re;IRIS）",
+        "アイリス（鸢尾花）",
+        "アヤメ（菖蒲）",
+        "虹の女神（虹之女神）",
+        "プロデューサー（制作人）"
+      ],
+      "keywords": [
+        "组合名由来",
+        "猜由来",
+        "鸢尾花有毒",
+        "虹之女神",
+        "花坚韧不凋",
+        "回报粉丝",
+        "制作人愿望",
+        "宣言实现"
+      ],
+      "emotional_arc": "好奇猜测→被调侃羞恼→听愿望后认可振奋",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 77,
+      "split": "dev",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_unit_01-03_11",
       "story_id": "adv_unit_01-03_11",
       "story_category": "unit",
@@ -9293,6 +15423,43 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_unit_01-04_07",
+      "story_id": "adv_unit_01-04_07",
+      "story_category": "unit",
+      "title": "咲季败北与姐妹的约定",
+      "summary": "演出结束后，手毬提议开反省会，咲季因无法接受失败而情绪激动，手毬则冷静表示不放弃并要复仇。佑芽赶来，咲季强忍不甘祝贺妹妹获胜，佑芽激动落泪，咲季鼓励她挺起胸膛。两人约定在H.I.F本战再决胜负。佑芽离开后，咲季向制作人坦白自己其实已无法再追上妹妹，在制作人肯定她是最帅气的姐姐后，终于崩溃大哭。",
+      "participants": [
+        "藤田琴音",
+        "手毬",
+        "花海咲季",
+        "花海佑芽",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音 (fujita_kotone)",
+        "花海咲季 (hanami_saki)",
+        "花海佑芽 (hanami_uma)",
+        "手毬 (temari)",
+        "制作人 (producer)",
+        "H.I.F本戦 (H.I.F本战)"
+      ],
+      "keywords": [
+        "反省会",
+        "败北",
+        "姐妹对决",
+        "佑芽获胜",
+        "H.I.F本战",
+        "强颜欢笑",
+        "崩溃大哭"
+      ],
+      "emotional_arc": "不甘激动→强撑祝贺→独处崩溃",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 75,
+      "split": "dev",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_unit_01-04_09",
       "story_id": "adv_unit_01-04_09",
       "story_category": "unit",
@@ -9327,6 +15494,42 @@
       "required_flags": [],
       "priority": 76,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_unit_01-04_10",
+      "story_id": "adv_unit_01-04_10",
+      "story_category": "unit",
+      "title": "Re;IRIS的复仇：咲季归队与双人舞风波",
+      "summary": "花海咲季回到Re;IRIS，发现藤田琴音和手毬正在练习双人舞，误以为她们要放弃自己。琴音解释这是制作人提前准备的备用方案，因咲季不告而别才启用。咲季坦白自己虽心碎但身体仍想为胜利而练，请求两人再次借力。琴音和手毬以各自方式拒绝“借力”说法，强调咲季是可靠伙伴，激励她带着空元気开始复仇。",
+      "participants": [
+        "花海咲季",
+        "藤田琴音",
+        "手毬"
+      ],
+      "entities": [
+        "花海咲季（花海咲季）",
+        "藤田琴音（藤田ことね）",
+        "手毬（手毬）",
+        "Re;IRIS（Re;IRIS）",
+        "Begrazia（Begrazia）",
+        "佑芽（佑芽）",
+        "制作人（プロデューサー）"
+      ],
+      "keywords": [
+        "双人舞练习",
+        "误以为被放弃",
+        "秘密备用方案",
+        "心碎但身体想练",
+        "请求借力",
+        "拒绝借力说法",
+        "空元気复仇"
+      ],
+      "emotional_arc": "震惊愤怒→坦白心碎→被激励后强撑斗志",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 77,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -9406,6 +15609,45 @@
       "enabled": true
     },
     {
+      "id": "ep_adv_unit_01-04_13",
+      "story_id": "adv_unit_01-04_13",
+      "story_category": "unit",
+      "title": "噩梦惊醒与SyngUp!的鼓励",
+      "summary": "咲季梦见佑芽宣布与Begrazia成员一起成为顶级偶像并告别，惊醒后情绪不稳。演出后，制作人肯定手毬的表现，并请琴音评价咲季；琴音指出咲季情绪不稳但感谢她弥补失误。手毬也罕见地称赞咲季的支援能力。制作人交给咲季SyngUp!的演出录像，咲季自我怀疑，琴音鼓励她早已是世界第一的支援者。咲季嘴硬但道谢，决定继续努力。",
+      "participants": [
+        "花海佑芽",
+        "花海咲季",
+        "藤田琴音",
+        "月村手毬",
+        "制作人"
+      ],
+      "entities": [
+        "花海佑芽（花海佑芽）",
+        "花海咲季（花海咲季）",
+        "藤田琴音（藤田琴音）",
+        "月村手毬（月村手毬）",
+        "Begrazia（Begrazia）",
+        "SyngUp!（SyngUp!）",
+        "Re;IRIS（Re;IRIS）",
+        "仮想H.I.F（虚拟H.I.F）"
+      ],
+      "keywords": [
+        "噩梦惊醒",
+        "虚拟H.I.F特训",
+        "演出后自我评分",
+        "SyngUp!录像",
+        "世界第一支援者",
+        "情绪不稳",
+        "弥补失误"
+      ],
+      "emotional_arc": "噩梦不安→被肯定后嘴硬暗爽",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 77,
+      "split": "dev",
+      "enabled": true
+    },
+    {
       "id": "ep_adv_unit_01-04_15",
       "story_id": "adv_unit_01-04_15",
       "story_category": "unit",
@@ -9439,6 +15681,49 @@
       "required_flags": [],
       "priority": 78,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_unit_01-04_17",
+      "story_id": "adv_unit_01-04_17",
+      "story_category": "unit",
+      "title": "赛前交锋与手毬的真心",
+      "summary": "比赛当日，藤田琴音在同伴鼓励下出门，途中遇到美鈴。美鈴以“敌人”自居，琴音则指出她与手毬仍是朋友，并质疑为何不立刻和好。美鈴表示要赢下比赛让手毬加入Begrazia，琴音以SyngUp!解散和Re;IRIS为例反驳，美鈴最终承认误解了琴音。另一边，手毬赛前打喷嚏，星南会长向她道歉，承认当初因风评未招揽她是浅薄判断。手毬表示自己确实带来负面影响，但咲季和琴音能包容她，星南看出她喜欢同伴，手毬嘴硬否认。",
+      "participants": [
+        "藤田琴音",
+        "美鈴",
+        "手毬",
+        "星南",
+        "清夏",
+        "リーリヤ",
+        "麻央",
+        "莉波"
+      ],
+      "entities": [
+        "藤田ことね（藤田琴音）",
+        "美鈴（美鈴）",
+        "手毬（手毬）",
+        "星南（星南）",
+        "Begrazia（Begrazia）",
+        "SyngUp!（SyngUp!）",
+        "Re;IRIS（Re;IRIS）",
+        "十王会長（十王会长）"
+      ],
+      "keywords": [
+        "赛前鼓励",
+        "美鈴拦路",
+        "敌人宣言",
+        "Begrazia加入条件",
+        "SyngUp!解散",
+        "星南道歉",
+        "未招揽手毬",
+        "同伴包容"
+      ],
+      "emotional_arc": "琴音直率吐槽→美鈴敌意松动；手毬嘴硬→被看穿后害羞",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 77,
+      "split": "dev",
       "enabled": true
     },
     {
@@ -9480,6 +15765,125 @@
       "required_flags": [],
       "priority": 75,
       "split": "train",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_unit_01-04_20",
+      "story_id": "adv_unit_01-04_20",
+      "story_category": "unit",
+      "title": "Re;IRIS夺冠与组合名由来",
+      "summary": "Hatsuboshi IDOL FESTIVAL组合部门决赛，学园长宣布Begrazia与Re;IRIS并列最强，最终以“培育偶像的偶像”为理念将冠军授予Re;IRIS。咲季从自信动摇到强装镇定，手毬和美鈴感慨全力奔跑，琴音调侃咲季“像荧光棒一样折断后发光”。三人回忆组合名Re;IRIS的由来——如花不屈、如女神歌唱、如虹返希望，最后一同宣告“我们是Re;IRIS”。",
+      "participants": [
+        "学园长",
+        "花海咲季",
+        "藤田琴音",
+        "手毬",
+        "星南",
+        "美鈴",
+        "佑芽"
+      ],
+      "entities": [
+        "Hatsuboshi IDOL FESTIVAL",
+        "Begrazia",
+        "Re;IRIS",
+        "THE IDOLM@STER",
+        "花海咲季",
+        "藤田琴音",
+        "手毬",
+        "美鈴",
+        "星南",
+        "佑芽",
+        "学园长"
+      ],
+      "keywords": [
+        "组合部门决赛",
+        "冠军发表",
+        "Begrazia与Re;IRIS对决",
+        "咲季强装镇定",
+        "荧光棒比喻",
+        "组合名由来",
+        "Re;IRIS大胜利"
+      ],
+      "emotional_arc": "紧张期待→夺冠动摇→嘴硬自夸→回忆共鸣",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 76,
+      "split": "dev",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_unit_01-04_22",
+      "story_id": "adv_unit_01-04_22",
+      "story_category": "unit",
+      "title": "星南与琴音的对手宣言",
+      "summary": "星南模仿佑芽抱住琴音，琴音吓得逃跑。星南解释自己一直视琴音为对手，并重申从春假发现她起的所有关注与邀请都是真心。琴音终于相信，感动落泪，承认自己曾最不相信自己。星南认输，称琴音和Re;IRIS完胜。另一边，美铃因全力奔跑落败而哭泣，手毬安慰说全力奔跑后仍会想再跑。美铃宣称不再全力疾走，要徒步取胜，手毬吐槽她本性难改。",
+      "participants": [
+        "星南",
+        "藤田琴音",
+        "美铃",
+        "手毬"
+      ],
+      "entities": [
+        "十王星南（十王星南）",
+        "藤田ことね（藤田琴音）",
+        "美鈴（美铃）",
+        "手毬（手毬）",
+        "Re;IRIS（Re;IRIS）",
+        "佑芽（佑芽）",
+        "プロデューサー（制作人）"
+      ],
+      "keywords": [
+        "星南拥抱琴音",
+        "对手宣言",
+        "真心告白",
+        "琴音落泪",
+        "美铃哭泣",
+        "全力疾走",
+        "徒步取胜"
+      ],
+      "emotional_arc": "恐惧逃跑→被真心打动→感动落泪→释然认输",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 76,
+      "split": "blind",
+      "enabled": true
+    },
+    {
+      "id": "ep_adv_unit_01-04_24",
+      "story_id": "adv_unit_01-04_24",
+      "story_category": "unit",
+      "title": "Re;IRIS夺冠后的泪水与下一战",
+      "summary": "Re;IRIS三人夺冠归来，与制作人互道祝贺。手毬嘴硬称组合不会长久，琴音笑称已看透她。咲季首次喊累，因同时实现组合夺冠、复仇Begrazia、首次战胜妹妹而情绪决堤，向琴音和手毬道谢，两人也忍不住落泪。琴音随即兴奋盘算大赚一笔。制作人提醒她们Re;IRIS还需再唱一曲，最终由《一番星》选出顶点偶像。咲季擦干眼泪，决心若被选中绝不露出哭脸。",
+      "participants": [
+        "藤田琴音",
+        "花海咲季",
+        "月村手毬",
+        "制作人"
+      ],
+      "entities": [
+        "藤田琴音（藤田ことね）",
+        "花海咲季（花海咲季）",
+        "月村手毬（月村手毬）",
+        "Re;IRIS",
+        "Begrazia",
+        "H.I.F（Hatsuboshi IDOL FESTIVAL）",
+        "一番星"
+      ],
+      "keywords": [
+        "夺冠归来",
+        "手毬嘴硬",
+        "咲季首次喊累",
+        "战胜妹妹",
+        "三人道谢",
+        "琴音盘算赚钱",
+        "一番星选拔",
+        "擦泪备战"
+      ],
+      "emotional_arc": "夺冠喜悦→咲季情绪决堤→三人落泪→擦泪迎战",
+      "min_relationship_stage": "acquaintance",
+      "required_flags": [],
+      "priority": 76,
+      "split": "blind",
       "enabled": true
     }
   ]

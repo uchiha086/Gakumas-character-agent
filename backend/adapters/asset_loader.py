@@ -18,6 +18,7 @@ from backend.engine.shared.models import (
     Lorebook,
     RelationshipsPack,
     StyleExemplarsPack,
+    VoiceModelPack,
 )
 
 
@@ -78,6 +79,7 @@ class FileSystemAssetProvider:
         self._relationships: dict[str, RelationshipsPack] = {}
         self._canon_episodes: dict[str, CanonEpisodesPack] = {}
         self._style_exemplars: dict[str, StyleExemplarsPack] = {}
+        self._voice_models: dict[str, VoiceModelPack] = {}
         self._initial_states: dict[str, CharacterState] = {}
         self._load_characters()
 
@@ -111,6 +113,7 @@ class FileSystemAssetProvider:
         rels: dict[str, RelationshipsPack] = {}
         canon_packs: dict[str, CanonEpisodesPack] = {}
         style_packs: dict[str, StyleExemplarsPack] = {}
+        voice_packs: dict[str, VoiceModelPack] = {}
         states: dict[str, CharacterState] = {}
         if chars_dir.exists():
             for entry in sorted(chars_dir.iterdir()):
@@ -138,18 +141,25 @@ class FileSystemAssetProvider:
                     style_pack = StyleExemplarsPack.model_validate(_load_json(style_path))
                 else:
                     style_pack = StyleExemplarsPack(character_id=card.id)
+                voice_path = entry / "voice_model.json"
+                if voice_path.exists():
+                    voice_pack = VoiceModelPack.model_validate(_load_json(voice_path))
+                else:
+                    voice_pack = VoiceModelPack(character_id=card.id)
                 init_state = CharacterState.model_validate(_load_json(state_path))
                 cards[card.id] = card
                 lores[card.id] = lore
                 rels[card.id] = rel_pack
                 canon_packs[card.id] = canon_pack
                 style_packs[card.id] = style_pack
+                voice_packs[card.id] = voice_pack
                 states[card.id] = init_state
         self._cards = cards
         self._lorebooks = lores
         self._relationships = rels
         self._canon_episodes = canon_packs
         self._style_exemplars = style_packs
+        self._voice_models = voice_packs
         self._initial_states = states
 
     def get_config(self) -> RuntimeConfig:
@@ -186,6 +196,12 @@ class FileSystemAssetProvider:
         pack = self._style_exemplars.get(character_id)
         if pack is None:
             return StyleExemplarsPack(character_id=character_id)
+        return pack
+
+    def get_voice_model(self, character_id: str) -> VoiceModelPack:
+        pack = self._voice_models.get(character_id)
+        if pack is None:
+            return VoiceModelPack(character_id=character_id)
         return pack
 
     def get_initial_state(self, character_id: str, session_id: str) -> CharacterState:
