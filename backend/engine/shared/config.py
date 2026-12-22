@@ -164,6 +164,15 @@ class EpisodicRagConfig(BaseModel):
     scoring_weights: EpisodicRagScoringWeights = Field(default_factory=EpisodicRagScoringWeights)
 
 
+class CanonStoryRagConfig(BaseModel):
+    enabled: bool = True
+    top_k: int = Field(default=2, ge=1, le=6)
+    min_semantic_similarity: float = Field(default=0.56, ge=0.0, le=1.0)
+    lexical_min_cosine_floor: float = Field(default=0.46, ge=0.0, le=1.0)
+    rrf_k: int = Field(default=60, ge=1)
+    respect_stage_gates: bool = True
+
+
 class ContextBudgetConfig(BaseModel):
     max_total_tokens: int = 6000
     token_estimator: str = "cjk_0.85_en_0.35"
@@ -179,6 +188,7 @@ class ContextBudgetConfig(BaseModel):
     )
     milestones: MilestonesBudgetConfig = Field(default_factory=MilestonesBudgetConfig)
     episodic_rag: EpisodicRagConfig = Field(default_factory=EpisodicRagConfig)
+    canon_story_rag: CanonStoryRagConfig = Field(default_factory=CanonStoryRagConfig)
 
 
 class AgentLoopConfig(BaseModel):

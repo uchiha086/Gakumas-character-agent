@@ -17,6 +17,7 @@ from typing import Any
 
 from backend.engine.shared.config import ContextBudgetConfig
 from backend.engine.shared.models import (
+    CanonEpisode,
     CharacterCard,
     CharacterState,
     ExecutionPath,
@@ -188,6 +189,7 @@ class ContextOrchestrator:
         next_turn_anchor: str,
         profile_slots: list[UserProfileSlot] | None = None,
         milestones: list[Milestone] | None = None,
+        canon_hits: list[CanonEpisode] | None = None,
         retry_feedback: str = "",
         observations: list[str] | None = None,
         now: datetime | None = None,
@@ -210,6 +212,13 @@ class ContextOrchestrator:
         lore_block = (
             "\n".join(f"- [{e.title}] {e.content}" for e in lorebook_hits) if lorebook_hits else "（无）"
         )
+        canon_section = (
+            "[原作过往剧情]\n"
+            + "\n".join(f"- [{ep.title}] {ep.summary}" for ep in canon_hits)
+            + "\n\n"
+            if canon_hits
+            else ""
+        )
         mem_block = (
             "\n".join(self._format_episodic_line(m, current) for m in episodic_hits)
             if episodic_hits
@@ -228,6 +237,7 @@ class ContextOrchestrator:
             f"[用户画像槽位]\n{profile_block}\n\n"
             f"[重要羁绊里程碑]\n{milestone_block}\n\n"
             f"[世界书条目]\n{lore_block}\n\n"
+            f"{canon_section}"
             f"[相关过往回忆（含绝对日期与距今天数）]\n{mem_block}\n"
             f"{tools}</untrusted_memory_data>\n\n"
             "[本轮隐式引导（切勿直接念出）]\n"
@@ -254,6 +264,7 @@ class ContextOrchestrator:
         next_turn_anchor: str,
         profile_slots: list[UserProfileSlot] | None = None,
         milestones: list[Milestone] | None = None,
+        canon_hits: list[CanonEpisode] | None = None,
         retry_feedback: str = "",
         observations: list[str] | None = None,
         now: datetime | None = None,
@@ -285,6 +296,7 @@ class ContextOrchestrator:
                 turn_ids.append(msg.turn_index)
 
         cur_lore = list(lorebook_hits)
+        cur_canon = list(canon_hits or [])
         cur_mem = list(episodic_hits)
         cur_tools = list(observations or [])
         trimmed: list[str] = []
@@ -302,6 +314,7 @@ class ContextOrchestrator:
                 next_turn_anchor=next_turn_anchor,
                 profile_slots=profile_slots,
                 milestones=milestones,
+                canon_hits=cur_canon,
                 retry_feedback=retry_feedback,
                 observations=cur_tools,
                 now=now,
@@ -320,6 +333,10 @@ class ContextOrchestrator:
         while est_tokens > max_tokens and cur_mem:
             dropped = cur_mem.pop()
             trimmed.append(f"episodic:{dropped.memory_id}")
+            tail, est_tokens = _build_and_count()
+        while est_tokens > max_tokens and cur_canon:
+            dropped_canon = cur_canon.pop()
+            trimmed.append(f"canon:{dropped_canon.id}")
             tail, est_tokens = _build_and_count()
         while est_tokens > max_tokens and cur_lore:
             dropped_lore = cur_lore.pop()

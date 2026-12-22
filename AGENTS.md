@@ -1,26 +1,28 @@
-# AGENTS.md — anime-character-agent
+# AGENTS.md — Gakumas-character-agent
 
-Character-agnostic anime character agent framework (v2.1, Chinese-primary output with JP-character/bilingual-entity support). This file is a concise map (kept `<= 100` lines and checked mechanically).
+Character-agnostic anime character agent framework (v2.2, Gakuen Idolmaster canon-backed flagship; Chinese-primary output with JP-character/bilingual-entity support). This file is a concise map (kept `<= 100` lines and checked mechanically).
 
 ## Repo Map
-- `docs/` — Architecture blueprint (`ARCHITECTURE.md`) & phased plan (`DEVELOPMENT_PLAN.md`).
+- `docs/` — Architecture blueprint (`ARCHITECTURE.md`), phased plan (`DEVELOPMENT_PLAN.md`), Gakumas corpus playbook (`GAKUMAS_CORPUS_PLAYBOOK.md`), and acceptance/eval reports (`P1_P3_ACCEPTANCE.md`, `P35_ACCEPTANCE.md`, `P4_EVAL_REPORT.md`).
+- `.agents/skills/gakumas-corpus-research/` — Reusable workspace skill for Gakuen Idolmaster canon corpus research & ingestion.
 - `configs/` — `pipeline.config.yaml` (SSOT thresholds/routing/RAG/cache/sampling) & `gates.rules.yaml` (regex rules only).
-- `schemas/` — JSON Schema (Draft 2020-12) contracts for card, state, memory/lorebook, and turn trace.
+- `schemas/` — JSON Schema (Draft 2020-12) contracts for card, state, memory/lorebook, corpus, canon episodes, and turn trace.
 - `prompts/` — Character-agnostic templates (`dialogue_generator`, `block_eviction_summarizer`, `tool_planner`, `router`, `post_turn_analyzer`, `critic_gate`).
 - `templates/` — Blank v2.1 character pack templates (`char_template_001`).
+- `corpus/` — Canon research corpora (`corpus/<id>/`: sources, canon facts, stories, third-party profiles, derived pools; strict `train`/`dev`/`blind` isolation).
 - `characters/` — Externalized character packs (`characters/<id>/`); never hardcode character logic in engine.
-- `evals/` — 2-layer Eval scaffold (`schemas/`, `datasets/`, `run_eval.py`).
-- `scripts/` — Mechanical guardrails & flywheel CLIs (`gate.py`, `check_architecture.py`, `validate_assets.py`, `add_regression.py`).
+- `evals/` — 2-layer Eval framework (`schemas/`, `datasets/` incl. isolated `blind/`, `run_eval.py`, `runner_offline.py`, `runner_live.py`, `judge.py`).
+- `scripts/` — Mechanical guardrails, flywheel & corpus CLIs (`gate.py`, `check_architecture.py`, `validate_assets.py`, `add_regression.py`, `import_corpus.py`, `distill_canon_episodes.py`, `build_derived_and_evals.py`, `launch_dev.py`).
 - `pyproject.toml` — Single root Python config (do NOT add a duplicate `backend/pyproject.toml`).
-- `backend/` (future, Phase 1A+) — Python runtime (`app/`, `engine/`, `adapters/`, `tests/`).
-- `frontend/` (future, Phase 1B+) — React/TypeScript/Vite debug console (kept on roadmap, outside P0/1A).
+- `backend/` — Python runtime (`app/`, `engine/`, `adapters/`, `tests/`).
+- `frontend/` — React/TypeScript/Vite debug console.
 - **Forbidden**: Do NOT recreate root `src/` (retired to prevent ambiguous dual source trees).
 
 ## 4-Layer Architecture & Dependency DAG (`backend/engine/`)
 Lower layers must never import higher layers:
 1. `shared` (rank 0) — Protocols, DTOs, config models, error types.
 2. `layer1_perception` (rank 1) — `PreGate` (injection -> `deflect_in_character`), `TimeDeltaHook` (mood decay & cross-day refresh, sync DB commit), `LaneRouter` (rules -> local fastembed reused in Layer 2 -> gray-zone `router.md`).
-3. `layer2_context_rag` (rank 2) — `LorebookRetriever` (stage/flag-gated, per-character `jieba.Tokenizer()`), `EpisodicMemoryRetriever` (FTS5 + BGE + pure-cosine admission + RRF), `ContextOrchestrator` (prefix-cache array + Block Eviction).
+3. `layer2_context_rag` (rank 2) — `LorebookRetriever` (stage/flag-gated, per-character `jieba.Tokenizer()`), `EpisodicMemoryRetriever` (FTS5 + BGE + pure-cosine admission + RRF), read-only `CanonStoryRetriever` (canon episode semantic RAG), `ContextOrchestrator` (prefix-cache array + Block Eviction).
 4. `layer3_agent_loop` (rank 3) — Core 2-lane (`fast_path`, `deep_inline` single streaming `<thought>`) + optional Phase 3 `deep_tool` (read-only Native FC, default disabled).
 5. `layer4_post_gate` (rank 4) — Streaming buffer gate (strip unexpected `<thought>` in `fast_path`; `message_replace` text-only), asymmetric `StateTransitionGate` (with demotion hysteresis), unified async `PostTurnAnalyzer` (`max_tokens: 1000`, 2-3 turns context, `flag_updates`).
 

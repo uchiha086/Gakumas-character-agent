@@ -1,0 +1,75 @@
+{
+  "character_id": "fujita_kotone",
+  "schema_version": "1.1.0",
+  "generated_at": "2026-12-21T20:53:25.631079+00:00",
+  "counts": {
+    "stories": 455,
+    "dialogue_lines": 6667,
+    "multi_turn_scenes": 1587,
+    "home_or_system_adjacent_voices": 28,
+    "relationships_mined": 44,
+    "speech_patterns_mined": 30,
+    "emotional_scenes_mined": 10,
+    "cat_cidol": 39,
+    "cat_csprt": 99,
+    "cat_dear": 74,
+    "cat_event": 50,
+    "cat_live": 8,
+    "cat_pevent": 83,
+    "cat_pgrowth": 3,
+    "cat_pstory": 46,
+    "cat_startup": 2,
+    "cat_tutorial": 3,
+    "cat_unit": 48,
+    "lorebook_candidates": 71,
+    "few_shot_candidates": 90,
+    "personality_axioms": 6,
+    "anti_patterns": 5,
+    "stories_full": 455,
+    "stories_full_total_lines": 18346,
+    "mentions_by_others": 99
+  },
+  "split_counts": {
+    "stories": {
+      "train": 271,
+      "dev": 108,
+      "blind": 76
+    },
+    "stories_full": {
+      "train": 271,
+      "dev": 108,
+      "blind": 76
+    },
+    "mentions_by_others": {
+      "train": 57,
+      "dev": 26,
+      "blind": 16
+    },
+    "dialogue_lines": {
+      "train": 3875,
+      "dev": 1582,
+      "blind": 1210
+    },
+    "multi_turn_scenes": {
+      "train": 923,
+      "dev": 386,
+      "blind": 278
+    },
+    "home_voices": {
+      "train": 18,
+      "dev": 5,
+      "blind": 5
+    }
+  },
+  "source_commits": {
+    "campus_story_repo": "052f5740b288289d4293ac139919491d07a59ce2",
+    "gakuen_adapted_stories_repo": "2b600651229166b2418d858cd4e5308e509c0db3"
+  },
+  "notes": [
+    "files_scanned=8196, files_matched=912, duplicates_merged=457, mentions_matched=198, mentions_duplicates_merged=99",
+    "stories_full_total_lines=18346",
+    "length_stats={\"total_lines\": 6667, \"p25_chars\": 15, \"median_chars\": 21, \"p75_chars\": 27, \"p90_chars\": 31, \"max_chars\": 54}",
+    "All story-level splits are deterministic SHA-256 hashes of story_id (60% train / 20% dev / 20% blind).",
+    "Japanese `text` column is strictly preserved as canon; `trans` column is stored only in `zh_ref`."
+  ]
+}

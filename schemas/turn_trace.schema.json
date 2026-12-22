@@ -106,7 +106,21 @@
             }
           }
         },
-        "dropped_below_threshold": { "type": "integer" }
+        "dropped_below_threshold": { "type": "integer" },
+        "canon_story_hits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "episode_id": { "type": "string" },
+              "story_id": { "type": "string" },
+              "title": { "type": "string" },
+              "raw_cosine": { "type": "number" },
+              "lexical_rank": { "type": ["integer", "null"] },
+              "score": { "type": "number" }
+            }
+          }
+        }
       }
     },
     "agent_loop": {

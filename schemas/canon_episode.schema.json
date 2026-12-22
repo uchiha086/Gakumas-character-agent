@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://anime-character-agent.local/schemas/canon_episode.schema.json",
+  "title": "CanonEpisodesPack",
+  "description": "Character-agnostic read-only canon episode knowledge pack distilled from full game scripts for Layer 2 semantic RAG.",
+  "type": "object",
+  "required": ["version", "character_id", "split_policy", "episodes"],
+  "properties": {
+    "version": { "type": "string", "minLength": 1 },
+    "character_id": { "type": "string", "minLength": 1 },
+    "split_policy": {
+      "type": "string",
+      "enum": ["train_only", "train_dev", "all"]
+    },
+    "episodes": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/canon_episode" }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "canon_episode": {
+      "type": "object",
+      "required": [
+        "id",
+        "story_id",
+        "story_category",
+        "title",
+        "summary",
+        "participants",
+        "entities",
+        "keywords",
+        "emotional_arc",
+        "min_relationship_stage",
+        "required_flags",
+        "priority",
+        "split",
+        "enabled"
+      ],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_.-]{3,96}$" },
+        "story_id": { "type": "string", "minLength": 1 },
+        "story_category": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "summary": { "type": "string", "minLength": 10, "maxLength": 400 },
+        "participants": { "type": "array", "items": { "type": "string" } },
+        "entities": { "type": "array", "items": { "type": "string" } },
+        "keywords": { "type": "array", "items": { "type": "string" } },
+        "emotional_arc": { "type": "string", "minLength": 1 },
+        "min_relationship_stage": {
+          "type": "string",
+          "enum": ["stranger", "acquaintance", "friend", "close", "intimate"]
+        },
+        "required_flags": { "type": "array", "items": { "type": "string" } },
+        "priority": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "split": {
+          "type": "string",
+          "enum": ["train", "dev", "blind"]
+        },
+        "enabled": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

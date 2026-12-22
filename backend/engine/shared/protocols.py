@@ -9,6 +9,8 @@ from typing import Any, Protocol, runtime_checkable
 
 from backend.engine.shared.config import RuntimeConfig
 from backend.engine.shared.models import (
+    CanonEpisode,
+    CanonEpisodesPack,
     CharacterCard,
     CharacterState,
     EpisodicMemory,
@@ -141,6 +143,28 @@ class MemoryStoreProtocol(Protocol):
     ) -> int: ...
 
 
+class CanonStoreProtocol(Protocol):
+    async def ensure_indexed(self, character_id: str) -> None: ...
+
+    async def search_canon_vectors(
+        self,
+        character_id: str,
+        query_vector: list[float],
+        *,
+        top_k: int = 20,
+    ) -> list[tuple[CanonEpisode, float]]: ...
+
+    async def search_canon_lexical(
+        self,
+        character_id: str,
+        query_text: str,
+        *,
+        top_k: int = 10,
+    ) -> list[str]: ...
+
+    def reload_character(self, character_id: str, pack: CanonEpisodesPack) -> None: ...
+
+
 class AssetProviderProtocol(Protocol):
     def get_config(self) -> RuntimeConfig: ...
 
@@ -149,6 +173,8 @@ class AssetProviderProtocol(Protocol):
     def get_character_card(self, character_id: str) -> CharacterCard: ...
 
     def get_lorebook(self, character_id: str) -> Lorebook: ...
+
+    def get_canon_episodes(self, character_id: str) -> CanonEpisodesPack: ...
 
     def get_initial_state(self, character_id: str, session_id: str) -> CharacterState: ...
 

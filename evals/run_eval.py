@@ -10,6 +10,7 @@ Modes:
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import sys
 from collections import Counter
@@ -42,6 +43,13 @@ DATASET_SPECS: tuple[DatasetSpec, ...] = (
     DatasetSpec("rag_corpus", "a", "rag_corpus.jsonl", "rag_corpus_doc.schema.json", "doc_id"),
     DatasetSpec("rag_retrieval", "a", "rag_retrieval.jsonl", "rag_retrieval_case.schema.json", "id"),
     DatasetSpec("golden_behavior", "b", "golden_behavior.jsonl", "behavior_case.schema.json", "id"),
+)
+
+BLIND_DATASET_SPECS: tuple[DatasetSpec, ...] = (
+    DatasetSpec("blind_hard_gates", "a", "blind/hard_gates_blind.jsonl", "hard_gate_case.schema.json", "id"),
+    DatasetSpec("blind_rag_corpus", "a", "blind/rag_corpus_blind.jsonl", "rag_corpus_doc.schema.json", "doc_id"),
+    DatasetSpec("blind_rag_retrieval", "a", "blind/rag_retrieval_blind.jsonl", "rag_retrieval_case.schema.json", "id"),
+    DatasetSpec("blind_golden_behavior", "b", "blind/golden_behavior_blind.jsonl", "behavior_case.schema.json", "id"),
 )
 
 
@@ -87,12 +95,14 @@ def _selected_specs(layer: str) -> list[DatasetSpec]:
     return [spec for spec in DATASET_SPECS if spec.layer == layer]
 
 
-def run_scaffold(layer: str) -> int:
-    specs = _selected_specs(layer)
-    all_errors: list[str] = []
-    loaded: dict[str, list[dict[str, Any]]] = {}
+def _validate_spec_group(
+    specs: list[DatasetSpec],
+    *,
+    global_seen_ids: dict[str, tuple[str, int]],
+    loaded: dict[str, list[dict[str, Any]]],
+    all_errors: list[str],
+) -> list[str]:
     summary_rows: list[str] = []
-
     for spec in specs:
         schema_path = SCHEMAS_DIR / spec.schema_file
         dataset_path = DATASETS_DIR / spec.dataset_file
@@ -104,7 +114,6 @@ def run_scaffold(layer: str) -> int:
         records, parse_errors = load_jsonl(dataset_path)
         all_errors.extend(parse_errors)
 
-        seen_ids: dict[str, int] = {}
         valid_docs: list[dict[str, Any]] = []
         scaffold_count = 0
         real_count = 0
@@ -116,17 +125,18 @@ def run_scaffold(layer: str) -> int:
             if errs:
                 for err in errs:
                     loc = ".".join(str(p) for p in err.path) or "<root>"
-                    all_errors.append(f"{dataset_path.name}:{line_no}: [{loc}] {err.message}")
+                    all_errors.append(f"{spec.dataset_file}:{line_no}: [{loc}] {err.message}")
                 continue
 
             item_id = str(obj[spec.id_field])
-            if item_id in seen_ids:
+            if item_id in global_seen_ids:
+                first_file, first_line = global_seen_ids[item_id]
                 all_errors.append(
-                    f"{dataset_path.name}:{line_no}: duplicate {spec.id_field} '{item_id}' "
-                    f"(first seen on line {seen_ids[item_id]})"
+                    f"{spec.dataset_file}:{line_no}: duplicate {spec.id_field} '{item_id}' "
+                    f"(first seen in {first_file}:{first_line})"
                 )
             else:
-                seen_ids[item_id] = line_no
+                global_seen_ids[item_id] = (spec.dataset_file, line_no)
 
             valid_docs.append(obj)
             tags = obj.get("tags", [])
@@ -146,23 +156,60 @@ def run_scaffold(layer: str) -> int:
             f"| {spec.layer.upper()} | `{spec.dataset_file}` | {len(valid_docs)} "
             f"| {real_count} | {scaffold_count} | {lang_str} | {char_str} |"
         )
+    return summary_rows
 
-    # Referential integrity check: rag_retrieval.expected_doc_ids must exist in rag_corpus
-    if "rag_corpus" in loaded and "rag_retrieval" in loaded:
-        corpus_ids = {str(doc["doc_id"]) for doc in loaded["rag_corpus"]}
-        for query in loaded["rag_retrieval"]:
-            qid = query["id"]
-            for doc_id in query.get("expected_doc_ids", []):
-                if doc_id not in corpus_ids:
-                    all_errors.append(
-                        f"rag_retrieval.jsonl ({qid}): expected_doc_id '{doc_id}' not found in rag_corpus.jsonl"
-                    )
+
+def run_scaffold(layer: str) -> int:
+    specs = _selected_specs(layer)
+    blind_specs = [
+        spec
+        for spec in BLIND_DATASET_SPECS
+        if (layer == "all" or spec.layer == layer) and (DATASETS_DIR / spec.dataset_file).exists()
+    ]
+    all_errors: list[str] = []
+    loaded: dict[str, list[dict[str, Any]]] = {}
+    global_seen_ids: dict[str, tuple[str, int]] = {}
+
+    summary_rows = _validate_spec_group(
+        specs,
+        global_seen_ids=global_seen_ids,
+        loaded=loaded,
+        all_errors=all_errors,
+    )
+    blind_rows = _validate_spec_group(
+        blind_specs,
+        global_seen_ids=global_seen_ids,
+        loaded=loaded,
+        all_errors=all_errors,
+    )
+
+    # Referential integrity check: core & blind rag_retrieval -> rag_corpus
+    for corpus_key, ret_key, label in (
+        ("rag_corpus", "rag_retrieval", "rag_retrieval.jsonl"),
+        ("blind_rag_corpus", "blind_rag_retrieval", "blind/rag_retrieval_blind.jsonl"),
+    ):
+        if corpus_key in loaded and ret_key in loaded:
+            corpus_ids = {str(doc["doc_id"]) for doc in loaded[corpus_key]}
+            for query in loaded[ret_key]:
+                qid = query["id"]
+                for doc_id in query.get("expected_doc_ids", []):
+                    if doc_id not in corpus_ids:
+                        all_errors.append(
+                            f"{label} ({qid}): expected_doc_id '{doc_id}' not found in {corpus_key}"
+                        )
 
     print("### Eval Scaffold Summary")
     print("| Layer | Dataset | Valid | Real | Scaffold | Languages | Characters |")
     print("| :--- | :--- | ---: | ---: | ---: | :--- | :--- |")
     for row in summary_rows:
         print(row)
+
+    if blind_rows:
+        print("\n### Blind Eval Scaffold Summary")
+        print("| Layer | Dataset | Valid | Real | Scaffold | Languages | Characters |")
+        print("| :--- | :--- | ---: | ---: | ---: | :--- | :--- |")
+        for row in blind_rows:
+            print(row)
 
     if all_errors:
         print("\nErrors:", file=sys.stderr)
@@ -172,22 +219,40 @@ def run_scaffold(layer: str) -> int:
     return 0
 
 
-def run_runtime(layer: str, mode: str) -> int:
+def run_runtime(args: argparse.Namespace) -> int:
     has_engine = BACKEND_ENGINE_DIR.exists() and any(BACKEND_ENGINE_DIR.rglob("*.py"))
     if not has_engine:
         print(
-            f"Eval mode '{mode}' (layer={layer}) is not available yet: "
-            "backend/engine/ has no Python implementation (planned for Phases 1-4). "
-            "Use --mode scaffold to validate datasets and schemas.",
+            f"Eval mode '{args.mode}' (layer={args.layer}) is not available yet: "
+            "backend/engine/ has no Python implementation.",
             file=sys.stderr,
         )
         return 2
-    print(
-        f"Eval mode '{mode}' (layer={layer}) runtime hook is not wired yet. "
-        "Wire backend/engine adapters before executing live or offline model evals.",
-        file=sys.stderr,
+
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+
+    if args.mode == "offline":
+        from evals.runner_offline import run_offline
+
+        return asyncio.run(run_offline(suite=args.suite, out_dir=args.out_dir))
+
+    from evals.runner_live import run_live
+
+    tags = {t.strip() for t in args.tags.split(",") if t.strip()} if args.tags else set()
+    return asyncio.run(
+        run_live(
+            suite=args.suite,
+            preset=args.preset,
+            category=args.category,
+            tags=tags,
+            limit=args.limit,
+            concurrency=args.concurrency,
+            resume_path=args.resume,
+            no_judge=args.no_judge,
+            out_dir=args.out_dir,
+        )
     )
-    return 2
 
 
 def main() -> int:
@@ -203,13 +268,32 @@ def main() -> int:
         "--mode",
         choices=("scaffold", "offline", "live"),
         default="scaffold",
-        help="scaffold validates JSONL schemas & links; offline/live require backend/engine/.",
+        help="scaffold validates JSONL schemas & links; offline/live execute real evaluators.",
     )
+    parser.add_argument(
+        "--suite",
+        choices=("core", "blind", "all"),
+        default="core",
+        help="Eval suite selection for offline/live runs.",
+    )
+    parser.add_argument(
+        "--preset",
+        choices=("p4_dev_stratified", "all"),
+        default="p4_dev_stratified",
+        help="Case selection preset for Layer B live runs.",
+    )
+    parser.add_argument("--category", default=None, help="Filter live cases by category.")
+    parser.add_argument("--tags", default="", help="Comma-separated tag filter for live runs.")
+    parser.add_argument("--limit", type=int, default=None, help="Max cases for live runs.")
+    parser.add_argument("--concurrency", type=int, default=4, help="Parallel sessions for live runs.")
+    parser.add_argument("--resume", type=Path, default=None, help="Resume live run from JSONL checkpoint.")
+    parser.add_argument("--no-judge", action="store_true", help="Skip deepseek-reasoner judge in live runs.")
+    parser.add_argument("--out-dir", type=Path, default=ROOT / "data" / "eval_runs")
     args = parser.parse_args()
 
     if args.mode == "scaffold":
         return run_scaffold(args.layer)
-    return run_runtime(args.layer, args.mode)
+    return run_runtime(args)
 
 
 if __name__ == "__main__":

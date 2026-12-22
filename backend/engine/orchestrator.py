@@ -14,6 +14,7 @@ from typing import Any
 from backend.engine.layer1_perception.lane_router import LaneRouter
 from backend.engine.layer1_perception.pre_gate import PreGate
 from backend.engine.layer1_perception.time_delta import TimeDeltaHook
+from backend.engine.layer2_context_rag.canon_retriever import CanonStoryRetriever
 from backend.engine.layer2_context_rag.context_orchestrator import (
     AssembledPrompt,
     ContextOrchestrator,
@@ -32,6 +33,8 @@ from backend.engine.shared.errors import ContentModerationError, SessionConflict
 from backend.engine.shared.models import (
     AgentLoopTrace,
     CacheMetrics,
+    CanonEpisode,
+    CanonHitTrace,
     CharacterCard,
     CharacterState,
     EpisodicMemory,
@@ -49,6 +52,7 @@ from backend.engine.shared.models import (
 )
 from backend.engine.shared.protocols import (
     AssetProviderProtocol,
+    CanonStoreProtocol,
     EmbeddingProviderProtocol,
     EpisodicRetrieverProtocol,
     LLMClientProtocol,
@@ -79,6 +83,7 @@ class TurnOrchestrator:
         episodic_retriever: EpisodicRetrieverProtocol | None = None,
         memory_store: MemoryStoreProtocol | None = None,
         embedding_provider: EmbeddingProviderProtocol | None = None,
+        canon_store: CanonStoreProtocol | None = None,
         async_queue: PerSessionAsyncQueue | None = None,
     ) -> None:
         self._assets = assets
@@ -87,6 +92,7 @@ class TurnOrchestrator:
         self._episodic = episodic_retriever
         self._mem = memory_store
         self._embed = embedding_provider
+        self._canon_store = canon_store
         self.async_queue = async_queue or PerSessionAsyncQueue()
         self._active_sessions: set[str] = set()
 
@@ -95,6 +101,15 @@ class TurnOrchestrator:
         self._time_delta = TimeDeltaHook(cfg.pipeline.temporal_hook)
         self._router = LaneRouter(cfg)
         self._lorebook = LorebookRetriever(cfg.pipeline.context_budget.lorebook)
+        self._canon_retriever: CanonStoryRetriever | None = (
+            CanonStoryRetriever(
+                config=cfg.pipeline.context_budget.canon_story_rag,
+                canon_store=canon_store,
+                embedding_provider=embedding_provider,
+            )
+            if canon_store is not None
+            else None
+        )
         self._context = ContextOrchestrator(
             budget_config=cfg.pipeline.context_budget,
             dialogue_template=assets.get_prompt_template("dialogue_generator"),
@@ -129,6 +144,8 @@ class TurnOrchestrator:
         self._time_delta.update_config(cfg.pipeline.temporal_hook)
         self._router.update_config(cfg)
         self._lorebook.update_config(cfg.pipeline.context_budget.lorebook)
+        if self._canon_retriever is not None:
+            self._canon_retriever.update_config(cfg.pipeline.context_budget.canon_story_rag)
         self._context.update_config(
             budget_config=cfg.pipeline.context_budget,
             dialogue_template=self._assets.get_prompt_template("dialogue_generator"),
@@ -296,6 +313,16 @@ class TurnOrchestrator:
             lorebook_hits=lore_titles,
             embedding_top1_cosine=round(top1_cosine or 0.0, 4),
         )
+        want_canon = (
+            self._canon_retriever is not None
+            and cfg.pipeline.context_budget.canon_story_rag.enabled
+            and not pre_res.deflect_in_character
+            and route.intent != "meta_attack"
+            and not phatic
+        )
+        if query_vector is None and self._embed is not None and (route.need_episodic_rag or want_canon):
+            query_vector = await self._embed.embed_query(query)
+
         if self._hybrid_rag is not None and route.need_episodic_rag:
             episodic_hits, rag_metrics = await self._hybrid_rag.retrieve_with_metrics(
                 character_id=card.id,
@@ -314,6 +341,18 @@ class TurnOrchestrator:
                 query=query,
                 top_k=cfg.pipeline.context_budget.episodic_rag.top_k,
             )
+
+        # Read-only Canon Story Semantic RAG (reuses Layer 1 query_vector; zero duplicate compute)
+        canon_hits: list[CanonEpisode] = []
+        canon_hit_traces: list[CanonHitTrace] = []
+        if want_canon and self._canon_retriever is not None:
+            canon_hits, canon_hit_traces = await self._canon_retriever.retrieve_with_metrics(
+                character_id=card.id,
+                state=working_state,
+                query=query,
+                precomputed_query_vector=query_vector,
+            )
+            rag_metrics.canon_story_hits = canon_hit_traces
 
         # Consume-Once next_turn_anchor check
         active_anchor = ""
@@ -336,7 +375,7 @@ class TurnOrchestrator:
             return self._context.assemble(
                 card=card, state=working_state, history=history, user_input=pre_res.sanitized_input,
                 time_delta=td_info, time_delta_text=td_text, execution_path=route.execution_path,
-                lorebook_hits=lore_hits, episodic_hits=episodic_hits,
+                lorebook_hits=lore_hits, episodic_hits=episodic_hits, canon_hits=canon_hits,
                 deflect_in_character=pre_res.deflect_in_character or route.intent == "meta_attack",
                 next_turn_anchor=active_anchor, profile_slots=profile_slots, milestones=milestones,
                 retry_feedback=feedback, observations=observations, now=current_time,

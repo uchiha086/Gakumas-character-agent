@@ -101,6 +101,39 @@ class Lorebook(BaseModel):
     entries: list[LorebookEntry] = Field(default_factory=list)
 
 
+class CanonEpisode(BaseModel):
+    id: str
+    story_id: str
+    story_category: str
+    title: str
+    summary: str
+    participants: list[str] = Field(default_factory=list)
+    entities: list[str] = Field(default_factory=list)
+    keywords: list[str] = Field(default_factory=list)
+    emotional_arc: str = ""
+    min_relationship_stage: RelationshipStage = "stranger"
+    required_flags: list[str] = Field(default_factory=list)
+    priority: int = 50
+    split: Literal["train", "dev", "blind"] = "train"
+    enabled: bool = True
+
+
+class CanonEpisodesPack(BaseModel):
+    version: str = "1.0.0"
+    character_id: str = ""
+    split_policy: Literal["train_only", "train_dev", "all"] = "train_only"
+    episodes: list[CanonEpisode] = Field(default_factory=list)
+
+
+class CanonHitTrace(BaseModel):
+    episode_id: str
+    story_id: str
+    title: str
+    raw_cosine: float
+    lexical_rank: int | None = None
+    score: float
+
+
 class SceneState(BaseModel):
     location: str = ""
     time_of_day: str = "afternoon"
@@ -221,6 +254,7 @@ class RagRetrievalMetrics(BaseModel):
     fusion_method: str = "rrf"
     episodic_hits: list[RagHitTrace] = Field(default_factory=list)
     dropped_below_threshold: int = 0
+    canon_story_hits: list[CanonHitTrace] = Field(default_factory=list)
 
 
 class ProfileSlotUpdateProposal(BaseModel):

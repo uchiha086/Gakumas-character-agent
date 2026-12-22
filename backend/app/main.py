@@ -36,6 +36,7 @@ from pydantic import BaseModel, Field, model_validator
 from starlette.types import Receive, Scope, Send
 
 from backend.adapters.asset_loader import FileSystemAssetProvider, load_dotenv_file
+from backend.adapters.canon_store import InMemoryCanonStore
 from backend.adapters.deepseek_client import DeepSeekLLMClient
 from backend.adapters.embedding_provider import FastEmbedProvider
 from backend.adapters.jieba_tokenizer import PerCharacterJiebaTokenizer
@@ -140,6 +141,12 @@ def _load_all_jieba_terms(
         for entry in lore.entries:
             terms.append(entry.title)
             terms.extend(entry.triggers)
+        canon_pack = assets.get_canon_episodes(card.id)
+        for ep in canon_pack.episodes:
+            terms.append(ep.title)
+            terms.extend(ep.entities)
+            terms.extend(ep.keywords)
+            terms.extend(ep.participants)
         tokenizer.load_character_terms(card.id, terms)
 
 
@@ -178,12 +185,20 @@ def create_app(
     else:
         resolved_embed = FastEmbedProvider(cfg.pipeline.embeddings, base_dir=root)
 
+    canon_store = InMemoryCanonStore(
+        assets=assets,
+        embedding_provider=resolved_embed,
+        tokenizer=tokenizer,
+        cache_dir=root / cfg.pipeline.embeddings.local_cache_dir,
+    )
+
     orchestrator = TurnOrchestrator(
         assets=assets,
         store=store,
         llm_client=resolved_llm,
         memory_store=store,
         embedding_provider=resolved_embed,
+        canon_store=canon_store,
     )
 
     @asynccontextmanager
@@ -192,6 +207,8 @@ def create_app(
         if should_warmup:
             try:
                 await resolved_embed.warmup()
+                for card in assets.list_characters():
+                    await canon_store.ensure_indexed(card.id)
             except Exception:
                 # Allow server boot even if model download is unavailable offline
                 pass
@@ -470,6 +487,7 @@ def create_app(
         try:
             orchestrator.reload_config()
             _load_all_jieba_terms(assets, tokenizer)
+            canon_store.reload_all()
         except ConfigValidationError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {

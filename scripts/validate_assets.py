@@ -19,6 +19,7 @@ TEMPLATES_DIR = ROOT / "templates"
 CHARACTERS_DIR = ROOT / "characters"
 CONFIGS_DIR = ROOT / "configs"
 PROMPTS_DIR = ROOT / "prompts"
+CORPUS_DIR = ROOT / "corpus"
 
 FORBIDDEN_FLUSH_DELIMITERS = {"，", ",", "~"}
 
@@ -126,6 +127,7 @@ def validate_templates_and_characters(
 
     char_packs = 0
     if CHARACTERS_DIR.exists():
+        canon_val = validators.get("canon_episode.schema.json")
         for entry in sorted(CHARACTERS_DIR.iterdir()):
             if entry.is_dir() and not entry.name.startswith("."):
                 char_packs += 1
@@ -135,6 +137,14 @@ def validate_templates_and_characters(
                     entry / "initial_state.json",
                     entry / "lorebook.json",
                 )
+                canon_path = entry / "canon_episodes.json"
+                if canon_val and canon_path.exists():
+                    _validate_instance(
+                        _load_json(canon_path),
+                        canon_val,
+                        f"characters/{entry.name}/canon_episodes.json",
+                        errors,
+                    )
     print(f"[INFO] Checked templates + {char_packs} character pack(s)")
 
 
@@ -274,9 +284,100 @@ def validate_prompts(errors: list[str]) -> None:
                             errors.append(
                                 f"prompts/tool_planner.md: forbidden tool '{forbidden_tool}' must not be exposed"
                             )
-                    print(f"[INFO] Checked prompts/tool_planner.md tool list: {names}")
+                    print("[INFO] Checked prompts/tool_planner.md tool list: " + str(names))
             except json.JSONDecodeError as exc:
                 errors.append(f"prompts/tool_planner.md: invalid tool JSON block: {exc.msg}")
+
+
+def validate_corpora(
+    validators: dict[str, Draft202012Validator],
+    errors: list[str],
+) -> None:
+    if not CORPUS_DIR.exists():
+        print("[SKIP] corpus/ not initialized yet")
+        return
+    corpus_schema_path = SCHEMAS_DIR / "corpus_record.schema.json"
+    if "corpus_record.schema.json" not in validators or not corpus_schema_path.exists():
+        errors.append("Missing schemas/corpus_record.schema.json for corpus validation")
+        return
+    corpus_schema = _load_json(corpus_schema_path)
+    defs = corpus_schema.get("$defs", {})
+    sources_val = Draft202012Validator({"$ref": "#/$defs/sources_registry", "$defs": defs})
+    manifest_val = Draft202012Validator({"$ref": "#/$defs/manifest", "$defs": defs})
+    fact_val = Draft202012Validator({"$ref": "#/$defs/canon_fact", "$defs": defs})
+    beh_val = Draft202012Validator({"$ref": "#/$defs/behavior_pattern", "$defs": defs})
+
+    checked = 0
+    for entry in sorted(CORPUS_DIR.iterdir()):
+        if not entry.is_dir() or entry.name.startswith("."):
+            continue
+        checked += 1
+        sources_path = entry / "sources.json"
+        if sources_path.exists():
+            _validate_instance(_load_json(sources_path), sources_val, f"corpus/{entry.name}/sources.json", errors)
+        manifest_path = entry / "manifest.json"
+        if manifest_path.exists():
+            _validate_instance(_load_json(manifest_path), manifest_val, f"corpus/{entry.name}/manifest.json", errors)
+        for fact_file in (entry / "canon" / "identity.jsonl", entry / "canon" / "world_facts.jsonl"):
+            if not fact_file.exists():
+                continue
+            for line_no, raw in enumerate(fact_file.read_text(encoding="utf-8").splitlines(), start=1):
+                stripped = raw.strip()
+                if not stripped:
+                    continue
+                _validate_instance(
+                    json.loads(stripped),
+                    fact_val,
+                    f"corpus/{entry.name}/canon/{fact_file.name}:{line_no}",
+                    errors,
+                )
+        for beh_file in (entry / "behavior" / "personality.jsonl", entry / "behavior" / "anti_patterns.jsonl"):
+            if not beh_file.exists():
+                continue
+            for line_no, raw in enumerate(beh_file.read_text(encoding="utf-8").splitlines(), start=1):
+                stripped = raw.strip()
+                if not stripped:
+                    continue
+                _validate_instance(
+                    json.loads(stripped),
+                    beh_val,
+                    f"corpus/{entry.name}/behavior/{beh_file.name}:{line_no}",
+                    errors,
+                )
+
+        # Split-leakage guardrail: zero blind-split story_ids may leak into derived/ or characters/
+        timeline_path = entry / "canon" / "timeline.jsonl"
+        if timeline_path.exists():
+            blind_story_ids = {
+                str(obj["story_id"])
+                for raw in timeline_path.read_text(encoding="utf-8").splitlines()
+                if raw.strip() and (obj := json.loads(raw)).get("split") == "blind"
+            }
+            if blind_story_ids:
+                targets: list[Path] = []
+                derived_dir = entry / "derived"
+                if derived_dir.exists():
+                    targets.extend(sorted(derived_dir.glob("*.jsonl")))
+                char_dir = CHARACTERS_DIR / entry.name
+                if char_dir.exists():
+                    targets.extend(
+                        p
+                        for p in (
+                            char_dir / "character_card.json",
+                            char_dir / "lorebook.json",
+                            char_dir / "canon_episodes.json",
+                        )
+                        if p.exists()
+                    )
+                for target in targets:
+                    text = target.read_text(encoding="utf-8")
+                    leaked = sorted(sid for sid in blind_story_ids if sid in text)
+                    if leaked:
+                        errors.append(
+                            f"Split leakage in {target.relative_to(ROOT)}: "
+                            f"blind story_id(s) {leaked[:5]} referenced outside blind eval!"
+                        )
+    print(f"[INFO] Checked {checked} offline corpus pack(s) + blind split-leakage guardrail")
 
 
 def main() -> int:
@@ -287,6 +388,7 @@ def main() -> int:
     validate_templates_and_characters(validators, errors)
     validate_configs(errors)
     validate_prompts(errors)
+    validate_corpora(validators, errors)
 
     if errors:
         print("\nAsset validation failed:", file=sys.stderr)

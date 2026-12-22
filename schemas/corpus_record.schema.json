@@ -1,0 +1,368 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://anime-character-agent.local/schemas/corpus_record.schema.json",
+  "title": "CorpusRecordSchemas",
+  "description": "Character-agnostic JSON Schema (Draft 2020-12) contracts for offline canon research corpora (corpus/<character_id>/).",
+  "type": "object",
+  "properties": {
+    "sources_registry": { "$ref": "#/$defs/sources_registry" },
+    "canon_fact": { "$ref": "#/$defs/canon_fact" },
+    "story_episode": { "$ref": "#/$defs/story_episode" },
+    "dialogue_line": { "$ref": "#/$defs/dialogue_line" },
+    "story_full": { "$ref": "#/$defs/story_full" },
+    "mention_story": { "$ref": "#/$defs/mention_story" },
+    "third_party_profile": { "$ref": "#/$defs/third_party_profile" },
+    "home_voice": { "$ref": "#/$defs/home_voice" },
+    "behavior_pattern": { "$ref": "#/$defs/behavior_pattern" },
+    "manifest": { "$ref": "#/$defs/manifest" }
+  },
+  "$defs": {
+    "split": {
+      "type": "string",
+      "enum": ["train", "dev", "blind"]
+    },
+    "verification_status": {
+      "type": "string",
+      "enum": ["verified", "derived_from_canon", "secondary_wiki", "unavailable"]
+    },
+    "source_entry": {
+      "type": "object",
+      "required": ["source_id", "title", "source_type", "url_or_repo", "reliability"],
+      "properties": {
+        "source_id": { "type": "string", "pattern": "^[a-z0-9_.-]{2,64}$" },
+        "title": { "type": "string", "minLength": 1 },
+        "source_type": {
+          "type": "string",
+          "enum": ["official_web", "official_story_repo", "official_tool", "official_manga", "official_music", "official_pv", "wiki_reference"]
+        },
+        "url_or_repo": { "type": "string", "minLength": 1 },
+        "commit_or_date": { "type": "string" },
+        "reliability": {
+          "type": "string",
+          "enum": ["primary_official", "extracted_game_data", "secondary_wiki", "tooling_blocked"]
+        },
+        "notes": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "sources_registry": {
+      "type": "object",
+      "required": ["character_id", "updated_at", "sources"],
+      "properties": {
+        "character_id": { "type": "string", "minLength": 1 },
+        "updated_at": { "type": "string", "minLength": 1 },
+        "sources": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/source_entry" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "canon_fact": {
+      "type": "object",
+      "required": ["id", "character_id", "category", "title", "fact", "entities", "source_id", "source_ref", "verification_status", "split"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9_.-]{3,80}$" },
+        "character_id": { "type": "string", "minLength": 1 },
+        "category": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "fact": { "type": "string", "minLength": 1 },
+        "entities": { "type": "array", "items": { "type": "string" } },
+        "source_id": { "type": "string", "minLength": 1 },
+        "source_ref": { "type": "string", "minLength": 1 },
+        "verification_status": { "$ref": "#/$defs/verification_status" },
+        "split": { "$ref": "#/$defs/split" }
+      },
+      "additionalProperties": false
+    },
+    "story_episode": {
+      "type": "object",
+      "required": [
+        "story_id",
+        "character_id",
+        "story_category",
+        "title",
+        "is_primary_character",
+        "line_count",
+        "kotone_line_count",
+        "co_speakers",
+        "source_id",
+        "source_ref",
+        "verification_status",
+        "split",
+        "sample_lines"
+      ],
+      "properties": {
+        "story_id": { "type": "string", "minLength": 1 },
+        "character_id": { "type": "string", "minLength": 1 },
+        "story_category": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "is_primary_character": { "type": "boolean" },
+        "line_count": { "type": "integer", "minimum": 0 },
+        "kotone_line_count": { "type": "integer", "minimum": 0 },
+        "co_speakers": { "type": "array", "items": { "type": "string" } },
+        "source_id": { "type": "string", "minLength": 1 },
+        "source_ref": { "type": "string", "minLength": 1 },
+        "verification_status": { "$ref": "#/$defs/verification_status" },
+        "split": { "$ref": "#/$defs/split" },
+        "sample_lines": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
+    "dialogue_line": {
+      "type": "object",
+      "required": [
+        "id",
+        "character_id",
+        "story_id",
+        "story_category",
+        "line_index",
+        "speaker",
+        "jp_text",
+        "prev_speaker",
+        "prev_jp_text",
+        "next_speaker",
+        "next_jp_text",
+        "zh_ref",
+        "source_id",
+        "source_ref",
+        "verification_status",
+        "split"
+      ],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "character_id": { "type": "string", "minLength": 1 },
+        "story_id": { "type": "string", "minLength": 1 },
+        "story_category": { "type": "string", "minLength": 1 },
+        "line_index": { "type": "integer", "minimum": 0 },
+        "speaker": { "type": "string", "minLength": 1 },
+        "jp_text": { "type": "string", "minLength": 1 },
+        "prev_speaker": { "type": ["string", "null"] },
+        "prev_jp_text": { "type": ["string", "null"] },
+        "next_speaker": { "type": ["string", "null"] },
+        "next_jp_text": { "type": ["string", "null"] },
+        "zh_ref": { "type": ["string", "null"] },
+        "source_id": { "type": "string", "minLength": 1 },
+        "source_ref": { "type": "string", "minLength": 1 },
+        "verification_status": { "$ref": "#/$defs/verification_status" },
+        "split": { "$ref": "#/$defs/split" }
+      },
+      "additionalProperties": false
+    },
+    "story_full": {
+      "type": "object",
+      "required": [
+        "story_id",
+        "character_id",
+        "story_category",
+        "split",
+        "line_count",
+        "kotone_line_count",
+        "co_speakers",
+        "source_id",
+        "source_ref",
+        "lines"
+      ],
+      "properties": {
+        "story_id": { "type": "string", "minLength": 1 },
+        "character_id": { "type": "string", "minLength": 1 },
+        "story_category": { "type": "string", "minLength": 1 },
+        "split": { "$ref": "#/$defs/split" },
+        "line_count": { "type": "integer", "minimum": 1 },
+        "kotone_line_count": { "type": "integer", "minimum": 0 },
+        "co_speakers": { "type": "array", "items": { "type": "string" } },
+        "source_id": { "type": "string", "minLength": 1 },
+        "source_ref": { "type": "string", "minLength": 1 },
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["line_index", "speaker", "jp_text"],
+            "properties": {
+              "line_index": { "type": "integer", "minimum": 0 },
+              "speaker": { "type": "string" },
+              "jp_text": { "type": "string", "minLength": 1 }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "mention_story": {
+      "type": "object",
+      "required": [
+        "story_id",
+        "character_id",
+        "story_category",
+        "split",
+        "line_count",
+        "mention_count",
+        "speakers",
+        "source_id",
+        "source_ref",
+        "mention_excerpts",
+        "lines"
+      ],
+      "properties": {
+        "story_id": { "type": "string", "minLength": 1 },
+        "character_id": { "type": "string", "minLength": 1 },
+        "story_category": { "type": "string", "minLength": 1 },
+        "split": { "$ref": "#/$defs/split" },
+        "line_count": { "type": "integer", "minimum": 1 },
+        "mention_count": { "type": "integer", "minimum": 1 },
+        "speakers": { "type": "array", "items": { "type": "string" } },
+        "source_id": { "type": "string", "minLength": 1 },
+        "source_ref": { "type": "string", "minLength": 1 },
+        "mention_excerpts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["line_index", "speaker", "jp_text", "window"],
+            "properties": {
+              "line_index": { "type": "integer", "minimum": 0 },
+              "speaker": { "type": "string" },
+              "jp_text": { "type": "string" },
+              "window": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["line_index", "speaker", "jp_text"],
+                  "properties": {
+                    "line_index": { "type": "integer", "minimum": 0 },
+                    "speaker": { "type": "string" },
+                    "jp_text": { "type": "string" }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["line_index", "speaker", "jp_text"],
+            "properties": {
+              "line_index": { "type": "integer", "minimum": 0 },
+              "speaker": { "type": "string" },
+              "jp_text": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "third_party_profile": {
+      "type": "object",
+      "required": [
+        "id",
+        "story_id",
+        "story_category",
+        "character_id",
+        "split",
+        "speakers",
+        "perception_summary",
+        "traits_observed",
+        "evidence_quotes",
+        "is_character_known",
+        "usage"
+      ],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "story_id": { "type": "string", "minLength": 1 },
+        "story_category": { "type": "string", "minLength": 1 },
+        "character_id": { "type": "string", "minLength": 1 },
+        "split": { "$ref": "#/$defs/split" },
+        "speakers": { "type": "array", "items": { "type": "string" } },
+        "perception_summary": { "type": "string", "minLength": 1 },
+        "traits_observed": { "type": "array", "items": { "type": "string" } },
+        "evidence_quotes": { "type": "array", "items": { "type": "string" } },
+        "is_character_known": { "const": false },
+        "usage": { "const": "persona_profiling_only" }
+      },
+      "additionalProperties": false
+    },
+    "home_voice": {
+      "type": "object",
+      "required": ["id", "character_id", "voice_key", "category", "jp_text", "zh_ref", "source_id", "source_ref", "verification_status", "split"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "character_id": { "type": "string", "minLength": 1 },
+        "voice_key": { "type": "string", "minLength": 1 },
+        "category": { "type": "string", "minLength": 1 },
+        "jp_text": { "type": "string", "minLength": 1 },
+        "zh_ref": { "type": ["string", "null"] },
+        "source_id": { "type": "string", "minLength": 1 },
+        "source_ref": { "type": "string", "minLength": 1 },
+        "verification_status": { "$ref": "#/$defs/verification_status" },
+        "split": { "$ref": "#/$defs/split" }
+      },
+      "additionalProperties": false
+    },
+    "behavior_pattern": {
+      "type": "object",
+      "required": [
+        "id",
+        "character_id",
+        "category",
+        "pattern_name",
+        "description",
+        "evidence_count",
+        "evidence_refs",
+        "jp_examples",
+        "zh_adaptation_notes",
+        "avoid",
+        "source_id",
+        "verification_status",
+        "split"
+      ],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "character_id": { "type": "string", "minLength": 1 },
+        "category": { "type": "string", "minLength": 1 },
+        "pattern_name": { "type": "string", "minLength": 1 },
+        "description": { "type": "string", "minLength": 1 },
+        "evidence_count": { "type": "integer", "minimum": 0 },
+        "evidence_refs": { "type": "array", "items": { "type": "string" } },
+        "jp_examples": { "type": "array", "items": { "type": "string" } },
+        "zh_adaptation_notes": { "type": "string" },
+        "avoid": { "type": "array", "items": { "type": "string" } },
+        "source_id": { "type": "string", "minLength": 1 },
+        "verification_status": { "$ref": "#/$defs/verification_status" },
+        "split": { "$ref": "#/$defs/split" }
+      },
+      "additionalProperties": false
+    },
+    "manifest": {
+      "type": "object",
+      "required": ["character_id", "schema_version", "generated_at", "counts", "split_counts", "source_commits", "notes"],
+      "properties": {
+        "character_id": { "type": "string", "minLength": 1 },
+        "schema_version": { "type": "string", "minLength": 1 },
+        "generated_at": { "type": "string", "minLength": 1 },
+        "counts": {
+          "type": "object",
+          "additionalProperties": { "type": "integer", "minimum": 0 }
+        },
+        "split_counts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "source_commits": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "notes": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    }
+  }
+}

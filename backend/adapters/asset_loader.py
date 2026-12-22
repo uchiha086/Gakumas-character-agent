@@ -11,7 +11,12 @@ import yaml
 
 from backend.engine.shared.config import GatesConfig, PipelineConfig, RuntimeConfig
 from backend.engine.shared.errors import CharacterNotFoundError, ConfigValidationError
-from backend.engine.shared.models import CharacterCard, CharacterState, Lorebook
+from backend.engine.shared.models import (
+    CanonEpisodesPack,
+    CharacterCard,
+    CharacterState,
+    Lorebook,
+)
 
 
 def load_dotenv_file(root: Path) -> Path | None:
@@ -58,6 +63,7 @@ class FileSystemAssetProvider:
         self._prompts: dict[str, str] = self._load_prompts()
         self._cards: dict[str, CharacterCard] = {}
         self._lorebooks: dict[str, Lorebook] = {}
+        self._canon_episodes: dict[str, CanonEpisodesPack] = {}
         self._initial_states: dict[str, CharacterState] = {}
         self._load_characters()
 
@@ -88,6 +94,7 @@ class FileSystemAssetProvider:
         chars_dir = self.root / "characters"
         cards: dict[str, CharacterCard] = {}
         lores: dict[str, Lorebook] = {}
+        canon_packs: dict[str, CanonEpisodesPack] = {}
         states: dict[str, CharacterState] = {}
         if chars_dir.exists():
             for entry in sorted(chars_dir.iterdir()):
@@ -100,12 +107,19 @@ class FileSystemAssetProvider:
                     continue
                 card = CharacterCard.model_validate(_load_json(card_path))
                 lore = Lorebook.model_validate(_load_json(lore_path))
+                canon_path = entry / "canon_episodes.json"
+                if canon_path.exists():
+                    canon_pack = CanonEpisodesPack.model_validate(_load_json(canon_path))
+                else:
+                    canon_pack = CanonEpisodesPack(character_id=card.id)
                 init_state = CharacterState.model_validate(_load_json(state_path))
                 cards[card.id] = card
                 lores[card.id] = lore
+                canon_packs[card.id] = canon_pack
                 states[card.id] = init_state
         self._cards = cards
         self._lorebooks = lores
+        self._canon_episodes = canon_packs
         self._initial_states = states
 
     def get_config(self) -> RuntimeConfig:
@@ -125,6 +139,12 @@ class FileSystemAssetProvider:
         if lore is None:
             raise CharacterNotFoundError(f"Lorebook for '{character_id}' not found.")
         return lore
+
+    def get_canon_episodes(self, character_id: str) -> CanonEpisodesPack:
+        pack = self._canon_episodes.get(character_id)
+        if pack is None:
+            return CanonEpisodesPack(character_id=character_id)
+        return pack
 
     def get_initial_state(self, character_id: str, session_id: str) -> CharacterState:
         template = self._initial_states.get(character_id)

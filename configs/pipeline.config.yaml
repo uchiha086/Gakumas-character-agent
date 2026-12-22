@@ -139,6 +139,13 @@ context_budget:
       relevance_rrf: 0.60
       recency: 0.20
       importance: 0.20
+  canon_story_rag:
+    enabled: true
+    top_k: 2
+    min_semantic_similarity: 0.60        # 角色只读原作剧情记忆：纯余弦准入防闲聊误注入（P4实测闲聊最高0.5561）
+    lexical_min_cosine_floor: 0.53       # jieba 词法命中时放宽的语义下限（P4实测词法闲聊最高0.5190）
+    rrf_k: 60
+    respect_stage_gates: true
 
 # Layer 3: 核心双通道（fast_path / deep_inline）+ 可选 slimmed deep_tool
 agent_loop:
