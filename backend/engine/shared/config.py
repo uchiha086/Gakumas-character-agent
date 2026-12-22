@@ -208,6 +208,10 @@ class VoiceGuidanceConfig(BaseModel):
     rewrite_max_tokens: int = Field(default=160, ge=64, le=600)
     rewrite_timeout_seconds: float = Field(default=12.0, gt=0.0)
     skip_rewrite_under_chars: int = Field(default=0, ge=0)
+    opener_window: int = Field(default=12, ge=2, le=40)
+    opener_min_count: int = Field(default=2, ge=1, le=10)
+    opener_excess_factor: float = Field(default=2.5, ge=1.0, le=20.0)
+    opener_excess_margin: float = Field(default=0.12, ge=0.0, le=1.0)
 
 
 class GroupChatConfig(BaseModel):

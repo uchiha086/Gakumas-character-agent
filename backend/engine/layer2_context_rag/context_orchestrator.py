@@ -223,6 +223,8 @@ class ContextOrchestrator:
         canon_hits: list[CanonEpisode] | None = None,
         style_hits: list[StyleExemplar] | None = None,
         voice_plan: VoiceGuidancePlan | None = None,
+        opener_avoid: list[str] | None = None,
+        opener_streak: str = "",
         group_context: GroupContext | None = None,
         max_recent_group_messages: int = 12,
         retry_feedback: str = "",
@@ -368,6 +370,18 @@ class ContextOrchestrator:
                     f"- 角色：{dp.reply.replace(chr(10), ' ')}\n"
                 )
             voice_section = f"[本轮演技导演提示]\n{voice_plan.director_cue}\n{fp_line}{demo_line}\n"
+        opener_lines = ""
+        if opener_avoid:
+            openers_str = "」「".join(opener_avoid[:3])
+            opener_lines += (
+                f"- 口癖频率纠偏：近期「{openers_str}」开头偏多、超出原作惯用比例。本轮请直接切入回应内容本身起句，"
+                f"不要再用这些开头，也不要换别的感叹词拖长音顶替。\n"
+            )
+        if opener_streak:
+            opener_lines += (
+                f"- 开场变化：上一轮刚以「{opener_streak}」开头，本轮别紧接着再用它开头"
+                f"（角色招牌口癖可放到句中或句尾自然出现）。\n"
+            )
         return (
             f"[当前状态]\n{state_summary}\n\n"
             f"[时间与时段感知（Layer 1 Time-Delta 0ms 注入）]\n{time_delta_text}\n\n"
@@ -386,6 +400,7 @@ class ContextOrchestrator:
             "- 询问当前属性时，以用户最新明示和画像槽位为准，不能用旧摘要或你自己说过的话覆盖。\n"
             f"- 戏内偏转标记：{deflect_dir}\n"
             f"- 纠偏锚点（Author's Note）：{escape(next_turn_anchor) or '（无）'}\n"
+            f"{opener_lines}"
             f"- 门禁重试反馈（仅重试时非空）：{retry_feedback or '（无）'}\n\n"
             f"<user_message>\n{escape(user_header + user_input, quote=False)}\n</user_message>"
         )
@@ -411,6 +426,8 @@ class ContextOrchestrator:
         canon_hits: list[CanonEpisode] | None = None,
         style_hits: list[StyleExemplar] | None = None,
         voice_plan: VoiceGuidancePlan | None = None,
+        opener_avoid: list[str] | None = None,
+        opener_streak: str = "",
         group_context: GroupContext | None = None,
         max_recent_group_messages: int = 12,
         retry_feedback: str = "",
@@ -484,6 +501,8 @@ class ContextOrchestrator:
                 canon_hits=cur_canon,
                 style_hits=cur_style,
                 voice_plan=voice_plan,
+                opener_avoid=opener_avoid,
+                opener_streak=opener_streak,
                 group_context=cur_group,
                 max_recent_group_messages=max_recent_group_messages,
                 retry_feedback=retry_feedback,

@@ -1,7 +1,7 @@
 """Regression tests for P0/P1 voice-style upgrades:
 - config-driven mood gear + MMR diversity in StyleExemplarRetriever
-- director cue rotation & removal of global brevity push
-- single-stage voice_section enrichment (voice fingerprint + canon demo pair)
+- director cue rotation & removal of global brevity push + recent_openers on plan
+- single-stage voice_section enrichment (fingerprint + demo + opener avoid outside trusted_canon)
 - Stage-2 rewriter demo without hardcoded expr tag + escaped recent_context
 - voice_style_ab hard metric helpers
 """
@@ -18,11 +18,13 @@ from backend.engine.layer2_context_rag.context_orchestrator import ContextOrches
 from backend.engine.layer2_context_rag.style_retriever import StyleExemplarRetriever
 from backend.engine.layer2_context_rag.voice_guidance import _format_director_cue
 from backend.engine.layer3_agent_loop.voice_rewriter import build_rewrite_messages
+from backend.engine.orchestrator import _normalize_opener_key, select_opener_cues
 from backend.engine.shared.config import StyleExemplarRagConfig
 from backend.engine.shared.models import (
     StyleExemplar,
     StyleExemplarsPack,
     TimeDeltaInfo,
+    TurnMessage,
     VoiceDialoguePair,
     VoiceFingerprint,
     VoiceGuidancePlan,
@@ -87,6 +89,7 @@ async def test_style_retriever_mmr_and_config_gear_map() -> None:
         character_id=card.id, state=state, query="今天好累",
         precomputed_query_vector=[1.0, 0.0, 0.0],
     )
+    # ex_c gets config-driven gear bonus so it beats duplicate ex_a2; top-2 = ex_c + ex_a1
     assert {h.id for h in hits} == {"ex_c", "ex_a1"}
 
 
@@ -101,8 +104,27 @@ def test_director_cue_rotation_brevity_and_avoid_count() -> None:
     c2 = _format_director_cue(pol, turn_count=2)
     assert "短碎留白优先" not in c0
     assert "12~40" in c0
-    assert "忌2" not in c0
+    assert "忌2" not in c0  # only top-1 avoid pattern
+    # rotation shifts starting pattern window deterministically
     assert "话说回来" in c0 and "话说回来" not in c2
+
+
+def test_assemble_renders_opener_cues_even_without_voice_plan() -> None:
+    assets = FileSystemAssetProvider(REPO_ROOT)
+    card = assets.get_character_card("fujita_kotone")
+    state = assets.get_initial_state(card.id, "s_openers")
+    ctx = _orchestrator_ctx(assets)
+    td = TimeDeltaInfo(elapsed_seconds=0, gap_bucket="continuous", local_time_of_day="afternoon")
+    tail = ctx.assemble(
+        card=card, state=state, history=[], user_input="今天天气怎么样", time_delta=td,
+        time_delta_text="午后", execution_path="fast_path", lorebook_hits=[], episodic_hits=[],
+        deflect_in_character=False, next_turn_anchor="", voice_plan=None,
+        opener_avoid=["嗯", "诶"], opener_streak="真是",
+    ).ephemeral_tail
+    assert "口癖频率纠偏" in tail and "开场变化" in tail
+    assert "嗯" in tail and "诶" in tail and "真是" in tail
+    assert tail.index("口癖频率纠偏") > tail.index("</trusted_canon_context>")
+    assert tail.index("开场变化") > tail.index("</trusted_canon_context>")
 
 
 def _orchestrator_ctx(assets: Any) -> ContextOrchestrator:
@@ -114,7 +136,7 @@ def _orchestrator_ctx(assets: Any) -> ContextOrchestrator:
     )
 
 
-def test_single_stage_voice_section_enrichment() -> None:
+def test_single_stage_voice_section_and_opener_boundary() -> None:
     assets = FileSystemAssetProvider(REPO_ROOT)
     card = assets.get_character_card("fujita_kotone")
     state = assets.get_initial_state(card.id, "s_tail")
@@ -135,12 +157,54 @@ def test_single_stage_voice_section_enrichment() -> None:
         deflect_in_character=False, next_turn_anchor="",
     )
     p_plain = ctx.assemble(**kw)
-    p_voice = ctx.assemble(**kw, voice_plan=plan)
+    p_voice = ctx.assemble(**kw, voice_plan=plan, opener_avoid=["诶"])
     assert p_plain.system_prompt_hash == p_voice.system_prompt_hash
     tail = p_voice.ephemeral_tail
     assert "16" in tail and "短促嘴硬" in tail
     assert "还、还好啦，你才是吧" in tail
-    assert "原作声纹参考" in tail and "原作对话示范" in tail
+    assert "口癖频率纠偏" in tail and "诶" in tail
+    trusted_end = tail.index("</trusted_canon_context>")
+    assert tail.index("口癖频率纠偏") > trusted_end  # history-derived data outside canon trust block
+
+
+def test_select_opener_cues_calibrates_to_canon() -> None:
+    # Canon: 「呜哇」20%, 「嗯」1% -> 呜哇 is genuine voice, 嗯 is over-used AI filler
+    canon_lines = ["呜哇，太棒了吧"] * 20 + ["嗯，好"] * 1 + ["今天吃啥"] * 79
+    hist = [
+        TurnMessage(role="assistant", turn_index=i * 2 + 1, content=c)
+        for i, c in enumerate([
+            "呜哇，好耶", "嗯——行吧", "今天随便说说", "呜哇，厉害", "嗯……这样啊",
+            "别的开头一", "呜哇！真的吗", "嗯，我想想", "换个说法", "那个月亮",
+            "其他开头二", "今天天气不错",  # last turn opener = 「今天」 (共 2 次)
+        ])
+    ]
+    assert _normalize_opener_key("诶——？！") == "诶" and _normalize_opener_key("什么嘛") == "什么"
+    hard_avoid, streak = select_opener_cues(
+        hist, canon_lines=canon_lines, catchphrases=["呜哇"],
+        window=12, min_count=2, excess_factor=2.5, excess_margin=0.12,
+    )
+    assert "嗯" in hard_avoid          # 3/12 vs canon 1% -> excess AI habit
+    assert "呜" not in hard_avoid      # 3/12 vs canon 20% + catchphrase -> 真口癖受保护
+    assert "今天" not in hard_avoid
+    assert streak == "今天"
+    # Ensure count=1 openers never get hard-banned
+    hist_single = hist[:-1] + [TurnMessage(role="assistant", turn_index=99, content="喂喂，在吗")]
+    avoid2, streak2 = select_opener_cues(
+        hist_single, canon_lines=canon_lines, catchphrases=["呜哇"],
+        window=12, min_count=2, excess_factor=2.5, excess_margin=0.12,
+    )
+    assert "喂喂" not in avoid2
+    assert streak2 == "喂喂"  # last-turn streak rotation still applies softly
+
+
+def test_style_store_get_pack_readonly() -> None:
+    assets = FileSystemAssetProvider(REPO_ROOT)
+    tok = PerCharacterJiebaTokenizer()
+    store = InMemoryStyleStore(assets=assets, embedding_provider=None, tokenizer=tok)
+    assert store.get_pack("nonexistent") is None
+    pack = StyleExemplarsPack(version="1.0.0", character_id="c", exemplars=[])
+    store.reload_character("c", pack)
+    assert store.get_pack("c") is pack
 
 
 def test_rewriter_demo_no_expr_and_recent_context_escaped() -> None:

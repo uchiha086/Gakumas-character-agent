@@ -189,6 +189,10 @@ context_budget:
     rewrite_max_tokens: 160
     rewrite_timeout_seconds: 12.0
     skip_rewrite_under_chars: 0
+    opener_window: 12                  # 开场口癖统计窗口（最近 N 轮助手发言）
+    opener_min_count: 2                # 最少出现次数，单次开头绝不进硬回避
+    opener_excess_factor: 2.5          # 会话占比 ≥ 原作占比 * factor 且满足 margin 才算超额 AI 口癖
+    opener_excess_margin: 0.12
 
 # P4.5: 多人群聊回复意愿门控与防刷屏冷却（仅 mode="group" 生效）
 group_chat:

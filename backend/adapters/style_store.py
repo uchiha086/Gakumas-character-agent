@@ -81,6 +81,9 @@ class InMemoryStyleStore:
         self._vectors.pop(character_id, None)
         self._doc_tokens.pop(character_id, None)
 
+    def get_pack(self, character_id: str) -> StyleExemplarsPack | None:
+        return self._packs.get(character_id)
+
     def reload_all(self) -> None:
         self._packs.clear()
         self._items.clear()

@@ -91,6 +91,84 @@ def _split_expr_and_body(line: str, default_expr: str = "neutral") -> tuple[str,
     return default_expr, line.strip()
 
 
+_INTERJECTION_LEADS = frozenset("嗯诶哦啊唉呜呃哼唔")
+_OPENER_STRIP_PUNCT = " \t\r\n，。、…—～「」『』（）()~!！?？:：·-"
+
+
+def _normalize_opener_key(body: str) -> str:
+    s = body.lstrip(_OPENER_STRIP_PUNCT)
+    if not s:
+        return ""
+    if s[0] in _INTERJECTION_LEADS:
+        return s[0]
+    chars = [ch for ch in s if ch.isalnum()][:2]
+    return "".join(chars) if chars else s[:1]
+
+
+def select_opener_cues(
+    history: list[Any],
+    *,
+    canon_lines: list[str],
+    catchphrases: list[str],
+    window: int = 12,
+    min_count: int = 2,
+    excess_factor: float = 2.5,
+    excess_margin: float = 0.12,
+) -> tuple[list[str], str]:
+    """Canon-calibrated opener control.
+
+    Returns (hard_avoid, streak_word):
+    - hard_avoid: openers occurring >= min_count AND over-represented vs canon baseline,
+      never including character catchphrases.
+    - streak_word: last assistant turn's opener (soft 1-turn rotation, preserves catchphrase).
+    """
+    counts: dict[str, int] = {}
+    recency: dict[str, int] = {}
+    last_key = ""
+    scanned = 0
+    for idx, m in enumerate(reversed(history)):
+        if m.role != "assistant" or getattr(m, "aborted", False):
+            continue
+        scanned += 1
+        if scanned > window:
+            break
+        _, body = _split_expr_and_body(m.content)
+        key = _normalize_opener_key(body)
+        if not key:
+            continue
+        if not last_key:
+            last_key = key
+        counts[key] = counts.get(key, 0) + 1
+        if key not in recency:
+            recency[key] = idx
+    total = sum(counts.values())
+    canon_counts: dict[str, int] = {}
+    canon_total = 0
+    for line in canon_lines:
+        ck = _normalize_opener_key(line)
+        if ck:
+            canon_counts[ck] = canon_counts.get(ck, 0) + 1
+            canon_total += 1
+    protected = {_normalize_opener_key(p) for p in catchphrases if _normalize_opener_key(p)}
+
+    hard: list[str] = []
+    if total > 0:
+        ranked: list[tuple[float, str]] = []
+        for k, c in counts.items():
+            if c < min_count or k in protected:
+                continue
+            s_share = c / total
+            canon_share = (canon_counts.get(k, 0) / canon_total) if canon_total else 0.0
+            threshold = max(canon_share * excess_factor, canon_share + excess_margin)
+            if s_share >= threshold:
+                ranked.append((s_share - canon_share, k))
+        ranked.sort(key=lambda item: (-item[0], recency.get(item[1], 0)))
+        hard = [k for _, k in ranked[:3]]
+
+    streak = last_key if (last_key and last_key not in hard) else ""
+    return hard, streak
+
+
 class TurnOrchestrator:
     """Character-agnostic vertical slice orchestrator (Phase 1A)."""
 
@@ -585,6 +663,17 @@ class TurnOrchestrator:
                            else vg_cfg.style_rewrite_enabled)
         do_two_stage = (voice_plan is not None and rewrite_enabled and not phatic
                         and search_status == "not_requested")
+        canon_lines: list[str] = []
+        if self._style_store is not None:
+            spack = self._style_store.get_pack(card.id)
+            if spack is not None:
+                canon_lines = [ex.zh_exemplar for ex in spack.exemplars if ex.enabled]
+        opener_avoid, opener_streak = select_opener_cues(
+            history, canon_lines=canon_lines, catchphrases=card.speech_style.catchphrases,
+            window=vg_cfg.opener_window, min_count=vg_cfg.opener_min_count,
+            excess_factor=vg_cfg.opener_excess_factor, excess_margin=vg_cfg.opener_excess_margin,
+        )
+
         def assemble(feedback: str = "") -> AssembledPrompt:
             return self._context.assemble(
                 card=card, state=working_state, history=history, user_input=pre_res.sanitized_input,
@@ -598,6 +687,7 @@ class TurnOrchestrator:
                 deflect_in_character=pre_res.deflect_in_character or route.intent == "meta_attack",
                 next_turn_anchor=active_anchor, profile_slots=profile_slots, milestones=milestones,
                 retry_feedback=feedback, observations=observations, now=current_time,
+                opener_avoid=opener_avoid, opener_streak=opener_streak,
             )
 
         assembled = assemble()
