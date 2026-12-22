@@ -233,8 +233,9 @@ async def test_twenty_praises_and_severe_offense() -> None:
                     affection_delta=9 if i < 20 else -20)),
             )
             current = await store.get_state("praise")
-            assert current.affection <= 46 and current.relationship_stage == "friend"
+            assert current.affection <= 60 and current.relationship_stage == "friend"
             if i in (0, 1, 19, 20):
-                assert current.affection == {0: 43, 1: 43, 19: 46, 20: 36}[i]
+                # 1-min spacing > 30s cooldown: hourly cap 20 reached after 6 praises (+3*5+2=60).
+                assert current.affection == {0: 43, 1: 46, 19: 60, 20: 50}[i]
     finally:
         await store.close()

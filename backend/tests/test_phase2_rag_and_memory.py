@@ -197,7 +197,7 @@ async def test_post_turn_analyzer_governance_dedup_flags_ttl_and_consolidation()
                 ],
                 state_proposal=StateProposal(affection_delta=2.0),
             ),
-            now=datetime(2026, 12, 22, 0, 1, tzinfo=UTC),  # within 120s cooldown!
+            now=datetime(2026, 12, 22, 0, 0, 20, tzinfo=UTC),  # within 30s cooldown!
         )
         assert res2["profile_updates"][0]["supersedes"] == "冰美式"
         assert len(res2["deduped_memories"]) == 1  # ramen memory merged, not duplicated

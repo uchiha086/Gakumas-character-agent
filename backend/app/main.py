@@ -208,7 +208,6 @@ def create_app(
     from backend.adapters.sqlite_store import SQLiteSessionStore
     from backend.adapters.style_store import InMemoryStyleStore
     from backend.adapters.voice_model_store import InMemoryVoiceModelStore
-    from backend.adapters.web_search import PublicSearch
 
     load_dotenv_file(root)
     normalize_no_proxy_env()
@@ -267,6 +266,20 @@ def create_app(
         else (False if llm_client is not None else None)
     )
 
+    resolved_web_search = web_search
+    if resolved_web_search is None and llm_client is None:
+        from backend.adapters.web_search import ApiSearchProvider, PublicSearch
+
+        if cfg.pipeline.web_search.provider == "api":
+            fallback = (
+                PublicSearch(cfg.pipeline.web_search.timeout_seconds)
+                if cfg.pipeline.web_search.fallback_to_public
+                else None
+            )
+            resolved_web_search = ApiSearchProvider(cfg.pipeline.web_search, fallback=fallback)
+        else:
+            resolved_web_search = PublicSearch(cfg.pipeline.web_search.timeout_seconds)
+
     orchestrator = TurnOrchestrator(
         assets=assets,
         store=store,
@@ -277,7 +290,7 @@ def create_app(
         style_store=style_store,
         voice_store=voice_store,
         style_rewrite_override=rewrite_override,
-        web_search=web_search if web_search is not None else (PublicSearch() if llm_client is None else None),
+        web_search=resolved_web_search,
     )
 
     @asynccontextmanager
@@ -297,6 +310,8 @@ def create_app(
             yield
         finally:
             await orchestrator.shutdown()
+            if web_search is None and resolved_web_search is not None and hasattr(resolved_web_search, "aclose"):
+                await resolved_web_search.aclose()
             await store.close()
             if llm_client is None and isinstance(resolved_llm, DeepSeekLLMClient):
                 await resolved_llm.close()
@@ -490,6 +505,16 @@ def create_app(
 
     @app.post("/api/sessions/{session_id}/rollback")
     async def rollback(session_id: str, req: RollbackRequest) -> dict[str, Any]:
+        # Group mode (experimental): shared timeline rollback may only undo the last turn.
+        recent_traces = await store.get_traces(session_id, limit=5)
+        group_active = any(t.group_context and t.group_context.mode == "group" for t in recent_traces)
+        if group_active:
+            st = await store.get_state(session_id)
+            if req.target_turn < st.turn_count - 1:
+                raise HTTPException(
+                    409,
+                    detail="群聊实验模式回滚会影响回滚点后所有群友与共享好感，仅允许回滚最后 1 轮。",
+                )
         try:
             state = await orchestrator.rollback_session(session_id, req.target_turn)
         except ValueError as exc:

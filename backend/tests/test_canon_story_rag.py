@@ -128,11 +128,23 @@ async def test_canon_retriever_stage_flag_and_zero_fp() -> None:
     )
 
     stranger = CharacterState(character_id=cid, session_id="s1", relationship_stage="stranger")
-    # 1. Stage-gated episode blocked at stranger
+    # 1. Default knowledge_stage_gate_enabled=False unlocks public stage-gated knowledge at stranger
     hits_s, _ = await retriever.retrieve_with_metrics(
         character_id=cid, state=stranger, query="上次妹妹说想当偶像你挺担心的吧？"
     )
-    assert hits_s == []
+    assert [h.id for h in hits_s] == ["ep_sister_idol"]
+
+    # 1b. Explicit knowledge_stage_gate_enabled=True restores stage gating
+    gated_cfg = cfg.pipeline.context_budget.canon_story_rag.model_copy(
+        update={"knowledge_stage_gate_enabled": True}
+    )
+    gated = CanonStoryRetriever(
+        config=gated_cfg, canon_store=store, embedding_provider=embedder
+    )
+    hits_gated, _ = await gated.retrieve_with_metrics(
+        character_id=cid, state=stranger, query="上次妹妹说想当偶像你挺担心的吧？"
+    )
+    assert hits_gated == []
 
     # 2. Unlocked at friend stage
     friend = CharacterState(character_id=cid, session_id="s1", relationship_stage="friend")

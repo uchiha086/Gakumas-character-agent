@@ -97,15 +97,28 @@ class PostTurnJobRunner:
                     "state_gate": None,
                     "ooc_review": {},
                 }
+            await self._store.save_state_checkpoint(session_id, turn_index)
             self._queue.publish_event(session_id, "async_post_done", payload)
             return payload
 
         async def _job() -> None:
-            if self._mem is not None:
+            # apply_analysis manages its own tight memory_turn batch; skipped paths still
+            # run TTL maintenance writes and need journal tags for undo/rollback.
+            skips_llm = (
+                skipped_low_info
+                or skip_untrusted
+                or self._post_analyzer is None
+                or speaker_id == "anonymous:"
+            )
+            if skips_llm and self._mem is not None:
                 async with self._mem.memory_turn(session_id, turn_index):
                     await _analyze()
             else:
                 await _analyze()
+            if is_group:
+                # Group rooms keep rolling summary/window untouched; tail uses DB recent public messages.
+                await self._store.save_state_checkpoint(session_id, turn_index)
+                return
             cfg = self._get_config()
             # Check Block Eviction (LLM call happens outside any DB lock!)
             cur_state = await self._store.get_state(session_id)
@@ -165,6 +178,7 @@ class PostTurnJobRunner:
                     "active_window_start_turn": new_start,
                 },
             )
+            await self._store.save_state_checkpoint(session_id, turn_index)
             self._queue.publish_event(
                 session_id,
                 "eviction_done",

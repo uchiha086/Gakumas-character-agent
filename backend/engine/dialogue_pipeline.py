@@ -58,6 +58,7 @@ class DialogueStageOutcome:
     inner_thought: str = ""
     aborted: bool = False
     discard_turn: bool = False
+    stream_error: str = ""
     used_fallback: bool = False
     used_moderation_fallback: bool = False
     attempt: int = 0
@@ -224,6 +225,26 @@ async def run_dialogue_stage(
                 visible_ttft_ms = max(1, int((time.perf_counter() - t_start) * 1000))
                 yield StreamEvent(event="token", data={"delta": final_body})
                 break
+            except Exception as exc:
+                # Non-moderation upstream failure: after flush keep exactly what user saw, mark aborted;
+                # before flush discard cleanly and surface explicit error event upstream.
+                inner_thought = gate.result.thought or inner_thought
+                if gate.result.flushed_any:
+                    aborted = True
+                    final_body = gate.result.flushed_body
+                    final_expr = gate.result.expr_parsed or final_expr
+                    violations.append(f"stream_error:{type(exc).__name__}")
+                    last_gate_metrics = StreamingGateMetrics(
+                        thought_chars=len(gate.result.thought),
+                        expr_parsed=gate.result.expr_parsed,
+                        expr_fallback_used=gate.result.expr_fallback_used,
+                        buffered_body_chars=gate.result.buffered_body_chars,
+                        flushed_clean=False,
+                    )
+                    break
+                outcome.discard_turn = True
+                outcome.stream_error = f"{type(exc).__name__}: {str(exc)[:180]}"
+                return
 
             if disconnected is not None and disconnected.is_set():
                 aborted = True

@@ -96,6 +96,26 @@ class MemoryStoreProtocol(Protocol):
 
     async def upsert_profile_slot(self, slot: UserProfileSlot) -> UserProfileSlot: ...
 
+    async def evict_lowest_profile_slot(
+        self,
+        character_id: str,
+        session_id: str,
+        *,
+        speaker_id: str = "default",
+        pinned_keys: list[str] | None = None,
+        source_turn: int = 0,
+    ) -> dict[str, Any] | None: ...
+
+    async def mark_episodic_superseded(
+        self,
+        character_id: str,
+        session_id: str,
+        old_ids: list[str],
+        superseded_by_id: str,
+        *,
+        speaker_id: str | None = None,
+    ) -> int: ...
+
     async def list_profile_slots(
         self, character_id: str, session_id: str, *, speaker_id: str | None = None
     ) -> list[UserProfileSlot]: ...
@@ -280,7 +300,21 @@ class SessionStoreProtocol(Protocol):
 
     async def get_state(self, session_id: str) -> CharacterState: ...
 
-    async def update_state_columns(self, session_id: str, fields: dict[str, Any]) -> CharacterState: ...
+    async def update_state_columns(
+        self,
+        session_id: str,
+        fields: dict[str, Any],
+        *,
+        expected_min_source_turn: int | None = None,
+    ) -> CharacterState: ...
+
+    async def save_state_checkpoint(self, session_id: str, turn_index: int) -> None: ...
+
+    async def get_recent_messages(self, session_id: str, limit: int = 20) -> list[TurnMessage]: ...
+
+    async def increment_metric(self, key: str, delta: int = 1) -> int: ...
+
+    async def get_metric(self, key: str) -> int: ...
 
     async def get_messages(
         self, session_id: str, *, from_turn: int = 0

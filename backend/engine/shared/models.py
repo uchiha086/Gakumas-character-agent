@@ -328,6 +328,7 @@ class CharacterState(BaseModel):
     custom_flags: dict[str, Any] = Field(default_factory=dict)
     last_interaction_at: datetime | None = None
     affection_gate_meta: AffectionGateMeta = Field(default_factory=AffectionGateMeta)
+    state_source_turn: int = 0
     updated_at: datetime | None = None
 
 
@@ -356,7 +357,7 @@ EpisodicCategory = Literal[
     "user_profile", "shared_event", "promise", "preference", "emotional_milestone"
 ]
 EpisodicSource = Literal["user_fact", "mutual_promise"]
-EpisodicStatus = Literal["active", "consolidated", "expired", "forgotten"]
+EpisodicStatus = Literal["active", "consolidated", "expired", "forgotten", "superseded"]
 
 
 class UserProfileSlot(BaseModel):
@@ -370,6 +371,10 @@ class UserProfileSlot(BaseModel):
     updated_at: datetime = Field(default_factory=utc_now)
     source_turn: int = 0
     supersedes: str | None = None
+    importance: float = 0.5
+    canonical_key: str | None = None
+    updated_source_turn: int = 0
+    pinned: bool = False
 
 
 class Milestone(BaseModel):
@@ -401,6 +406,8 @@ class EpisodicMemory(BaseModel):
     status: EpisodicStatus = "active"
     ttl_days: int | None = None
     consolidated_into_id: str | None = None
+    superseded_by_id: str | None = None
+    source_turn: int = 0
     created_at: datetime = Field(default_factory=utc_now)
     last_accessed_at: datetime = Field(default_factory=utc_now)
 
@@ -440,6 +447,8 @@ class ProfileSlotUpdateProposal(BaseModel):
     value: str
     confidence: float = 0.8
     supersedes: str | None = None
+    importance: float = 0.5
+    pinned: bool = False
 
 
 class MilestoneProposal(BaseModel):
@@ -451,6 +460,7 @@ class MilestoneProposal(BaseModel):
 class EpisodicMemoryProposal(BaseModel):
     evidence: str = ""
     content: str
+    supersedes: str | None = None
     category: EpisodicCategory = "shared_event"
     source: EpisodicSource = "user_fact"
     event_date: str | None = None
@@ -551,7 +561,8 @@ class LatencyMetrics(BaseModel):
     visible_ttft_ms: int = 0
     ttft_breakdown: dict[str, int] = Field(default_factory=dict)
     prompt_token_breakdown: dict[str, int] = Field(default_factory=dict)
-
+    search_latency_ms: int = 0
+    search_turn_ttft_ms: int = 0
 
 class ToolCall(BaseModel):
     name: str
@@ -577,6 +588,7 @@ class TurnTrace(BaseModel):
     audience_cue: str = ""
     director_cue: str = ""
     search_status: str = "not_requested"
+    search_query_sent: str = ""
     search_sources: list[SearchHit] = Field(default_factory=list)
     memory_journal: bool = False
     trace_id: str

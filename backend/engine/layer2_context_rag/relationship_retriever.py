@@ -155,7 +155,12 @@ def matched_signature_phrase(
     return best_raw
 
 
-def _is_eligible(entry: RelationshipEntry, state: CharacterState, respect_stage_gates: bool) -> bool:
+def _is_eligible(
+    entry: RelationshipEntry,
+    state: CharacterState,
+    respect_stage_gates: bool,
+    respect_flag_gates: bool = True,
+) -> bool:
     if not entry.enabled:
         return False
     if respect_stage_gates:
@@ -163,8 +168,10 @@ def _is_eligible(entry: RelationshipEntry, state: CharacterState, respect_stage_
         req_rank = _STAGE_RANK.get(entry.min_relationship_stage, 0)
         if current_stage_rank < req_rank:
             return False
-        if any(not bool(state.custom_flags.get(flag)) for flag in entry.required_flags):
-            return False
+    if respect_flag_gates and any(
+        not bool(state.custom_flags.get(flag)) for flag in entry.required_flags
+    ):
+        return False
     return True
 
 
@@ -195,7 +202,7 @@ class RelationshipRetriever:
         haystack = _normalize_text(query, case_sensitive=self._config.case_sensitive)
         hits: list[tuple[int, int, str, RelationshipEntry]] = []
         for entry in pack.entries:
-            if not _is_eligible(entry, state, self._config.respect_stage_gates):
+            if not _is_eligible(entry, state, self._config.respect_stage_gates and self._config.knowledge_stage_gate_enabled, self._config.respect_flag_gates):
                 continue
             best_len = 0
             for term in _candidate_terms(entry):
@@ -230,7 +237,7 @@ class RelationshipRetriever:
 
         fuzzy: list[tuple[int, str, RelationshipEntry]] = []
         for entry in pack.entries:
-            if entry.id in exact_ids or not _is_eligible(entry, state, self._config.respect_stage_gates):
+            if entry.id in exact_ids or not _is_eligible(entry, state, self._config.respect_stage_gates and self._config.knowledge_stage_gate_enabled, self._config.respect_flag_gates):
                 continue
             surname = _extract_surname(entry.target_name)
             if not surname or surname in covered_surnames:

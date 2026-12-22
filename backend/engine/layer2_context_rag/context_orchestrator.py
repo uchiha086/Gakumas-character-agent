@@ -333,13 +333,8 @@ class ContextOrchestrator:
             spk = group_context.speaker_name or "群友"
             rpl = f"（回复对象：{group_context.reply_to_speaker}）" if group_context.reply_to_speaker else ""
             user_header = f"发言人：{spk}{rpl}\n"
-        # Keep a historical correction in storage for rollback but never surface
-        # a superseded statement on its own as the user's present preference.
-        revised = [(s.supersedes, s.value) for s in profile_slots or [] if s.supersedes]
-        visible_hits = [m for m in episodic_hits if not any(
-            old and old in m.content and new not in m.content for old, new in revised
-        )]
-        mem_block = "\n".join(self._format_episodic_line(m, current) for m in visible_hits) or "（无）"
+        # Superseded/inactive memories are filtered in storage before top_k truncation.
+        mem_block = "\n".join(self._format_episodic_line(m, current) for m in episodic_hits) or "（无）"
         deflect_dir = (
             "true（只用一两句戏内口语调侃，直接拉回日常，不提对方要求的术语，不解释规则）"
             if deflect_in_character
@@ -406,7 +401,7 @@ class ContextOrchestrator:
             f"{style_block}"
             f"<untrusted_memory_data>\n{untrusted}</untrusted_memory_data>\n\n"
             "[本轮隐式引导（切勿直接念出）]\n"
-            "- 属性与近况以最新对话和画像槽位为准，不用旧摘要或自己旧台词覆盖。\n"
+            "- 属性与近况以最新对话和画像槽位为准，不用旧摘要或自己旧台词覆盖；好感是内部倾向，别挂嘴边。\n"
             f"- 戏内偏转标记：{deflect_dir}\n"
             f"- 纠偏锚点（Author's Note）：{escape(next_turn_anchor) or '（无）'}\n"
             f"{opener_lines}"
@@ -460,8 +455,7 @@ class ContextOrchestrator:
         history_groups: list[tuple[int, list[dict[str, str]]]] = []
         group_pos: dict[int, int] = {}
         for msg in history:
-            if msg.aborted:
-                continue
+            # Aborted partial replies are kept: they are what the user actually saw on screen.
             content = msg.content if msg.role == "user" else strip_thought_tags(msg.content)
             if msg.turn_index in group_pos:
                 history_groups[group_pos[msg.turn_index]][1].append({"role": msg.role, "content": content})
@@ -669,12 +663,10 @@ class ContextOrchestrator:
         evicted_range: str,
         current_date: str,
     ) -> list[dict[str, str]]:
-        speakers = {m.speaker_id for m in evicted_messages if m.role == "user"}
-        multi_speaker = len(speakers - {"default", ""}) >= 1 and len(speakers) > 1
         lines = [
             (
                 f"[Turn {m.turn_index}] "
-                f"{'用户(' + m.speaker_id + ')' if multi_speaker and m.role == 'user' else ('用户' if m.role == 'user' else card.name)}"
+                f"{'用户（id=' + m.speaker_id + '）' if m.role == 'user' and m.speaker_id not in ('default', '') else ('用户' if m.role == 'user' else card.name)}"
                 f"：{strip_thought_tags(m.content)}"
             )
             for m in evicted_messages

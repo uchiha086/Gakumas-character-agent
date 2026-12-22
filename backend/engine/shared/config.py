@@ -69,7 +69,7 @@ class ModelsConfig(BaseModel):
     dialogue_generator: str = "deepseek-chat"
     critic_gate: str = "deepseek-chat"
     post_turn_analyzer: str = "deepseek-chat"
-    offline_eval_judge: str = "deepseek-reasoner"
+    offline_eval_judge: str = ""
 
 
 class EmbeddingsConfig(BaseModel):
@@ -141,6 +141,8 @@ class LorebookBudgetConfig(BaseModel):
     max_entries: int = 3
     case_sensitive: bool = False
     respect_stage_gates: bool = True
+    knowledge_stage_gate_enabled: bool = False
+    respect_flag_gates: bool = True
 
 
 class RelationshipsBudgetConfig(BaseModel):
@@ -148,11 +150,15 @@ class RelationshipsBudgetConfig(BaseModel):
     max_entries: int = Field(default=3, ge=1, le=8)
     case_sensitive: bool = False
     respect_stage_gates: bool = True
+    knowledge_stage_gate_enabled: bool = False
+    respect_flag_gates: bool = True
 
 
 class UserProfileSlotsBudgetConfig(BaseModel):
-    max_slots: int = 12
-    max_value_chars: int = 50
+    max_slots: int = Field(default=32, ge=1, le=200)
+    max_value_chars: int = Field(default=80, ge=10, le=200)
+    pinned_slot_keys: list[str] = Field(default_factory=lambda: ["user.nickname"])
+    canonical_aliases: dict[str, list[str]] = Field(default_factory=dict)
 
 
 class EpisodicRagScoringWeights(BaseModel):
@@ -187,6 +193,8 @@ class CanonStoryRagConfig(BaseModel):
     lexical_min_cosine_floor: float = Field(default=0.46, ge=0.0, le=1.0)
     rrf_k: int = Field(default=60, ge=1)
     respect_stage_gates: bool = True
+    knowledge_stage_gate_enabled: bool = False
+    respect_flag_gates: bool = True
     canon_query_intent: str = (
         r"剧情|那集|这一集|活动|台词|新曲|单曲|卡面|漫画|官方|原作|演唱会|演出|solo"
     )
@@ -298,8 +306,8 @@ class StageThresholdConfig(BaseModel):
 
 class StateTransitionGateConfig(BaseModel):
     affection_delta_clamp: list[float] = Field(default_factory=lambda: [-10.0, 3.0])
-    cooldown_seconds: float = 120.0
-    max_positive_gain_per_hour: float = 6.0
+    cooldown_seconds: float = 30.0
+    max_positive_gain_per_hour: float = 20.0
     negative_exempt_from_hourly_cap: bool = True
     stage_demotion_hysteresis_buffer: float = 8.0
     stage_thresholds: dict[str, StageThresholdConfig] = Field(
@@ -349,6 +357,17 @@ class AsyncPostProcessingConfig(BaseModel):
 
 class WebSearchConfig(BaseModel):
     enabled: bool = True
+    provider: str = "public"  # "public" | "bing_rss" (keyless) or "api" (HTTPS JSON API)
+    endpoint: str = ""
+    api_key_env: str = ""
+    api_key_header: str = "Authorization"
+    api_key_prefix: str = "Bearer "
+    http_method: str = "GET"
+    results_path: str = "results"
+    query_field: str = "q"
+    snippet_field: str = "snippet"
+    fallback_to_public: bool = True
+    external_query_max_chars: int = Field(default=60, ge=10, le=120)
     timeout_seconds: float = Field(default=5, gt=0)
     max_results: int = Field(default=3, ge=1, le=5)
     max_query_chars: int = Field(default=120, ge=1)

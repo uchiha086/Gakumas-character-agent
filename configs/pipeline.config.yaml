@@ -21,6 +21,17 @@ llm_provider:
 
 web_search:
   enabled: true
+  provider: "public"            # "public"/"bing_rss" 免Key兜底 或 "api" HTTPS JSON API
+  endpoint: ""
+  api_key_env: ""
+  api_key_header: "Authorization"
+  api_key_prefix: "Bearer "
+  http_method: "GET"
+  results_path: "results"
+  query_field: "q"
+  snippet_field: "snippet"
+  fallback_to_public: true
+  external_query_max_chars: 60  # 外发隐私关键词上限；target_fast_path_ttft_ms 仅约束非联网车道
   timeout_seconds: 5
   max_results: 3
   max_query_chars: 120
@@ -59,7 +70,7 @@ models:
   dialogue_generator: "deepseek-chat"
   critic_gate: "deepseek-chat"
   post_turn_analyzer: "deepseek-chat"      # 统一异步后处理（记忆 + 状态 + OOC 复盘）
-  offline_eval_judge: "deepseek-reasoner"  # 异构裁判消除自评偏差
+  offline_eval_judge: ""                   # 不硬编码默认裁判：须用 --judge-model / EVAL_JUDGE_MODEL 显式指定（建议跨家族），或 --no-judge
 
 # 本地 Embedding 方案（补齐 DeepSeek 无官方 Embeddings API 的缺口）
 embeddings:
@@ -139,14 +150,55 @@ context_budget:
     max_entries: 3
     case_sensitive: false
     respect_stage_gates: true
+    knowledge_stage_gate_enabled: false   # R3-1: 公开知识不按好感阶段锁
+    respect_flag_gates: true              # 私密 flag 门始终保留
   relationships:
     enabled: true
     max_entries: 3
     case_sensitive: false
     respect_stage_gates: true
+    knowledge_stage_gate_enabled: false
+    respect_flag_gates: true
   user_profile_slots:
-    max_slots: 12
-    max_value_chars: 50                  # 防存储型 Prompt 注入
+    max_slots: 32
+    max_value_chars: 80                  # 防存储型 Prompt 注入（R3 50->80）
+    pinned_slot_keys: [user.nickname]
+    canonical_aliases:
+      user.nickname: [nickname, nick, user.name, name, 称呼, 昵称]
+      user.preferred_name: [preferred_name, display_name, 希望被叫的名字]
+      user.age: [age, 年龄]
+      user.birthday: [birthday, bday, 生日]
+      user.gender: [gender, 性别]
+      user.city: [city, 居住城市, 所在城市, 城市]
+      user.hometown: [hometown, 家乡, 老家]
+      user.school: [school, 学校]
+      user.occupation: [occupation, job, 职业, 工作]
+      user.mbti: [mbti]
+      user.favorite_color: [favorite_color, fav_color, color, 喜欢的颜色]
+      user.favorite_food: [favorite_food, fav_food, food, 喜欢的食物, 最爱吃的]
+      user.disliked_food: [disliked_food, hated_food, 讨厌的食物, 忌口]
+      user.favorite_drink: [favorite_drink, fav_drink, drink, 喜欢的饮料, 爱喝的饮料]
+      user.disliked_drink: [disliked_drink, 讨厌喝的饮料, 不喝的饮料]
+      user.favorite_music: [favorite_music, fav_music, music, 喜欢的音乐]
+      user.favorite_singer: [favorite_singer, singer, 喜欢的歌手]
+      user.favorite_anime: [favorite_anime, anime, 喜欢的动画, 追番]
+      user.favorite_game: [favorite_game, game, 喜欢的游戏]
+      user.favorite_season: [favorite_season, season, 喜欢的季节]
+      user.favorite_animal: [favorite_animal, animal, 喜欢的动物]
+      user.pet: [pet, 宠物]
+      user.pet_name: [pet_name, 宠物名字]
+      user.sleep_schedule: [sleep_schedule, bedtime, 睡觉时间, 作息]
+      user.wake_time: [wake_time, 起床时间]
+      user.allergy: [allergy, allergies, 过敏, 过敏原]
+      user.height: [height, 身高]
+      user.blood_type: [blood_type, 血型]
+      user.dream: [dream, 梦想]
+      user.goal: [goal, 目标]
+      user.hobby: [hobby, 爱好, 兴趣爱好]
+      user.dislike: [dislike, 讨厌的东西]
+      user.fear: [fear, 害怕的东西]
+      user.schedule: [schedule, 日程, 安排]
+      user.bio_note: [bio, bio_note, 备注]
   milestones:
     max_pinned: 6
   episodic_rag:
@@ -172,6 +224,8 @@ context_budget:
     lexical_min_cosine_floor: 0.53       # jieba 词法命中时放宽的语义下限（P4实测词法闲聊最高0.5190）
     rrf_k: 60
     respect_stage_gates: true
+    knowledge_stage_gate_enabled: false
+    respect_flag_gates: true
     canon_query_intent: '剧情|那集|这一集|活动|台词|新曲|单曲|卡面|漫画|官方|原作|演唱会|演出|solo'
   style_exemplar_rag:
     enabled: true
@@ -250,8 +304,8 @@ agent_loop:
 # Layer 4: 确定性非对称状态转移门禁
 state_transition_gate:
   affection_delta_clamp: [-10, 3]        # 非对称限幅：正向防刷分，负向保留合理底线威慑
-  cooldown_seconds: 120
-  max_positive_gain_per_hour: 6
+  cooldown_seconds: 30
+  max_positive_gain_per_hour: 20
   negative_exempt_from_hourly_cap: true
   stage_demotion_hysteresis_buffer: 8    # 阶段降级滞回区间：好感跌破 min_affection - buffer 时才降级，防临界震荡
   stage_thresholds:

@@ -135,7 +135,7 @@ async def test_commit_turn_conditional_merge_and_stale_turn_guard() -> None:
 
 
 @pytest.mark.asyncio
-async def test_anchor_one_turn_grace_and_expiry() -> None:
+async def test_anchor_exact_target_turn_and_expiry() -> None:
     assets = FileSystemAssetProvider(REPO_ROOT)
     store = SQLiteSessionStore(":memory:")
     await store.initialize()
@@ -163,14 +163,14 @@ async def test_anchor_one_turn_grace_and_expiry() -> None:
         assert "G1锚点" in llm.recorded_messages[-1][-1]["content"]
         assert (await store.get_state("s_anchor")).next_turn_anchor == ""
 
-        # Late anchor for turn 2 written after turn 2 committed -> grace on turn 3 only.
+        # Late anchor for turn 2 after turn 2 committed -> never shown on turn 3, cleared.
         await store.update_state_columns(
             "s_anchor", {"next_turn_anchor": "迟到宽限锚点", "next_turn_anchor_for_turn": 2}
         )
         async for _ in orch.run_turn_stream(session_id="s_anchor", user_input="再问你一件正经事"):
             pass
         await orch.drain_session_jobs("s_anchor")
-        assert "迟到宽限锚点" in llm.recorded_messages[-1][-1]["content"]
+        assert "迟到宽限锚点" not in llm.recorded_messages[-1][-1]["content"]
         assert (await store.get_state("s_anchor")).next_turn_anchor == ""
 
         # Expired anchor (for_turn=2 while turn 4 is next -> past 2+1 grace) is neither shown nor left in DB.
@@ -256,14 +256,13 @@ async def test_group_public_history_summary_and_eviction() -> None:
             pass
         await orch.drain_session_jobs("room_g")
 
-        # Non-default speaker B must still see public rolling summary, and summary must include group turns.
+        # R5 group experimental mode: block eviction & rolling summary do NOT run for group rooms.
         st = await store.get_state("room_g")
-        assert st.active_window_start_turn >= 2
-        assert "群公共摘要" in st.rolling_summary
-        summary_prompts = "\n".join(llm.recorded_summaries)
-        assert "拉面" in summary_prompts
+        assert st.active_window_start_turn == 0
+        assert st.rolling_summary == ""
+        assert llm.recorded_summaries == []
 
-        # Turn by B sees speaker A's earlier public dialogue history and the rolling summary msg.
+        # Turn by B sees speaker A's earlier DB public room messages in tail group context.
         g_c = GroupContext(mode="group", speaker_id="spk_b", speaker_name="阿岚", mentioned_bot=True)
         async for _ in orch.run_turn_stream(
             session_id="room_g", user_input="阿岚还想继续聊刚说的那个话题", group_context=g_c
@@ -271,9 +270,9 @@ async def test_group_public_history_summary_and_eviction() -> None:
             pass
         await orch.drain_session_jobs("room_g")
         sent = llm.recorded_messages[-1]
-        assert any("rolling_summary" in m["content"] for m in sent if m["role"] == "system")
-        hist_text = "\n".join(m["content"] for m in sent if m["role"] in ("user", "assistant"))
-        assert "阿岚觉得公演门票买好了" in hist_text or "小满今天想吃拉面" in hist_text
+        assert not any("rolling_summary" in m["content"] for m in sent if m["role"] == "system")
+        tail_text = "\n".join(m["content"] for m in sent if m["role"] == "user")
+        assert "小满今天想吃拉面" in tail_text or "阿岚觉得公演门票买好了" in tail_text
         await orch.shutdown()
     finally:
         await store.close()

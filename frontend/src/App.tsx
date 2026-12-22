@@ -433,6 +433,17 @@ export function App() {
 
   const handleRollback = async (targetTurn: number) => {
     if (!selectedSessionId || streaming) return;
+    if (chatMode === "group") {
+      const currentTurn = state?.turn_count ?? targetTurn + 1;
+      if (targetTurn < currentTurn - 1) {
+        showToast("群聊实验模式仅允许回滚最后 1 轮（回滚会影响回滚点之后所有群友的时间线与共享好感）");
+        return;
+      }
+      const ok = window.confirm(
+        "群聊模式为 experimental：好感度与心情是房间共享氛围而非个人好感；回滚会撤销整个会话时间线并影响回滚点之后的所有群友。确认仅回滚最后 1 轮？",
+      );
+      if (!ok) return;
+    }
     const epoch = generation.current;
     try {
       await rollbackSession(selectedSessionId, targetTurn);

@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from backend.engine.dialogue_pipeline import DialogueStageOutcome, run_dialogue_stage
@@ -29,7 +31,7 @@ from backend.engine.layer2_context_rag.relationship_retriever import (
 )
 from backend.engine.layer2_context_rag.style_retriever import StyleExemplarRetriever
 from backend.engine.layer2_context_rag.voice_guidance import VoiceGuidanceEngine
-from backend.engine.layer2_context_rag.web_retriever import lookup_public
+from backend.engine.layer2_context_rag.web_retriever import build_search_query, lookup_public
 from backend.engine.layer3_agent_loop.dialogue_runner import DialogueRunner
 from backend.engine.layer4_post_gate.bubble_splitter import BubbleStream
 from backend.engine.layer4_post_gate.post_turn_analyzer import PostTurnAnalyzer
@@ -45,6 +47,7 @@ from backend.engine.shared.models import (
     CharacterState,
     EpisodicMemory,
     GroupContext,
+    GroupMessageItem,
     LatencyMetrics,
     MemorySnippet,
     Milestone,
@@ -192,6 +195,7 @@ class TurnOrchestrator:
         self.async_queue = async_queue or PerSessionAsyncQueue(
             idle_seconds=assets.get_config().pipeline.async_post_processing.idle_worker_seconds
         )
+        self.async_queue.set_failure_hook(self._record_async_failure)
         self._active_sessions: set[str] = set()
 
         cfg = assets.get_config()
@@ -497,11 +501,37 @@ class TurnOrchestrator:
             time_delta=td_info,
             embedding_top1_cosine=top1_cosine,
         )
-        history = await self._store.get_messages(
-            session_id, from_turn=working_state.active_window_start_turn
-        )
+        group_context = group_context
+        assemble_history_from = working_state.active_window_start_turn
+        if is_group:
+            # Group history comes from DB public messages (never client deque or eviction window).
+            assemble_history_from = 0
+        history = await self._store.get_messages(session_id, from_turn=assemble_history_from)
         if not is_group:
             history = [m for m in history if m.speaker_id == owner]
+        elif group_context is not None:
+            db_recent = await self._store.get_recent_messages(session_id, limit=20)
+            traces_recent = await self._store.get_traces(session_id, limit=40)
+            name_by_turn = {
+                int(tr.turn_index): (tr.group_context.speaker_name if tr.group_context else "")
+                for tr in traces_recent
+            }
+            gm_items = []
+            for m in db_recent[-20:]:
+                if m.role == "assistant":
+                    gm_items.append(GroupMessageItem(
+                        speaker_id="bot", speaker_name=card.name, content=m.content,
+                        timestamp=m.created_at.isoformat(), is_bot=True,
+                    ))
+                else:
+                    spk_name = name_by_turn.get(m.turn_index) or (
+                        group_context.speaker_name if m.speaker_id == owner else ""
+                    ) or m.speaker_id
+                    gm_items.append(GroupMessageItem(
+                        speaker_id=m.speaker_id, speaker_name=spk_name, content=m.content,
+                        timestamp=m.created_at.isoformat(),
+                    ))
+            group_context = group_context.model_copy(update={"recent_messages": gm_items})
         if phatic:
             route.need_episodic_rag = False
         if route.execution_path == "deep_tool" and not isinstance(self._llm, ToolPlannerProtocol):
@@ -686,7 +716,7 @@ class TurnOrchestrator:
         if voice_plan is not None:
             rag_metrics.voice_policy_id = voice_plan.policy.id
 
-        # Consume-Once next_turn_anchor check (grace of 1 extra turn for late async anchors)
+        # Consume-Once next_turn_anchor check (exact for_turn == next_turn_idx only)
         active_anchor = ""
         anchor_consumed = False
         anchor_expired = False
@@ -697,13 +727,16 @@ class TurnOrchestrator:
             next_turn_idx = working_state.turn_count + 1
             for_turn = working_state.next_turn_anchor_for_turn
             if for_turn is None:
+                # Legacy anchor without explicit target: consume at most once then clear.
                 active_anchor = working_state.next_turn_anchor.strip()
                 anchor_consumed = cfg.pipeline.async_post_processing.consume_once_next_turn_anchor
-            elif for_turn <= next_turn_idx <= for_turn + 1:
+            elif for_turn == next_turn_idx:
                 active_anchor = working_state.next_turn_anchor.strip()
                 anchor_consumed = cfg.pipeline.async_post_processing.consume_once_next_turn_anchor
-            elif next_turn_idx > for_turn + 1:
+            elif for_turn < next_turn_idx:
+                # Stale anchor whose target turn already passed: never show, clear on commit.
                 anchor_expired = True
+            # for_turn > next_turn_idx: future anchor stays stored untouched until its exact turn.
 
         td_text = TimeDeltaHook.format_context(td_info, now=current_time)
         if phatic:
@@ -731,9 +764,11 @@ class TurnOrchestrator:
             excess_factor=vg_cfg.opener_excess_factor, excess_margin=vg_cfg.opener_excess_margin,
         )
 
+        assemble_history = [] if is_group else history
+
         def assemble(feedback: str = "") -> AssembledPrompt:
             return self._context.assemble(
-                card=card, state=working_state, history=history, user_input=pre_res.sanitized_input,
+                card=card, state=working_state, history=assemble_history, user_input=pre_res.sanitized_input,
                 time_delta=td_info, time_delta_text=td_text, execution_path=route.execution_path,
                 lorebook_hits=lore_hits, episodic_hits=episodic_hits, canon_hits=canon_hits,
                 relationship_hits=rel_hits,
@@ -806,7 +841,16 @@ class TurnOrchestrator:
         ):
             yield st_event
         if stage_outcome.discard_turn:
-            # Pre-flush disconnect: discard whole turn without persisting or emitting trace_complete.
+            # Pre-flush failure/disconnect: discard whole turn without persisting; surface explicit error.
+            if stage_outcome.stream_error:
+                yield StreamEvent(
+                    event="error",
+                    data={
+                        "code": "stream_interrupted",
+                        "message": stage_outcome.stream_error,
+                        "persisted": False,
+                    },
+                )
             return
         assembled = stage_outcome.assembled or assembled
         final_expr = stage_outcome.final_expr
@@ -858,6 +902,11 @@ class TurnOrchestrator:
             audience_cue=voice_plan.audience_cue if voice_plan else "",
             director_cue=voice_plan.director_cue if voice_plan else "",
             search_status=search_status,
+            search_query_sent=(
+                build_search_query(pre_res.sanitized_input, cfg.pipeline.web_search, current_time.date())
+                if search_status in ("ok", "empty", "timeout", "client_error", "unavailable")
+                else ""
+            ),
             search_sources=search_sources,
             memory_journal=True,
             trace_id=f"tr_{uuid.uuid4().hex[:12]}",
@@ -916,6 +965,10 @@ class TurnOrchestrator:
                     "expr_and_gate_buffer_ms": max(0, visible_ttft_ms - raw_ttft_ms),
                 },
                 prompt_token_breakdown=assembled.prompt_token_breakdown,
+                search_latency_ms=(web_ms if search_status != "not_requested" else 0),
+                search_turn_ttft_ms=(
+                    visible_ttft_ms if search_status not in ("not_requested", "disabled") else 0
+                ),
             ),
         )
         await self._store.commit_turn(
@@ -942,24 +995,46 @@ class TurnOrchestrator:
 
         yield StreamEvent(event="trace_complete", data=trace.model_dump(mode="json"))
 
+    async def _record_async_failure(self, session_id: str, turn_index: int, error_type: str) -> None:
+        await self._store.increment_metric("async_failed", 1)
+        db_file = getattr(self._store, "db_file_path", None)
+        if db_file is not None:
+            line = json.dumps(
+                {"ts": utc_now().isoformat(), "session_id": session_id,
+                 "turn_index": turn_index, "error_type": error_type},
+                ensure_ascii=False,
+            ) + "\n"
+            log_path = Path(db_file).parent / "async_failures.jsonl"
+            await asyncio.to_thread(self._append_line_sync, log_path, line)
+
+    @staticmethod
+    def _append_line_sync(path: Path, line: str) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(line)
+
     async def rollback_session(self, session_id: str, target_turn: int) -> CharacterState:
         """Roll back session messages/traces strictly after target_turn."""
         with self.reserve_session(session_id):
             return await self._rollback(session_id, target_turn)
 
     async def _rollback(self, session_id: str, target_turn: int) -> CharacterState:
+        # Drain background jobs first so all <=target post-turn writes & checkpoints are committed.
+        await self.async_queue.drain_session(session_id)
         current = await self._store.get_state(session_id)
         if not 0 <= target_turn <= current.turn_count:
             raise ValueError("目标轮次超出当前会话范围")
-        await self.async_queue.drain_session(session_id)
         if current.turn_count == target_turn:
-            return await self._store.get_state(session_id)
+            return current
         next_trace = await self._store.get_trace_by_turn(session_id, target_turn + 1)
-        if not next_trace or not next_trace.state_snapshot or not next_trace.memory_journal:
+        if not next_trace or not next_trace.memory_journal:
             raise SessionConflictError("历史轮缺少可逆记忆日志，无法安全回退")
-        restored = CharacterState.model_validate(next_trace.state_snapshot)
+        fallback_restored = (
+            CharacterState.model_validate(next_trace.state_snapshot)
+            if next_trace.state_snapshot else None
+        )
         result = await self._store.rollback_to_turn(
-            session_id, target_turn, restored_state=restored
+            session_id, target_turn, restored_state=fallback_restored
         )
         self.async_queue.discard_history(session_id)
         return result

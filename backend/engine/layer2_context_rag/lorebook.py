@@ -37,12 +37,18 @@ class LorebookRetriever:
         for entry in lorebook.entries:
             if not entry.enabled:
                 continue
-            if exact or self._config.respect_stage_gates:
+            stage_gate_on = (
+                self._config.respect_stage_gates
+                and getattr(self._config, "knowledge_stage_gate_enabled", False)
+            )
+            if stage_gate_on:
                 req_rank = _STAGE_RANK.get(entry.min_relationship_stage, 0)
                 if current_stage_rank < req_rank:
                     continue
-                if any(not bool(state.custom_flags.get(flag)) for flag in entry.required_flags):
-                    continue
+            if getattr(self._config, "respect_flag_gates", True) and any(
+                not bool(state.custom_flags.get(flag)) for flag in entry.required_flags
+            ):
+                continue
             matched = False
             for trigger in ([entry.title, *entry.triggers] if exact else entry.triggers):
                 needle = trigger if self._config.case_sensitive else trigger.lower()

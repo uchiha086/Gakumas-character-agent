@@ -1,81 +1,208 @@
-"""Keyless public search. Only fixed HTTPS endpoints; never visit returned links."""
+"""Configurable web search adapters (keyless public fallback + HTTPS JSON ApiSearchProvider).
+
+Holds a persistent httpx.AsyncClient pool per instance (closed via aclose() in app lifespan).
+Relative dates are resolved to YYYY-MM-DD upstream in web_retriever; never uses date.today().
+"""
 from __future__ import annotations
 
 import logging
+import os
 import re
-from datetime import date, timedelta
+from datetime import date
 from html import unescape
+from typing import Any
 from urllib.parse import quote, urlsplit
 
 import httpx
 from defusedxml import ElementTree
 
+from backend.engine.layer2_context_rag.web_retriever import extract_weather_city
+from backend.engine.shared.config import WebSearchConfig
 from backend.engine.shared.errors import SearchClientError
 from backend.engine.shared.models import SearchHit
+
+logger = logging.getLogger(__name__)
 
 
 def _plain(text: str) -> str:
     return " ".join(re.sub(r"<[^>]*>", " ", unescape(text)).split())
 
 
-def _build_client() -> httpx.AsyncClient:
+def _build_client(timeout: float = 5.0) -> httpx.AsyncClient:
     """Malformed proxy env (e.g. NO_PROXY '[::1]' crashes httpx URL parsing) -> direct client."""
     try:
-        return httpx.AsyncClient(timeout=5, follow_redirects=False)
+        return httpx.AsyncClient(timeout=timeout, follow_redirects=False)
     except httpx.InvalidURL:
-        logging.getLogger(__name__).warning("web_search_proxy_env_invalid_fallback_direct")
-        return httpx.AsyncClient(timeout=5, follow_redirects=False, trust_env=False)
+        logger.warning("web_search_proxy_env_invalid_fallback_direct")
+        return httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=False)
 
 
 class PublicSearch:
+    """Keyless Bing RSS + wttr.in fallback with a persistent connection pool."""
+
+    def __init__(
+        self,
+        timeout_seconds: float = 5.0,
+        client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self._timeout_seconds = timeout_seconds
+        self._client = client
+
+    def _get_client(self) -> httpx.AsyncClient:
+        if self._client is None:
+            self._client = _build_client(self._timeout_seconds)
+        return self._client
+
+    async def aclose(self) -> None:
+        if self._client is not None:
+            await self._client.aclose()
+            self._client = None
+
     async def search(self, query: str, *, limit: int) -> list[SearchHit]:
         try:
-            return await self._search(query, limit=limit)
+            client = self._get_client()
+            return await self._search(client, query, limit=limit)
         except httpx.InvalidURL as exc:
             raise SearchClientError(str(exc)) from exc
 
-    async def _search(self, query: str, *, limit: int) -> list[SearchHit]:
-        async with _build_client() as client:
-            city = re.search(
-                r"(?:^|查一下|搜一下|查查|查|看看|今天|明天)([\u4e00-\u9fffA-Za-z]{2,12}?)"
-                r"(?:今天|明天|现在)?(?:的)?(?:天气|气温|会下雨)", query
+    async def _search(self, client: httpx.AsyncClient, query: str, *, limit: int) -> list[SearchHit]:
+        city = extract_weather_city(query)
+        if city and re.search(r"天气|气温|会下雨", query):
+            url = "https://wttr.in/" + quote(city, safe="")
+            resp = await client.get(url, params={"format": "j1", "lang": "zh-cn"})
+            resp.raise_for_status()
+            data = resp.json()
+            areas = data.get("nearest_area") or []
+            place = areas[0]["areaName"][0]["value"] if areas else city
+            date_match = re.search(r"\d{4}-\d{2}-\d{2}", query)
+            if not date_match:
+                return []
+            base_day = date.fromisoformat(date_match[0])
+            # build_search_query already appends the resolved target YYYY-MM-DD via resolved_dates.
+            target = base_day
+            day = next((w for w in data.get("weather", []) if w.get("date") == target.isoformat()), None)
+            if day is None:
+                return []
+            conditions = (data.get("current_condition") or [{}])[0]
+            rain = max(int(h.get("chanceofrain", 0)) for h in day.get("hourly", [{"chanceofrain": 0}]))
+            desc = (
+                f"{place} {day['date']} {day.get('mintempC', '')}～{day.get('maxtempC', '')}°C，"
+                f"分时降雨概率最高 {rain}%"
             )
-            if city:
-                name = re.sub(r"^(?:帮我|请|联网|搜一下|查一下|查查|查询|查|看看|今天|明天|现在)+",
-                              "", city[1])
-                if not name or name in {"这边", "这里", "当地", "现在"}:
-                    return []
-                url = "https://wttr.in/" + quote(name, safe="")
-                resp = await client.get(url, params={"format": "j1", "lang": "zh-cn"})
-                resp.raise_for_status()
-                data = resp.json()
-                place = data["nearest_area"][0]["areaName"][0]["value"]
-                date_match = re.search(r"\d{4}-\d{2}-\d{2}", query)
-                target = (date.fromisoformat(date_match[0]) if date_match else date.today()) + timedelta(
-                    days=int("明天" in query))
-                day = next((w for w in data["weather"] if w["date"] == target.isoformat()), None)
-                if day is None:
-                    return []
-                conditions = data["current_condition"][0]
-                rain = max(int(h["chanceofrain"]) for h in day["hourly"])
-                desc = (f"{place} {day['date']} {day['mintempC']}～{day['maxtempC']}°C，"
-                        f"分时降雨概率最高 {rain}%")
-                if target.isoformat() in conditions.get("localObsDateTime", ""):
-                    desc += f"，观测 {conditions['localObsDateTime']} {conditions['temp_C']}°C"
-                return [SearchHit(title=f"{name} · wttr.in", url=url, snippet=desc)]
-            response = await client.get("https://www.bing.com/search",
-                                        params={"q": query, "format": "rss", "cc": "cn"})
-            response.raise_for_status()
-            hits: list[SearchHit] = []
-            for item in ElementTree.fromstring(response.content).iter("item"):
-                link = item.findtext("link", "").strip()
-                parts = urlsplit(link)
-                if not parts.hostname or parts.scheme not in {"http", "https"}:
+            if str(conditions.get("localObsDateTime", "")) and base_day.isoformat() in conditions.get("localObsDateTime", ""):
+                desc += f"，观测 {conditions['localObsDateTime']} {conditions.get('temp_C', '')}°C"
+            return [SearchHit(title=f"{city} · wttr.in", url=url, snippet=desc)]
+        if re.search(r"天气|气温|会下雨", query):
+            # Weather intent with placeholder/absent city: do not guess geolocation.
+            return []
+
+        response = await client.get(
+            "https://www.bing.com/search", params={"q": query, "format": "rss", "cc": "cn"}
+        )
+        response.raise_for_status()
+        hits: list[SearchHit] = []
+        for item in ElementTree.fromstring(response.content).iter("item"):
+            link = item.findtext("link", "").strip()
+            parts = urlsplit(link)
+            if not parts.hostname or parts.scheme not in {"http", "https"}:
+                continue
+            title = _plain(item.findtext("title", ""))[:120]
+            snippet = _plain(item.findtext("description", ""))
+            if title and snippet and all(hit.url != link for hit in hits):
+                hits.append(SearchHit(title=title, url=link[:1000], snippet=snippet))
+            if len(hits) >= limit:
+                break
+        return hits
+
+
+class ApiSearchProvider:
+    """Configurable HTTPS JSON search provider (OpenAI/Tavily/Bing-like generic JSON shape)."""
+
+    def __init__(
+        self,
+        settings: WebSearchConfig,
+        *,
+        client: httpx.AsyncClient | None = None,
+        fallback: PublicSearch | None = None,
+    ) -> None:
+        self._settings = settings
+        self._timeout_seconds = settings.timeout_seconds
+        self._client = client
+        self._fallback = fallback
+
+    def _get_client(self) -> httpx.AsyncClient:
+        if self._client is None:
+            self._client = _build_client(self._timeout_seconds)
+        return self._client
+
+    async def aclose(self) -> None:
+        if self._client is not None:
+            await self._client.aclose()
+            self._client = None
+
+    def _headers(self) -> dict[str, str]:
+        headers: dict[str, str] = {"Accept": "application/json"}
+        if self._settings.api_key_env:
+            key = os.environ.get(self._settings.api_key_env, "").strip()
+            if key:
+                headers[self._settings.api_key_header] = f"{self._settings.api_key_prefix}{key}"
+        return headers
+
+    async def search(self, query: str, *, limit: int) -> list[SearchHit]:
+        try:
+            hits = await self._call_api(query, limit=limit)
+            if hits or self._fallback is None:
+                return hits
+        except (httpx.HTTPError, SearchClientError, ValueError) as exc:
+            if self._fallback is None:
+                raise SearchClientError(f"{type(exc).__name__}: {exc}") from exc
+            logger.warning("api_search_fallback_public type=%s", type(exc).__name__)
+        return await self._fallback.search(query, limit=limit)
+
+    async def _call_api(self, query: str, *, limit: int) -> list[SearchHit]:
+        if not self._settings.endpoint:
+            raise SearchClientError("web_search.provider='api' requires web_search.endpoint")
+        client = self._get_client()
+        headers = self._headers()
+        if self._settings.http_method.upper() == "POST":
+            body: dict[str, Any] = {
+                self._settings.query_field: query,
+                "max_results": limit,
+                "limit": limit,
+            }
+            resp = await client.post(self._settings.endpoint, json=body, headers=headers)
+        else:
+            resp = await client.get(
+                self._settings.endpoint,
+                params={self._settings.query_field: query, "limit": limit},
+                headers=headers,
+            )
+        resp.raise_for_status()
+        data = resp.json()
+        items: Any = data
+        if self._settings.results_path:
+            for part in self._settings.results_path.split("."):
+                if not part:
                     continue
-                title = _plain(item.findtext("title", ""))[:120]
-                snippet = _plain(item.findtext("description", ""))
-                if title and snippet and all(hit.url != link for hit in hits):
-                    hits.append(SearchHit(title=title, url=link[:1000], snippet=snippet))
-                if len(hits) >= limit:
-                    break
-            return hits
+                items = items.get(part, []) if isinstance(items, dict) else []
+        if not isinstance(items, list):
+            return []
+        hits: list[SearchHit] = []
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            title = _plain(str(it.get("title", "") or it.get("name", "")))[:120]
+            url = str(it.get("url", "") or it.get("link", ""))[:1000]
+            snippet_raw = str(
+                it.get(self._settings.snippet_field)
+                or it.get("snippet")
+                or it.get("content")
+                or it.get("description")
+                or ""
+            )
+            snippet = _plain(snippet_raw)[: self._settings.max_snippet_chars]
+            if title and snippet and url:
+                hits.append(SearchHit(title=title, url=url, snippet=snippet))
+            if len(hits) >= limit:
+                break
+        return hits

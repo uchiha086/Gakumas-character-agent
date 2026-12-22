@@ -19,6 +19,7 @@
     "audience_cue": { "type": "string" },
     "director_cue": { "type": "string" },
     "search_status": { "type": "string" },
+    "search_query_sent": { "type": "string" },
     "search_sources": {
       "type": "array",
       "items": { "type": "object", "required": ["url", "title", "snippet"] }
@@ -513,7 +514,9 @@
         "prompt_token_breakdown": {
           "type": "object",
           "additionalProperties": { "type": "integer" }
-        }
+        },
+        "search_latency_ms": { "type": "integer" },
+        "search_turn_ttft_ms": { "type": "integer" }
       }
     }
   }

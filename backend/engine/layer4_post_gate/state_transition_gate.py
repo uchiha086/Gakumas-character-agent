@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
@@ -18,16 +19,36 @@ from backend.engine.shared.models import (
 _STAGE_INDEX = {stage: idx for idx, stage in enumerate(STAGE_ORDER)}
 
 
+def canonicalize_profile_key(
+    key: str, aliases: Mapping[str, list[str]] | None = None
+) -> str:
+    """Map common English/Chinese aliases to canonical key BEFORE key_regex validation.
+
+    Case-sensitive for ASCII so mixed-case keys like 'user.FavoriteDrink' still fail key_regex.
+    """
+    k = key.strip()
+    if not aliases:
+        return k
+    if k in aliases:
+        return k
+    for canon, vals in aliases.items():
+        if canon == k or k in vals:
+            return canon
+    return k
+
+
 def validate_profile_slot(
     key: str,
     value: str,
     config: RuntimeConfig,
 ) -> tuple[bool, str | None]:
     """Validate User Profile Slot key regex, length cap (SSOT), and anti-injection."""
+    slot_cfg = config.pipeline.context_budget.user_profile_slots
+    canon_key = canonicalize_profile_key(key, slot_cfg.canonical_aliases)
     key_re = re.compile(config.gates.profile_slot_validation.key_regex)
-    if not key_re.match(key):
+    if not key_re.match(canon_key):
         return False, "invalid_key"
-    max_chars = config.pipeline.context_budget.user_profile_slots.max_value_chars
+    max_chars = slot_cfg.max_value_chars
     if len(value) > max_chars:
         return False, "max_value_chars"
     if config.gates.profile_slot_validation.reject_injection_patterns:
