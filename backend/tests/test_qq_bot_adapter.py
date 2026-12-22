@@ -1175,6 +1175,25 @@ async def test_botpy_registers_parser_for_non_at_group_events(
         await store.close()
 
 
+def test_qq_live_entrypoint_wires_public_web_search() -> None:
+    """Regression: QQ live entrypoint must wire PublicSearch like the API app does."""
+    from backend.qq_bot import build_live_orchestrator
+
+    assets = FileSystemAssetProvider(REPO_ROOT)
+
+    async def _run() -> None:
+        store = SQLiteSessionStore(":memory:")
+        await store.initialize()
+        try:
+            orch = build_live_orchestrator(assets, store, ScriptedLLMClient(), None, None, None)
+            assert orch._web_search is not None
+            await orch.shutdown()
+        finally:
+            await store.close()
+
+    asyncio.run(_run())
+
+
 def test_group_content_mentions_bot_detection() -> None:
     from backend.adapters.qq_bot.botpy_client import group_content_mentions_bot
     from backend.adapters.qq_bot.session_router import QQMention

@@ -30,6 +30,7 @@ from backend.adapters.qq_bot.config import load_qq_bot_config
 from backend.adapters.qq_bot.console import create_qq_console_app
 from backend.adapters.sqlite_store import SQLiteSessionStore
 from backend.adapters.style_store import InMemoryStyleStore
+from backend.adapters.web_search import PublicSearch
 from backend.app.main import _load_all_jieba_terms
 from backend.cli import MockLLMClient
 from backend.engine.orchestrator import TurnOrchestrator
@@ -50,6 +51,27 @@ def _probe_http_ok(url: str) -> bool:
             return int(resp.status) == 200
     except (urllib.error.URLError, TimeoutError, OSError):
         return False
+
+
+def build_live_orchestrator(
+    assets: FileSystemAssetProvider,
+    store: SQLiteSessionStore,
+    llm: Any,
+    embed: FastEmbedProvider | None,
+    canon_store: InMemoryCanonStore | None,
+    style_store: InMemoryStyleStore | None,
+) -> TurnOrchestrator:
+    """Live QQ orchestrator with the same public web-search wiring as the API app."""
+    return TurnOrchestrator(
+        assets=assets,
+        store=store,
+        llm_client=llm,
+        memory_store=store,
+        embedding_provider=embed,
+        canon_store=canon_store,
+        style_store=style_store,
+        web_search=PublicSearch(),
+    )
 
 
 async def _open_browser_when_ready(url: str, *, timeout_seconds: float = 15.0) -> None:
@@ -127,15 +149,7 @@ async def _main_async(args: argparse.Namespace) -> int:
         except Exception as exc:
             print(f"[QQBot] WARNING: Embedding/RAG warmup failed (continuing degraded): {exc}")
         mode_label = "live"
-        orchestrator = TurnOrchestrator(
-            assets=assets,
-            store=store,
-            llm_client=llm,
-            memory_store=store,
-            embedding_provider=embed,
-            canon_store=canon_store,
-            style_store=style_store,
-        )
+        orchestrator = build_live_orchestrator(assets, store, llm, embed, canon_store, style_store)
 
     sender = NoopReplySender()
     bridge = QQBotBridge(
