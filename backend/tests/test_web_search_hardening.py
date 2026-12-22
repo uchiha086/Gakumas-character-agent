@@ -93,3 +93,39 @@ async def test_lookup_public_strips_leading_address_term_before_search() -> None
     )
     assert status == "ok"
     assert seen and seen[0].startswith("南京")
+
+
+@pytest.mark.asyncio
+async def test_lookup_public_strips_trailing_address_term_before_search() -> None:
+    cfg = FileSystemAssetProvider(REPO_ROOT).get_config()
+    seen: list[str] = []
+
+    class CapturingProvider:
+        async def search(self, query: str, *, limit: int) -> list[SearchHit]:
+            seen.append(query)
+            return [SearchHit(title="t", url="https://example.com", snippet="s")]
+
+    status, _ = await lookup_public(
+        "南京今天天气怎么样宝宝", cfg, CapturingProvider(), date(2026, 12, 23)
+    )
+    assert status == "ok"
+    assert seen and "宝宝" not in seen[0] and seen[0].startswith("南京")
+
+
+@pytest.mark.asyncio
+async def test_lookup_public_blocks_email_but_allows_bare_at_mention() -> None:
+    cfg = FileSystemAssetProvider(REPO_ROOT).get_config()
+
+    class CapturingProvider:
+        async def search(self, query: str, *, limit: int) -> list[SearchHit]:
+            return [SearchHit(title="t", url="https://example.com", snippet="s")]
+
+    email_status, _ = await lookup_public(
+        "帮我查一下 test@example.com 的最新消息", cfg, CapturingProvider(), date(2026, 12, 23)
+    )
+    assert email_status == "skipped"
+
+    at_status, _ = await lookup_public(
+        "帮我查一下 @小明 说的南京今天天气怎么样", cfg, CapturingProvider(), date(2026, 12, 23)
+    )
+    assert at_status == "ok"

@@ -48,6 +48,8 @@ class QQInvocationRecord(BaseModel):
     reply_preview: str = ""
     raw_content: str = ""
     raw_mentions: list[dict[str, Any]] = Field(default_factory=list)
+    search_status: str = ""
+    search_sources: list[dict[str, Any]] = Field(default_factory=list)
     error: str | None = None
 
 

@@ -144,7 +144,24 @@ class QQBotBridge:
         self._group_history: dict[str, deque[GroupMessageItem]] = {}
         self._group_chain: dict[str, tuple[str, int]] = {}
         self._known_bot_openids: set[str] = set()
+        self._self_bot_id: str = ""
+        self._self_bot_name: str = ""
         self._rng: Callable[[], float] = rng if rng is not None else random.random
+
+    def set_bot_identity(self, bot_id: str = "", bot_name: str = "") -> None:
+        bid = bot_id.strip()
+        bname = bot_name.strip()
+        if bid:
+            self._self_bot_id = bid
+            self._known_bot_openids.add(bid)
+        if bname:
+            self._self_bot_name = bname
+
+    def _is_self_mention(self, openid: str, resolved_name: str, card_name: str) -> bool:
+        if self._self_bot_id and openid and openid == self._self_bot_id:
+            return True
+        self_names = {n for n in (card_name, self._self_bot_name) if n}
+        return bool(resolved_name and resolved_name in self_names)
 
     def get_runtime_settings(self) -> dict[str, Any]:
         return {
@@ -531,24 +548,26 @@ class QQBotBridge:
         """Prefer first non-self mention from structured mentions, then fall back to raw markup."""
         for m in msg.mentions:
             resolved = self._resolve_mention_name(m.openid, m.name)
-            if resolved and resolved != self_name:
+            if resolved and not self._is_self_mention(m.openid, resolved, self_name):
                 return resolved
         return self._leading_other_mention(msg.content, self_name)
 
-    def _format_mention_annotation(self, msg: QQIncomingMessage) -> str:
-        """Append mentioned display names for the engine input without guessing text offsets."""
+    def _resolve_mentioned_names(self, msg: QQIncomingMessage, self_name: str) -> list[str]:
+        """Deduplicated display names of non-self mentions for GroupContext (keeps user_input pure)."""
         if not msg.mentions:
-            return ""
+            return []
         names: list[str] = []
         seen: set[str] = set()
         for m in msg.mentions:
             resolved = self._resolve_mention_name(m.openid, m.name)
-            if resolved and resolved not in seen:
+            if (
+                resolved
+                and not self._is_self_mention(m.openid, resolved, self_name)
+                and resolved not in seen
+            ):
                 seen.add(resolved)
                 names.append(resolved)
-        if not names:
-            return ""
-        return f"（本条@了：{'、'.join(names)}）"
+        return names
 
     def _leading_other_mention(self, raw: str, self_name: str) -> str:
         """First leading @ target that is not us, for GroupContext.reply_to_speaker."""
@@ -557,7 +576,11 @@ class QQBotBridge:
         while True:
             m = re.match(r"<@!?([A-Za-z0-9_]+)>\s*", text)
             if m:
-                alias = self.aliases.get_member_alias(m.group(1))
+                oid = m.group(1)
+                if self._self_bot_id and oid == self._self_bot_id:
+                    text = text[m.end() :]
+                    continue
+                alias = self.aliases.get_member_alias(oid)
                 if alias:
                     names.append(alias)
                 text = text[m.end() :]
@@ -568,8 +591,9 @@ class QQBotBridge:
                 text = text[m.end() :]
                 continue
             break
+        self_names = {n for n in (self_name, self._self_bot_name) if n}
         for n in names:
-            if n != self_name:
+            if n not in self_names:
                 return n
         return ""
 
@@ -642,11 +666,7 @@ class QQBotBridge:
                 member_alias=self.aliases.get_member_alias(msg.actor_openid),
             )
             group_context: GroupContext | None = None
-            engine_input = item.clean_text
             if msg.channel_type == "group":
-                annotation = self._format_mention_annotation(msg)
-                if annotation:
-                    engine_input = f"{item.clean_text}{annotation}"
                 group_context = GroupContext(
                     mode="group",
                     group_name=self.aliases.get_group_alias(msg.group_openid),
@@ -656,13 +676,14 @@ class QQBotBridge:
                         or f"群友{msg.actor_openid[:6]}"
                     ),
                     reply_to_speaker=self._resolve_reply_to_speaker(msg, card.name),
+                    mentioned_names=self._resolve_mentioned_names(msg, card.name),
                     mentioned_bot=not item.random_trigger,
                     force_reply=item.random_trigger,
                     recent_messages=item.group_recent,
                 )
             async for evt in self.orchestrator.run_turn_stream(
                 session_id=session_id,
-                user_input=engine_input,
+                user_input=item.clean_text,
                 speaker_policy=policy,
                 group_context=group_context,
             ):
@@ -839,6 +860,12 @@ class QQBotBridge:
                     reply_preview=clean_reply[:160],
                     raw_content=msg.content,
                     raw_mentions=msg.raw_mentions,
+                    search_status=trace_obj.search_status if trace_obj else "",
+                    search_sources=(
+                        [s.model_dump(mode="json") for s in trace_obj.search_sources]
+                        if trace_obj
+                        else []
+                    ),
                     error="passive_reply_ttl_expired_mid_send" if mid_send_expired else "",
                 ),
                 turn_count=turn_count,

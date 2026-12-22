@@ -278,6 +278,7 @@ class GroupContext(BaseModel):
     speaker_id: str = ""
     speaker_name: str = ""
     reply_to_speaker: str = ""
+    mentioned_names: list[str] = Field(default_factory=list)
     mentioned_bot: bool = False
     force_reply: bool = False
     recent_messages: list[GroupMessageItem] = Field(default_factory=list)

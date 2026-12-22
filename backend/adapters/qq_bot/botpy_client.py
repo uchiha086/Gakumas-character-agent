@@ -201,7 +201,11 @@ def create_botpy_client(config: QQBotConfig, bridge: QQBotBridge) -> Any:
             bridge.sender = self._sender
 
         async def on_ready(self) -> None:
-            print(f"[QQBot] WebSocket ready: {getattr(self.robot, 'name', 'robot')}")
+            robot = getattr(self, "robot", None)
+            bot_id = str(getattr(robot, "id", "") or "")
+            bot_name = str(getattr(robot, "name", "") or "")
+            bridge.set_bot_identity(bot_id=bot_id, bot_name=bot_name)
+            print(f"[QQBot] WebSocket ready: {bot_name or 'robot'} (id={bot_id or '-'})")
 
         def _seen_group_msg(self, msg_id: str) -> bool:
             """Dedupe in case the platform emits both at- and full- group events."""
@@ -218,6 +222,12 @@ def create_botpy_client(config: QQBotConfig, bridge: QQBotBridge) -> Any:
             msg_id = str(getattr(message, "id", "") or "")
             if self._seen_group_msg(msg_id):
                 return
+            robot = getattr(self, "robot", None)
+            if robot is not None and not bridge._self_bot_id:
+                bridge.set_bot_identity(
+                    bot_id=str(getattr(robot, "id", "") or ""),
+                    bot_name=str(getattr(robot, "name", "") or ""),
+                )
             author = getattr(message, "author", None)
             raw_d = _RAW_GROUP_PAYLOADS.get(msg_id)
             incoming = QQIncomingMessage(

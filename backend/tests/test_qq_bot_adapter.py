@@ -6,7 +6,7 @@ import asyncio
 import re
 import shutil
 import subprocess
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -1175,6 +1175,126 @@ async def test_botpy_registers_parser_for_non_at_group_events(
         await store.close()
 
 
+@pytest.mark.asyncio
+async def test_mention_annotation_avoids_search_sensitive_chars() -> None:
+    """Mentions stay in GroupContext.mentioned_names so user_input stays pure for web search,
+    and bot self-filtering works even when QQ platform name (JP) differs from card.name (CN)."""
+    from backend.adapters.qq_bot.session_router import QQMention
+    from backend.engine.layer2_context_rag.context_orchestrator import ContextOrchestrator
+    from backend.engine.layer2_context_rag.web_retriever import lookup_public
+    from backend.engine.shared.models import SearchHit
+
+    assets = FileSystemAssetProvider(REPO_ROOT)
+    store = SQLiteSessionStore(":memory:")
+    await store.initialize()
+    try:
+        char_id = assets.list_characters()[0].id
+        card = assets.get_character_card(char_id)
+        seen_queries: list[str] = []
+
+        class _FakeSearch:
+            async def search(self, query: str, *, limit: int) -> list[SearchHit]:
+                seen_queries.append(query)
+                return [
+                    SearchHit(
+                        title="南京 · wttr.in",
+                        url="https://wttr.in/Nanjing",
+                        snippet="3~9°C",
+                    )
+                ]
+
+        orch = TurnOrchestrator(
+            assets=assets,
+            store=store,
+            llm_client=ScriptedLLMClient(),
+            web_search=_FakeSearch(),
+        )
+        captured: list[dict[str, Any]] = []
+        orig_stream = orch.run_turn_stream
+
+        def spy(**kw: Any) -> Any:
+            captured.append(kw)
+            return orig_stream(**kw)
+
+        orch.run_turn_stream = spy  # type: ignore[method-assign]
+        bridge = QQBotBridge(
+            config=QQBotConfig(default_character_id=char_id, bindings_file="", aliases_file=""),
+            assets=assets,
+            store=store,
+            orchestrator=orch,
+            sender=NoopReplySender(),
+            bindings=QQBindingStore(default_character_id=char_id, bindings_file=None),
+            aliases=QQAliasStore(aliases_file=None),
+        )
+        # Simulate QQ platform name ("藤田ことね") differing from card.name ("藤田琴音")
+        bridge.set_bot_identity(bot_id="botid", bot_name="藤田ことね")
+        await bridge.handle_incoming(
+            QQIncomingMessage(
+                channel_type="group",
+                msg_id="sens1",
+                content="<@!botid> 宝宝南京今天天气怎么样",
+                group_openid="g_sens",
+                member_openid="m_sens",
+                mentions=[
+                    QQMention(openid="botid", name="藤田ことね", is_bot=True),
+                    QQMention(openid="riya", name="葛城リーリヤ", is_bot=True),
+                ],
+            )
+        )
+        await bridge.drain_all()
+        assert len(captured) == 1
+        engine_input = captured[0]["user_input"]
+        gctx = captured[0]["group_context"]
+        # user_input MUST be clean and free of mention roster metadata
+        assert engine_input == "宝宝南京今天天气怎么样"
+        assert "@" not in engine_input
+        assert "藤田ことね" not in engine_input
+        assert "葛城リーリヤ" not in engine_input
+        assert gctx.mentioned_names == ["葛城リーリヤ"]
+
+        # ContextOrchestrator renders mentioned_names inside <user_message> header,
+        # without changing Message 0 (Prefix Cache invariant).
+        cfg = assets.get_config()
+        ctx = ContextOrchestrator(
+            budget_config=cfg.pipeline.context_budget,
+            dialogue_template=assets.get_prompt_template("dialogue_generator"),
+            eviction_template=assets.get_prompt_template("block_eviction_summarizer"),
+        )
+        st = assets.get_initial_state(char_id, "s_ctx")
+        td = TimeDeltaInfo(local_time_of_day="afternoon")
+        p_base = ctx.assemble(
+            card=card, state=st, history=[], user_input=engine_input,
+            time_delta=td, time_delta_text="下午", execution_path="fast_path",
+            lorebook_hits=[], episodic_hits=[], deflect_in_character=False, next_turn_anchor="",
+        )
+        p_grp = ctx.assemble(
+            card=card, state=st, history=[], user_input=engine_input,
+            time_delta=td, time_delta_text="下午", execution_path="fast_path",
+            lorebook_hits=[], episodic_hits=[], deflect_in_character=False, next_turn_anchor="",
+            group_context=gctx,
+        )
+        assert p_grp.messages[0] == p_base.messages[0]
+        assert p_grp.system_prompt_hash == p_base.system_prompt_hash
+        assert "（本条提及：葛城リーリヤ）" in p_grp.messages[-1]["content"]
+
+        # Web search ran cleanly and never saw mentioned nicknames
+        assert seen_queries and all("葛城" not in q and "藤田" not in q for q in seen_queries)
+        status, _ = await lookup_public(engine_input, cfg, None, date.today())
+        assert status == "disabled"  # provider None here; 'skipped' would mean gate hit
+
+        # Telemetry surfaces search_status and search_sources
+        snap = bridge.telemetry.get_snapshot()
+        rec = next(r for r in snap["records"] if r["msg_id"] == "sens1")
+        assert rec["search_status"] == "ok"
+        assert len(rec["search_sources"]) == 1
+        assert rec["search_sources"][0]["title"] == "南京 · wttr.in"
+
+        await bridge.shutdown()
+        await orch.shutdown()
+    finally:
+        await store.close()
+
+
 def test_qq_live_entrypoint_wires_public_web_search() -> None:
     """Regression: QQ live entrypoint must wire PublicSearch like the API app does."""
     from backend.qq_bot import build_live_orchestrator
@@ -1401,8 +1521,9 @@ async def test_mentions_extraction_bot_learning_and_annotation() -> None:
         await bridge.drain_all()
 
         assert len(captured) == 1
-        assert captured[0]["user_input"] == "帮我看看他们说的（本条@了：小助手、爱丽丝）"
+        assert captured[0]["user_input"] == "帮我看看他们说的"
         gctx = captured[0]["group_context"]
+        assert gctx.mentioned_names == ["小助手", "爱丽丝"]
         assert gctx.reply_to_speaker == "小助手"
         assert gctx.mentioned_bot is True
         assert gctx.force_reply is False
@@ -1413,6 +1534,7 @@ async def test_mentions_extraction_bot_learning_and_annotation() -> None:
         trig_hist = next(m for m in hist if m.speaker_id == "u_carol")
         assert trig_hist.content == "帮我看看他们说的"
         assert "本条@了" not in trig_hist.content
+        assert "本条提及" not in trig_hist.content
 
         await bridge.shutdown()
         await orch.shutdown()

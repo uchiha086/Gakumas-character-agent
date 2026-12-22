@@ -411,6 +411,13 @@ function renderFeed() {
       r.execution_path ? `<span class="badge">${esc(r.execution_path)}</span>` : '',
       r.expression ? `<span class="badge">expr:${esc(r.expression)}</span>` : '',
       r.thought_stripped ? `<span class="badge info">已剥thought(${r.thought_chars}字)</span>` : '',
+      r.search_status && r.search_status !== 'not_requested'
+        ? (r.search_status === 'ok'
+          ? `<span class="badge ok">联网:ok(${(r.search_sources||[]).length})</span>`
+          : (['skipped','timeout','unavailable','client_error','disabled'].includes(r.search_status)
+            ? `<span class="badge warn">联网:${esc(r.search_status)}</span>`
+            : `<span class="badge info">联网:${esc(r.search_status)}</span>`))
+        : '',
       r.pre_gate_deflected ? `<span class="badge warn">越狱偏转</span>` : '',
       r.gate_retries > 0 ? `<span class="badge warn">重试x${r.gate_retries}</span>` : '',
       r.post_flush_replaced ? `<span class="badge warn">Stage3替换</span>` : '',
@@ -431,6 +438,7 @@ function renderFeed() {
           msg_id: r.msg_id, character_id: r.character_id,
           tokens: {prompt: r.prompt_tokens, cache_hit: r.prompt_cache_hit_tokens, cache_miss: r.prompt_cache_miss_tokens, completion: r.completion_tokens},
           visible_ttft_ms: r.visible_ttft_ms, lorebook_hits: r.lorebook_hits,
+          search_status: r.search_status, search_sources: r.search_sources,
           reply_segments_count: r.reply_segments_count,
           raw_content: r.raw_content, raw_mentions: r.raw_mentions,
           error: r.error

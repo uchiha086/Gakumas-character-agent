@@ -27,6 +27,7 @@ async def lookup_public(
     query = re.sub(r"^(?:宝宝|宝贝|亲爱的|老婆|老公|哥哥|姐姐|妹妹|弟弟|主人)[，,、:：\s]?", "", text)
     query = re.sub(r"^(?:请|可以|能不能|麻烦)?(?:帮我)?(?:联网|上网)?(?:查一下|搜一下|查查|搜索一下|查询|查|搜)",
                    "", query).strip(" ：:，。？?!")
+    query = re.sub(r"[，,、:：\s]?(?:宝宝|宝贝|亲爱的|老婆|老公|哥哥|姐姐|妹妹|弟弟|主人)$", "", query).strip(" ：:，。？?!")
     if not query or re.fullmatch(r"(今天|明天|现在)?(的)?(天气|气温|会下雨)(怎么样|如何|吗)?", query):
         return "needs_detail", []
     if re.search("天气|气温|会下雨", query):

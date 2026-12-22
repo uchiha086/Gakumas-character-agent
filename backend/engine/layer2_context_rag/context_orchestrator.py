@@ -331,7 +331,12 @@ class ContextOrchestrator:
             )
             spk = group_context.speaker_name or "群友"
             rpl = f"（回复对象：{group_context.reply_to_speaker}）" if group_context.reply_to_speaker else ""
-            user_header = f"发言人：{spk}{rpl}\n"
+            mentions_tag = (
+                f"（本条提及：{'、'.join(group_context.mentioned_names)}）"
+                if group_context.mentioned_names
+                else ""
+            )
+            user_header = f"发言人：{spk}{rpl}{mentions_tag}\n"
         # Keep a historical correction in storage for rollback but never surface
         # a superseded statement on its own as the user's present preference.
         revised = [(s.supersedes, s.value) for s in profile_slots or [] if s.supersedes]
