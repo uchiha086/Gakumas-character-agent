@@ -7,6 +7,7 @@ import re
 from datetime import date
 
 from backend.engine.shared.config import RuntimeConfig
+from backend.engine.shared.errors import SearchClientError
 from backend.engine.shared.models import SearchHit
 from backend.engine.shared.protocols import WebSearchProtocol
 
@@ -35,6 +36,9 @@ async def lookup_public(
         )
     except asyncio.TimeoutError:
         return "timeout", []
+    except SearchClientError as exc:
+        logging.getLogger(__name__).warning("web_lookup_client_error type=%s", type(exc).__name__)
+        return "client_error", []
     except Exception as exc:
         logging.getLogger(__name__).warning("web_lookup_failed type=%s", type(exc).__name__)
         return "unavailable", []

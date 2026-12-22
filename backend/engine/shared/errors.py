@@ -29,3 +29,7 @@ class CharacterNotFoundError(AgentError):
 
 class ConfigValidationError(AgentError):
     """Raised when YAML/JSON configs or character assets fail schema validation."""
+
+
+class SearchClientError(AgentError):
+    """Web search HTTP client failed locally (e.g., malformed proxy env), not a remote outage."""
