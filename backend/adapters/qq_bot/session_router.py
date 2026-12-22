@@ -42,6 +42,103 @@ def build_session_id(msg: QQIncomingMessage, group_scope: GroupSessionScope) -> 
     return f"qq_grp_{gid}_{mid}"
 
 
+def parse_session_id(
+    session_id: str, group_scope: GroupSessionScope
+) -> tuple[Literal["c2c", "group"], str, str]:
+    """Best-effort reverse parse of (channel_type, group_openid, actor_openid) from session_id."""
+    if session_id.startswith("qq_c2c_"):
+        return "c2c", "", session_id[len("qq_c2c_") :]
+    if session_id.startswith("qq_grp_"):
+        rest = session_id[len("qq_grp_") :]
+        if group_scope == "shared_group":
+            return "group", rest, ""
+        # Fallback split when exact metadata is absent (handles single-token or last underscore)
+        if "_" in rest:
+            gid, mid = rest.rsplit("_", 1)
+            return "group", gid, mid
+        return "group", rest, ""
+    return "c2c", "", session_id
+
+
+class QQAliasStore:
+    """Stores readable local aliases for groups/members and exact session routing metadata."""
+
+    def __init__(self, aliases_file: str | Path | None = None) -> None:
+        self._path = Path(aliases_file) if aliases_file else None
+        self._groups: dict[str, str] = {}
+        self._members: dict[str, str] = {}
+        self._session_meta: dict[str, dict[str, str]] = {}
+        self._load()
+
+    def _load(self) -> None:
+        if self._path is None or not self._path.is_file():
+            return
+        try:
+            raw = json.loads(self._path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                if isinstance(raw.get("groups"), dict):
+                    self._groups = {str(k): str(v) for k, v in raw["groups"].items()}
+                if isinstance(raw.get("members"), dict):
+                    self._members = {str(k): str(v) for k, v in raw["members"].items()}
+                if isinstance(raw.get("session_meta"), dict):
+                    self._session_meta = {
+                        str(k): {str(sk): str(sv) for sk, sv in v.items()}
+                        for k, v in raw["session_meta"].items()
+                        if isinstance(v, dict)
+                    }
+        except Exception:
+            pass
+
+    def _save(self) -> None:
+        if self._path is None:
+            return
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "groups": self._groups,
+            "members": self._members,
+            "session_meta": self._session_meta,
+        }
+        self._path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def set_alias(self, kind: Literal["group", "member"], openid: str, alias: str) -> None:
+        clean = alias.strip()
+        target = self._groups if kind == "group" else self._members
+        if clean:
+            target[openid] = clean
+        else:
+            target.pop(openid, None)
+        self._save()
+
+    def get_group_alias(self, group_openid: str) -> str:
+        return self._groups.get(group_openid, "")
+
+    def get_member_alias(self, actor_openid: str) -> str:
+        return self._members.get(actor_openid, "")
+
+    def record_session_meta(
+        self,
+        session_id: str,
+        *,
+        channel_type: Literal["c2c", "group"],
+        group_openid: str,
+        actor_openid: str,
+    ) -> None:
+        meta = {
+            "channel_type": channel_type,
+            "group_openid": group_openid,
+            "actor_openid": actor_openid,
+        }
+        if self._session_meta.get(session_id) != meta:
+            self._session_meta[session_id] = meta
+            self._save()
+
+    def get_session_meta(self, session_id: str) -> dict[str, str] | None:
+        return self._session_meta.get(session_id)
+
+    def dump_aliases(self) -> dict[str, dict[str, str]]:
+        return {"groups": dict(self._groups), "members": dict(self._members)}
+
+
 class QQBindingStore:
     """Persists session_id -> character_id bindings with safe JSON file storage."""
 

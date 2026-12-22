@@ -19,14 +19,16 @@ from backend.adapters.qq_bot.formatter import (
 )
 from backend.adapters.qq_bot.safety_filter import QQPlatformSafetyFilter
 from backend.adapters.qq_bot.session_router import (
+    QQAliasStore,
     QQBindingStore,
     QQIncomingMessage,
     build_session_id,
+    parse_session_id,
     parse_slash_command,
 )
 from backend.adapters.sqlite_store import SQLiteSessionStore
 from backend.engine.orchestrator import TurnOrchestrator
-from backend.engine.shared.models import CacheMetrics, LlmChunk
+from backend.engine.shared.models import CacheMetrics, LlmChunk, Milestone, UserProfileSlot
 from backend.tests.conftest import REPO_ROOT, ScriptedLLMClient
 from fastapi.testclient import TestClient
 
@@ -256,7 +258,7 @@ def test_qq_console_endpoints_and_safety_reload(tmp_path: Path) -> None:
             with TestClient(app) as client:
                 html = client.get("/")
                 assert html.status_code == 200
-                assert "QQ Bot 实时调试与损耗观察台" in html.text
+                assert "QQ Bot 实时调试控制台" in html.text
 
                 sim = client.post(
                     "/api/qq/simulate",
@@ -271,6 +273,159 @@ def test_qq_console_endpoints_and_safety_reload(tmp_path: Path) -> None:
 
                 snap = client.get("/api/qq/snapshot").json()
                 assert "stats" in snap and "sessions" in snap and "records" in snap
+
+            await bridge.shutdown()
+            await orch.shutdown()
+        finally:
+            await store.close()
+
+    asyncio.run(_run())
+
+
+def test_groups_member_detail_aliases_and_kb_unlock() -> None:
+    async def _run() -> None:
+        assets = FileSystemAssetProvider(REPO_ROOT)
+        store = SQLiteSessionStore(":memory:")
+        await store.initialize()
+        try:
+            char_id = assets.list_characters()[0].id
+            llm = ScriptedLLMClient()
+            orch = TurnOrchestrator(assets=assets, store=store, llm_client=llm)
+            aliases = QQAliasStore(aliases_file=None)
+            cfg = QQBotConfig(
+                default_character_id=char_id,
+                group_session_scope="per_user",
+                bindings_file="",
+                aliases_file="",
+            )
+            bridge = QQBotBridge(
+                config=cfg,
+                assets=assets,
+                store=store,
+                memory_store=store,
+                orchestrator=orch,
+                sender=NoopReplySender(),
+                bindings=QQBindingStore(default_character_id=char_id, bindings_file=None),
+                aliases=aliases,
+            )
+
+            # Seed one cold persisted session directly in SQLite (no live telemetry yet)
+            cold_sid = "qq_grp_coldgrp_u99"
+            cold_state = assets.get_initial_state(char_id, cold_sid)
+            cold_state.affection = 33.5
+            await store.create_session(cold_state)
+            await store.upsert_profile_slot(
+                UserProfileSlot(
+                    character_id=char_id,
+                    session_id=cold_sid,
+                    key="user.favorite_drink",
+                    value="热可可",
+                    confidence=0.95,
+                )
+            )
+            await store.add_milestone(
+                Milestone(
+                    id="ms_test_1",
+                    character_id=char_id,
+                    session_id=cold_sid,
+                    title="初遇约定",
+                    summary="约定定期公演后一起吃拉面",
+                )
+            )
+
+            # Add two active members in grp_a + one C2C user
+            await bridge.handle_incoming(
+                QQIncomingMessage(
+                    channel_type="group",
+                    msg_id="g_m1",
+                    content="<@!bot> 你好",
+                    group_openid="grp_a",
+                    member_openid="mem_1",
+                )
+            )
+            await bridge.handle_incoming(
+                QQIncomingMessage(
+                    channel_type="group",
+                    msg_id="g_m2",
+                    content="<@!bot> 早安",
+                    group_openid="grp_a",
+                    member_openid="mem_2",
+                )
+            )
+            await bridge.handle_incoming(
+                QQIncomingMessage(
+                    channel_type="c2c",
+                    msg_id="c_u1",
+                    content="嗨",
+                    user_openid="user_1",
+                )
+            )
+            await bridge.drain_all()
+
+            assert parse_session_id("qq_grp_coldgrp_u99", "per_user") == ("group", "coldgrp", "u99")
+            assert parse_session_id("qq_grp_sharedg", "shared_group") == ("group", "sharedg", "")
+            assert parse_session_id("qq_c2c_u1", "per_user") == ("c2c", "", "u1")
+
+            app = create_qq_console_app(bridge=bridge, telemetry=bridge.telemetry, mode_label="mock")
+            with TestClient(app) as client:
+                # Set readable aliases
+                assert (
+                    client.post(
+                        "/api/qq/aliases",
+                        json={"kind": "group", "openid": "grp_a", "alias": "测试小群A"},
+                    ).status_code
+                    == 200
+                )
+                assert (
+                    client.post(
+                        "/api/qq/aliases",
+                        json={"kind": "member", "openid": "mem_1", "alias": "群友一号"},
+                    ).status_code
+                    == 200
+                )
+
+                groups_resp = client.get("/api/qq/groups").json()
+                group_ids = {g["group_openid"] for g in groups_resp["groups"]}
+                assert {"grp_a", "coldgrp"}.issubset(group_ids)
+                grp_a = next(g for g in groups_resp["groups"] if g["group_openid"] == "grp_a")
+                assert grp_a["group_alias"] == "测试小群A"
+                assert grp_a["member_count"] == 2
+                assert any(m["member_alias"] == "群友一号" for m in grp_a["members"])
+                assert len(groups_resp["c2c"]) == 1
+
+                # Inspect cold member detail: affection, memories, Lorebook & KB
+                detail = client.get(f"/api/qq/sessions/{cold_sid}/detail").json()
+                assert detail["state"]["affection"] == 33.5
+                assert len(detail["memories"]["profile_slots"]) == 1
+                assert len(detail["memories"]["milestones"]) == 1
+                assert detail["knowledge_base"]["canon_episodes_total"] >= 1
+                assert detail["knowledge_base"]["style_exemplars_total"] >= 1
+                assert detail["lorebook"]["total_count"] >= 1
+
+                locked_entries = [e for e in detail["lorebook"]["entries"] if not e["unlocked"]]
+                if locked_entries:
+                    before_unlocked = detail["lorebook"]["unlocked_count"]
+                    # Patch state to intimate + grant all required flags -> unlocks everything enabled
+                    all_flags = {
+                        f: True
+                        for e in locked_entries
+                        for f in e.get("required_flags", [])
+                    }
+                    patch_resp = client.patch(
+                        f"/api/qq/sessions/{cold_sid}/state",
+                        json={
+                            "updates": {
+                                "affection": 90,
+                                "relationship_stage": "intimate",
+                                "custom_flags": all_flags,
+                            }
+                        },
+                    )
+                    assert patch_resp.status_code == 200
+                    assert patch_resp.json()["affection"] == 90.0
+
+                    detail_after = client.get(f"/api/qq/sessions/{cold_sid}/detail").json()
+                    assert detail_after["lorebook"]["unlocked_count"] > before_unlocked
 
             await bridge.shutdown()
             await orch.shutdown()

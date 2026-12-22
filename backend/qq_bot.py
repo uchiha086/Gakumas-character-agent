@@ -140,6 +140,7 @@ async def _main_async(args: argparse.Namespace) -> int:
         config=qq_cfg,
         assets=assets,
         store=store,
+        memory_store=store,
         orchestrator=orchestrator,
         sender=sender,
     )

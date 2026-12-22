@@ -27,6 +27,7 @@ class QQBotConfig(BaseModel):
     max_segment_chars: int = Field(default=300, ge=40, le=1800)
     safety_words_file: str = ""
     bindings_file: str = "./data/qq_bindings.json"
+    aliases_file: str = "./data/qq_aliases.json"
     console_host: str = "127.0.0.1"
     console_port: int = Field(default=8088, ge=1, le=65535)
     busy_reply_text: str = "等一下嘛，上一句我还在组织语言呢，马上回你~"
@@ -53,6 +54,8 @@ def load_qq_bot_config() -> QQBotConfig:
         safety_words_file=os.environ.get("QQ_SAFETY_WORDS_FILE", "").strip(),
         bindings_file=os.environ.get("QQ_BINDINGS_FILE", "./data/qq_bindings.json").strip()
         or "./data/qq_bindings.json",
+        aliases_file=os.environ.get("QQ_ALIASES_FILE", "./data/qq_aliases.json").strip()
+        or "./data/qq_aliases.json",
         console_host=os.environ.get("QQ_CONSOLE_HOST", "127.0.0.1").strip() or "127.0.0.1",
         console_port=int(os.environ.get("QQ_CONSOLE_PORT", "8088") or 8088),
     )
