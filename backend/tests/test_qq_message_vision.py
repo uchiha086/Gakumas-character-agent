@@ -274,3 +274,25 @@ async def test_bridge_quote_image_and_body_image_and_pure_image_reach_model() ->
     finally:
         await bridge.shutdown()
         await store.close()
+
+
+def test_parallel_mixed_message_101_elements_treated_as_current_not_quote() -> None:
+    m = QQIncomingMessage(
+        channel_type="group", msg_id="m101", content="<@BOT_ID> 你认识这个吗",
+        group_openid="g1", member_openid="u1", message_type=101,
+        msg_elements=[
+            {"message_type": 0, "content": "你认识这个吗"},
+            {
+                "message_type": 0, "content": "",
+                "attachments": [
+                    {"content_type": "image/jpeg", "size": 150000, "url": "https://multimedia.nt.qq.com.cn/mixed.jpg"}
+                ],
+            },
+        ],
+    )
+    p = parse_qq_message(m)
+    assert p.text == "你认识这个吗"
+    assert len(p.images) == 1 and p.images[0].origin == "current"
+    txt = format_model_user_input(p, ["黄头发Q版角色立牌摆在商场展位上。"])
+    assert "[被引用的原消息内容" not in txt
+    assert "随消息附带的图片" in txt and "黄头发Q版角色立牌" in txt

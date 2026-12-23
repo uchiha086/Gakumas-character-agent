@@ -209,8 +209,9 @@ def parse_qq_message(
     ref_idx = (msg.ref_msg_idx or "").strip()
     visited: set[int] = set()
     node_count = 0
+    current_extra_texts: list[str] = []
 
-    def _walk_elements(elements: Any, depth: int) -> None:
+    def _walk_elements(elements: Any, depth: int, *, is_quote: bool = True) -> None:
         nonlocal node_count, quote_author_openid, quote_author_name
         nonlocal best_score, best_excerpt, first_excerpt
         if depth > MAX_ELEMENT_DEPTH or not isinstance(elements, list):
@@ -220,6 +221,24 @@ def parse_qq_message(
                 continue
             visited.add(id(el))
             node_count += 1
+
+            content_clean = _clean_quoted_text(str(el.get("content") or ""))
+            ark_el = _ark_summary(el.get("ark_data"))
+            if ark_el:
+                content_clean = (content_clean + "\n" + ark_el).strip() if content_clean else ark_el
+
+            if not is_quote:
+                if content_clean:
+                    el_txt = strip_qq_at_prefix(content_clean).strip() or content_clean
+                    if el_txt not in text and el_txt not in current_extra_texts:
+                        current_extra_texts.append(el_txt)
+                cur_notes, _ = _collect_attachments(
+                    el.get("attachments"), origin="current", images=images, seen_urls=seen_urls
+                )
+                extra_notes.extend(cur_notes)
+                _walk_elements(el.get("msg_elements"), depth + 1, is_quote=False)
+                continue
+
             oid, name, author_is_bot = _author_info(el.get("author"), alias_lookup)
             is_self_bot = author_is_bot or bool(
                 oid and is_bot_openid is not None and is_bot_openid(oid)
@@ -232,11 +251,6 @@ def parse_qq_message(
             if oid and not quote_author_openid:
                 quote_author_openid = oid
                 quote_author_name = name or el_label
-
-            content_clean = _clean_quoted_text(str(el.get("content") or ""))
-            ark_el = _ark_summary(el.get("ark_data"))
-            if ark_el:
-                content_clean = (content_clean + "\n" + ark_el).strip() if content_clean else ark_el
 
             q_notes, q_new_imgs = _collect_attachments(
                 el.get("attachments"), origin="quote", images=images, seen_urls=seen_urls
@@ -264,9 +278,13 @@ def parse_qq_message(
                 if line not in quote_lines:
                     quote_lines.append(line)
 
-            _walk_elements(el.get("msg_elements"), depth + 1)
+            _walk_elements(el.get("msg_elements"), depth + 1, is_quote=True)
 
-    _walk_elements(msg.msg_elements, 0)
+    is_parallel_current = msg.message_type == 101 and not ref_idx
+    _walk_elements(msg.msg_elements, 0, is_quote=not is_parallel_current)
+    if current_extra_texts:
+        extra_tail = "\n".join(current_extra_texts)
+        text = (text + "\n" + extra_tail).strip() if text else extra_tail
 
     joined_quotes = "\n".join(quote_lines)
     if len(joined_quotes) > MAX_QUOTE_CHARS:
