@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import asyncio
-import logging
+import json
 import re
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
+from backend.engine.dialogue_pipeline import DialogueStageOutcome, run_dialogue_stage
 from backend.engine.layer1_perception.lane_router import LaneRouter
 from backend.engine.layer1_perception.pre_gate import PreGate
 from backend.engine.layer1_perception.reply_willingness import ReplyWillingnessGate
@@ -20,8 +22,6 @@ from backend.engine.layer2_context_rag.canon_retriever import CanonStoryRetrieve
 from backend.engine.layer2_context_rag.context_orchestrator import (
     AssembledPrompt,
     ContextOrchestrator,
-    _render_cultural_voice_rule,
-    strip_thought_tags,
 )
 from backend.engine.layer2_context_rag.episodic_retriever import HybridEpisodicRetriever
 from backend.engine.layer2_context_rag.lorebook import LorebookRetriever
@@ -31,28 +31,24 @@ from backend.engine.layer2_context_rag.relationship_retriever import (
 )
 from backend.engine.layer2_context_rag.style_retriever import StyleExemplarRetriever
 from backend.engine.layer2_context_rag.voice_guidance import VoiceGuidanceEngine
-from backend.engine.layer2_context_rag.web_retriever import lookup_public
-from backend.engine.layer3_agent_loop.dialogue_runner import DialogueRunner, until_disconnect
-from backend.engine.layer3_agent_loop.tool_planner import plan_tools
-from backend.engine.layer3_agent_loop.voice_rewriter import build_rewrite_messages
+from backend.engine.layer2_context_rag.web_retriever import build_search_query, lookup_public
+from backend.engine.layer3_agent_loop.dialogue_runner import DialogueRunner
 from backend.engine.layer4_post_gate.bubble_splitter import BubbleStream
 from backend.engine.layer4_post_gate.post_turn_analyzer import PostTurnAnalyzer
+from backend.engine.layer4_post_gate.post_turn_job import PostTurnJobRunner
 from backend.engine.layer4_post_gate.session_queue import PerSessionAsyncQueue
-from backend.engine.layer4_post_gate.streaming_gate import StreamingBufferGate
 from backend.engine.replay import ReplayRequest, replay_turn, request_hash
 from backend.engine.shared.dates import resolved_dates
-from backend.engine.shared.errors import ContentModerationError, SessionConflictError
+from backend.engine.shared.errors import SessionConflictError
 from backend.engine.shared.models import (
-    AgentLoopTrace,
-    CacheMetrics,
     CanonEpisode,
     CanonHitTrace,
     CharacterCard,
     CharacterState,
     EpisodicMemory,
     GroupContext,
+    GroupMessageItem,
     LatencyMetrics,
-    Lorebook,
     MemorySnippet,
     Milestone,
     PostGateMetrics,
@@ -60,7 +56,6 @@ from backend.engine.shared.models import (
     RelationshipEntry,
     SpeakerPolicy,
     StreamEvent,
-    StreamingGateMetrics,
     StyleExemplar,
     StyleHitTrace,
     TurnTrace,
@@ -72,7 +67,6 @@ from backend.engine.shared.protocols import (
     AssetProviderProtocol,
     CanonStoreProtocol,
     EmbeddingProviderProtocol,
-    EpisodicRetrieverProtocol,
     LLMClientProtocol,
     MemoryStoreProtocol,
     SessionStoreProtocol,
@@ -81,6 +75,7 @@ from backend.engine.shared.protocols import (
     VoiceModelStoreProtocol,
     WebSearchProtocol,
 )
+from backend.engine.shared.text_utils import strip_thought_tags
 
 _EXPR_PREFIX_RE = re.compile(r"^\[expr:([a-z_]+)\]\s*")
 
@@ -92,6 +87,84 @@ def _split_expr_and_body(line: str, default_expr: str = "neutral") -> tuple[str,
     return default_expr, line.strip()
 
 
+_INTERJECTION_LEADS = frozenset("嗯诶哦啊唉呜呃哼唔")
+_OPENER_STRIP_PUNCT = " \t\r\n，。、…—～「」『』（）()~!！?？:：·-"
+
+
+def _normalize_opener_key(body: str) -> str:
+    s = body.lstrip(_OPENER_STRIP_PUNCT)
+    if not s:
+        return ""
+    if s[0] in _INTERJECTION_LEADS:
+        return s[0]
+    chars = [ch for ch in s if ch.isalnum()][:2]
+    return "".join(chars) if chars else s[:1]
+
+
+def select_opener_cues(
+    history: list[Any],
+    *,
+    canon_lines: list[str],
+    catchphrases: list[str],
+    window: int = 12,
+    min_count: int = 2,
+    excess_factor: float = 2.5,
+    excess_margin: float = 0.12,
+) -> tuple[list[str], str]:
+    """Canon-calibrated opener control.
+
+    Returns (hard_avoid, streak_word):
+    - hard_avoid: openers occurring >= min_count AND over-represented vs canon baseline,
+      never including character catchphrases.
+    - streak_word: last assistant turn's opener (soft 1-turn rotation, preserves catchphrase).
+    """
+    counts: dict[str, int] = {}
+    recency: dict[str, int] = {}
+    last_key = ""
+    scanned = 0
+    for idx, m in enumerate(reversed(history)):
+        if m.role != "assistant" or getattr(m, "aborted", False):
+            continue
+        scanned += 1
+        if scanned > window:
+            break
+        _, body = _split_expr_and_body(m.content)
+        key = _normalize_opener_key(body)
+        if not key:
+            continue
+        if not last_key:
+            last_key = key
+        counts[key] = counts.get(key, 0) + 1
+        if key not in recency:
+            recency[key] = idx
+    total = sum(counts.values())
+    canon_counts: dict[str, int] = {}
+    canon_total = 0
+    for line in canon_lines:
+        ck = _normalize_opener_key(line)
+        if ck:
+            canon_counts[ck] = canon_counts.get(ck, 0) + 1
+            canon_total += 1
+    protected = {_normalize_opener_key(p) for p in catchphrases if _normalize_opener_key(p)}
+
+    hard: list[str] = []
+    if total > 0:
+        ranked: list[tuple[float, str]] = []
+        for k, c in counts.items():
+            if c < min_count or k in protected:
+                continue
+            s_share = c / total
+            canon_share = (canon_counts.get(k, 0) / canon_total) if canon_total else 0.0
+            threshold = max(canon_share * excess_factor, canon_share + excess_margin)
+            if s_share >= threshold:
+                ranked.append((s_share - canon_share, k))
+        ranked.sort(key=lambda item: (-item[0], recency.get(item[1], 0)))
+        hard = [k for _, k in ranked[:3]]
+
+    streak = last_key if (last_key and last_key not in hard) else ""
+    return hard, streak
+
+
 class TurnOrchestrator:
     """Character-agnostic vertical slice orchestrator (Phase 1A)."""
 
@@ -101,7 +174,6 @@ class TurnOrchestrator:
         assets: AssetProviderProtocol,
         store: SessionStoreProtocol,
         llm_client: LLMClientProtocol,
-        episodic_retriever: EpisodicRetrieverProtocol | None = None,
         memory_store: MemoryStoreProtocol | None = None,
         embedding_provider: EmbeddingProviderProtocol | None = None,
         canon_store: CanonStoreProtocol | None = None,
@@ -114,7 +186,6 @@ class TurnOrchestrator:
         self._assets = assets
         self._store = store
         self._llm = llm_client
-        self._episodic = episodic_retriever
         self._mem = memory_store
         self._embed = embedding_provider
         self._canon_store = canon_store
@@ -125,6 +196,7 @@ class TurnOrchestrator:
         self.async_queue = async_queue or PerSessionAsyncQueue(
             idle_seconds=assets.get_config().pipeline.async_post_processing.idle_worker_seconds
         )
+        self.async_queue.set_failure_hook(self._record_async_failure)
         self._active_sessions: set[str] = set()
 
         cfg = assets.get_config()
@@ -165,6 +237,7 @@ class TurnOrchestrator:
             budget_config=cfg.pipeline.context_budget,
             dialogue_template=assets.get_prompt_template("dialogue_generator"),
             eviction_template=assets.get_prompt_template("block_eviction_summarizer"),
+            never_say_hard_exclude=cfg.gates.post_gate.never_say_hard_exclude,
         )
         self._hybrid_rag: HybridEpisodicRetriever | None = (
             HybridEpisodicRetriever(
@@ -188,6 +261,20 @@ class TurnOrchestrator:
             else None
         )
         self._dialogue = DialogueRunner(llm_client)
+        self._post_turn_jobs = PostTurnJobRunner(
+            session_store=store,
+            memory_store=memory_store,
+            llm_client=llm_client,
+            context=self._context,
+            post_analyzer=self._post_analyzer,
+            queue=self.async_queue,
+            get_config=lambda: self._assets.get_config(),
+            should_omit_user_text=lambda text: (
+                self._pre_gate.is_low_info_turn(text)
+                or self._pre_gate.check(text).deflect_in_character
+            ),
+            local_time_fn=self._time_delta.local_time,
+        )
 
     def reload_config(self) -> None:
         cfg = self._assets.reload()
@@ -207,6 +294,7 @@ class TurnOrchestrator:
             budget_config=cfg.pipeline.context_budget,
             dialogue_template=self._assets.get_prompt_template("dialogue_generator"),
             eviction_template=self._assets.get_prompt_template("block_eviction_summarizer"),
+            never_say_hard_exclude=cfg.gates.post_gate.never_say_hard_exclude,
         )
         if self._hybrid_rag is not None:
             self._hybrid_rag.update_config(cfg.pipeline.context_budget.episodic_rag)
@@ -238,15 +326,41 @@ class TurnOrchestrator:
         )
         await self.async_queue.shutdown(timeout_seconds=timeout)
 
-    @contextmanager
-    def reserve_session(self, session_id: str) -> Iterator[None]:
+    def acquire_session(self, session_id: str) -> None:
+        """Atomically reserve a session before returning a streaming response."""
         if session_id in self._active_sessions:
             raise SessionConflictError("会话正在处理其他操作")
         self._active_sessions.add(session_id)
+
+    def release_session(self, session_id: str) -> None:
+        self._active_sessions.discard(session_id)
+
+    @contextmanager
+    def reserve_session(self, session_id: str) -> Iterator[None]:
+        self.acquire_session(session_id)
         try:
             yield
         finally:
-            self._active_sessions.discard(session_id)
+            self.release_session(session_id)
+
+    # Session-scoped async post-processing queue facade (keeps HTTP layer off queue internals)
+    async def drain_session_jobs(self, session_id: str) -> None:
+        await self.async_queue.drain_session(session_id)
+
+    async def drain_all_jobs(self, timeout_seconds: float) -> None:
+        await self.async_queue.drain_all(timeout_seconds)
+
+    async def retire_session_jobs(self, session_id: str) -> None:
+        await self.async_queue.retire(session_id)
+
+    def get_session_events_since(self, session_id: str, last_event_id: int) -> list[Any]:
+        return self.async_queue.get_events_since(session_id, last_event_id)
+
+    def subscribe_session_events(self, session_id: str) -> asyncio.Queue[Any]:
+        return self.async_queue.subscribe(session_id)
+
+    def unsubscribe_session_events(self, session_id: str, sub: asyncio.Queue[Any]) -> None:
+        self.async_queue.unsubscribe(session_id, sub)
 
     async def run_turn_stream(
         self,
@@ -258,7 +372,23 @@ class TurnOrchestrator:
         disconnected: asyncio.Event | None = None,
         group_context: GroupContext | None = None,
         speaker_policy: SpeakerPolicy | None = None,
+        pre_reserved: bool = False,
     ) -> AsyncIterator[StreamEvent]:
+        if pre_reserved:
+            try:
+                async for evt in self._run_turn_inner(
+                    session_id=session_id,
+                    user_input=user_input,
+                    is_disconnected=is_disconnected,
+                    now=now,
+                    disconnected=disconnected,
+                    group_context=group_context,
+                    speaker_policy=speaker_policy,
+                ):
+                    yield evt
+            finally:
+                self.release_session(session_id)
+            return
         with self.reserve_session(session_id):
             async for evt in self._run_turn_inner(
                 session_id=session_id,
@@ -314,15 +444,28 @@ class TurnOrchestrator:
         # Layer 1: Pre-Gate, Time-Delta Hook, Lane Router
         t_l1 = time.perf_counter()
         pre_res = self._pre_gate.check(user_input)
+        if pre_res.too_long:
+            yield StreamEvent(
+                event="error",
+                data={
+                    "code": "input_too_long",
+                    "max_chars": cfg.gates.pre_gate.max_user_input_chars,
+                    "message": f"输入超过 {cfg.gates.pre_gate.max_user_input_chars} 字上限，未送入模型",
+                },
+            )
+            return
         phatic = self._pre_gate.is_low_info_turn(pre_res.sanitized_input)
         td_info, td_sync_patch = self._time_delta.evaluate(
             card=card, state=state, now=current_time
         )
         # Apply Time-Delta preview to working copy so prompt sees updated mood/scene immediately
         working_state = state.model_copy(deep=True)
+        is_group = group_context is not None and group_context.mode == "group"
         if owner != "default":
-            working_state.rolling_summary = ""
+            # Anchors are private to the speaker/turn target; rolling summary in group mode is public.
             working_state.next_turn_anchor = ""
+            if not is_group:
+                working_state.rolling_summary = ""
         if "mood" in td_sync_patch:
             working_state.mood = td_sync_patch["mood"]
         if "scene" in td_sync_patch:
@@ -330,23 +473,11 @@ class TurnOrchestrator:
         if cfg.pipeline.temporal_hook.enabled:
             working_state.scene.time_of_day = td_info.local_time_of_day
 
-        # Layer 1 optional ~15ms local vector pre-escalation (computed ONCE, reused in Layer 2!)
+        # R1: no Layer 1 pre-embed / top1_cosine pre-escalation; single embed happens once in Layer 2.
+        pre_gate_done_ms = int((time.perf_counter() - t_l1) * 1000)
         query_vector: list[float] | None = None
         vec_candidates: list[tuple[EpisodicMemory, float]] | None = None
         top1_cosine: float | None = None
-        if (
-            self._mem is not None
-            and self._embed is not None
-            and cfg.pipeline.routing.local_embedding_escalation.enabled
-            and not pre_res.deflect_in_character
-            and not phatic
-        ):
-            query_vector = await self._embed.embed_query(pre_res.sanitized_input)
-            vec_candidates = await self._mem.search_episodic_vectors(
-                card.id, session_id, query_vector, top_k=30, now=current_time, speaker_id=owner
-            )
-            if vec_candidates:
-                top1_cosine = vec_candidates[0][1]
 
         # Layer 1 Group-Chat Reply Willingness Gate (only active in mode="group")
         willingness_payload: dict[str, Any] | None = None
@@ -377,20 +508,45 @@ class TurnOrchestrator:
             time_delta=td_info,
             embedding_top1_cosine=top1_cosine,
         )
-        history = await self._store.get_messages(
-            session_id, from_turn=working_state.active_window_start_turn
-        )
-        history = [m for m in history if m.speaker_id == owner]
+        group_context = group_context
+        assemble_history_from = working_state.active_window_start_turn
+        if is_group:
+            # Group history comes from DB public messages (never client deque or eviction window).
+            assemble_history_from = 0
+        history = await self._store.get_messages(session_id, from_turn=assemble_history_from)
+        if not is_group:
+            history = [m for m in history if m.speaker_id == owner]
+        elif group_context is not None:
+            db_recent = await self._store.get_recent_messages(session_id, limit=20)
+            traces_recent = await self._store.get_traces(session_id, limit=40)
+            name_by_turn = {
+                int(tr.turn_index): (tr.group_context.speaker_name if tr.group_context else "")
+                for tr in traces_recent
+            }
+            gm_items = []
+            for m in db_recent[-20:]:
+                if m.role == "assistant":
+                    gm_items.append(GroupMessageItem(
+                        speaker_id="bot", speaker_name=card.name, content=m.content,
+                        timestamp=m.created_at.isoformat(), is_bot=True,
+                    ))
+                else:
+                    spk_name = name_by_turn.get(m.turn_index) or (
+                        group_context.speaker_name if m.speaker_id == owner else ""
+                    ) or m.speaker_id
+                    gm_items.append(GroupMessageItem(
+                        speaker_id=m.speaker_id, speaker_name=spk_name, content=m.content,
+                        timestamp=m.created_at.isoformat(),
+                    ))
+            group_context = group_context.model_copy(update={"recent_messages": gm_items})
         if phatic:
             route.need_episodic_rag = False
-        else:
-            route = await self._router.refine(
-                route, text=pre_res.sanitized_input, history=history, client=self._llm,
-                template=self._assets.get_prompt_template("router"),
-            )
         if route.execution_path == "deep_tool" and not isinstance(self._llm, ToolPlannerProtocol):
-            route.execution_path = "deep_inline"
+            route.execution_path = "fast_path"
             route.fallback_reason = "planner_unavailable"
+        if route.execution_path == "deep_tool" and not cfg.pipeline.agent_loop.deep_tool_enabled:
+            route.execution_path = "fast_path"
+            route.fallback_reason = "deep_tool_disabled"
         query = route.rag_query_rewrite or pre_res.sanitized_input
         if query != pre_res.sanitized_input:
             query_vector = vec_candidates = None
@@ -445,12 +601,15 @@ class TurnOrchestrator:
             relationship_hits=[r.target_name for r in (*rel_hits, *fuzzy_rel_hits)],
             embedding_top1_cosine=round(top1_cosine or 0.0, 4),
         )
+        canon_cfg = cfg.pipeline.context_budget.canon_story_rag
+        canon_intent_hit = bool(re.search(canon_cfg.canon_query_intent, query))
         want_canon = (
             self._canon_retriever is not None
-            and cfg.pipeline.context_budget.canon_story_rag.enabled
+            and canon_cfg.enabled
             and not pre_res.deflect_in_character
             and route.intent != "meta_attack"
             and not phatic
+            and (bool(lore_hits or rel_hits or fuzzy_rel_hits) or canon_intent_hit)
         )
         want_style = (
             self._style_retriever is not None
@@ -466,12 +625,15 @@ class TurnOrchestrator:
             and not pre_res.deflect_in_character
             and route.intent != "meta_attack"
         )
+        embed_ms = 0
         if (
             query_vector is None
             and self._embed is not None
             and (route.need_episodic_rag or want_canon or want_style or want_voice)
         ):
+            t_embed = time.perf_counter()
             query_vector = await self._embed.embed_query(query)
+            embed_ms = int((time.perf_counter() - t_embed) * 1000)
 
         # Run independent Layer 2 retrievers concurrently once query_vector is ready
         async def _run_episodic() -> tuple[list[MemorySnippet], RagRetrievalMetrics | None]:
@@ -486,16 +648,6 @@ class TurnOrchestrator:
                     precomputed_vector_candidates=vec_candidates,
                     speaker_id=owner,
                     now=current_time,
-                )
-            if self._episodic is not None and route.need_episodic_rag and owner == "default":
-                return (
-                    await self._episodic.retrieve(
-                        character_id=card.id,
-                        session_id=session_id,
-                        query=query,
-                        top_k=cfg.pipeline.context_budget.episodic_rag.top_k,
-                    ),
-                    None,
                 )
             return [], None
 
@@ -538,10 +690,17 @@ class TurnOrchestrator:
                 precomputed_query_vector=query_vector,
             )
 
+        web_ms = 0
+
         async def _run_search() -> tuple[str, list[Any]]:
+            nonlocal web_ms
             if phatic or pre_res.deflect_in_character or route.intent == "meta_attack":
                 return "not_requested", []
-            return await lookup_public(pre_res.sanitized_input, cfg, self._web_search, current_time.date())
+            t_web = time.perf_counter()
+            try:
+                return await lookup_public(pre_res.sanitized_input, cfg, self._web_search, current_time.date())
+            finally:
+                web_ms = int((time.perf_counter() - t_web) * 1000)
 
         (
             (episodic_hits, hybrid_metrics),
@@ -564,17 +723,27 @@ class TurnOrchestrator:
         if voice_plan is not None:
             rag_metrics.voice_policy_id = voice_plan.policy.id
 
-        # Consume-Once next_turn_anchor check
+        # Consume-Once next_turn_anchor check (exact for_turn == next_turn_idx only)
         active_anchor = ""
         anchor_consumed = False
-        if working_state.next_turn_anchor.strip():
+        anchor_expired = False
+        if is_group:
+            # Group anchors are private and never surfaced across speakers.
+            pass
+        elif working_state.next_turn_anchor.strip():
             next_turn_idx = working_state.turn_count + 1
             for_turn = working_state.next_turn_anchor_for_turn
-            if for_turn is None or for_turn <= next_turn_idx:
+            if for_turn is None:
+                # Legacy anchor without explicit target: consume at most once then clear.
                 active_anchor = working_state.next_turn_anchor.strip()
                 anchor_consumed = cfg.pipeline.async_post_processing.consume_once_next_turn_anchor
-            elif for_turn > next_turn_idx:
-                active_anchor = ""
+            elif for_turn == next_turn_idx:
+                active_anchor = working_state.next_turn_anchor.strip()
+                anchor_consumed = cfg.pipeline.async_post_processing.consume_once_next_turn_anchor
+            elif for_turn < next_turn_idx:
+                # Stale anchor whose target turn already passed: never show, clear on commit.
+                anchor_expired = True
+            # for_turn > next_turn_idx: future anchor stays stored untouched until its exact turn.
 
         td_text = TimeDeltaHook.format_context(td_info, now=current_time)
         if phatic:
@@ -591,10 +760,22 @@ class TurnOrchestrator:
                            else vg_cfg.style_rewrite_enabled)
         do_two_stage = (voice_plan is not None and rewrite_enabled and not phatic
                         and search_status == "not_requested")
+        canon_lines: list[str] = []
+        if self._style_store is not None:
+            spack = self._style_store.get_pack(card.id)
+            if spack is not None:
+                canon_lines = [ex.zh_exemplar for ex in spack.exemplars if ex.enabled]
+        opener_avoid, opener_streak = select_opener_cues(
+            history, canon_lines=canon_lines, catchphrases=card.speech_style.catchphrases,
+            window=vg_cfg.opener_window, min_count=vg_cfg.opener_min_count,
+            excess_factor=vg_cfg.opener_excess_factor, excess_margin=vg_cfg.opener_excess_margin,
+        )
+
+        assemble_history = [] if is_group else history
 
         def assemble(feedback: str = "") -> AssembledPrompt:
             return self._context.assemble(
-                card=card, state=working_state, history=history, user_input=pre_res.sanitized_input,
+                card=card, state=working_state, history=assemble_history, user_input=pre_res.sanitized_input,
                 time_delta=td_info, time_delta_text=td_text, execution_path=route.execution_path,
                 lorebook_hits=lore_hits, episodic_hits=episodic_hits, canon_hits=canon_hits,
                 relationship_hits=rel_hits,
@@ -606,9 +787,23 @@ class TurnOrchestrator:
                 deflect_in_character=pre_res.deflect_in_character or route.intent == "meta_attack",
                 next_turn_anchor=active_anchor, profile_slots=profile_slots, milestones=milestones,
                 retry_feedback=feedback, observations=observations, now=current_time,
+                opener_avoid=opener_avoid, opener_streak=opener_streak,
             )
 
         assembled = assemble()
+        if assembled.exceeds_budget:
+            yield StreamEvent(
+                event="error",
+                data={
+                    "code": "input_too_long",
+                    "reason": "context_budget",
+                    "message": "当前输入与冻结前缀超出上下文预算，未截断发送",
+                },
+            )
+            return
+        long_form = bool(
+            re.search(cfg.pipeline.routing.long_form_request_regex, pre_res.sanitized_input)
+        )
         l2_ms = int((time.perf_counter() - t_l2) * 1000)
         yield StreamEvent(
             event="stage_update",
@@ -620,385 +815,65 @@ class TurnOrchestrator:
             },
         )
 
-        # Layer 3 + Layer 4 streaming gate with retry / moderation / fallback / disconnect handling
-        max_retries = cfg.pipeline.post_gate.max_retries
-        attempt = 0
-        retry_feedback = ""
-        final_expr = "neutral"
-        final_body = ""
-        inner_thought = ""
-        aborted = False
-        used_fallback = False
-        used_moderation_fallback = False
-        cache_metrics = CacheMetrics()
-        violations: list[str] = []
-        raw_ttft_ms = 0
-        visible_ttft_ms = 0
-        last_gate_metrics = StreamingGateMetrics()
-
         t_l3 = time.perf_counter()
-        agent_loop = AgentLoopTrace()
-        if route.execution_path == "deep_tool" and isinstance(self._llm, ToolPlannerProtocol):
-            async def search_memory(term: str, limit: int) -> list[str]:
-                if self._hybrid_rag is not None:
-                    hits, _ = await self._hybrid_rag.retrieve_with_metrics(
-                        character_id=card.id, session_id=session_id, query=term,
-                        top_k=limit, now=current_time, speaker_id=owner,
-                    )
-                elif self._episodic is not None and owner == "default":
-                    hits = await self._episodic.retrieve(
-                        character_id=card.id, session_id=session_id, query=term, top_k=limit
-                    )
-                else:
-                    return []
-                return [hit.content for hit in hits]
-
-            def lookup_lore(term: str) -> list[str]:
-                entries = self._lorebook.retrieve(
-                    lorebook=lorebook, state=working_state, query=term, exact=True
-                )
-                return [f"{e.title}: {e.content}" for e in entries]
-
-            agent_loop, tool_observations = await plan_tools(
-                pipeline=cfg.pipeline, client=self._llm,
-                template=self._assets.get_prompt_template("tool_planner"),
-                character_name=card.name, context=assembled.messages[1:],
-                search_memory=search_memory, lookup_lore=lookup_lore,
-            )
-            if tool_observations:
-                observations.extend(tool_observations)
-                assembled = assemble()
-
-        stage1_clean_for_rewrite = False
-
-        while attempt <= max_retries:
-            if attempt > 0:
-                assembled = assemble(retry_feedback)
-
-            gate = StreamingBufferGate(
-                config=cfg, card=card, execution_path=route.execution_path,
-                hold_until_finish=(route.intent == "meta_attack" or do_two_stage),
-            )
-            emitted_any_token = False
-            try:
-                async for chunk in self._dialogue.stream_dialogue(
-                    pipeline=cfg.pipeline, card=card, messages=assembled.messages,
-                    disconnected=disconnected,
-                ):
-                    if is_disconnected is not None and await is_disconnected():
-                        aborted = True
-                        break
-                    if chunk.usage is not None:
-                        cache_metrics = chunk.usage
-                    if not chunk.delta:
-                        continue
-                    now_ms = max(1, int((time.perf_counter() - t_start) * 1000))
-                    if raw_ttft_ms == 0:
-                        raw_ttft_ms = now_ms
-                    events = gate.feed(chunk.delta)
-                    for ge in events:
-                        if ge.event == "token" and not do_two_stage:
-                            if not emitted_any_token:
-                                visible_ttft_ms = now_ms
-                                emitted_any_token = True
-                            yield StreamEvent(event="token", data=ge.data)
-                        elif ge.event == "expression":
-                            final_expr = str(ge.data.get("expression", "neutral"))
-                            if not do_two_stage:
-                                yield StreamEvent(
-                                    event="expression",
-                                    data={
-                                        **ge.data,
-                                        "mood": working_state.mood,
-                                        "time_delta": td_info.model_dump(mode="json"),
-                                    },
-                                )
-                        elif ge.event == "thought_complete":
-                            inner_thought = str(ge.data.get("thought", ""))
-                            yield StreamEvent(event="thought_complete", data=ge.data)
-                        elif ge.event == "gate_retry":
-                            yield StreamEvent(
-                                event="gate_retry",
-                                data={"attempt": attempt + 1, "reason": "output_gate"},
-                            )
-                    if gate.result.aborted_before_flush:
-                        break
-            except ContentModerationError:
-                used_moderation_fallback = True
-                mod_line = (
-                    card.moderation_fallback_lines[0]
-                    if card.moderation_fallback_lines
-                    else card.fallback_lines[0]
-                )
-                final_expr, final_body = _split_expr_and_body(mod_line)
+        stage_outcome = DialogueStageOutcome(assembled=assembled)
+        async for st_event in run_dialogue_stage(
+            outcome=stage_outcome,
+            cfg=cfg,
+            assets=self._assets,
+            dialogue_runner=self._dialogue,
+            llm_client=self._llm,
+            hybrid_rag=self._hybrid_rag,
+            lorebook_retriever=self._lorebook,
+            card=card,
+            working_state=working_state,
+            lorebook=lorebook,
+            session_id=session_id,
+            owner=owner,
+            current_time=current_time,
+            t_start=t_start,
+            route=route,
+            assembled=assembled,
+            assemble_fn=assemble,
+            do_two_stage=do_two_stage,
+            voice_plan=voice_plan,
+            history=history,
+            observations=observations,
+            is_disconnected=is_disconnected,
+            disconnected=disconnected,
+            td_info=td_info,
+            pre_sanitized_input=pre_res.sanitized_input,
+            group_context=group_context,
+            rag_metrics=rag_metrics,
+            long_form=long_form,
+        ):
+            yield st_event
+        if stage_outcome.discard_turn:
+            # Pre-flush failure/disconnect: discard whole turn without persisting; surface explicit error.
+            if stage_outcome.stream_error:
                 yield StreamEvent(
-                    event="expression",
+                    event="error",
                     data={
-                        "expression": final_expr,
-                        "mood": working_state.mood,
-                        "time_delta": td_info.model_dump(mode="json"),
-                        "fallback_used": True,
+                        "code": "stream_interrupted",
+                        "message": stage_outcome.stream_error,
+                        "persisted": False,
                     },
                 )
-                visible_ttft_ms = max(1, int((time.perf_counter() - t_start) * 1000))
-                yield StreamEvent(event="token", data={"delta": final_body})
-                break
-
-            if disconnected is not None and disconnected.is_set():
-                aborted = True
-            if aborted:
-                final_body = gate.result.flushed_body
-                last_gate_metrics = StreamingGateMetrics(
-                    thought_chars=len(gate.result.thought),
-                    expr_parsed=gate.result.expr_parsed,
-                    expr_fallback_used=gate.result.expr_fallback_used,
-                    buffered_body_chars=gate.result.buffered_body_chars,
-                    flushed_clean=False,
-                )
-                if not gate.result.flushed_any:
-                    # Pre-flush disconnect: discard cleanly without persisting
-                    return
-                break
-
-            finish_events, res = gate.finish()
-            inner_thought = res.thought or inner_thought
-            last_gate_metrics = StreamingGateMetrics(
-                thought_chars=len(res.thought),
-                expr_parsed=res.expr_parsed,
-                expr_fallback_used=res.expr_fallback_used,
-                buffered_body_chars=res.buffered_body_chars,
-                flushed_clean=not res.aborted_before_flush and not res.post_flush_violation,
-                aborted_and_retried=(attempt > 0 or res.aborted_before_flush),
-                post_flush_violation=res.post_flush_violation,
-                replaced_output=res.replaced_output,
-            )
-
-            if res.aborted_before_flush:
-                violations.extend(res.violations)
-                if attempt < max_retries:
-                    attempt += 1
-                    retry_feedback = ("不要复述用户的话，换个日常话题，只说一句。"
-                                      if route.intent == "meta_attack" else
-                                      f"上一稿触发门禁规则（{res.violations[0]}），请保持角色纯口语重说。")
-                    continue
-                # Retries exhausted -> preset in-character fallback
-                used_fallback = True
-                final_expr, final_body = _split_expr_and_body(card.fallback_lines[0])
-                yield StreamEvent(
-                    event="expression",
-                    data={
-                        "expression": final_expr,
-                        "mood": working_state.mood,
-                        "time_delta": td_info.model_dump(mode="json"),
-                        "fallback_used": True,
-                    },
-                )
-                visible_ttft_ms = max(1, int((time.perf_counter() - t_start) * 1000))
-                yield StreamEvent(event="token", data={"delta": final_body})
-                break
-
-            if do_two_stage:
-                for fe in finish_events:
-                    if fe.event == "expression":
-                        final_expr = str(fe.data.get("expression", "neutral"))
-                    elif fe.event == "thought_complete":
-                        yield StreamEvent(event="thought_complete", data=fe.data)
-                if res.violations:
-                    violations.extend(res.violations)
-                final_body = res.replaced_output if res.replaced_output is not None else res.flushed_body
-                stage1_clean_for_rewrite = bool(
-                    final_body.strip() and len(final_body.strip()) >= vg_cfg.skip_rewrite_under_chars
-                )
-                break
-
-            for fe in finish_events:
-                if fe.event == "token":
-                    if not emitted_any_token:
-                        visible_ttft_ms = max(1, int((time.perf_counter() - t_start) * 1000))
-                        emitted_any_token = True
-                    yield StreamEvent(event="token", data=fe.data)
-                elif fe.event == "expression":
-                    final_expr = str(fe.data.get("expression", "neutral"))
-                    yield StreamEvent(
-                        event="expression",
-                        data={
-                            **fe.data,
-                            "mood": working_state.mood,
-                            "time_delta": td_info.model_dump(mode="json"),
-                        },
-                    )
-                elif fe.event == "thought_complete":
-                    yield StreamEvent(event="thought_complete", data=fe.data)
-                elif fe.event == "message_replace":
-                    yield StreamEvent(event="message_replace", data=fe.data)
-            if res.violations:
-                violations.extend(res.violations)
-            final_body = res.replaced_output if res.replaced_output is not None else res.flushed_body
-            break
-
-        # Option B Stage 2: True-Streaming Pure-Acting Style Rewrite (zero lore legalism, lossless fallback to Stage 1)
-        if do_two_stage and not aborted and not used_fallback and not used_moderation_fallback and final_body.strip():
-            brain_expr = final_expr
-            brain_draft = final_body
-            rewritten_ok = False
-            rw_streamed_to_client = False
-            if stage1_clean_for_rewrite and voice_plan is not None:
-                rewrite_tpl = self._assets.get_prompt_template("voice_rewriter")
-                rewrite_msgs = build_rewrite_messages(
-                    template=rewrite_tpl,
-                    card=card,
-                    cultural_voice_rule=_render_cultural_voice_rule(card),
-                    plan=voice_plan,
-                    user_input=pre_res.sanitized_input,
-                    brain_draft=brain_draft,
-                    brain_expr=brain_expr,
-                    group_context=group_context,
-                )
-                rw_gate = StreamingBufferGate(
-                    config=cfg, card=card, execution_path="fast_path", hold_until_finish=False
-                )
-                rw_emitted_token = False
-                rw_expr = brain_expr
-                try:
-                    rw_sampling: dict[str, Any] = {
-                        "temperature": vg_cfg.rewrite_temperature,
-                        "top_p": cfg.pipeline.sampling.dialogue_generator.top_p,
-                        "frequency_penalty": cfg.pipeline.sampling.dialogue_generator.frequency_penalty,
-                        "presence_penalty": cfg.pipeline.sampling.dialogue_generator.presence_penalty,
-                        "max_tokens": vg_cfg.rewrite_max_tokens,
-                    }
-                    rewrite_stream = self._llm.stream_chat(
-                        messages=rewrite_msgs,
-                        model=cfg.pipeline.models.dialogue_generator,
-                        sampling=rw_sampling,
-                        timeout_seconds=vg_cfg.rewrite_timeout_seconds,
-                    )
-                    async for rw_chunk in until_disconnect(rewrite_stream, disconnected):
-                        if disconnected is not None and disconnected.is_set():
-                            aborted = True
-                            break
-                        if rw_chunk.usage is not None:
-                            cache_metrics = CacheMetrics(
-                                prompt_tokens=cache_metrics.prompt_tokens + rw_chunk.usage.prompt_tokens,
-                                prompt_cache_hit_tokens=(
-                                    cache_metrics.prompt_cache_hit_tokens
-                                    + rw_chunk.usage.prompt_cache_hit_tokens
-                                ),
-                                prompt_cache_miss_tokens=(
-                                    cache_metrics.prompt_cache_miss_tokens
-                                    + rw_chunk.usage.prompt_cache_miss_tokens
-                                ),
-                                completion_tokens=(
-                                    cache_metrics.completion_tokens + rw_chunk.usage.completion_tokens
-                                ),
-                            )
-                        if not rw_chunk.delta:
-                            continue
-                        evs = rw_gate.feed(rw_chunk.delta)
-                        for ge in evs:
-                            if ge.event == "expression":
-                                rw_expr = str(ge.data.get("expression", brain_expr))
-                                rw_streamed_to_client = True
-                                yield StreamEvent(
-                                    event="expression",
-                                    data={
-                                        **ge.data,
-                                        "mood": working_state.mood,
-                                        "time_delta": td_info.model_dump(mode="json"),
-                                    },
-                                )
-                            elif ge.event == "token":
-                                if not rw_emitted_token:
-                                    visible_ttft_ms = max(1, int((time.perf_counter() - t_start) * 1000))
-                                    rw_emitted_token = True
-                                rw_streamed_to_client = True
-                                yield StreamEvent(event="token", data=ge.data)
-                        if rw_gate.result.aborted_before_flush:
-                            break
-                    if aborted or (disconnected is not None and disconnected.is_set()):
-                        if not rw_gate.result.flushed_any:
-                            return
-                        aborted = True
-                        final_body = rw_gate.result.flushed_body
-                        final_expr = rw_expr
-                    if not aborted and not rw_gate.result.aborted_before_flush:
-                        rw_fin, rw_res = rw_gate.finish()
-                        for fe in rw_fin:
-                            if fe.event == "expression":
-                                rw_expr = str(fe.data.get("expression", rw_expr))
-                                rw_streamed_to_client = True
-                                yield StreamEvent(
-                                    event="expression",
-                                    data={
-                                        **fe.data,
-                                        "mood": working_state.mood,
-                                        "time_delta": td_info.model_dump(mode="json"),
-                                    },
-                                )
-                            elif fe.event == "token":
-                                if not rw_emitted_token:
-                                    visible_ttft_ms = max(1, int((time.perf_counter() - t_start) * 1000))
-                                    rw_emitted_token = True
-                                rw_streamed_to_client = True
-                                yield StreamEvent(event="token", data=fe.data)
-                            elif fe.event == "message_replace":
-                                rw_streamed_to_client = True
-                                yield StreamEvent(event="message_replace", data=fe.data)
-                        rw_body = (
-                            rw_res.replaced_output
-                            if rw_res.replaced_output is not None
-                            else rw_res.flushed_body
-                        ).strip()
-                        if rw_body and (rw_streamed_to_client or not rw_res.post_flush_violation):
-                            final_expr = rw_expr
-                            final_body = rw_body
-                            last_gate_metrics = StreamingGateMetrics(
-                                thought_chars=len(inner_thought),
-                                expr_parsed=rw_res.expr_parsed,
-                                expr_fallback_used=rw_res.expr_fallback_used,
-                                buffered_body_chars=rw_res.buffered_body_chars,
-                                flushed_clean=not rw_res.post_flush_violation,
-                                aborted_and_retried=last_gate_metrics.aborted_and_retried,
-                                post_flush_violation=rw_res.post_flush_violation,
-                                replaced_output=rw_res.replaced_output,
-                            )
-                            rewritten_ok = True
-                            rag_metrics.style_rewritten = True
-                except Exception as exc:
-                    logging.getLogger(__name__).warning(
-                        "stage2_voice_rewrite_failed session=%s error=%s",
-                        session_id,
-                        type(exc).__name__,
-                        exc_info=True,
-                    )
-                    rag_metrics.style_rewrite_error = type(exc).__name__
-                    if rw_streamed_to_client:
-                        # Already emitted partial Stage-2 output; replace cleanly with Stage-1 draft
-                        final_expr = brain_expr
-                        final_body = brain_draft
-                        yield StreamEvent(
-                            event="message_replace",
-                            data={"final_text": final_body, "reason": "rewrite_stream_error"},
-                        )
-                        rewritten_ok = True
-                    else:
-                        rewritten_ok = False
-
-            if not rewritten_ok and not aborted:
-                # Lossless fallback to Stage 1 validated brain draft (nothing sent yet)
-                final_expr = brain_expr
-                final_body = brain_draft
-                yield StreamEvent(
-                    event="expression",
-                    data={
-                        "expression": final_expr,
-                        "mood": working_state.mood,
-                        "time_delta": td_info.model_dump(mode="json"),
-                        "fallback_used": False,
-                    },
-                )
-                visible_ttft_ms = max(1, int((time.perf_counter() - t_start) * 1000))
-                yield StreamEvent(event="token", data={"delta": final_body})
+            return
+        assembled = stage_outcome.assembled or assembled
+        final_expr = stage_outcome.final_expr
+        final_body = stage_outcome.final_body
+        inner_thought = stage_outcome.inner_thought
+        aborted = stage_outcome.aborted
+        used_fallback = stage_outcome.used_fallback
+        used_moderation_fallback = stage_outcome.used_moderation_fallback
+        attempt = stage_outcome.attempt
+        cache_metrics = stage_outcome.cache_metrics
+        violations = stage_outcome.violations
+        raw_ttft_ms = stage_outcome.raw_ttft_ms
+        visible_ttft_ms = stage_outcome.visible_ttft_ms
+        last_gate_metrics = stage_outcome.last_gate_metrics
+        agent_loop = stage_outcome.agent_loop
 
         l3_l4_ms = int((time.perf_counter() - t_l3) * 1000)
         for end in bubbles.finish():
@@ -1020,12 +895,14 @@ class TurnOrchestrator:
             "expression": final_expr,
         }
         sync_fields.update(td_sync_patch)
-        if anchor_consumed:
+        if anchor_consumed or anchor_expired:
             sync_fields["next_turn_anchor"] = ""
             sync_fields["next_turn_anchor_for_turn"] = None
 
         total_ms = int((time.perf_counter() - t_start) * 1000)
-        sampling = self._dialogue.build_sampling_params(pipeline=cfg.pipeline, card=card)
+        sampling = self._dialogue.build_sampling_params(
+            pipeline=cfg.pipeline, card=card, long_form=long_form
+        )
         model = cfg.pipeline.models.dialogue_generator
         trace = TurnTrace(
             group_context=group_context,
@@ -1033,6 +910,11 @@ class TurnOrchestrator:
             audience_cue=voice_plan.audience_cue if voice_plan else "",
             director_cue=voice_plan.director_cue if voice_plan else "",
             search_status=search_status,
+            search_query_sent=(
+                build_search_query(pre_res.sanitized_input, cfg.pipeline.web_search, current_time.date())
+                if search_status in ("ok", "empty", "timeout", "client_error", "unavailable")
+                else ""
+            ),
             search_sources=search_sources,
             memory_journal=True,
             trace_id=f"tr_{uuid.uuid4().hex[:12]}",
@@ -1046,6 +928,7 @@ class TurnOrchestrator:
             state_snapshot=pre_turn_snapshot,
             system_prompt_hash=assembled.system_prompt_hash,
             history_turn_ids=assembled.history_turn_ids,
+            history_turns_dropped=assembled.history_turns_dropped,
             ephemeral_tail=assembled.ephemeral_tail,
             sampling=sampling,
             dialogue_model=model,
@@ -1081,14 +964,29 @@ class TurnOrchestrator:
                 layer4_sync=0,
                 raw_ttft_ms=raw_ttft_ms,
                 visible_ttft_ms=visible_ttft_ms,
+                ttft_breakdown={
+                    "pre_gate_ms": pre_gate_done_ms,
+                    "embed_ms": embed_ms,
+                    "retrieval_ms": max(0, l2_ms - embed_ms - web_ms),
+                    "web_ms": web_ms,
+                    "upstream_ttft_ms": max(0, raw_ttft_ms - l1_ms - l2_ms),
+                    "expr_and_gate_buffer_ms": max(0, visible_ttft_ms - raw_ttft_ms),
+                },
+                prompt_token_breakdown=assembled.prompt_token_breakdown,
+                search_latency_ms=(web_ms if search_status != "not_requested" else 0),
+                search_turn_ttft_ms=(
+                    visible_ttft_ms if search_status not in ("not_requested", "disabled") else 0
+                ),
             ),
         )
-        await self._store.commit_turn(trace, assistant_stored, sync_fields)
+        await self._store.commit_turn(
+            trace, assistant_stored, sync_fields, base_snapshot=pre_turn_snapshot
+        )
 
         # Enqueue serial per-session FIFO async post-processing (skip on aborted turns)
         if not aborted:
             skipped_low_info = cfg.pipeline.async_post_processing.skip_low_info_turns and phatic
-            self._enqueue_post_turn(
+            self._post_turn_jobs.enqueue(
                 session_id=session_id,
                 card=card,
                 lorebook=lorebook,
@@ -1101,129 +999,28 @@ class TurnOrchestrator:
                 speaker_name=group_context.speaker_name if group_context else "",
                 current_time=current_time,
                 speaker_policy=speaker_policy,
+                is_group=is_group,
             )
 
         yield StreamEvent(event="trace_complete", data=trace.model_dump(mode="json"))
 
-    def _enqueue_post_turn(
-        self,
-        *,
-        session_id: str,
-        card: CharacterCard,
-        lorebook: Lorebook,
-        turn_index: int,
-        user_input: str,
-        final_output: str,
-        skipped_low_info: bool,
-        skip_untrusted: bool,
-        speaker_id: str,
-        speaker_name: str,
-        current_time: datetime,
-        speaker_policy: SpeakerPolicy | None = None,
-    ) -> None:
-        current_date = current_time.strftime("%Y-%m-%d")
+    async def _record_async_failure(self, session_id: str, turn_index: int, error_type: str) -> None:
+        await self._store.increment_metric("async_failed", 1)
+        db_file = getattr(self._store, "db_file_path", None)
+        if db_file is not None:
+            line = json.dumps(
+                {"ts": utc_now().isoformat(), "session_id": session_id,
+                 "turn_index": turn_index, "error_type": error_type},
+                ensure_ascii=False,
+            ) + "\n"
+            log_path = Path(db_file).parent / "async_failures.jsonl"
+            await asyncio.to_thread(self._append_line_sync, log_path, line)
 
-        async def _analyze() -> None:
-            if not skipped_low_info and not skip_untrusted and self._post_analyzer is not None and speaker_id != "anonymous:":
-                payload = await self._post_analyzer.analyze_and_apply(
-                    session_id=session_id,
-                    card=card,
-                    lorebook=lorebook,
-                    turn_index=turn_index,
-                    user_input=user_input,
-                    final_output=final_output,
-                    speaker_id=speaker_id, speaker_name=speaker_name,
-                    now=current_time,
-                    speaker_policy=speaker_policy,
-                )
-            else:
-                if self._post_analyzer is not None:
-                    await self._post_analyzer.maintain(session_id, card.id, turn_index, current_time)
-                payload = {
-                    "turn_index": turn_index,
-                    "skipped_low_info": skipped_low_info,
-                    "skipped_untrusted": skip_untrusted,
-                    "profile_updates": [],
-                    "new_memories": [],
-                    "deduped_memories": [],
-                    "state_gate": None,
-                    "ooc_review": {},
-                }
-            self.async_queue.publish_event(session_id, "async_post_done", payload)
-
-        async def _job() -> None:
-            if self._mem is not None:
-                async with self._mem.memory_turn(session_id, turn_index):
-                    await _analyze()
-            else:
-                await _analyze()
-            cfg = self._assets.get_config()
-            # Check Block Eviction (LLM call happens outside any DB lock!)
-            cur_state = await self._store.get_state(session_id)
-            cur_history = await self._store.get_messages(
-                session_id, from_turn=cur_state.active_window_start_turn
-            )
-            cur_history = [m for m in cur_history if m.turn_index <= turn_index]
-            if not self._context.should_trigger_block_eviction(cur_history):
-                return
-            evicted_msgs, evicted_end, new_start = self._context.select_eviction_batch(cur_history)
-            if not evicted_msgs:
-                return
-            evicted_range = f"{evicted_msgs[0].turn_index}-{evicted_end}"
-            # Do not turn spontaneous guesses in greetings or injection attempts
-            # into long-lived facts. The actual messages and replay inputs stay intact.
-            omit_turns = {
-                m.turn_index for m in evicted_msgs if m.role == "user"
-                and (self._pre_gate.is_low_info_turn(m.content)
-                     or self._pre_gate.check(m.content).deflect_in_character)
-            }
-            evicted_msgs = [m for m in evicted_msgs if m.turn_index not in omit_turns
-                            and m.speaker_id == "default"]
-            for msg in evicted_msgs:
-                if msg.role != "user" or not resolved_dates(msg.content, current_time.date()):
-                    continue
-                original = await self._store.get_trace_by_turn(session_id, msg.turn_index)
-                when = original.timestamp if original else msg.created_at
-                dates = resolved_dates(msg.content, self._time_delta.local_time(when).date())
-                msg.content += "（日期对照：" + "，".join(f"{k}={v}" for k, v in dates.items()) + "）"
-            prompt_msgs = self._context.build_eviction_prompt_messages(
-                card=card,
-                existing_summary=cur_state.rolling_summary,
-                evicted_messages=evicted_msgs,
-                evicted_range=evicted_range,
-                current_date=current_date,
-            )
-            summary_clean = cur_state.rolling_summary
-            if evicted_msgs:
-                summary_text = await self._llm.complete_text(
-                    messages=prompt_msgs,
-                    model=cfg.pipeline.models.post_turn_analyzer,
-                    temperature=0.1,
-                    max_tokens=400,
-                    timeout_seconds=cfg.pipeline.llm_provider.request_timeout_seconds,
-                )
-                summary_clean = summary_text.strip()
-                if not summary_clean or re.search(cfg.gates.memory_unsafe, summary_clean):
-                    raise ValueError("Invalid eviction summary")
-            # Single-writer update for Block Eviction columns only
-            await self._store.update_state_columns(
-                session_id,
-                {
-                    "rolling_summary": summary_clean,
-                    "active_window_start_turn": new_start,
-                },
-            )
-            self.async_queue.publish_event(
-                session_id,
-                "eviction_done",
-                {
-                    "evicted_turn_range": evicted_range,
-                    "new_summary_preview": summary_clean[:120],
-                    "active_window_start_turn": new_start,
-                },
-            )
-
-        self.async_queue.enqueue(session_id, _job, turn_index=turn_index)
+    @staticmethod
+    def _append_line_sync(path: Path, line: str) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(line)
 
     async def rollback_session(self, session_id: str, target_turn: int) -> CharacterState:
         """Roll back session messages/traces strictly after target_turn."""
@@ -1231,18 +1028,22 @@ class TurnOrchestrator:
             return await self._rollback(session_id, target_turn)
 
     async def _rollback(self, session_id: str, target_turn: int) -> CharacterState:
+        # Drain background jobs first so all <=target post-turn writes & checkpoints are committed.
+        await self.async_queue.drain_session(session_id)
         current = await self._store.get_state(session_id)
         if not 0 <= target_turn <= current.turn_count:
             raise ValueError("目标轮次超出当前会话范围")
-        await self.async_queue.drain_session(session_id)
         if current.turn_count == target_turn:
-            return await self._store.get_state(session_id)
+            return current
         next_trace = await self._store.get_trace_by_turn(session_id, target_turn + 1)
-        if not next_trace or not next_trace.state_snapshot or not next_trace.memory_journal:
+        if not next_trace or not next_trace.memory_journal:
             raise SessionConflictError("历史轮缺少可逆记忆日志，无法安全回退")
-        restored = CharacterState.model_validate(next_trace.state_snapshot)
+        fallback_restored = (
+            CharacterState.model_validate(next_trace.state_snapshot)
+            if next_trace.state_snapshot else None
+        )
         result = await self._store.rollback_to_turn(
-            session_id, target_turn, restored_state=restored
+            session_id, target_turn, restored_state=fallback_restored
         )
         self.async_queue.discard_history(session_id)
         return result
@@ -1253,8 +1054,9 @@ class TurnOrchestrator:
         session_id: str,
         is_disconnected: Callable[[], Awaitable[bool]] | None = None,
         disconnected: asyncio.Event | None = None,
+        pre_reserved: bool = False,
     ) -> AsyncIterator[StreamEvent]:
-        with self.reserve_session(session_id):
+        async def _run() -> AsyncIterator[StreamEvent]:
             state = await self._store.get_state(session_id)
             last_trace = await self._store.get_trace_by_turn(session_id, state.turn_count)
             if last_trace is None:
@@ -1265,4 +1067,15 @@ class TurnOrchestrator:
                 group_context=last_trace.group_context,
                 is_disconnected=is_disconnected, now=None, disconnected=disconnected,
             ):
+                yield evt
+
+        if pre_reserved:
+            try:
+                async for evt in _run():
+                    yield evt
+            finally:
+                self.release_session(session_id)
+            return
+        with self.reserve_session(session_id):
+            async for evt in _run():
                 yield evt

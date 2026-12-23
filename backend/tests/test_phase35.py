@@ -3,7 +3,7 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -114,7 +114,7 @@ async def test_undo_after_restart_regenerate_and_zero(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_time_evidence_and_unsupported_assistant_claims() -> None:
-    date = datetime(2026, 12, 21, 18, 42, tzinfo=timezone.utc)
+    date = datetime(2026, 12, 21, 18, 42, tzinfo=UTC)
     llm = ScriptedLLMClient(json_responses=[
         proposal("草莓"),
         json.dumps({"new_episodic_memories": [
@@ -279,7 +279,7 @@ async def test_unconfirmed_dated_invite_and_summary_survive_phatic_eviction() ->
         for i, text in enumerate(["早安", "下周六我们去吃拉面，就这么约好了。", "再见", "好的"]):
             async for _ in e.run_turn_stream(
                 session_id="invite", user_input=text,
-                now=datetime(2026, 12, 21, 18, 42, tzinfo=timezone.utc) + timedelta(minutes=i)
+                now=datetime(2026, 12, 21, 18, 42, tzinfo=UTC) + timedelta(minutes=i)
             ):
                 pass
             await e.async_queue.drain_session("invite")

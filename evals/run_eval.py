@@ -205,7 +205,7 @@ def run_scaffold(layer: str) -> int:
         print(row)
 
     if blind_rows:
-        print("\n### Blind Eval Scaffold Summary")
+        print("\n### Legacy Blind Merged (legacy_blind_merged) Scaffold Summary")
         print("| Layer | Dataset | Valid | Real | Scaffold | Languages | Characters |")
         print("| :--- | :--- | ---: | ---: | ---: | :--- | :--- |")
         for row in blind_rows:
@@ -235,7 +235,12 @@ def run_runtime(args: argparse.Namespace) -> int:
     if args.mode == "offline":
         from evals.runner_offline import run_offline
 
-        return asyncio.run(run_offline(suite=args.suite, out_dir=args.out_dir))
+        return asyncio.run(
+            run_offline(
+                suite=args.suite, out_dir=args.out_dir, require_rag=args.require_rag,
+                layer=args.layer,
+            )
+        )
 
     from evals.runner_live import run_live
 
@@ -254,6 +259,9 @@ def run_runtime(args: argparse.Namespace) -> int:
             judge_base_url=args.judge_base_url,
             judge_api_key_env=args.judge_api_key_env,
             out_dir=args.out_dir,
+            layer=args.layer,
+            allow_same_family_judge=args.allow_same_family_judge,
+            require_independent_judge=args.require_independent_judge,
         )
     )
 
@@ -274,6 +282,11 @@ def main() -> int:
         help="scaffold validates JSONL schemas & links; offline/live execute real evaluators.",
     )
     parser.add_argument(
+        "--require-rag",
+        action="store_true",
+        help="Offline mode: FAIL (exit 3) instead of SKIP when local BGE model files are missing.",
+    )
+    parser.add_argument(
         "--suite",
         choices=("core", "blind", "all"),
         default="core",
@@ -292,6 +305,10 @@ def main() -> int:
     parser.add_argument("--resume", type=Path, default=None, help="Resume live run from JSONL checkpoint.")
     parser.add_argument("--no-judge", action="store_true", help="Skip judge in live runs.")
     parser.add_argument("--judge-model", default=None, help="Override judge model (e.g. non-DeepSeek).")
+    parser.add_argument("--allow-same-family-judge", action="store_true",
+                        help="Acknowledge same-family judge watermark (still watermarked self_family_judge).")
+    parser.add_argument("--require-independent-judge", action="store_true",
+                        help="Exit non-zero if judge is same provider family as dialogue model.")
     parser.add_argument("--judge-base-url", default=None, help="Override OpenAI-compatible judge base URL.")
     parser.add_argument("--judge-api-key-env", default=None, help="Env var holding judge API key.")
     parser.add_argument("--out-dir", type=Path, default=ROOT / "data" / "eval_runs")

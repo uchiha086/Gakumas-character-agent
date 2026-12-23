@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import sqlite3
 from collections import OrderedDict
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -28,6 +30,8 @@ from backend.engine.shared.models import (
     utc_now,
 )
 from backend.engine.shared.protocols import TokenizerProtocol
+
+logger = logging.getLogger(__name__)
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS sessions (
@@ -54,6 +58,7 @@ CREATE TABLE IF NOT EXISTS session_states (
     custom_flags_json TEXT NOT NULL DEFAULT '{}',
     last_interaction_at TEXT,
     affection_gate_meta_json TEXT NOT NULL DEFAULT '{}',
+    state_source_turn INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL
 );
 
@@ -94,6 +99,10 @@ CREATE TABLE IF NOT EXISTS user_profile_slots (
     source_turn INTEGER NOT NULL DEFAULT 0,
     supersedes TEXT,
     updated_at TEXT NOT NULL,
+    importance REAL NOT NULL DEFAULT 0.5,
+    canonical_key TEXT,
+    updated_source_turn INTEGER NOT NULL DEFAULT 0,
+    pinned INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (character_id, session_id, speaker_id, key)
 );
 
@@ -125,6 +134,8 @@ CREATE TABLE IF NOT EXISTS episodic_memories (
     status TEXT NOT NULL DEFAULT 'active',
     ttl_days INTEGER,
     consolidated_into_id TEXT,
+    superseded_by_id TEXT,
+    source_turn INTEGER NOT NULL DEFAULT 0,
     embedding_blob BLOB NOT NULL,
     created_at TEXT NOT NULL,
     last_accessed_at TEXT NOT NULL
@@ -147,17 +158,36 @@ CREATE TABLE IF NOT EXISTS memory_undo (
 );
 CREATE INDEX IF NOT EXISTS idx_memory_undo ON memory_undo(session_id, turn_index);
 CREATE TEMP TABLE IF NOT EXISTS memory_writer(session_id TEXT PRIMARY KEY, turn_index INTEGER);
+
+CREATE TABLE IF NOT EXISTS state_checkpoints (
+    session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+    turn_index INTEGER NOT NULL,
+    state_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (session_id, turn_index)
+);
+
+CREATE TABLE IF NOT EXISTS metric_counters (
+    key TEXT PRIMARY KEY,
+    value INTEGER NOT NULL DEFAULT 0
+);
 """
 
 # All memory mutations from a session's FIFO worker are tagged with its own turn,
 # even if another foreground turn has already advanced session_states.turn_count.
 _JOURNAL_FIELDS = {
-    "user_profile_slots": ("key", "value,confidence,source_turn,supersedes,updated_at"),
+    "user_profile_slots": (
+        "key",
+        "value,confidence,source_turn,supersedes,updated_at,importance,canonical_key,updated_source_turn,pinned",
+    ),
     "milestones": ("id", "pinned"),
-    "episodic_memories": ("id", "mention_count,last_accessed_at,status,consolidated_into_id"),
+    "episodic_memories": (
+        "id",
+        "mention_count,last_accessed_at,status,consolidated_into_id,superseded_by_id,source_turn",
+    ),
 }
 
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 
 
 def _journal_schema() -> str:
@@ -181,11 +211,31 @@ def _journal_schema() -> str:
     BEGIN
         INSERT INTO memory_undo(session_id, turn_index, kind, item, previous)
         SELECT session_id, turn_index, 'user_profile_slots_delete', OLD.key,
-               json_array(OLD.character_id, OLD.speaker_id, OLD.scope, OLD.value, OLD.confidence, OLD.source_turn, OLD.supersedes, OLD.updated_at)
+               json_array(OLD.character_id, OLD.speaker_id, OLD.scope, OLD.value, OLD.confidence, OLD.source_turn, OLD.supersedes, OLD.updated_at, OLD.importance, OLD.canonical_key, OLD.updated_source_turn, OLD.pinned)
         FROM memory_writer WHERE session_id=OLD.session_id;
     END;
     """
     return sql
+
+
+def _online_backup_sync(db_path: Path, backup_dir: Path) -> Path:
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    ts = utc_now().strftime("%Y%m%d_%H%M%S")
+    target = backup_dir / f"{db_path.stem}_pre_v2_{ts}.db"
+    seq = 0
+    while target.exists():
+        seq += 1
+        target = backup_dir / f"{db_path.stem}_pre_v2_{ts}_{seq}.db"
+    src = sqlite3.connect(str(db_path))
+    try:
+        dst = sqlite3.connect(str(target))
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+    finally:
+        src.close()
+    return target
 
 
 async def _migrate_schema(conn: aiosqlite.Connection) -> None:
@@ -231,13 +281,35 @@ async def _migrate_schema(conn: aiosqlite.Connection) -> None:
             await conn.execute(
                 "ALTER TABLE episodic_memories ADD COLUMN speaker_id TEXT NOT NULL DEFAULT 'default'"
             )
-        await conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
     for table in ("messages", "milestones"):
         columns = await conn.execute_fetchall(f"PRAGMA table_info({table})")
         if not any(row[1] == "speaker_id" for row in columns):
             await conn.execute(f"ALTER TABLE {table} ADD COLUMN speaker_id TEXT NOT NULL DEFAULT 'default'")
     for table in ("user_profile_slots", "episodic_memories"):
         await conn.execute(f"UPDATE {table} SET speaker_id='default' WHERE speaker_id='' AND scope='session'")
+    if version < 2:
+        async def _add_col(table: str, col: str, ddl: str) -> None:
+            rows = await conn.execute_fetchall(f"PRAGMA table_info({table})")
+            if not any(r[1] == col for r in rows):
+                await conn.execute(f"ALTER TABLE {table} ADD COLUMN {ddl}")
+
+        await _add_col("session_states", "state_source_turn", "state_source_turn INTEGER NOT NULL DEFAULT 0")
+        await _add_col("user_profile_slots", "importance", "importance REAL NOT NULL DEFAULT 0.5")
+        await _add_col("user_profile_slots", "canonical_key", "canonical_key TEXT")
+        await _add_col("user_profile_slots", "updated_source_turn", "updated_source_turn INTEGER NOT NULL DEFAULT 0")
+        await _add_col("user_profile_slots", "pinned", "pinned INTEGER NOT NULL DEFAULT 0")
+        await _add_col("episodic_memories", "superseded_by_id", "superseded_by_id TEXT")
+        await _add_col("episodic_memories", "source_turn", "source_turn INTEGER NOT NULL DEFAULT 0")
+        await conn.execute("UPDATE user_profile_slots SET canonical_key=key WHERE canonical_key IS NULL")
+        await conn.execute(
+            "UPDATE user_profile_slots SET updated_source_turn=source_turn "
+            "WHERE updated_source_turn=0 AND source_turn>0"
+        )
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_episodic_active_supersede "
+            "ON episodic_memories(character_id, session_id, speaker_id, status, superseded_by_id)"
+        )
+    await conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
     await conn.commit()
 
 _STATE_COLUMN_MAP: dict[str, tuple[str, bool]] = {
@@ -255,6 +327,7 @@ _STATE_COLUMN_MAP: dict[str, tuple[str, bool]] = {
     "custom_flags": ("custom_flags_json", True),
     "last_interaction_at": ("last_interaction_at", False),
     "affection_gate_meta": ("affection_gate_meta_json", True),
+    "state_source_turn": ("state_source_turn", False),
 }
 
 
@@ -279,6 +352,7 @@ def _row_to_state(row: aiosqlite.Row) -> CharacterState:
         affection_gate_meta=AffectionGateMeta.model_validate(
             json.loads(row["affection_gate_meta_json"])
         ),
+        state_source_turn=(row["state_source_turn"] if "state_source_turn" in row.keys() else 0),
         updated_at=datetime.fromisoformat(row["updated_at"]),
     )
 
@@ -313,6 +387,8 @@ def _row_to_episodic(row: aiosqlite.Row) -> EpisodicMemory:
         status=row["status"],
         ttl_days=row["ttl_days"],
         consolidated_into_id=row["consolidated_into_id"],
+        superseded_by_id=(row["superseded_by_id"] if "superseded_by_id" in row_keys else None),
+        source_turn=(row["source_turn"] if "source_turn" in row_keys else 0),
         created_at=datetime.fromisoformat(row["created_at"]),
         last_accessed_at=datetime.fromisoformat(row["last_accessed_at"]),
     )
@@ -328,6 +404,7 @@ class SQLiteSessionStore:
         max_cached_sessions: int = 256,
     ) -> None:
         self._db_path = Path(db_path)
+        self.last_migration_backup: Path | None = None
         self._wal_mode = wal_mode
         self._tokenizer = tokenizer
         self._max_cached_sessions = max(16, max_cached_sessions)
@@ -337,6 +414,7 @@ class SQLiteSessionStore:
         self._writer = asyncio.Lock()
         self._batch_owner: asyncio.Task[Any] | None = None
         self._batch_session: str | None = None
+        self._savepoint_seq = 0
         self._cache_epoch = 0
         # Bounded LRU single-worker in-memory vector cache:
         # (char_id, session_id) -> (list[EpisodicMemory], normalized matrix (N, D) float32)
@@ -372,10 +450,25 @@ class SQLiteSessionStore:
 
     @asynccontextmanager
     async def batch_write(self, session_id: str) -> AsyncIterator[None]:
-        """Defer intermediate commits so multi-table post-turn updates commit atomically."""
+        """Defer intermediate commits so multi-table post-turn updates commit atomically.
+
+        Nested batches use a SAVEPOINT so a caught inner failure cannot commit partial inner writes.
+        """
         async with self._lock_for(session_id):
             if self._batch_owner is asyncio.current_task():
-                yield
+                if session_id != self._batch_session:
+                    raise RuntimeError("Cross-session write in memory batch")
+                conn = self._require_conn()
+                self._savepoint_seq += 1
+                sp = f"sp_batch_{self._savepoint_seq}"
+                await conn.execute(f"SAVEPOINT {sp}")
+                try:
+                    yield
+                    await conn.execute(f"RELEASE SAVEPOINT {sp}")
+                except BaseException:
+                    await conn.execute(f"ROLLBACK TO SAVEPOINT {sp}")
+                    await conn.execute(f"RELEASE SAVEPOINT {sp}")
+                    raise
                 return
             conn = self._require_conn()
             await conn.execute("BEGIN IMMEDIATE")
@@ -397,7 +490,7 @@ class SQLiteSessionStore:
     async def memory_turn(self, session_id: str, turn_index: int) -> AsyncIterator[None]:
         conn = self._require_conn()
         async with self._lock_for(session_id):
-            await conn.execute("INSERT INTO memory_writer VALUES (?, ?)", (session_id, turn_index))
+            await conn.execute("INSERT OR REPLACE INTO memory_writer VALUES (?, ?)", (session_id, turn_index))
             await conn.commit()
         try:
             yield
@@ -427,6 +520,19 @@ class SQLiteSessionStore:
         await conn.execute("PRAGMA foreign_keys = ON;")
         if self._wal_mode and is_file:
             await conn.execute("PRAGMA journal_mode = WAL;")
+        if is_file:
+            async with conn.execute("PRAGMA user_version") as ucur:
+                urow = await ucur.fetchone()
+            pre_version = int(urow[0]) if urow else 0
+            if pre_version < _SCHEMA_VERSION:
+                existing_tables = await conn.execute_fetchall(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name='session_states'"
+                )
+                if existing_tables:
+                    self.last_migration_backup = await asyncio.to_thread(
+                        _online_backup_sync, self._db_path, self._db_path.parent / "backups"
+                    )
+                    logger.info("pre-v2 online DB backup created: %s", self.last_migration_backup)
         await conn.executescript(_SCHEMA_SQL)
         try:
             await _migrate_schema(conn)
@@ -499,7 +605,7 @@ class SQLiteSessionStore:
                     now_iso,
                 ),
             )
-            await conn.commit()
+            await self._maybe_commit(sid)
         return SessionSummary(
             session_id=sid,
             character_id=initial_state.character_id,
@@ -548,7 +654,7 @@ class SQLiteSessionStore:
             await conn.execute("DELETE FROM episodic_memories WHERE session_id = ?", (session_id,))
             await conn.execute("DELETE FROM episodic_fts WHERE session_id = ?", (session_id,))
             cur = await conn.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
-            await conn.commit()
+            await self._maybe_commit(session_id)
             deleted = cur.rowcount > 0
         if deleted:
             self._locks.pop(session_id, None)
@@ -566,26 +672,44 @@ class SQLiteSessionStore:
         return _row_to_state(row)
 
     async def update_state_columns(
-        self, session_id: str, fields: dict[str, Any]
+        self,
+        session_id: str,
+        fields: dict[str, Any],
+        *,
+        expected_min_source_turn: int | None = None,
     ) -> CharacterState:
         async with self._lock_for(session_id):
-            await self._write_state(session_id, fields)
+            await self._write_state(
+                session_id, fields, expected_min_source_turn=expected_min_source_turn
+            )
             await self._maybe_commit(session_id)
-        if self._batch_owner is asyncio.current_task():
-            async with self._require_conn().execute(
-                "SELECT * FROM session_states WHERE session_id = ?", (session_id,)
-            ) as cur:
-                row = await cur.fetchone()
-            if row is not None:
-                return _row_to_state(row)
-        return await self.get_state(session_id)
+        async with self._require_conn().execute(
+            "SELECT * FROM session_states WHERE session_id = ?", (session_id,)
+        ) as cur:
+            row = await cur.fetchone()
+        if row is not None:
+            return _row_to_state(row)
+        raise SessionNotFoundError(f"Session '{session_id}' not found.")
 
-    async def _write_state(self, session_id: str, fields: dict[str, Any]) -> None:
+    async def _write_state(
+        self,
+        session_id: str,
+        fields: dict[str, Any],
+        *,
+        expected_min_source_turn: int | None = None,
+    ) -> bool:
         conn = self._require_conn()
+        work = dict(fields)
+        where_extra = ""
+        if expected_min_source_turn is not None:
+            work["state_source_turn"] = max(
+                int(work.get("state_source_turn", 0)), expected_min_source_turn
+            )
+            where_extra = " AND state_source_turn <= ?"
         set_clauses: list[str] = ["state_version = state_version + 1", "updated_at = ?"]
         now_iso = utc_now().isoformat()
         params: list[Any] = [now_iso]
-        for key, value in fields.items():
+        for key, value in work.items():
             mapping = _STATE_COLUMN_MAP.get(key)
             if mapping is None:
                 continue
@@ -597,14 +721,24 @@ class SQLiteSessionStore:
                 params.append(value.isoformat())
             else:
                 params.append(value)
+        if len(set_clauses) == 2:
+            return True
         params.append(session_id)
-        sql = f"UPDATE session_states SET {', '.join(set_clauses)} WHERE session_id = ?"
+        if where_extra:
+            params.append(expected_min_source_turn)
+        sql = f"UPDATE session_states SET {', '.join(set_clauses)} WHERE session_id = ?{where_extra}"
         cur = await conn.execute(sql, params)
         if cur.rowcount == 0:
-            raise SessionNotFoundError(f"Session '{session_id}' not found.")
+            rows = await conn.execute_fetchall(
+                "SELECT 1 FROM session_states WHERE session_id = ?", (session_id,)
+            )
+            if not rows:
+                raise SessionNotFoundError(f"Session '{session_id}' not found.")
+            return False
         await conn.execute(
             "UPDATE sessions SET updated_at = ? WHERE session_id = ?", (now_iso, session_id)
         )
+        return True
 
     async def get_messages(
         self, session_id: str, *, from_turn: int = 0
@@ -643,7 +777,7 @@ class SQLiteSessionStore:
     ) -> None:
         async with self._lock_for(session_id):
             await self._insert_messages(session_id, turn_index, user_content, assistant_content, aborted)
-            await self._require_conn().commit()
+            await self._maybe_commit(session_id)
 
     async def _insert_messages(self, sid: str, turn: int, user: str, assistant: str, aborted: bool,
                                speaker_id: str = "default") -> None:
@@ -658,7 +792,7 @@ class SQLiteSessionStore:
     async def save_trace(self, trace: TurnTrace) -> None:
         async with self._lock_for(trace.session_id):
             await self._insert_trace(trace)
-            await self._require_conn().commit()
+            await self._maybe_commit(trace.session_id)
 
     async def _insert_trace(self, trace: TurnTrace) -> None:
         await self._require_conn().execute(
@@ -669,15 +803,49 @@ class SQLiteSessionStore:
         )
 
     async def commit_turn(
-        self, trace: TurnTrace, assistant_content: str, sync_fields: dict[str, Any]
+        self,
+        trace: TurnTrace,
+        assistant_content: str,
+        sync_fields: dict[str, Any],
+        *,
+        base_snapshot: dict[str, Any] | None = None,
     ) -> None:
+        """Commit turn atomically with optimistic turn check and optional base-snapshot merge.
+
+        When base_snapshot is given, fields that a background async analyzer changed since the
+        turn started (mood, next_turn_anchor) are not overwritten with stale values.
+        """
         async with self._lock_for(trace.session_id):
+            conn = self._require_conn()
+            cur = await conn.execute(
+                "SELECT turn_count, mood, next_turn_anchor FROM session_states WHERE session_id = ?",
+                (trace.session_id,),
+            )
+            row = await cur.fetchone()
+            await cur.close()
+            if row is None:
+                raise SessionNotFoundError(f"Session '{trace.session_id}' not found.")
+            if int(row["turn_count"]) != trace.turn_index - 1:
+                raise SessionConflictError(
+                    f"轮次冲突：当前 turn_count={row['turn_count']}，拒绝提交 turn_index={trace.turn_index}"
+                )
+            fields = dict(sync_fields)
+            if base_snapshot is not None:
+                if "mood" in fields and row["mood"] != base_snapshot.get("mood"):
+                    fields.pop("mood", None)
+                anchor_touched = (
+                    "next_turn_anchor" in fields or "next_turn_anchor_for_turn" in fields
+                )
+                if anchor_touched and row["next_turn_anchor"] != base_snapshot.get("next_turn_anchor"):
+                    fields.pop("next_turn_anchor", None)
+                    fields.pop("next_turn_anchor_for_turn", None)
             await self._insert_messages(trace.session_id, trace.turn_index, trace.user_input,
                                         assistant_content, trace.aborted,
                                         trace.group_context.memory_owner if trace.group_context else "default")
-            await self._write_state(trace.session_id, sync_fields)
+            await self._write_state(trace.session_id, fields)
             await self._insert_trace(trace)
-            await self._require_conn().commit()
+            await self._save_state_checkpoint_row(conn, trace.session_id, trace.turn_index)
+            await self._maybe_commit(trace.session_id)
 
     async def get_traces(
         self,
@@ -713,6 +881,79 @@ class SQLiteSessionStore:
             return None
         return TurnTrace.model_validate_json(row["trace_json"])
 
+    async def _save_state_checkpoint_row(
+        self, conn: aiosqlite.Connection, session_id: str, turn_index: int
+    ) -> None:
+        async with conn.execute(
+            "SELECT * FROM session_states WHERE session_id = ?", (session_id,)
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None:
+            return
+        st = _row_to_state(row)
+        st.turn_count = turn_index
+        await conn.execute(
+            "INSERT OR REPLACE INTO state_checkpoints(session_id, turn_index, state_json, updated_at) "
+            "VALUES (?, ?, ?, ?)",
+            (session_id, turn_index, st.model_dump_json(), utc_now().isoformat()),
+        )
+
+    async def save_state_checkpoint(self, session_id: str, turn_index: int) -> None:
+        async with self._lock_for(session_id):
+            await self._save_state_checkpoint_row(self._require_conn(), session_id, turn_index)
+            await self._maybe_commit(session_id)
+
+    async def get_recent_messages(self, session_id: str, limit: int = 20) -> list[TurnMessage]:
+        conn = self._require_read_conn()
+        rows = await conn.execute_fetchall(
+            """
+            SELECT turn_index, role, content, aborted, created_at, speaker_id
+            FROM (SELECT * FROM messages WHERE session_id=? ORDER BY turn_index DESC, id DESC LIMIT ?)
+            ORDER BY turn_index ASC, id ASC
+            """,
+            (session_id, limit),
+        )
+        return [
+            TurnMessage(
+                speaker_id=r["speaker_id"],
+                turn_index=r["turn_index"],
+                role=r["role"],
+                content=r["content"],
+                aborted=bool(r["aborted"]),
+                created_at=datetime.fromisoformat(r["created_at"]),
+            )
+            for r in rows
+        ]
+
+    async def increment_metric(self, key: str, delta: int = 1) -> int:
+        conn = self._require_conn()
+        in_batch = self._batch_owner is asyncio.current_task()
+        if in_batch:
+            await conn.execute(
+                "INSERT INTO metric_counters(key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = value + excluded.value",
+                (key, delta),
+            )
+        else:
+            async with self._writer:
+                await conn.execute(
+                    "INSERT INTO metric_counters(key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = value + excluded.value",
+                    (key, delta),
+                )
+                await conn.commit()
+        rows = list(await conn.execute_fetchall("SELECT value FROM metric_counters WHERE key=?", (key,)))
+        return int(rows[0][0]) if rows else 0
+
+    async def get_metric(self, key: str) -> int:
+        conn = self._require_conn() if self._batch_owner is asyncio.current_task() else self._require_read_conn()
+        rows = list(await conn.execute_fetchall("SELECT value FROM metric_counters WHERE key=?", (key,)))
+        return int(rows[0][0]) if rows else 0
+
+    @property
+    def db_file_path(self) -> Path | None:
+        return None if str(self._db_path) == ":memory:" else self._db_path
+
     async def _undo_memory(self, session_id: str, target_turn: int) -> None:
         conn = self._require_conn()
         rows = await conn.execute_fetchall(
@@ -722,15 +963,22 @@ class SQLiteSessionStore:
         for row in rows:
             table = row["kind"]
             if table == "user_profile_slots_delete":
-                char_id, spk_id, scope, val, conf, src_turn, sup, upd_at = json.loads(row["previous"])
+                vals = json.loads(row["previous"])
+                char_id, spk_id, scope, val, conf, src_turn, sup, upd_at = vals[:8]
+                imp = vals[8] if len(vals) > 8 else 0.5
+                ckey = (vals[9] if len(vals) > 9 else None) or row["item"]
+                uturn = vals[10] if len(vals) > 10 else src_turn
+                pinn = vals[11] if len(vals) > 11 else 0
                 await conn.execute(
                     """
                     INSERT OR REPLACE INTO user_profile_slots(
                         character_id, session_id, speaker_id, scope, key, value,
-                        confidence, source_turn, supersedes, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        confidence, source_turn, supersedes, updated_at,
+                        importance, canonical_key, updated_source_turn, pinned
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (char_id, session_id, spk_id or "default", scope, row["item"], val, conf, src_turn, sup, upd_at),
+                    (char_id, session_id, spk_id or "default", scope, row["item"], val, conf, src_turn, sup, upd_at,
+                     imp, ckey, uturn, pinn),
                 )
                 continue
             key, fields = _JOURNAL_FIELDS[table]
@@ -749,7 +997,8 @@ class SQLiteSessionStore:
                     )
             else:
                 prev_vals = json.loads(row["previous"])
-                setters = ",".join(f"{field}=?" for field in fields.split(","))
+                field_list = fields.split(",")[:len(prev_vals)]
+                setters = ",".join(f"{field}=?" for field in field_list)
                 await conn.execute(f"UPDATE {table} SET {setters} {where}",
                                    (*prev_vals, *args))
                 if table == "episodic_memories" and prev_vals[2] == "active":
@@ -799,7 +1048,65 @@ class SQLiteSessionStore:
                 "DELETE FROM turn_traces WHERE session_id = ? AND turn_index > ?",
                 (session_id, target_turn),
             )
-            if restored_state is not None:
+            base_state: CharacterState | None = None
+            cp_rows = list(await conn.execute_fetchall(
+                "SELECT state_json FROM state_checkpoints WHERE session_id=? AND turn_index<=? "
+                "ORDER BY turn_index DESC LIMIT 1",
+                (session_id, target_turn),
+            ))
+            if cp_rows:
+                base_state = CharacterState.model_validate_json(cp_rows[0]["state_json"])
+            elif restored_state is not None:
+                base_state = restored_state
+
+            if base_state is not None:
+                anchor_text = base_state.next_turn_anchor
+                anchor_for = base_state.next_turn_anchor_for_turn
+                if anchor_for is not None and anchor_for <= target_turn:
+                    anchor_text, anchor_for = "", None
+                elif anchor_for is None and cp_rows and int(json.loads(cp_rows[0]["state_json"])["turn_count"]) != target_turn:
+                    anchor_text, anchor_for = "", None
+                await conn.execute(
+                    """
+                    UPDATE session_states SET
+                        state_version = state_version + 1,
+                        active_window_start_turn = ?,
+                        mood = ?,
+                        expression = ?,
+                        affection = ?,
+                        relationship_stage = ?,
+                        scene_json = ?,
+                        turn_count = ?,
+                        rolling_summary = ?,
+                        next_turn_anchor = ?,
+                        next_turn_anchor_for_turn = ?,
+                        custom_flags_json = ?,
+                        last_interaction_at = ?,
+                        affection_gate_meta_json = ?,
+                        state_source_turn = ?,
+                        updated_at = ?
+                    WHERE session_id = ?
+                    """,
+                    (
+                        min(base_state.active_window_start_turn, target_turn),
+                        base_state.mood,
+                        base_state.expression,
+                        base_state.affection,
+                        base_state.relationship_stage,
+                        json.dumps(base_state.scene.model_dump(mode="json"), ensure_ascii=False),
+                        target_turn,
+                        base_state.rolling_summary,
+                        anchor_text,
+                        anchor_for,
+                        json.dumps(base_state.custom_flags, ensure_ascii=False),
+                        base_state.last_interaction_at.isoformat() if base_state.last_interaction_at else None,
+                        json.dumps(base_state.affection_gate_meta.model_dump(mode="json"), ensure_ascii=False),
+                        min(base_state.state_source_turn, target_turn),
+                        now_iso,
+                        session_id,
+                    ),
+                )
+            elif restored_state is not None:
                 await conn.execute(
                     """
                     UPDATE session_states SET
@@ -848,7 +1155,11 @@ class SQLiteSessionStore:
                     "UPDATE session_states SET state_version = state_version + 1, turn_count = ?, updated_at = ? WHERE session_id = ?",
                     (target_turn, now_iso, session_id),
                 )
-            await conn.commit()
+            await conn.execute(
+                "DELETE FROM state_checkpoints WHERE session_id=? AND turn_index>?",
+                (session_id, target_turn),
+            )
+            await self._maybe_commit(session_id)
         self._invalidate_vec_cache(None, session_id)
         return await self.get_state(session_id)
 
@@ -878,47 +1189,131 @@ class SQLiteSessionStore:
         sid = "" if slot.scope == "character_global" else slot.session_id or ""
         now_iso = utc_now().isoformat()
         supersedes: str | None = None
+        importance = slot.importance
+        canonical_key = slot.canonical_key or slot.key
+        updated_source_turn = slot.updated_source_turn or slot.source_turn
+        skipped_stale = False
         async with self._lock_for(sid):
             async with conn.execute(
                 """
-                SELECT value, supersedes FROM user_profile_slots
+                SELECT value, supersedes, importance, updated_source_turn, pinned
+                FROM user_profile_slots
                 WHERE character_id = ? AND session_id = ? AND speaker_id = ? AND key = ?
                 """,
-                (slot.character_id, sid, slot.speaker_id, slot.key),
+                (slot.character_id, sid, slot.speaker_id, canonical_key),
             ) as cur:
                 existing = await cur.fetchone()
+            pinned_val = 1 if slot.pinned else 0
             if existing is not None:
-                supersedes = existing["value"] if existing["value"] != slot.value else existing["supersedes"]
-            await conn.execute(
-                """
-                INSERT INTO user_profile_slots(
-                    character_id, session_id, speaker_id, scope, key, value, confidence,
-                    source_turn, supersedes, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(character_id, session_id, speaker_id, key) DO UPDATE SET
-                    value = excluded.value,
-                    confidence = excluded.confidence,
-                    source_turn = excluded.source_turn,
-                    supersedes = excluded.supersedes,
-                    updated_at = excluded.updated_at
-                """,
-                (
-                    slot.character_id,
-                    sid,
-                    slot.speaker_id,
-                    slot.scope,
-                    slot.key,
-                    slot.value,
-                    slot.confidence,
-                    slot.source_turn,
-                    supersedes,
-                    now_iso,
-                ),
-            )
-            await self._maybe_commit(sid)
+                pinned_val = max(pinned_val, int(existing["pinned"]))
+                importance = max(importance, float(existing["importance"]))
+                if int(existing["updated_source_turn"]) > slot.source_turn and slot.source_turn > 0:
+                    skipped_stale = True
+                else:
+                    supersedes = existing["value"] if existing["value"] != slot.value else existing["supersedes"]
+            if not skipped_stale:
+                await conn.execute(
+                    """
+                    INSERT INTO user_profile_slots(
+                        character_id, session_id, speaker_id, scope, key, value, confidence,
+                        source_turn, supersedes, updated_at,
+                        importance, canonical_key, updated_source_turn, pinned
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(character_id, session_id, speaker_id, key) DO UPDATE SET
+                        value = excluded.value,
+                        confidence = excluded.confidence,
+                        source_turn = excluded.source_turn,
+                        supersedes = excluded.supersedes,
+                        updated_at = excluded.updated_at,
+                        importance = excluded.importance,
+                        canonical_key = excluded.canonical_key,
+                        updated_source_turn = excluded.updated_source_turn,
+                        pinned = excluded.pinned
+                    """,
+                    (
+                        slot.character_id,
+                        sid,
+                        slot.speaker_id,
+                        slot.scope,
+                        canonical_key,
+                        slot.value,
+                        slot.confidence,
+                        slot.source_turn,
+                        supersedes,
+                        now_iso,
+                        importance,
+                        canonical_key,
+                        updated_source_turn,
+                        pinned_val,
+                    ),
+                )
+                await self._maybe_commit(sid)
+        if skipped_stale and existing is not None:
+            return slot.model_copy(update={"value": existing["value"], "supersedes": existing["supersedes"]})
         return slot.model_copy(
-            update={"supersedes": supersedes, "updated_at": datetime.fromisoformat(now_iso)}
+            update={
+                "key": canonical_key,
+                "canonical_key": canonical_key,
+                "supersedes": supersedes,
+                "importance": importance,
+                "updated_source_turn": updated_source_turn,
+                "pinned": bool(pinned_val),
+                "updated_at": datetime.fromisoformat(now_iso),
+            }
         )
+
+    async def evict_lowest_profile_slot(
+        self,
+        character_id: str,
+        session_id: str,
+        *,
+        speaker_id: str = "default",
+        pinned_keys: list[str] | None = None,
+        source_turn: int = 0,
+    ) -> dict[str, Any] | None:
+        conn = self._require_conn()
+        pinned_set = set(pinned_keys or [])
+        async with self._lock_for(session_id):
+            rows = await conn.execute_fetchall(
+                """
+                SELECT key, value, importance, updated_at, source_turn, pinned
+                FROM user_profile_slots
+                WHERE character_id=? AND session_id=? AND speaker_id=? AND scope='session' AND pinned=0
+                """,
+                (character_id, session_id, speaker_id),
+            )
+            rows = list(rows)
+            candidates = [r for r in rows if r["key"] not in pinned_set]
+            if not candidates:
+                return None
+            candidates.sort(key=lambda r: (float(r["importance"]), str(r["updated_at"]), int(r["source_turn"])))
+            victim = candidates[0]
+            # If outside memory_turn, journal the delete explicitly so rollback can restore it.
+            mw = list(await conn.execute_fetchall(
+                "SELECT 1 FROM memory_writer WHERE session_id=?", (session_id,)
+            ))
+            if not mw:
+                # Use full row columns for exact restore fidelity
+                full_rows = list(await conn.execute_fetchall(
+                    "SELECT * FROM user_profile_slots WHERE character_id=? AND session_id=? AND speaker_id=? AND key=?",
+                    (character_id, session_id, speaker_id, victim["key"]),
+                ))
+                full = full_rows[0]
+                prev_json = json.dumps([
+                    full["character_id"], full["speaker_id"], full["scope"], full["value"],
+                    full["confidence"], full["source_turn"], full["supersedes"], full["updated_at"],
+                    full["importance"], full["canonical_key"], full["updated_source_turn"], full["pinned"],
+                ], ensure_ascii=False)
+                await conn.execute(
+                    "INSERT INTO memory_undo(session_id, turn_index, kind, item, previous) VALUES (?,?,?,?,?)",
+                    (session_id, source_turn, "user_profile_slots_delete", victim["key"], prev_json),
+                )
+            await conn.execute(
+                "DELETE FROM user_profile_slots WHERE character_id=? AND session_id=? AND speaker_id=? AND key=? AND scope='session'",
+                (character_id, session_id, speaker_id, victim["key"]),
+            )
+            await self._maybe_commit(session_id)
+        return {"key": victim["key"], "value": victim["value"], "importance": victim["importance"]}
 
     async def list_profile_slots(
         self, character_id: str, session_id: str, *, speaker_id: str | None = None
@@ -952,6 +1347,10 @@ class SQLiteSessionStore:
                 confidence=r["confidence"],
                 source_turn=r["source_turn"],
                 supersedes=r["supersedes"],
+                importance=r["importance"] if "importance" in r.keys() else 0.5,
+                canonical_key=(r["canonical_key"] if "canonical_key" in r.keys() else None) or r["key"],
+                updated_source_turn=(r["updated_source_turn"] if "updated_source_turn" in r.keys() else r["source_turn"]),
+                pinned=bool(r["pinned"]) if "pinned" in r.keys() else False,
                 updated_at=datetime.fromisoformat(r["updated_at"]),
             )
             for r in rows
@@ -1099,8 +1498,9 @@ class SQLiteSessionStore:
                 INSERT INTO episodic_memories(
                     id, character_id, session_id, speaker_id, scope, content, category, source,
                     event_date, importance, mention_count, entities_json, status,
-                    ttl_days, consolidated_into_id, embedding_blob, created_at, last_accessed_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ttl_days, consolidated_into_id, superseded_by_id, source_turn,
+                    embedding_blob, created_at, last_accessed_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     memory.id,
@@ -1118,15 +1518,18 @@ class SQLiteSessionStore:
                     memory.status,
                     memory.ttl_days,
                     memory.consolidated_into_id,
+                    memory.superseded_by_id,
+                    memory.source_turn,
                     blob,
                     memory.created_at.isoformat(),
                     memory.last_accessed_at.isoformat(),
                 ),
             )
-            await conn.execute(
-                "INSERT INTO episodic_fts(memory_id, character_id, session_id, body) VALUES (?, ?, ?, ?)",
-                (memory.id, memory.character_id, sid, fts_body),
-            )
+            if memory.status == "active" and not memory.superseded_by_id:
+                await conn.execute(
+                    "INSERT INTO episodic_fts(memory_id, character_id, session_id, body) VALUES (?, ?, ?, ?)",
+                    (memory.id, memory.character_id, sid, fts_body),
+                )
             await self._maybe_commit(sid)
         self._invalidate_vec_cache(memory.character_id, sid)
         return memory
@@ -1148,6 +1551,40 @@ class SQLiteSessionStore:
             await self._maybe_commit(session_id)
         self._invalidate_vec_cache(None, session_id)
 
+    async def mark_episodic_superseded(
+        self,
+        character_id: str,
+        session_id: str,
+        old_ids: list[str],
+        superseded_by_id: str,
+        *,
+        speaker_id: str | None = None,
+    ) -> int:
+        if not old_ids:
+            return 0
+        conn = self._require_conn()
+        placeholders = ",".join("?" for _ in old_ids)
+        async with self._lock_for(session_id):
+            params: list[Any] = [superseded_by_id, character_id, *old_ids]
+            spk_sql = ""
+            if speaker_id is not None:
+                spk_sql = " AND speaker_id=?"
+                params.append(speaker_id)
+            cur = await conn.execute(
+                f"UPDATE episodic_memories SET status='superseded', superseded_by_id=? "
+                f"WHERE character_id=? AND id IN ({placeholders}) AND status='active'{spk_sql}",
+                tuple(params),
+            )
+            # FTS table has memory_id, character_id, session_id (no speaker_id column); delete by id only
+            await conn.execute(
+                f"DELETE FROM episodic_fts WHERE session_id=? AND memory_id IN ({placeholders})",
+                (session_id, *old_ids),
+            )
+            await self._maybe_commit(session_id)
+            n = int(cur.rowcount or 0)
+        self._invalidate_vec_cache(character_id, session_id)
+        return n
+
     async def list_episodic_memories(
         self,
         character_id: str,
@@ -1167,7 +1604,7 @@ class SQLiteSessionStore:
             sql = """
                 SELECT * FROM episodic_memories
                 WHERE character_id = ? AND (session_id = ? OR scope = 'character_global')
-                  AND status = 'active'
+                  AND status = 'active' AND superseded_by_id IS NULL
                 ORDER BY last_accessed_at DESC
             """
         async with conn.execute(sql, (character_id, session_id)) as cur:
@@ -1192,7 +1629,7 @@ class SQLiteSessionStore:
             """
             SELECT * FROM episodic_memories
             WHERE character_id = ? AND (session_id = ? OR scope = 'character_global')
-              AND status = 'active'
+              AND status = 'active' AND superseded_by_id IS NULL
             """,
             (character_id, session_id),
         ) as cur:
@@ -1242,7 +1679,7 @@ class SQLiteSessionStore:
         current = now or utc_now()
         scored: list[tuple[EpisodicMemory, float]] = []
         for idx, mem in enumerate(mems):
-            if mem.expired_at(current) or not mem.visible_to(speaker_id):
+            if mem.superseded_by_id or mem.expired_at(current) or not mem.visible_to(speaker_id):
                 continue
             if private_only and (mem.scope != "session" or mem.speaker_id != speaker_id):
                 continue
@@ -1276,7 +1713,7 @@ class SQLiteSessionStore:
                   AND f.character_id = ?
                   AND (f.session_id = ? OR m.scope = 'character_global')
                   AND (m.scope='character_global' OR m.speaker_id=? OR (m.speaker_id='*' AND ?!='default'))
-                  AND m.status = 'active'
+                  AND m.status = 'active' AND m.superseded_by_id IS NULL
                   AND (m.ttl_days IS NULL OR julianday(m.created_at)+m.ttl_days > julianday(?))
                 ORDER BY bm25(episodic_fts)
                 LIMIT ?

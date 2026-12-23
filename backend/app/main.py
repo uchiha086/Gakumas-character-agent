@@ -1,4 +1,4 @@
-"""FastAPI entrypoint (uvicorn backend.app.main:app --workers 1).
+"""FastAPI entrypoint (uvicorn backend.app.main:create_app --factory --workers 1).
 
 Endpoints (Phase 1A):
   - GET    /api/health
@@ -27,7 +27,7 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -36,15 +36,6 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
 from starlette.types import Receive, Scope, Send
 
-from backend.adapters.asset_loader import FileSystemAssetProvider, load_dotenv_file
-from backend.adapters.canon_store import InMemoryCanonStore
-from backend.adapters.deepseek_client import DeepSeekLLMClient
-from backend.adapters.embedding_provider import FastEmbedProvider
-from backend.adapters.jieba_tokenizer import PerCharacterJiebaTokenizer
-from backend.adapters.sqlite_store import SQLiteSessionStore
-from backend.adapters.style_store import InMemoryStyleStore
-from backend.adapters.voice_model_store import InMemoryVoiceModelStore
-from backend.adapters.web_search import PublicSearch
 from backend.engine.orchestrator import TurnOrchestrator
 from backend.engine.replay import ReplayMismatch, ReplayRequest, ReplayUnavailable
 from backend.engine.shared.errors import (
@@ -64,6 +55,10 @@ from backend.engine.shared.protocols import (
     LLMClientProtocol,
     WebSearchProtocol,
 )
+
+if TYPE_CHECKING:
+    from backend.adapters.asset_loader import FileSystemAssetProvider
+    from backend.adapters.jieba_tokenizer import PerCharacterJiebaTokenizer
 
 _STAGE_RANK = {stage: idx for idx, stage in enumerate(STAGE_ORDER)}
 
@@ -176,6 +171,23 @@ def _load_all_jieba_terms(
         tokenizer.load_character_terms(card.id, terms)
 
 
+def normalize_no_proxy_env(environ: dict[str, str] | None = None) -> None:
+    """Strip brackets from bracketed IPv6 NO_PROXY entries (e.g. [::1] -> ::1) for httpx clients."""
+    env = os.environ if environ is None else environ
+    for key in ("NO_PROXY", "no_proxy"):
+        raw = env.get(key)
+        if not raw:
+            continue
+        tokens: list[str] = []
+        for part in raw.split(","):
+            item = part.strip()
+            if item.startswith("[") and item.endswith("]"):
+                item = item[1:-1].strip()
+            if item and item not in tokens:
+                tokens.append(item)
+        env[key] = ",".join(tokens)
+
+
 def create_app(
     *,
     root: Path = REPO_ROOT,
@@ -187,7 +199,18 @@ def create_app(
     web_search: WebSearchProtocol | None = None,
     pipeline_overrides: dict[str, Any] | None = None,
 ) -> FastAPI:
+    # Heavy SDK/network/tokenizer adapters imported lazily so bare module import stays <1s & side-effect free.
+    from backend.adapters.asset_loader import FileSystemAssetProvider, load_dotenv_file
+    from backend.adapters.canon_store import InMemoryCanonStore
+    from backend.adapters.deepseek_client import DeepSeekLLMClient
+    from backend.adapters.embedding_provider import FastEmbedProvider
+    from backend.adapters.jieba_tokenizer import PerCharacterJiebaTokenizer
+    from backend.adapters.sqlite_store import SQLiteSessionStore
+    from backend.adapters.style_store import InMemoryStyleStore
+    from backend.adapters.voice_model_store import InMemoryVoiceModelStore
+
     load_dotenv_file(root)
+    normalize_no_proxy_env()
     assets = FileSystemAssetProvider(root, pipeline_overrides=pipeline_overrides)
     cfg = assets.get_config()
     tokenizer = PerCharacterJiebaTokenizer()
@@ -208,6 +231,7 @@ def create_app(
             api_key=api_key or "MISSING_DEEPSEEK_API_KEY",
             base_url=base_url,
             max_retries=cfg.pipeline.llm_provider.max_retries,
+            trust_env=cfg.pipeline.llm_provider.trust_env,
         )
 
     resolved_embed: EmbeddingProviderProtocol
@@ -242,6 +266,20 @@ def create_app(
         else (False if llm_client is not None else None)
     )
 
+    resolved_web_search = web_search
+    if resolved_web_search is None and llm_client is None:
+        from backend.adapters.web_search import ApiSearchProvider, PublicSearch
+
+        if cfg.pipeline.web_search.provider == "api":
+            fallback = (
+                PublicSearch(cfg.pipeline.web_search.timeout_seconds)
+                if cfg.pipeline.web_search.fallback_to_public
+                else None
+            )
+            resolved_web_search = ApiSearchProvider(cfg.pipeline.web_search, fallback=fallback)
+        else:
+            resolved_web_search = PublicSearch(cfg.pipeline.web_search.timeout_seconds)
+
     orchestrator = TurnOrchestrator(
         assets=assets,
         store=store,
@@ -252,7 +290,7 @@ def create_app(
         style_store=style_store,
         voice_store=voice_store,
         style_rewrite_override=rewrite_override,
-        web_search=web_search if web_search is not None else (PublicSearch() if llm_client is None else None),
+        web_search=resolved_web_search,
     )
 
     @asynccontextmanager
@@ -272,6 +310,8 @@ def create_app(
             yield
         finally:
             await orchestrator.shutdown()
+            if web_search is None and resolved_web_search is not None and hasattr(resolved_web_search, "aclose"):
+                await resolved_web_search.aclose()
             await store.close()
             if llm_client is None and isinstance(resolved_llm, DeepSeekLLMClient):
                 await resolved_llm.close()
@@ -332,10 +372,10 @@ def create_app(
     async def delete_session(session_id: str) -> dict[str, Any]:
         try:
             with orchestrator.reserve_session(session_id):
-                await orchestrator.async_queue.drain_session(session_id)
+                await orchestrator.drain_session_jobs(session_id)
                 deleted = await store.delete_session(session_id)
-                await orchestrator.async_queue.retire(session_id)
-        except (SessionConflictError, asyncio.TimeoutError) as exc:
+                await orchestrator.retire_session_jobs(session_id)
+        except (TimeoutError, SessionConflictError) as exc:
             raise HTTPException(409, detail="会话正在处理其他操作") from exc
         if not deleted:
             raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found.")
@@ -343,16 +383,24 @@ def create_app(
 
     @app.post("/api/chat/stream")
     async def chat_stream(req: ChatStreamRequest) -> StreamingResponse:
+        max_input_chars = assets.get_config().gates.pre_gate.max_user_input_chars
+        if len(req.user_input.strip()) > max_input_chars:
+            raise HTTPException(
+                status_code=413,
+                detail=f"输入超过 {max_input_chars} 字上限，请分段发送",
+            )
         try:
             await store.get_state(req.session_id)
         except SessionNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-        if orchestrator.is_session_active(req.session_id):
+        try:
+            orchestrator.acquire_session(req.session_id)
+        except SessionConflictError as exc:
             raise HTTPException(
                 status_code=409,
                 detail=f"Session '{req.session_id}' already has an active turn.",
-            )
+            ) from exc
 
         disconnected = asyncio.Event()
 
@@ -363,6 +411,7 @@ def create_app(
                     user_input=req.user_input,
                     disconnected=disconnected,
                     group_context=req.group_context,
+                    pre_reserved=True,
                 ):
                     if req.incremental_bubbles and evt.event in ("token", "bubbles"):
                         continue
@@ -373,6 +422,8 @@ def create_app(
                 yield _format_sse("error", {"code": "conflict", "message": str(exc)})
             except Exception as exc:
                 yield _format_sse("error", {"code": "internal_error", "message": str(exc)})
+            finally:
+                orchestrator.release_session(req.session_id)
 
         return TurnResponse(event_gen(), disconnected)
 
@@ -395,8 +446,8 @@ def create_app(
             last_id = int(last_event_id_header)
 
         async def event_gen() -> AsyncIterator[str]:
-            missed = orchestrator.async_queue.get_events_since(session_id, last_id)
-            sub = orchestrator.async_queue.subscribe(session_id)
+            missed = orchestrator.get_session_events_since(session_id, last_id)
+            sub = orchestrator.subscribe_session_events(session_id)
             try:
                 for evt in missed:
                     yield _format_sse(evt.event, evt.data, event_id=evt.event_id)
@@ -405,16 +456,16 @@ def create_app(
                 while True:
                     try:
                         evt = await asyncio.wait_for(sub.get(), timeout=15.0)
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         yield ": keepalive\n\n"
                         continue
                     yield _format_sse(evt.event, evt.data, event_id=evt.event_id)
                     if evt.event == "session_deleted":
                         return
-            except (asyncio.TimeoutError, asyncio.CancelledError):
+            except (TimeoutError, asyncio.CancelledError):
                 return
             finally:
-                orchestrator.async_queue.unsubscribe(session_id, sub)
+                orchestrator.unsubscribe_session_events(session_id, sub)
 
         return StreamingResponse(event_gen(), media_type="text/event-stream")
 
@@ -425,36 +476,50 @@ def create_app(
         except SessionNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-        if orchestrator.is_session_active(session_id):
+        try:
+            orchestrator.acquire_session(session_id)
+        except SessionConflictError as exc:
             raise HTTPException(
                 status_code=409,
                 detail=f"Session '{session_id}' already has an active turn.",
-            )
+            ) from exc
 
         disconnected = asyncio.Event()
 
         async def event_gen() -> AsyncIterator[str]:
             try:
                 async for evt in orchestrator.regenerate_last_turn(
-                    session_id=session_id, disconnected=disconnected,
+                    session_id=session_id, disconnected=disconnected, pre_reserved=True,
                 ):
                     if incremental_bubbles and evt.event in ("token", "bubbles"):
                         continue
                     if not incremental_bubbles and evt.event in ("bubble_chunk", "bubble_end"):
                         continue
                     yield _format_sse(evt.event, evt.data)
-            except (SessionConflictError, asyncio.TimeoutError) as exc:
+            except (TimeoutError, SessionConflictError) as exc:
                 yield _format_sse("error", {"code": "conflict", "message": str(exc)})
+            finally:
+                orchestrator.release_session(session_id)
 
         return TurnResponse(event_gen(), disconnected)
 
     @app.post("/api/sessions/{session_id}/rollback")
     async def rollback(session_id: str, req: RollbackRequest) -> dict[str, Any]:
+        # Group mode (experimental): shared timeline rollback may only undo the last turn.
+        recent_traces = await store.get_traces(session_id, limit=5)
+        group_active = any(t.group_context and t.group_context.mode == "group" for t in recent_traces)
+        if group_active:
+            st = await store.get_state(session_id)
+            if req.target_turn < st.turn_count - 1:
+                raise HTTPException(
+                    409,
+                    detail="群聊实验模式回滚会影响回滚点后所有群友与共享好感，仅允许回滚最后 1 轮。",
+                )
         try:
             state = await orchestrator.rollback_session(session_id, req.target_turn)
         except ValueError as exc:
             raise HTTPException(422, detail=str(exc)) from exc
-        except (SessionConflictError, asyncio.TimeoutError) as exc:
+        except (TimeoutError, SessionConflictError) as exc:
             raise HTTPException(409, detail=str(exc) or "后台任务未排空") from exc
         except SessionNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -472,7 +537,7 @@ def create_app(
     async def patch_state(session_id: str, req: PatchStateRequest) -> dict[str, Any]:
         try:
             with orchestrator.reserve_session(session_id):
-                await orchestrator.async_queue.drain_session(session_id)
+                await orchestrator.drain_session_jobs(session_id)
                 updates = req.updates.model_dump(exclude_unset=True)
                 if "scene" in updates or "expression" in updates:
                     current = await store.get_state(session_id)
@@ -482,7 +547,7 @@ def create_app(
                             assets.get_character_card(current.character_id).expressions):
                         raise HTTPException(422, detail="表情不在角色允许列表中")
                 state = await store.update_state_columns(session_id, updates)
-        except (SessionConflictError, asyncio.TimeoutError) as exc:
+        except (TimeoutError, SessionConflictError) as exc:
             raise HTTPException(409, detail="会话正在处理其他操作") from exc
         except SessionNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -564,11 +629,10 @@ def create_app(
     @app.post("/api/config/reload")
     async def reload_config() -> dict[str, Any]:
         async with reload_lock:
+            timeout_s = assets.get_config().pipeline.async_post_processing.graceful_shutdown_timeout_seconds
             try:
-                await orchestrator.async_queue.drain_all(
-                    cfg.pipeline.async_post_processing.graceful_shutdown_timeout_seconds
-                )
-            except asyncio.TimeoutError as exc:
+                await orchestrator.drain_all_jobs(timeout_s)
+            except TimeoutError as exc:
                 raise HTTPException(409, detail="后台任务尚未排空") from exc
             # No await between checking readers and swapping assets on the single event loop.
             if orchestrator.busy or replay_readers:
@@ -593,4 +657,10 @@ def create_app(
     return app
 
 
-app = create_app()
+def __getattr__(name: str) -> Any:
+    """Lazily build the default ASGI app for uvicorn without side effects on module import."""
+    if name == "app":
+        instance = create_app()
+        globals()["app"] = instance
+        return instance
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

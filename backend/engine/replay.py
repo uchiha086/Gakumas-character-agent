@@ -12,8 +12,6 @@ from pydantic import BaseModel, Field, ValidationError
 
 from backend.engine.layer2_context_rag.context_orchestrator import (
     ContextOrchestrator,
-    _render_cultural_voice_rule,
-    strip_thought_tags,
     wrap_rolling_summary,
 )
 from backend.engine.layer3_agent_loop.dialogue_runner import DialogueRunner
@@ -27,6 +25,7 @@ from backend.engine.shared.protocols import (
     SessionStoreProtocol,
     VoiceModelStoreProtocol,
 )
+from backend.engine.shared.text_utils import render_cultural_voice_rule, strip_thought_tags
 
 
 class ReplayVariant(BaseModel, extra="forbid"):
@@ -174,7 +173,7 @@ async def replay_turn(
                     rw_msgs = build_rewrite_messages(
                         template=assets.get_prompt_template("voice_rewriter"),
                         card=card,
-                        cultural_voice_rule=_render_cultural_voice_rule(card),
+                        cultural_voice_rule=render_cultural_voice_rule(card),
                         plan=plan,
                         user_input=trace.user_input,
                         brain_draft=output,

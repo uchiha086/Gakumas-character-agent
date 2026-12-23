@@ -32,6 +32,16 @@ def test_resolve_judge_config_defaults_and_overrides(monkeypatch: pytest.MonkeyP
     assert "generativelanguage" in b2
 
 
+def test_resolve_judge_config_requires_explicit_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("EVAL_JUDGE_MODEL", raising=False)
+    with pytest.raises(RuntimeError, match="未指定评测裁判模型"):
+        resolve_judge_config(
+            default_api_key="ds-key",
+            default_base_url="https://api.deepseek.com",
+            default_model="",
+        )
+
+
 def test_extract_json_object_fenced_and_raw() -> None:
     raw = '说明\n```json\n{"pass": true, "score": 0.92}\n```\n完成'
     parsed = _extract_json_object(raw)

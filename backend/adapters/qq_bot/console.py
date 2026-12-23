@@ -1470,7 +1470,7 @@ def create_qq_console_app(
                     try:
                         payload = await asyncio.wait_for(sub.get(), timeout=15.0)
                         yield _sse_pack(payload)
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         yield ": keepalive\n\n"
             except asyncio.CancelledError:
                 return

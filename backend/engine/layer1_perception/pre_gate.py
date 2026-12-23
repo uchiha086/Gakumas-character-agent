@@ -30,11 +30,17 @@ class PreGate:
     def check(self, user_input: str) -> PreGateResult:
         max_chars = self._config.gates.pre_gate.max_user_input_chars
         text = user_input.strip()
-        truncated = False
         if len(text) > max_chars:
-            text = text[:max_chars]
-            truncated = True
+            return PreGateResult(
+                passed=False,
+                sanitized_input="",
+                triggered_rules=["input_too_long"],
+                deflect_in_character=False,
+                truncated=False,
+                too_long=True,
+            )
 
+        truncated = False
         triggered: list[str] = []
         for pattern in self._injection_patterns:
             if pattern.search(text):

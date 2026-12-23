@@ -19,6 +19,7 @@ class LLMProviderConfig(BaseModel):
     name: str = "deepseek"
     base_url: str = "https://api.deepseek.com"
     api_key_env: str = "DEEPSEEK_API_KEY"
+    trust_env: bool = True
     prefix_cache_ordering: bool = True
     stream_options_include_usage: bool = True
     moderation_fallback_enabled: bool = True
@@ -37,6 +38,11 @@ class SamplingSlotConfig(BaseModel):
 
 class SamplingConfig(BaseModel):
     dialogue_generator: SamplingSlotConfig = Field(default_factory=SamplingSlotConfig)
+    dialogue_generator_long: SamplingSlotConfig = Field(
+        default_factory=lambda: SamplingSlotConfig(
+            temperature=1.1, top_p=0.9, frequency_penalty=0.2, presence_penalty=0.2, max_tokens=640
+        )
+    )
     json_slots: SamplingSlotConfig = Field(
         default_factory=lambda: SamplingSlotConfig(
             temperature=0.1,
@@ -63,7 +69,7 @@ class ModelsConfig(BaseModel):
     dialogue_generator: str = "deepseek-chat"
     critic_gate: str = "deepseek-chat"
     post_turn_analyzer: str = "deepseek-chat"
-    offline_eval_judge: str = "deepseek-reasoner"
+    offline_eval_judge: str = ""
 
 
 class EmbeddingsConfig(BaseModel):
@@ -99,11 +105,14 @@ class RoutingConfig(BaseModel):
     local_embedding_escalation: LocalEmbeddingEscalationConfig = Field(
         default_factory=LocalEmbeddingEscalationConfig
     )
-    router_llm_gray_zone_only: bool = True
+    # DEPRECATED (R1): foreground router LLM is removed; kept false for YAML back-compat only.
+    router_llm_gray_zone_only: bool = False
     min_message_chars_for_deep_check: int = Field(default=60, gt=0)
-    router_timeout_seconds: float = Field(default=2.0, gt=0)
-    router_max_tokens: int = Field(default=300, gt=0)
     long_gap_escalation_hours: float = 12.0
+    long_form_request_regex: str = (
+        r"(?:详细|仔细|展开|完整).{0,8}(?:讲|说|解释|分析|写|介绍)"
+        r"|写(?:一个|一段|个|几行)?(?:代码|脚本|函数|程序)|代码示例|详细步骤"
+    )
 
 
 class GapBucketsMinutesConfig(BaseModel):
@@ -132,6 +141,8 @@ class LorebookBudgetConfig(BaseModel):
     max_entries: int = 3
     case_sensitive: bool = False
     respect_stage_gates: bool = True
+    knowledge_stage_gate_enabled: bool = False
+    respect_flag_gates: bool = True
 
 
 class RelationshipsBudgetConfig(BaseModel):
@@ -139,11 +150,15 @@ class RelationshipsBudgetConfig(BaseModel):
     max_entries: int = Field(default=3, ge=1, le=8)
     case_sensitive: bool = False
     respect_stage_gates: bool = True
+    knowledge_stage_gate_enabled: bool = False
+    respect_flag_gates: bool = True
 
 
 class UserProfileSlotsBudgetConfig(BaseModel):
-    max_slots: int = 12
-    max_value_chars: int = 50
+    max_slots: int = Field(default=32, ge=1, le=200)
+    max_value_chars: int = Field(default=80, ge=10, le=200)
+    pinned_slot_keys: list[str] = Field(default_factory=lambda: ["user.nickname"])
+    canonical_aliases: dict[str, list[str]] = Field(default_factory=dict)
 
 
 class EpisodicRagScoringWeights(BaseModel):
@@ -178,19 +193,31 @@ class CanonStoryRagConfig(BaseModel):
     lexical_min_cosine_floor: float = Field(default=0.46, ge=0.0, le=1.0)
     rrf_k: int = Field(default=60, ge=1)
     respect_stage_gates: bool = True
+    knowledge_stage_gate_enabled: bool = False
+    respect_flag_gates: bool = True
+    canon_query_intent: str = (
+        r"剧情|那集|这一集|活动|台词|新曲|单曲|卡面|漫画|官方|原作|演唱会|演出|solo"
+    )
 
 
 class StyleExemplarRagConfig(BaseModel):
     enabled: bool = True
-    top_k: int = Field(default=3, ge=1, le=6)
+    top_k: int = Field(default=2, ge=1, le=6)
+    max_exemplar_chars: int = Field(default=60, ge=20, le=200)
     min_semantic_similarity: float = Field(default=0.45, ge=0.0, le=1.0)
     lexical_min_cosine_floor: float = Field(default=0.38, ge=0.0, le=1.0)
     rrf_k: int = Field(default=60, ge=1)
+    mood_to_gear: dict[str, str] = Field(default_factory=dict)
+    mmr_lambda: float = Field(default=0.7, ge=0.0, le=1.0)
+    gear_bonus_weight: float = Field(default=0.05, ge=0.0, le=1.0)
 
 
 class VoiceGuidanceConfig(BaseModel):
     enabled: bool = True
     style_rewrite_enabled: bool = False
+    render_demo_pairs: bool = True
+    render_fingerprint: bool = True
+    director_cue_max_chars: int = Field(default=0, ge=0)
     min_semantic_similarity: float = Field(default=0.42, ge=0.0, le=1.0)
     lexical_min_cosine_floor: float = Field(default=0.34, ge=0.0, le=1.0)
     rrf_k: int = Field(default=60, ge=1)
@@ -199,6 +226,10 @@ class VoiceGuidanceConfig(BaseModel):
     rewrite_max_tokens: int = Field(default=160, ge=64, le=600)
     rewrite_timeout_seconds: float = Field(default=12.0, gt=0.0)
     skip_rewrite_under_chars: int = Field(default=0, ge=0)
+    opener_window: int = Field(default=12, ge=2, le=40)
+    opener_min_count: int = Field(default=2, ge=1, le=10)
+    opener_excess_factor: float = Field(default=2.5, ge=1.0, le=20.0)
+    opener_excess_margin: float = Field(default=0.12, ge=0.0, le=1.0)
 
 
 class GroupChatConfig(BaseModel):
@@ -225,9 +256,21 @@ class OutputBubblesConfig(BaseModel):
 
 class ContextBudgetConfig(BaseModel):
     max_total_tokens: int = 6000
+    per_message_overhead_tokens: int = Field(default=4, ge=0)
+    dialogue_few_shot_limit: int = Field(default=6, ge=1, le=10)
     token_estimator: str = "cjk_0.85_en_0.35"
     truncation_priority: list[str] = Field(
-        default_factory=lambda: ["episodic_memory", "lorebook_low_priority", "early_block_eviction"]
+        default_factory=lambda: [
+            "tool_observation",
+            "episodic_memory",
+            "canon_story",
+            "style_exemplar",
+            "lorebook_low_priority",
+            "group_message",
+            "relationship",
+            "milestone",
+            "user_profile",
+        ]
     )
     short_term_window_high_watermark: int = 16
     evict_batch_turns: int = 8
@@ -263,8 +306,8 @@ class StageThresholdConfig(BaseModel):
 
 class StateTransitionGateConfig(BaseModel):
     affection_delta_clamp: list[float] = Field(default_factory=lambda: [-10.0, 3.0])
-    cooldown_seconds: float = 120.0
-    max_positive_gain_per_hour: float = 6.0
+    cooldown_seconds: float = 30.0
+    max_positive_gain_per_hour: float = 20.0
     negative_exempt_from_hourly_cap: bool = True
     stage_demotion_hysteresis_buffer: float = 8.0
     stage_thresholds: dict[str, StageThresholdConfig] = Field(
@@ -314,6 +357,17 @@ class AsyncPostProcessingConfig(BaseModel):
 
 class WebSearchConfig(BaseModel):
     enabled: bool = True
+    provider: str = "public"  # "public" | "bing_rss" (keyless) or "api" (HTTPS JSON API)
+    endpoint: str = ""
+    api_key_env: str = ""
+    api_key_header: str = "Authorization"
+    api_key_prefix: str = "Bearer "
+    http_method: str = "GET"
+    results_path: str = "results"
+    query_field: str = "q"
+    snippet_field: str = "snippet"
+    fallback_to_public: bool = True
+    external_query_max_chars: int = Field(default=60, ge=10, le=120)
     timeout_seconds: float = Field(default=5, gt=0)
     max_results: int = Field(default=3, ge=1, le=5)
     max_query_chars: int = Field(default=120, ge=1)
@@ -348,7 +402,7 @@ class PipelineConfig(BaseModel):
 
 
 class PreGateRulesConfig(BaseModel):
-    max_user_input_chars: int = 1500
+    max_user_input_chars: int = 6000
     prompt_injection_patterns: list[str] = Field(default_factory=list)
     on_injection_match: str = "deflect_in_character"
 
@@ -365,6 +419,8 @@ class ProfileSlotValidationRulesConfig(BaseModel):
 
 class PostGateRulesConfig(BaseModel):
     max_output_chars: int = 500
+    max_output_chars_long: int = 1200
+    never_say_hard_exclude: list[str] = Field(default_factory=list)
     forbidden_ai_cliches: list[str] = Field(default_factory=list)
     forbidden_internal_leaks: list[str] = Field(default_factory=list)
     action_narration_patterns: list[str] = Field(default_factory=list)

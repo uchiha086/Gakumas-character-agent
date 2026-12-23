@@ -6,7 +6,7 @@ import asyncio
 import re
 import shutil
 import subprocess
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -161,7 +161,7 @@ async def test_bridge_commands_safety_filter_and_ttl() -> None:
             content="<@!bot> 过期消息",
             group_openid="g1",
             member_openid="m1",
-            received_at=datetime.now(timezone.utc) - timedelta(seconds=120),
+            received_at=datetime.now(UTC) - timedelta(seconds=120),
         )
         await bridge.handle_incoming(old_msg)
         await bridge.drain_all()
@@ -393,6 +393,7 @@ def test_groups_member_detail_aliases_and_kb_unlock() -> None:
                 )
             )
             await bridge.drain_all()
+            await orch.async_queue.drain_all(15.0)
 
             assert parse_session_id("qq_grp_coldgrp_u99", "per_user") == ("group", "coldgrp", "u99")
             assert parse_session_id("qq_grp_sharedg", "shared_group") == ("group", "sharedg", "")

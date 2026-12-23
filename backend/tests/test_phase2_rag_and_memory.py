@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -79,14 +79,15 @@ async def test_layer1_vector_reuse_and_three_tier_injection() -> None:
         vec = (await embed.embed_documents([mem.content]))[0]
         await store.add_episodic_memory(mem, vec)
 
-        now = datetime(2026, 12, 22, 2, 0, tzinfo=timezone.utc)  # 2h gap (<12h long_gap rule)
+        now = datetime(2026, 12, 22, 2, 0, tzinfo=UTC)  # 2h gap (<12h long_gap rule)
         events = [e async for e in orch.run_turn_stream(session_id="s_rag", user_input="晚上去吃拉面吧", now=now)]
         await orch.async_queue.drain_session("s_rag")
 
-        # Layer 1 must compute query embedding EXACTLY ONCE and reuse in Layer 2!
+        # Layer 2 must compute query embedding EXACTLY ONCE and reuse across retrievers!
         assert embed.query_calls == 1
         trace = [e.data for e in events if e.event == "trace_complete"][0]
-        assert trace["router_decision"]["escalated_by"] == "local_embedding"
+        assert trace["execution_path"] == "fast_path"
+        assert trace["router_decision"]["escalated_by"] in ("default", "rule")
         assert trace["rag_retrieval"]["episodic_hits"][0]["memory_id"] == "m_ramen"
         # Tail must wrap memory with [YYYY-MM-DD / N天前] inside <untrusted_memory_data>
         tail = llm.recorded_messages[0][-1]["content"]
@@ -165,7 +166,7 @@ async def test_post_turn_analyzer_governance_dedup_flags_ttl_and_consolidation()
                 ),
                 ooc_review=OocReviewProposal(next_turn_anchor="下一轮多一点调皮吐槽。"),
             ),
-            now=datetime(2026, 12, 22, 0, 0, tzinfo=timezone.utc),
+            now=datetime(2026, 12, 22, 0, 0, tzinfo=UTC),
         )
         assert len(res1["profile_updates"]) == 1
         assert len(res1["profile_rejected"]) == 1
@@ -196,7 +197,7 @@ async def test_post_turn_analyzer_governance_dedup_flags_ttl_and_consolidation()
                 ],
                 state_proposal=StateProposal(affection_delta=2.0),
             ),
-            now=datetime(2026, 12, 22, 0, 1, tzinfo=timezone.utc),  # within 120s cooldown!
+            now=datetime(2026, 12, 22, 0, 0, 20, tzinfo=UTC),  # within 30s cooldown!
         )
         assert res2["profile_updates"][0]["supersedes"] == "冰美式"
         assert len(res2["deduped_memories"]) == 1  # ramen memory merged, not duplicated
@@ -207,7 +208,7 @@ async def test_post_turn_analyzer_governance_dedup_flags_ttl_and_consolidation()
 
         # Expire TTL on day +3
         expired = await store.expire_ttl_memories(
-            "s_pta", now=datetime(2026, 12, 25, 0, 0, tzinfo=timezone.utc)
+            "s_pta", now=datetime(2026, 12, 25, 0, 0, tzinfo=UTC)
         )
         assert expired == 1
         all_mems = await store.list_episodic_memories(card.id, "s_pta", include_inactive=True)

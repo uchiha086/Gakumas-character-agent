@@ -24,10 +24,26 @@ async def _observe_response(response: httpx.Response) -> None:
 
 
 class DeepSeekLLMClient:
-    def __init__(self, *, api_key: str, base_url: str, max_retries: int = 2) -> None:
+    def __init__(
+        self,
+        *,
+        api_key: str,
+        base_url: str,
+        max_retries: int = 2,
+        trust_env: bool = True,
+    ) -> None:
         # SDK handles Retry-After and exponential jitter before a stream starts.
-        self._client = AsyncOpenAI(api_key=api_key, base_url=base_url, max_retries=max_retries,
-            http_client=DefaultAsyncHttpxClient(event_hooks={"response": [_observe_response]}))
+        event_hooks: dict[str, list[Any]] = {"response": [_observe_response]}
+        try:
+            http_client = DefaultAsyncHttpxClient(trust_env=trust_env, event_hooks=event_hooks)
+        except httpx.InvalidURL as exc:
+            logging.getLogger(__name__).warning(
+                "llm_proxy_env_invalid_fallback_direct error=%s", exc
+            )
+            http_client = DefaultAsyncHttpxClient(trust_env=False, event_hooks=event_hooks)
+        self._client = AsyncOpenAI(
+            api_key=api_key, base_url=base_url, max_retries=max_retries, http_client=http_client
+        )
 
     async def close(self) -> None:
         await self._client.close()
@@ -40,6 +56,7 @@ class DeepSeekLLMClient:
         sampling: dict[str, Any],
         timeout_seconds: float,
     ) -> AsyncIterator[LlmChunk]:
+        stream: Any = None
         try:
             stream = await self._client.chat.completions.create(  # type: ignore[call-overload]
                 model=model,
@@ -81,6 +98,18 @@ class DeepSeekLLMClient:
             if _is_content_moderation_error(exc):
                 raise ContentModerationError(str(exc)) from exc
             raise
+        finally:
+            # Close upstream AsyncStream on early consumer exit/disconnect to avoid httpx pool leaks.
+            if stream is not None:
+                import inspect
+                from contextlib import suppress
+
+                closer = getattr(stream, "close", None) or getattr(stream, "aclose", None)
+                if closer is not None:
+                    with suppress(Exception):
+                        res = closer()
+                        if inspect.isawaitable(res):
+                            await res
 
     async def plan_tool(
         self, *, messages: list[dict[str, str]], tools: list[dict[str, Any]],

@@ -148,7 +148,7 @@ export function ChatPane({
               }`}
             >
               <Users className="h-3 w-3" />
-              群聊
+              群聊(experimental)
             </button>
           </div>
           {activePath && (
@@ -271,13 +271,13 @@ export function ChatPane({
                     <span>Turn #{b.turnIndex}</span>
                     <button
                       type="button"
-                      disabled={streaming}
+                      disabled={streaming || (chatMode === "group" && Boolean(state) && b.turnIndex < (state?.turn_count ?? b.turnIndex))}
                       onClick={() => onRollback(Math.max(0, b.turnIndex - 1))}
                       className="inline-flex items-center gap-0.5 hover:text-rose-500 disabled:opacity-40"
-                      title="回退到本轮之前"
+                      title={chatMode === "group" ? "群聊实验模式：仅允许回滚最后1轮，影响全群共享时间线与好感" : "回退到本轮之前"}
                     >
                       <RotateCcw className="h-3 w-3" />
-                      回退到此轮前
+                      {chatMode === "group" ? "回退最后1轮(全群)" : "回退到此轮前"}
                     </button>
                   </div>
                 )}

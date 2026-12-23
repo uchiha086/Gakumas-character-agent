@@ -19,6 +19,7 @@
     "audience_cue": { "type": "string" },
     "director_cue": { "type": "string" },
     "search_status": { "type": "string" },
+    "search_query_sent": { "type": "string" },
     "search_sources": {
       "type": "array",
       "items": { "type": "object", "required": ["url", "title", "snippet"] }
@@ -90,6 +91,11 @@
         "minimum": 0
       },
       "description": "Ordered turn indices included in the frozen history window for lightweight Replay reconstruction."
+    },
+    "history_turns_dropped": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Number of oldest whole user+assistant history turns evicted during prompt budget trimming."
     },
     "ephemeral_tail": {
       "type": "string",
@@ -500,7 +506,17 @@
         },
         "layer4_sync": {
           "type": "integer"
-        }
+        },
+        "ttft_breakdown": {
+          "type": "object",
+          "additionalProperties": { "type": "integer" }
+        },
+        "prompt_token_breakdown": {
+          "type": "object",
+          "additionalProperties": { "type": "integer" }
+        },
+        "search_latency_ms": { "type": "integer" },
+        "search_turn_ttft_ms": { "type": "integer" }
       }
     }
   }

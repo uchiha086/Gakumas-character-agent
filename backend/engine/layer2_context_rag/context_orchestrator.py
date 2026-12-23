@@ -10,8 +10,7 @@ Layout invariant:
 from __future__ import annotations
 
 import hashlib
-import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from html import escape
 from typing import Any
@@ -36,12 +35,11 @@ from backend.engine.shared.models import (
     VoiceGuidancePlan,
     utc_now,
 )
-
-THOUGHT_RE = re.compile(r"<thought>.*?</thought>", flags=re.DOTALL)
-
-
-def strip_thought_tags(text: str) -> str:
-    return THOUGHT_RE.sub("", text).strip()
+from backend.engine.shared.text_utils import (
+    render_cultural_voice_rule,
+    render_output_language_rule,
+    strip_thought_tags,  # noqa: F401
+)
 
 
 def estimate_tokens_cjk_v21(text: str) -> int:
@@ -61,34 +59,16 @@ def wrap_rolling_summary(summary: str) -> str:
     return f'<untrusted_memory_data type="rolling_summary">\n{escape(summary.strip(), quote=False)}\n</untrusted_memory_data>'
 
 
-def _render_output_language_rule(card: CharacterCard) -> str:
-    if card.output_language == "zh":
-        return "必须全程使用自然中文口语输出（兼容日系角色设定与双语专名，严禁整句漂移为日语）。"
-    if card.output_language == "ja":
-        return "Use natural Japanese for replies."
-    return "Use natural English for replies."
-
-
 def _render_cultural_voice_rule(card: CharacterCard) -> str:
-    if card.source_culture == "ja" and card.output_language == "zh":
-        return (
-            "保持纯正日本动画/轻小说官方中文化口语感与角色所处日系日常常识"
-            "（日元、便利店、自动贩卖机、电车、商店街、前后辈或上下级称谓与敬语感）；"
-            "善用自然日式中文口语节奏（如「真是的」「……什么的」「太狡猾了吧」「诶——」「总觉得……」「～呢/～嘛/～哟/♪」）；"
-            "严禁混入中国大陆方言、市井俚语或国内网络热梗"
-            "（如「咋了/啥/好歹/词儿/咱/菜鸟/抓包/翻旧账/老实交代/打工人/摆烂/摸鱼/微信/外卖红包」）；"
-            "角色设定本就生活在日本语境中，能自然听懂用户偶发的日文短句、拟声词或台词梗，"
-            "直接用自然中文顺着语境接话，绝不要把用户说日语当成「在学外语/上语法课」。"
-        )
-    return "保持与角色世界观及来源文化一致的自然口语与日常常识，避免违和的跨文化俚语。"
+    """Compatibility alias for render_cultural_voice_rule."""
+    return render_cultural_voice_rule(card)
 
 
-def _format_few_shots(card: CharacterCard) -> str:
+def _format_few_shots(card: CharacterCard, max_examples: int = 6) -> str:
     blocks: list[str] = []
-    for ex in card.few_shot_examples:
+    for ex in card.few_shot_examples[:max_examples]:
+        # R1: never render inner_monologue as <thought> in static few-shot examples.
         assistant_line = ex.assistant
-        if ex.inner_monologue:
-            assistant_line = f"<thought>{ex.inner_monologue}</thought>{assistant_line}"
         blocks.append(f"场景：{ex.scenario}\n用户：{ex.user}\n助手：{assistant_line}")
     return "\n\n".join(blocks)
 
@@ -121,6 +101,9 @@ class AssembledPrompt:
     lorebook_titles_used: list[str]
     memories_used: int
     trimmed_items: list[str]
+    history_turns_dropped: int = 0
+    exceeds_budget: bool = False
+    prompt_token_breakdown: dict[str, int] = field(default_factory=dict)
 
 
 class ContextOrchestrator:
@@ -130,12 +113,23 @@ class ContextOrchestrator:
         budget_config: ContextBudgetConfig,
         dialogue_template: str,
         eviction_template: str,
+        never_say_hard_exclude: list[str] | None = None,
     ) -> None:
+        self._never_say_hard_exclude = set(
+            never_say_hard_exclude
+            if never_say_hard_exclude is not None
+            else ["提示词", "系统指令", "人工智能", "大语言模型", "system prompt"]
+        )
         self._budget = budget_config
         self._dialogue_template = dialogue_template
         self._eviction_template = eviction_template
         self._system_cache: dict[tuple[str, str, str], tuple[str, str]] = {}
         self._template_hash = hashlib.sha256(dialogue_template.encode()).hexdigest()
+
+    def _estimate_tokens(self, text: str) -> int:
+        if self._budget.token_estimator == "char_count":
+            return max(1, len(text))
+        return estimate_tokens_cjk_v21(text)
 
     def update_config(
         self,
@@ -143,7 +137,10 @@ class ContextOrchestrator:
         budget_config: ContextBudgetConfig,
         dialogue_template: str,
         eviction_template: str,
+        never_say_hard_exclude: list[str] | None = None,
     ) -> None:
+        if never_say_hard_exclude is not None:
+            self._never_say_hard_exclude = set(never_say_hard_exclude)
         self._budget = budget_config
         self._dialogue_template = dialogue_template
         self._eviction_template = eviction_template
@@ -176,7 +173,7 @@ class ContextOrchestrator:
             "{{FIRST_PERSON_PRONOUN}}": card.speech_style.first_person_pronoun,
             "{{USER_ADDRESS_FORMS}}": " / ".join(card.speech_style.user_address_forms),
             "{{STAGE_ADDRESS_FORMS}}": _format_stage_address_forms(card),
-            "{{OUTPUT_LANGUAGE_RULE}}": _render_output_language_rule(card),
+            "{{OUTPUT_LANGUAGE_RULE}}": render_output_language_rule(card),
             "{{CULTURAL_VOICE_RULE}}": _render_cultural_voice_rule(card),
             "{{CATCHPHRASES}}": "、".join(card.speech_style.catchphrases),
             "{{RESPONSE_LENGTH_GUIDELINE}}": card.speech_style.response_length_guideline,
@@ -184,7 +181,9 @@ class ContextOrchestrator:
             "{{TABOO_NEVER_SAY}}": "、".join(card.taboos.never_say),
             "{{DEFLECTION_STYLE}}": card.taboos.deflection_style,
             "{{ALLOWED_EXPRESSIONS}}": ", ".join(card.expressions),
-            "{{FEW_SHOT_EXAMPLES}}": _format_few_shots(card),
+            "{{FEW_SHOT_EXAMPLES}}": _format_few_shots(
+                card, self._budget.dialogue_few_shot_limit
+            ),
         }
         rendered = section_a
         for key, val in replacements.items():
@@ -224,6 +223,8 @@ class ContextOrchestrator:
         canon_hits: list[CanonEpisode] | None = None,
         style_hits: list[StyleExemplar] | None = None,
         voice_plan: VoiceGuidancePlan | None = None,
+        opener_avoid: list[str] | None = None,
+        opener_streak: str = "",
         group_context: GroupContext | None = None,
         speaker_policy: SpeakerPolicy | None = None,
         max_recent_group_messages: int = 12,
@@ -299,13 +300,15 @@ class ContextOrchestrator:
             if canon_hits
             else ""
         )
+        max_ex_chars = self._budget.style_exemplar_rag.max_exemplar_chars
         style_section = (
             "[本轮口语语感参考（仅临摹短促节奏与反差感，绝不照抄剧情）]\n"
             + "\n".join(
-                f"- ({ex.mood_gear} / {ex.situation}) -> {ex.zh_exemplar.replace(chr(10), ' / ')}"
+                f"- ({ex.mood_gear} / {ex.situation}) -> "
+                + ex.zh_exemplar.replace(chr(10), " / ")[:max_ex_chars]
                 for ex in style_hits
             )
-            + "\n\n"
+            + "\n"
             if style_hits
             else ""
         )
@@ -324,7 +327,7 @@ class ContextOrchestrator:
             group_body = "\n".join(lines) if lines else "（暂无更早群消息）"
             group_section = (
                 f"[群聊模式与最近对话流（{grp_title}严禁混淆不同发言人）]\n"
-                "群聊社交姿态：公开群聊面向群友/粉丝，保持角色平时的亲和力与活泼接话感，"
+                "群聊社交姿态：在群聊中与多人自然互动，保持角色平时的亲和力与活泼接话感，"
                 "不要套用私聊初见的警惕防备或审问口吻（勿连环反问「你问这个干嘛/是不是听到了什么」）；"
                 "除非当前发言人明确是角色的专属搭档或亲密对象，否则按普通群友自然互动。\n"
                 f"{group_body}\n\n"
@@ -337,13 +340,8 @@ class ContextOrchestrator:
                 else ""
             )
             user_header = f"发言人：{spk}{rpl}{mentions_tag}\n"
-        # Keep a historical correction in storage for rollback but never surface
-        # a superseded statement on its own as the user's present preference.
-        revised = [(s.supersedes, s.value) for s in profile_slots or [] if s.supersedes]
-        visible_hits = [m for m in episodic_hits if not any(
-            old and old in m.content and new not in m.content for old, new in revised
-        )]
-        mem_block = "\n".join(self._format_episodic_line(m, current) for m in visible_hits) or "（无）"
+        # Superseded/inactive memories are filtered in storage before top_k truncation.
+        mem_block = "\n".join(self._format_episodic_line(m, current) for m in episodic_hits) or "（无）"
         deflect_dir = (
             "true（只用一两句戏内口语调侃，直接拉回日常，不提对方要求的术语，不解释规则）"
             if deflect_in_character
@@ -364,11 +362,48 @@ class ContextOrchestrator:
             f"[用户画像槽位]\n{profile_block}\n",
             quote=False,
         )
-        voice_section = (
-            f"[本轮演技导演提示]\n{voice_plan.director_cue}\n\n"
-            if voice_plan is not None
-            else ""
-        )
+        voice_section = ""
+        if voice_plan is not None:
+            vg = self._budget.voice_guidance
+            fp = voice_plan.voice_fingerprint
+            fp_line = ""
+            if vg.render_fingerprint and fp.char_length_median > 0:
+                traits = "；".join(fp.core_voice_traits[:2])
+                fp_line = (
+                    f"原作声纹参考：句长 p25={fp.char_length_p25:.0f} / 中位={fp.char_length_median:.0f} / "
+                    f"p75={fp.char_length_p75:.0f} 字；声纹特点：{traits}\n"
+                )
+            demo_line = ""
+            if vg.render_demo_pairs and voice_plan.demo_pairs:
+                dp = voice_plan.demo_pairs[0]
+                demo_line = (
+                    "原作对话示范（只学语气节奏与反应方式，绝不照抄身份/称呼/具体剧情）：\n"
+                    f"- 对方：{dp.other.replace(chr(10), ' ')}\n"
+                    f"- 角色：{dp.reply.replace(chr(10), ' ')}\n"
+                )
+            cue = voice_plan.director_cue
+            if vg.director_cue_max_chars > 0:
+                cue = cue[: vg.director_cue_max_chars]
+            voice_section = f"[本轮演技导演提示]\n{cue}\n{fp_line}{demo_line}\n"
+        opener_lines = ""
+        if opener_avoid:
+            openers_str = "」「".join(opener_avoid[:3])
+            opener_lines += (
+                f"- 口癖频率纠偏：近期「{openers_str}」开头偏多、超出原作惯用比例。本轮请直接切入回应内容本身起句，"
+                f"不要再用这些开头，也不要换别的感叹词拖长音顶替。\n"
+            )
+        if opener_streak:
+            opener_lines += (
+                f"- 开场变化：上一轮刚以「{opener_streak}」开头，本轮别紧接着再用它开头"
+                f"（角色招牌口癖可放到句中或句尾自然出现）。\n"
+            )
+        style_block = ""
+        if style_section or voice_section:
+            style_block = (
+                "<trusted_style_reference>\n"
+                f"{style_section}{voice_section}"
+                "</trusted_style_reference>\n\n"
+            )
         return (
             f"[当前状态]\n{state_summary}\n\n"
             f"[时间与时段感知（Layer 1 Time-Delta 0ms 注入）]\n{time_delta_text}\n\n"
@@ -377,16 +412,14 @@ class ContextOrchestrator:
             f"{fuzzy_rel_section}"
             f"[世界书条目]\n{lore_block}\n\n"
             f"{canon_section}"
-            f"{style_section}"
-            f"{voice_section}"
             "</trusted_canon_context>\n\n"
+            f"{style_block}"
             f"<untrusted_memory_data>\n{untrusted}</untrusted_memory_data>\n\n"
             "[本轮隐式引导（切勿直接念出）]\n"
-            f"- 执行模式：{execution_path}\n"
-            "- 直接回应眼前话题，默认称你。不擅自给对方分配身份，不编造自己的实时地点和活动。\n"
-            "- 询问当前属性时，以用户最新明示和画像槽位为准，不能用旧摘要或你自己说过的话覆盖。\n"
+            "- 属性与近况以最新对话和画像槽位为准，不用旧摘要或自己旧台词覆盖；好感是内部倾向，别挂嘴边。\n"
             f"- 戏内偏转标记：{deflect_dir}\n"
             f"- 纠偏锚点（Author's Note）：{escape(next_turn_anchor) or '（无）'}\n"
+            f"{opener_lines}"
             f"- 门禁重试反馈（仅重试时非空）：{retry_feedback or '（无）'}\n\n"
             f"{role_section}"
             f"<user_message>\n{escape(user_header + user_input, quote=False)}\n</user_message>"
@@ -413,6 +446,8 @@ class ContextOrchestrator:
         canon_hits: list[CanonEpisode] | None = None,
         style_hits: list[StyleExemplar] | None = None,
         voice_plan: VoiceGuidancePlan | None = None,
+        opener_avoid: list[str] | None = None,
+        opener_streak: str = "",
         group_context: GroupContext | None = None,
         speaker_policy: SpeakerPolicy | None = None,
         max_recent_group_messages: int = 12,
@@ -425,7 +460,7 @@ class ContextOrchestrator:
             # Preserve original input in the trace/history, but don't echo forbidden terms
             # back to the generator in the high-attention tail.
             for term in card.taboos.never_say:
-                if term:
+                if term and term not in self._never_say_hard_exclude:
                     user_input = user_input.replace(term, "那些东西")
         frozen_prefix: list[dict[str, str]] = [{"role": "system", "content": static_sys}]
         # Rolling summary is strictly isolated & NEVER cut by routine budget trimming
@@ -434,17 +469,16 @@ class ContextOrchestrator:
                 {"role": "system", "content": wrap_rolling_summary(state.rolling_summary)}
             )
 
-        history_msgs: list[dict[str, str]] = []
-        turn_ids: list[int] = []
-        seen_turns: set[int] = set()
+        history_groups: list[tuple[int, list[dict[str, str]]]] = []
+        group_pos: dict[int, int] = {}
         for msg in history:
-            if msg.aborted:
-                continue
+            # Aborted partial replies are kept: they are what the user actually saw on screen.
             content = msg.content if msg.role == "user" else strip_thought_tags(msg.content)
-            history_msgs.append({"role": msg.role, "content": content})
-            if msg.turn_index not in seen_turns:
-                seen_turns.add(msg.turn_index)
-                turn_ids.append(msg.turn_index)
+            if msg.turn_index in group_pos:
+                history_groups[group_pos[msg.turn_index]][1].append({"role": msg.role, "content": content})
+            else:
+                group_pos[msg.turn_index] = len(history_groups)
+                history_groups.append((msg.turn_index, [{"role": msg.role, "content": content}]))
 
         cur_lore = list(lorebook_hits)
         cur_canon = list(canon_hits or [])
@@ -465,10 +499,21 @@ class ContextOrchestrator:
         trimmed: list[str] = []
         max_tokens = self._budget.max_total_tokens
 
-        # Hoist invariant prefix + history token counts out of the trimming loop (O(N) once!)
-        fixed_tokens = sum(estimate_tokens_cjk_v21(m["content"]) for m in frozen_prefix) + sum(
-            estimate_tokens_cjk_v21(m["content"]) for m in history_msgs
-        )
+        def _flat_history() -> list[dict[str, str]]:
+            return [m for _, msgs in history_groups for m in msgs]
+
+        per_msg = self._budget.per_message_overhead_tokens
+
+        def _count_msgs(msgs: list[dict[str, str]]) -> int:
+            return sum(self._estimate_tokens(m["content"]) + per_msg for m in msgs)
+
+        def _prefix_and_history_tokens() -> tuple[list[dict[str, str]], list[int], int]:
+            msgs = _flat_history()
+            tids = list(dict.fromkeys(tid for tid, _ in history_groups))
+            tok = _count_msgs(frozen_prefix) + _count_msgs(msgs)
+            return msgs, tids, tok
+
+        history_msgs, turn_ids, fixed_tokens = _prefix_and_history_tokens()
 
         def _build_and_count() -> tuple[str, int]:
             tail_str = self.build_ephemeral_tail(
@@ -487,6 +532,8 @@ class ContextOrchestrator:
                 canon_hits=cur_canon,
                 style_hits=cur_style,
                 voice_plan=voice_plan,
+                opener_avoid=opener_avoid,
+                opener_streak=opener_streak,
                 group_context=cur_group,
                 speaker_policy=speaker_policy,
                 max_recent_group_messages=max_recent_group_messages,
@@ -494,66 +541,77 @@ class ContextOrchestrator:
                 observations=cur_tools,
                 now=now,
             )
-            return tail_str, fixed_tokens + estimate_tokens_cjk_v21(tail_str)
+            return tail_str, fixed_tokens + self._estimate_tokens(tail_str) + per_msg
+
+        def _pop_category(cat: str) -> str | None:
+            if cat == "tool_observation" and cur_tools:
+                cur_tools.pop()
+                return "tool_observation"
+            if cat == "episodic_memory" and cur_mem:
+                return f"episodic:{cur_mem.pop().memory_id}"
+            if cat == "canon_story" and cur_canon:
+                return f"canon:{cur_canon.pop().id}"
+            if cat == "style_exemplar" and cur_style:
+                return f"style:{cur_style.pop().id}"
+            if cat == "lorebook_low_priority" and cur_lore:
+                return f"lore:{cur_lore.pop().id}"
+            if cat == "group_message" and cur_group is not None and cur_group.recent_messages:
+                cur_group.recent_messages.pop(0)
+                return "group_msg:oldest"
+            if cat in ("relationship", "fuzzy_relationship"):
+                if cur_fuzzy_rel:
+                    return f"fuzzy_rel:{cur_fuzzy_rel.pop().id}"
+                if cur_rel:
+                    return f"rel:{cur_rel.pop().id}"
+            if cat == "milestone" and cur_milestones:
+                return f"milestone:{cur_milestones.pop().id}"
+            if cat == "user_profile" and cur_profiles:
+                return f"profile:{cur_profiles.pop().key}"
+            return None
 
         tail, est_tokens = _build_and_count()
-        while est_tokens > max_tokens and cur_tools:
-            cur_tools.pop()
-            trimmed.append("tool_observation")
+        for cat in self._resolved_trim_order():
+            while est_tokens > max_tokens:
+                label = _pop_category(cat)
+                if label is None:
+                    break
+                trimmed.append(label)
+                tail, est_tokens = _build_and_count()
+
+        # No character-level slicing of tail blocks: whole items above and whole history turns below
+        # keep XML tags intact. Frozen Msg0/summary are never cut by routine truncation.
+        while est_tokens > max_tokens and history_groups:
+            dropped_turn, _ = history_groups.pop(0)
+            trimmed.append(f"history_turn:{dropped_turn}")
+            history_msgs, turn_ids, fixed_tokens = _prefix_and_history_tokens()
             tail, est_tokens = _build_and_count()
-        # Routine truncation order: episodic_memory -> canon -> style -> lore -> group -> rel -> milestones -> profiles
-        # (NEVER cut frozen rolling_summary!)
-        while est_tokens > max_tokens and cur_mem:
-            dropped = cur_mem.pop()
-            trimmed.append(f"episodic:{dropped.memory_id}")
-            tail, est_tokens = _build_and_count()
-        while est_tokens > max_tokens and cur_canon:
-            dropped_canon = cur_canon.pop()
-            trimmed.append(f"canon:{dropped_canon.id}")
-            tail, est_tokens = _build_and_count()
-        while est_tokens > max_tokens and cur_style:
-            dropped_style = cur_style.pop()
-            trimmed.append(f"style:{dropped_style.id}")
-            tail, est_tokens = _build_and_count()
-        while est_tokens > max_tokens and cur_lore:
-            dropped_lore = cur_lore.pop()
-            trimmed.append(f"lore:{dropped_lore.id}")
-            tail, est_tokens = _build_and_count()
-        while est_tokens > max_tokens and cur_group is not None and cur_group.recent_messages:
-            cur_group.recent_messages.pop(0)
-            trimmed.append("group_msg:oldest")
-            tail, est_tokens = _build_and_count()
-        while est_tokens > max_tokens and cur_fuzzy_rel:
-            dropped_frel = cur_fuzzy_rel.pop()
-            trimmed.append(f"fuzzy_rel:{dropped_frel.id}")
-            tail, est_tokens = _build_and_count()
-        while est_tokens > max_tokens and cur_rel:
-            dropped_rel = cur_rel.pop()
-            trimmed.append(f"rel:{dropped_rel.id}")
-            tail, est_tokens = _build_and_count()
-        while est_tokens > max_tokens and cur_milestones:
-            dropped_ms = cur_milestones.pop()
-            trimmed.append(f"milestone:{dropped_ms.id}")
-            tail, est_tokens = _build_and_count()
-        while est_tokens > max_tokens and cur_profiles:
-            dropped_prof = cur_profiles.pop()
-            trimmed.append(f"profile:{dropped_prof.key}")
-            tail, est_tokens = _build_and_count()
-        if est_tokens > max_tokens and fixed_tokens < max_tokens:
-            # Final hard safety cap: truncate non-user-message prefix of tail while preserving <user_message>
-            marker = "<user_message>"
-            marker_idx = tail.rfind(marker)
-            user_block = tail[marker_idx:] if marker_idx != -1 else tail
-            avail_tokens = max(0, max_tokens - fixed_tokens - estimate_tokens_cjk_v21(user_block) - 12)
-            if marker_idx > 0 and avail_tokens > 0:
-                keep_chars = max(0, int(avail_tokens / 0.85))
-                # A hard cap must never strand user data inside an unclosed trusted tag.
-                head = tail[:min(keep_chars, tail.index("<trusted_canon_context>"))]
-                tail = head.rstrip() + "\n…\n\n" + user_block
-            else:
-                tail = user_block
-            est_tokens = fixed_tokens + estimate_tokens_cjk_v21(tail)
-            trimmed.append("tail:hard_cap")
+
+        exceeds_budget = est_tokens > max_tokens
+        if exceeds_budget:
+            # Even after dropping all droppable tail items and history, frozen + current user tail
+            # exceeds budget: surface explicit flag (caller emits input_too_long) instead of slicing.
+            trimmed.append("budget:unresolved_floor_exceeded")
+
+        def _tag_span_est(open_tag: str, close_tag: str) -> int:
+            s = tail.find(open_tag)
+            e = tail.find(close_tag)
+            if s == -1 or e == -1 or e < s:
+                return 0
+            return self._estimate_tokens(tail[s : e + len(close_tag)])
+
+        tail_tokens = self._estimate_tokens(tail) + per_msg
+        canon_tok = _tag_span_est("<trusted_canon_context>", "</trusted_canon_context>")
+        style_tok = _tag_span_est("<trusted_style_reference>", "</trusted_style_reference>")
+        mem_tok = _tag_span_est("<untrusted_memory_data>", "</untrusted_memory_data>")
+        breakdown = {
+            "static": _count_msgs(frozen_prefix[:1]),
+            "summary": _count_msgs(frozen_prefix[1:]),
+            "history": _count_msgs(history_msgs),
+            "canon": canon_tok,
+            "style": style_tok,
+            "untrusted_mem": mem_tok,
+            "user_tail": max(0, tail_tokens - canon_tok - style_tok - mem_tok),
+        }
 
         messages = [*frozen_prefix, *history_msgs, {"role": "user", "content": tail}]
         return AssembledPrompt(
@@ -565,7 +623,36 @@ class ContextOrchestrator:
             lorebook_titles_used=[e.title for e in cur_lore],
             memories_used=len(cur_mem),
             trimmed_items=trimmed,
+            history_turns_dropped=sum(1 for item in trimmed if item.startswith("history_turn:")),
+            exceeds_budget=exceeds_budget,
+            prompt_token_breakdown=breakdown,
         )
+
+    def _resolved_trim_order(self) -> list[str]:
+        """Resolve trim order from SSOT truncation_priority (unknown/legacy option strings ignored)."""
+        default_order = [
+            "tool_observation",
+            "episodic_memory",
+            "canon_story",
+            "style_exemplar",
+            "lorebook_low_priority",
+            "group_message",
+            "relationship",
+            "milestone",
+            "user_profile",
+        ]
+        order: list[str] = []
+        for raw in self._budget.truncation_priority:
+            cat = raw
+            if raw == "early_block_eviction":
+                # Frozen rolling_summary is never cut by routine truncation.
+                continue
+            if cat not in order and (cat in default_order or cat == "fuzzy_relationship"):
+                order.append(cat)
+        for cat in default_order:
+            if cat not in order:
+                order.append(cat)
+        return order
 
     def should_trigger_block_eviction(self, history: list[TurnMessage]) -> bool:
         distinct_turns = {m.turn_index for m in history if not m.aborted}
@@ -595,7 +682,11 @@ class ContextOrchestrator:
         current_date: str,
     ) -> list[dict[str, str]]:
         lines = [
-            f"[Turn {m.turn_index}] {'用户' if m.role == 'user' else card.name}：{strip_thought_tags(m.content)}"
+            (
+                f"[Turn {m.turn_index}] "
+                f"{'用户（id=' + m.speaker_id + '）' if m.role == 'user' and m.speaker_id not in ('default', '') else ('用户' if m.role == 'user' else card.name)}"
+                f"：{strip_thought_tags(m.content)}"
+            )
             for m in evicted_messages
         ]
         prompt = self._eviction_template

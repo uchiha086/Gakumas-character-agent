@@ -71,12 +71,14 @@ class CanonStoryRetriever:
         for ep, raw_cos in vec_candidates:
             if not ep.enabled:
                 continue
-            if self._config.respect_stage_gates:
+            if self._config.respect_stage_gates and self._config.knowledge_stage_gate_enabled:
                 req_rank = _STAGE_RANK.get(ep.min_relationship_stage, 0)
                 if current_stage_rank < req_rank:
                     continue
-                if any(not bool(state.custom_flags.get(flag)) for flag in ep.required_flags):
-                    continue
+            if self._config.respect_flag_gates and any(
+                not bool(state.custom_flags.get(flag)) for flag in ep.required_flags
+            ):
+                continue
 
             lex_rank = lex_rank_map.get(ep.id)
             passed_vec = raw_cos >= sem_thr

@@ -19,6 +19,7 @@ from typing import Any, Literal
 from backend.engine.shared.models import SessionAsyncEvent
 
 AsyncJobFn = Callable[[], Awaitable[None]]
+FailureHook = Callable[[str, int, str], Awaitable[None]]
 
 
 @dataclass
@@ -30,6 +31,7 @@ class _QueuedJob:
 
 class PerSessionAsyncQueue:
     def __init__(self, *, max_events_per_session: int = 100, idle_seconds: float = 600) -> None:
+        self._on_failure: FailureHook | None = None
         self._idle_seconds = idle_seconds
         self._pending = 0
         self._queues: dict[str, asyncio.Queue[_QueuedJob | None]] = {}
@@ -40,6 +42,9 @@ class PerSessionAsyncQueue:
         self._subscribers: dict[str, list[asyncio.Queue[SessionAsyncEvent]]] = {}
         self._max_events = max_events_per_session
         self._closing = False
+
+    def set_failure_hook(self, hook: FailureHook | None) -> None:
+        self._on_failure = hook
 
     def enqueue(self, session_id: str, job_fn: AsyncJobFn, *, turn_index: int = 0) -> None:
         if self._closing:
@@ -59,7 +64,7 @@ class PerSessionAsyncQueue:
         while True:
             try:
                 item = await asyncio.wait_for(queue.get(), timeout=self._idle_seconds)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 if not queue.empty():
                     continue
                 if self._queues.get(session_id) is queue:
@@ -77,6 +82,11 @@ class PerSessionAsyncQueue:
                     self.publish_event(session_id, "async_failed", {
                         "turn_index": item.turn_index, "error_type": type(exc).__name__,
                     })
+                    if self._on_failure is not None:
+                        try:
+                            await self._on_failure(session_id, item.turn_index, type(exc).__name__)
+                        except Exception:
+                            pass
             finally:
                 if item is not None:
                     self._pending -= 1

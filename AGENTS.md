@@ -23,8 +23,8 @@ Character-agnostic open-domain chat (v3.0, Gakuen Idolmaster canon-backed flagsh
 Lower layers must never import higher layers:
 1. `shared` (rank 0) — Protocols, DTOs, config models, error types.
 2. `layer1_perception` (rank 1) — `PreGate`, local clock + mood decay, group willingness and routing. No runtime location, activity or schedule. Phatic turns skip vectors, rewrite and external lookup.
-3. `layer2_context_rag` (rank 2) — `LorebookRetriever` (stage/flag-gated, per-character `jieba.Tokenizer()`), `EpisodicMemoryRetriever` (FTS5 + BGE + pure-cosine admission + RRF), read-only `CanonStoryRetriever` (canon episode semantic RAG), `ContextOrchestrator` (prefix-cache array + Block Eviction).
-4. `layer3_agent_loop` (rank 3) — `fast_path` / `deep_inline`, single generation by default. Optional voice rewrite keeps acting guidance exclusive to Stage 2.
+3. `layer2_context_rag` (rank 2) — `LorebookRetriever` (flag-gated; knowledge stage gate off by default, per-character `jieba.Tokenizer()`), `EpisodicMemoryRetriever` (FTS5 + BGE + pure-cosine admission + RRF), read-only `CanonStoryRetriever` (canon episode semantic RAG), `ContextOrchestrator` (prefix-cache array + Block Eviction).
+4. `layer3_agent_loop` (rank 3) — `fast_path` / `deep_inline`, single generation by default. Optional voice rewrite keeps acting guidance exclusive to Stage 2. L3+L4 streaming/gate/rewrite stage lives in `engine/dialogue_pipeline.py` (composition root); post-turn job in `layer4_post_gate/post_turn_job.py`.
 5. `layer4_post_gate` (rank 4) — Streaming buffer gate (strip unexpected `<thought>` in `fast_path`; `message_replace` text-only), asymmetric `StateTransitionGate` (with demotion hysteresis), unified async `PostTurnAnalyzer` (`max_tokens: 1000`, 2-3 turns context, `flag_updates`).
 
 Boundary rules (enforced by `scripts/check_architecture.py` via AST once `backend/` exists):
@@ -35,7 +35,8 @@ Boundary rules (enforced by `scripts/check_architecture.py` via AST once `backen
 ## Non-Negotiable v3.0 Invariants
 - Address the user as “你” by default. Preserve mood, affection, relationship stages, flags and gated knowledge. No invented real-time setting. Only pack data in `<trusted_canon_context>`; no webpage, user memory or group input there.
 - **Prefix Cache & Isolation**: Frozen Static System (Msg 0, Chinese-primary output lock) -> Frozen `rolling_summary` wrapped in `<untrusted_memory_data type="rolling_summary">` (Block Eviction 16 -> 8, never cut by routine truncation) -> Frozen History (keep `[expr:...]`, strip `<thought>`) -> Ephemeral Final User Tail. Always pass `stream_options={"include_usage": True}`.
-- **Hard Gates**: `pipeline.config.yaml` is SSOT for thresholds/buffer settings; `gates.rules.yaml` holds regexes only. Streaming buffer gate must NOT flush on `，` / `,` / `~`; `message_replace` is Phase 1-5 text-only (Phase 6 TTS gates before audio playback). Profile slots: key regex, `<= 50` chars, anti-injection. Low-info turns skip async LLM. State gate: asymmetric `[-10, +3]` (cooldown + hourly positive cap; negative exempt; demotion hysteresis buffer).
+- **Hard Gates**: `pipeline.config.yaml` is SSOT for thresholds/buffer settings; `gates.rules.yaml` holds regexes only. Streaming buffer gate must NOT flush on `，` / `,` / `~`; `message_replace` is Phase 1-5 text-only (Phase 6 TTS gates before audio playback). Profile slots: canonical alias -> key regex, `<= 80` chars, anti-injection. Low-info turns skip async LLM. State gate: asymmetric `[-10, +3]` (cooldown + hourly positive cap; negative exempt; demotion hysteresis buffer).
+- **Schema & Pack Tiers**: SQLite `user_version=2` (online backup into `backups/` before DDL; CAS on `state_source_turn`; exact `for_turn == next_turn_idx` anchors). Minimal packs are 3 files (card/initial_state/lorebook); full packs 7 files. Group mode is `experimental` (no block eviction/rolling summary; server DB last-20 public room messages in tail; rollback limited to last 1 turn).
 - **Bounded Loop**: Optional `deep_tool` allows only read-only tools (`search_memory`, `lookup_lore`), `deep_tool_hard_cap <= 2`, and must NEVER expose `propose_state_delta` or `get_world_context`.
 - **Embeddings & Tokenization**: BGE Query requires official Chinese retrieval prefix; Document prefix must be empty `""`. Run sync ONNX inference via `asyncio.to_thread()`. Use per-character `jieba.Tokenizer()` instances.
 - **Concurrency & Safety**: FIFO per session. Sync owns turn count, timestamp, expression, clock, mood decay and anchor clear. Analyzer owns mood, affection, relationship stage, flags, gate metadata, anchor write and speaker-scoped memory. Eviction owns summary/window. Embed before atomic batch; never hold DB locks across model/network calls. Single uvicorn worker. Undo, FTS, dedup, retrieval and forgetting must preserve speaker boundaries.
@@ -50,8 +51,12 @@ Whenever chat testing reveals OOC, language drift, RAG miss, loop drift, or gate
 - Append a regression case immediately via `scripts/add_regression.py` (1 minute).
 - If an AI coding mistake violated a boundary, tighten `scripts/check_architecture.py` or add one concise line here.
 
+## Runtime & Startup (Python 3.12 Only)
+- Single interpreter: **Python 3.12** (`.python-version` = 3.12.4; on this machine `E:\Anaconda\python.exe`). `gate.py` re-execs via `py -3.12` when launched with another `python`.
+- Server startup (factory mode, import has zero side effects): `python -m uvicorn backend.app.main:create_app --factory --workers 1`.
+
 ## Verification Commands
-- Local gate (run before handing back changes): `python scripts/gate.py`
+- Local gate (run before handing back changes): `python scripts/gate.py` (`--no-rag` only for pure-doc edits)
 - AST boundary self-test: `python scripts/check_architecture.py --self-test`
 - Eval scaffold validation: `python evals/run_eval.py --layer all --mode scaffold`
 - Append regression case: `python scripts/add_regression.py --help`

@@ -12,6 +12,7 @@ llm_provider:
   name: "deepseek"
   base_url: "https://api.deepseek.com"
   api_key_env: "DEEPSEEK_API_KEY"
+  trust_env: true                    # 读取环境代理；非法代理/NO_PROXY 触发 InvalidURL 时自动回退 trust_env=False 直连
   prefix_cache_ordering: true        # Static System -> Frozen Summary/History -> Ephemeral Final User Tail
   stream_options_include_usage: true # 必填：否则流式结束无法获取 prompt_cache_hit_tokens
   moderation_fallback_enabled: true  # 捕获 HTTP 400 Content Exists Risk 走戏内降级
@@ -20,6 +21,17 @@ llm_provider:
 
 web_search:
   enabled: true
+  provider: "public"            # "public"/"bing_rss" 免Key兜底 或 "api" HTTPS JSON API
+  endpoint: ""
+  api_key_env: ""
+  api_key_header: "Authorization"
+  api_key_prefix: "Bearer "
+  http_method: "GET"
+  results_path: "results"
+  query_field: "q"
+  snippet_field: "snippet"
+  fallback_to_public: true
+  external_query_max_chars: 60  # 外发隐私关键词上限；target_fast_path_ttft_ms 仅约束非联网车道
   timeout_seconds: 5
   max_results: 3
   max_query_chars: 120
@@ -32,7 +44,13 @@ sampling:
     top_p: 0.9
     frequency_penalty: 0.25
     presence_penalty: 0.20
-    max_tokens: 320                  # 物理防止长篇大论说教
+    max_tokens: 320                  # 日常闲聊物理防止长篇大论说教
+  dialogue_generator_long:           # 用户明确要求写代码/详细展开时切换的采样档（配合 post_gate.max_output_chars_long）
+    temperature: 1.1
+    top_p: 0.9
+    frequency_penalty: 0.20
+    presence_penalty: 0.20
+    max_tokens: 640
   json_slots:
     temperature: 0.1
     top_p: 0.95
@@ -52,7 +70,7 @@ models:
   dialogue_generator: "deepseek-chat"
   critic_gate: "deepseek-chat"
   post_turn_analyzer: "deepseek-chat"      # 统一异步后处理（记忆 + 状态 + OOC 复盘）
-  offline_eval_judge: "deepseek-reasoner"  # 异构裁判消除自评偏差
+  offline_eval_judge: ""                   # 不硬编码默认裁判：须用 --judge-model / EVAL_JUDGE_MODEL 显式指定（建议跨家族），或 --no-judge
 
 # 本地 Embedding 方案（补齐 DeepSeek 无官方 Embeddings API 的缺口）
 embeddings:
@@ -80,19 +98,18 @@ storage:
   per_character_jieba_tokenizer: true # 每角色独立 jieba.Tokenizer() 实例，避免多角色热更新词典互相污染
   load_lorebook_to_jieba_dict: true
 
-# Layer 1: 核心双通道（fast_path / deep_inline）+ Phase 3 可选 slimmed deep_tool
+# Layer 1: 本地检索档位判定（retrieval_profile lite/full）；前台 Router LLM 与 top1 向量预升档已在 R1 退役
 routing:
   default_path: "fast_path"
   enable_rule_escalation: true
   local_embedding_escalation:
-    enabled: true                    # 用 ~15ms 本地向量预判替代大部分 800ms Router LLM
-    memory_top1_threshold: 0.52      # Phase 0A Spike 实测标定：高于闲聊最高 cosine 0.4403（+0.08 裕度）
-    reuse_hits_in_layer2: true       # 直接将 Layer 1 检索结果透传 Layer 2，消除重复计算
-  router_llm_gray_zone_only: true
+    enabled: false                   # R1 停用 Layer 1 top1_cosine 预 embed 升档，全链路单次 embed 在 Layer 2 前一次完成
+    memory_top1_threshold: 0.52
+    reuse_hits_in_layer2: true
+  router_llm_gray_zone_only: false   # DEPRECATED：前台不再发起 Router LLM 改写调用（仅保留字段兼容旧 YAML）
   min_message_chars_for_deep_check: 60
-  router_timeout_seconds: 2.0
-  router_max_tokens: 300
   long_gap_escalation_hours: 12
+  long_form_request_regex: '(?:详细|仔细|展开|完整).{0,8}(?:讲|说|解释|分析|写|介绍)|写(?:一个|一段|个|几行)?(?:代码|脚本|函数|程序)|代码示例|详细步骤'
 
 # Layer 1: Time-Delta Hook（时间流逝、情绪衰减、时段）
 temporal_hook:
@@ -113,11 +130,19 @@ temporal_hook:
 # Layer 2: 上下文预算、Block Eviction、三层记忆治理与混合 RAG
 context_budget:
   max_total_tokens: 6000
+  per_message_overhead_tokens: 4    # 每条 chat message framing 固定开销估算
+  dialogue_few_shot_limit: 6        # 静态卡 few-shot 最大条数（防静态前缀膨胀）
   token_estimator: "cjk_0.85_en_0.35"    # Phase 0A Spike 实测 actual/est = 0.903（约 10% 安全保守裕度）
-  truncation_priority:
+  truncation_priority:                   # 常规裁剪顺序 SSOT（冻结 rolling_summary 永不裁剪；全部裁完仍超预算才裁最旧历史整轮）
+    - "tool_observation"
     - "episodic_memory"
+    - "canon_story"
+    - "style_exemplar"
     - "lorebook_low_priority"
-    - "early_block_eviction"             # 移除冻结 rolling_summary，避免单轮裁剪击穿 Message 1 缓存
+    - "group_message"
+    - "relationship"
+    - "milestone"
+    - "user_profile"
   short_term_window_high_watermark: 16   # Block Eviction 高水位线（替代逐轮滑窗保缓存）
   evict_batch_turns: 8                   # 触发时一次批量压入滚动摘要的轮数
   memory_scope_default: "session"        # session | character_global
@@ -125,14 +150,55 @@ context_budget:
     max_entries: 3
     case_sensitive: false
     respect_stage_gates: true
+    knowledge_stage_gate_enabled: false   # R3-1: 公开知识不按好感阶段锁
+    respect_flag_gates: true              # 私密 flag 门始终保留
   relationships:
     enabled: true
     max_entries: 3
     case_sensitive: false
     respect_stage_gates: true
+    knowledge_stage_gate_enabled: false
+    respect_flag_gates: true
   user_profile_slots:
-    max_slots: 12
-    max_value_chars: 50                  # 防存储型 Prompt 注入
+    max_slots: 32
+    max_value_chars: 80                  # 防存储型 Prompt 注入（R3 50->80）
+    pinned_slot_keys: [user.nickname]
+    canonical_aliases:
+      user.nickname: [nickname, nick, user.name, name, 称呼, 昵称]
+      user.preferred_name: [preferred_name, display_name, 希望被叫的名字]
+      user.age: [age, 年龄]
+      user.birthday: [birthday, bday, 生日]
+      user.gender: [gender, 性别]
+      user.city: [city, 居住城市, 所在城市, 城市]
+      user.hometown: [hometown, 家乡, 老家]
+      user.school: [school, 学校]
+      user.occupation: [occupation, job, 职业, 工作]
+      user.mbti: [mbti]
+      user.favorite_color: [favorite_color, fav_color, color, 喜欢的颜色]
+      user.favorite_food: [favorite_food, fav_food, food, 喜欢的食物, 最爱吃的]
+      user.disliked_food: [disliked_food, hated_food, 讨厌的食物, 忌口]
+      user.favorite_drink: [favorite_drink, fav_drink, drink, 喜欢的饮料, 爱喝的饮料]
+      user.disliked_drink: [disliked_drink, 讨厌喝的饮料, 不喝的饮料]
+      user.favorite_music: [favorite_music, fav_music, music, 喜欢的音乐]
+      user.favorite_singer: [favorite_singer, singer, 喜欢的歌手]
+      user.favorite_anime: [favorite_anime, anime, 喜欢的动画, 追番]
+      user.favorite_game: [favorite_game, game, 喜欢的游戏]
+      user.favorite_season: [favorite_season, season, 喜欢的季节]
+      user.favorite_animal: [favorite_animal, animal, 喜欢的动物]
+      user.pet: [pet, 宠物]
+      user.pet_name: [pet_name, 宠物名字]
+      user.sleep_schedule: [sleep_schedule, bedtime, 睡觉时间, 作息]
+      user.wake_time: [wake_time, 起床时间]
+      user.allergy: [allergy, allergies, 过敏, 过敏原]
+      user.height: [height, 身高]
+      user.blood_type: [blood_type, 血型]
+      user.dream: [dream, 梦想]
+      user.goal: [goal, 目标]
+      user.hobby: [hobby, 爱好, 兴趣爱好]
+      user.dislike: [dislike, 讨厌的东西]
+      user.fear: [fear, 害怕的东西]
+      user.schedule: [schedule, 日程, 安排]
+      user.bio_note: [bio, bio_note, 备注]
   milestones:
     max_pinned: 6
   episodic_rag:
@@ -158,14 +224,32 @@ context_budget:
     lexical_min_cosine_floor: 0.53       # jieba 词法命中时放宽的语义下限（P4实测词法闲聊最高0.5190）
     rrf_k: 60
     respect_stage_gates: true
+    knowledge_stage_gate_enabled: false
+    respect_flag_gates: true
+    canon_query_intent: '剧情|那集|这一集|活动|台词|新曲|单曲|卡面|漫画|官方|原作|演唱会|演出|solo'
   style_exemplar_rag:
-    enabled: true
-    top_k: 3
+    enabled: false                      # G1 人类盲评裁决 LOCK_SINGLE_STAGE (A0)：默认关闭（可手动开启做实验）
+    top_k: 2
+    max_exemplar_chars: 60
     min_semantic_similarity: 0.45        # 动态口语语感范例库：复用 Layer 1 单次 embed_query
     lexical_min_cosine_floor: 0.38
     rrf_k: 60
+    mmr_lambda: 0.7                     # MMR 相关性权重（1-mmr_lambda 为字 bigram 冗余惩罚）
+    gear_bonus_weight: 0.05             # 心情档位加权重（替代硬编码 0.04）
+    mood_to_gear:                       # mood -> mood_gear 映射 SSOT
+      happy: playful_tease
+      playful: playful_tease
+      excited: playful_tease
+      shy: flustered_tsukkomi
+      annoyed: flustered_tsukkomi
+      surprised: flustered_tsukkomi
+      embarrassed: flustered_tsukkomi
+      sad: sincere_vulnerable
+      worried: sincere_vulnerable
+      tired: sincere_vulnerable
+      neutral: casual_banter
   voice_guidance:
-    enabled: true
+    enabled: false                      # G1 人类盲评裁决 LOCK_SINGLE_STAGE (A0)：默认关闭（A2/B1 实验仍可覆盖开启）
     style_rewrite_enabled: false         # V3 同集 A/B：默认单阶段，保留可选的双阶段语气改写
     min_semantic_similarity: 0.42
     lexical_min_cosine_floor: 0.34
@@ -175,6 +259,10 @@ context_budget:
     rewrite_max_tokens: 160
     rewrite_timeout_seconds: 12.0
     skip_rewrite_under_chars: 0
+    opener_window: 12                  # 开场口癖统计窗口（最近 N 轮助手发言）
+    opener_min_count: 2                # 最少出现次数，单次开头绝不进硬回避
+    opener_excess_factor: 2.5          # 会话占比 ≥ 原作占比 * factor 且满足 margin 才算超额 AI 口癖
+    opener_excess_margin: 0.12
 
 # P4.5: 多人群聊回复意愿门控与防刷屏冷却（仅 mode="group" 生效）
 group_chat:
@@ -194,6 +282,7 @@ output_bubbles:
   enabled: true
   max_bubbles: 3
   min_split_chars: 36
+  # 气泡展示间隔由 BubbleStream.items() 计算并随 bubbles 事件下发（仅客户端展示，不阻塞落库）
   base_delay_ms: 420
   per_char_delay_ms: 28
   max_delay_ms: 1400
@@ -215,8 +304,8 @@ agent_loop:
 # Layer 4: 确定性非对称状态转移门禁
 state_transition_gate:
   affection_delta_clamp: [-10, 3]        # 非对称限幅：正向防刷分，负向保留合理底线威慑
-  cooldown_seconds: 120
-  max_positive_gain_per_hour: 6
+  cooldown_seconds: 30
+  max_positive_gain_per_hour: 20
   negative_exempt_from_hourly_cap: true
   stage_demotion_hysteresis_buffer: 8    # 阶段降级滞回区间：好感跌破 min_affection - buffer 时才降级，防临界震荡
   stage_thresholds:

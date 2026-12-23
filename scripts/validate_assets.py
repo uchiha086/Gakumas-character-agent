@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -20,11 +21,14 @@ CHARACTERS_DIR = ROOT / "characters"
 CONFIGS_DIR = ROOT / "configs"
 PROMPTS_DIR = ROOT / "prompts"
 CORPUS_DIR = ROOT / "corpus"
+HOLDOUT_DIR = ROOT / "evals" / "datasets" / "holdout"
+HOLDOUT_VERBATIM_MIN_CHARS = 12
+HOLDOUT_4GRAM_CONTAINMENT_THRESHOLD = 0.65
 
 FORBIDDEN_FLUSH_DELIMITERS = {"，", ",", "~"}
 
 PROMPT_REQUIRED_MARKERS: dict[str, tuple[str, ...]] = {
-    "dialogue_generator.md": ("Section A", "Section B", "<untrusted_memory_data>", "<user_message>", "rolling_summary"),
+    "dialogue_generator.md": ("Section A", "Section B", "非运行时模板", "build_ephemeral_tail"),
     "block_eviction_summarizer.md": ("<untrusted_memory_data", "rolling_summary"),
     "post_turn_analyzer.md": ("{{CURRENT_DATE}}", "{{RECENT_TURNS_CONTEXT}}", "profile_slot_updates", "flag_updates", "ooc_review"),
     "router.md": ("fast_path", "deep_inline", "deep_tool"),
@@ -434,6 +438,102 @@ def validate_corpora(
     print(f"[INFO] Checked {checked} offline corpus pack(s) + blind split-leakage guardrail")
 
 
+def _norm_compact(text: str) -> str:
+    return re.sub(r"\s+", "", text)
+
+
+def _char_4grams(text: str) -> set[str]:
+    return {text[i : i + 4] for i in range(max(0, len(text) - 3))}
+
+
+def _iter_strings(obj: Any) -> Iterator[str]:
+    if isinstance(obj, str):
+        yield obj
+    elif isinstance(obj, dict):
+        for v in obj.values():
+            yield from _iter_strings(v)
+    elif isinstance(obj, list):
+        for item in obj:
+            yield from _iter_strings(item)
+
+
+def holdout_prompt_strings(row: dict[str, Any]) -> list[str]:
+    """Extract user-facing question/prompt texts from a holdout row (never answer keys)."""
+    out: list[str] = []
+    for key in ("question", "input", "post_rollback_question"):
+        val = row.get(key)
+        if isinstance(val, str) and val.strip():
+            out.append(val)
+    turns = row.get("turns")
+    if isinstance(turns, list):
+        for t in turns:
+            if isinstance(t, str) and t.strip():
+                out.append(t)
+    return out
+
+
+def find_holdout_leaks(
+    queries: Iterable[tuple[str, str]],
+    assets: Iterable[tuple[str, str]],
+    *,
+    verbatim_min_chars: int = HOLDOUT_VERBATIM_MIN_CHARS,
+    containment_threshold: float = HOLDOUT_4GRAM_CONTAINMENT_THRESHOLD,
+) -> list[str]:
+    """Return leak descriptions for verbatim or high 4-gram containment overlap.
+
+    `queries` is (row_label, prompt_text); `assets` is (asset_label, asset_string).
+    """
+    norm_assets: list[tuple[str, str, set[str]]] = []
+    for label, text in assets:
+        nt = _norm_compact(text)
+        if len(nt) >= verbatim_min_chars:
+            norm_assets.append((label, nt, _char_4grams(nt)))
+
+    leaks: list[str] = []
+    for q_label, q_text in queries:
+        nq = _norm_compact(q_text)
+        if len(nq) < verbatim_min_chars:
+            continue
+        q4 = _char_4grams(nq)
+        for a_label, na, a4 in norm_assets:
+            if nq in na:
+                leaks.append(f"{q_label}: verbatim substring of pack asset {a_label} ({q_text[:40]})")
+                break
+            if q4 and len(q4 & a4) / len(q4) >= containment_threshold:
+                ratio = len(q4 & a4) / len(q4)
+                leaks.append(
+                    f"{q_label}: 4-gram containment {ratio:.2f} >= {containment_threshold:.2f} "
+                    f"with pack asset {a_label} ({q_text[:40]})"
+                )
+                break
+    return leaks
+
+
+def validate_holdout_leakage(errors: list[str]) -> int:
+    """Scan evals/datasets/holdout/*.jsonl prompts against character pack strings."""
+    if not HOLDOUT_DIR.is_dir():
+        errors.append("Missing holdout directory: evals/datasets/holdout/")
+        return 0
+    asset_texts: list[tuple[str, str]] = []
+    for pack_file in sorted(CHARACTERS_DIR.glob("*/*.json")):
+        for s in _iter_strings(_load_json(pack_file)):
+            asset_texts.append((str(pack_file.relative_to(ROOT)), s))
+
+    queries: list[tuple[str, str]] = []
+    file_count = 0
+    for hf in sorted(HOLDOUT_DIR.glob("*.jsonl")):
+        file_count += 1
+        for line_no, raw in enumerate(hf.read_text(encoding="utf-8").splitlines(), start=1):
+            if not raw.strip():
+                continue
+            row = json.loads(raw)
+            for p in holdout_prompt_strings(row):
+                queries.append((f"{hf.name}:{line_no}({row.get('id', '?')})", p))
+    for leak in find_holdout_leaks(queries, asset_texts):
+        errors.append(f"Holdout leakage: {leak}")
+    return file_count
+
+
 def main() -> int:
     _configure_utf8_stdio()
     errors: list[str] = []
@@ -443,6 +543,8 @@ def main() -> int:
     validate_configs(errors)
     validate_prompts(errors)
     validate_corpora(validators, errors)
+    holdout_files = validate_holdout_leakage(errors)
+    print(f"[INFO] Checked holdout 4-gram anti-leakage across {holdout_files} file(s)")
 
     if errors:
         print("\nAsset validation failed:", file=sys.stderr)

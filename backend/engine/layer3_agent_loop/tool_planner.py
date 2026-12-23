@@ -87,7 +87,7 @@ async def plan_tools(
 
     try:
         await asyncio.wait_for(run(), timeout=loop.planner_timeout_seconds)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         trace.stop_reason = "timeout"
         trace.rejection_reason = "deadline"
     except ParallelToolCallsError:

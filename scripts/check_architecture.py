@@ -47,8 +47,21 @@ LAYER_RANKS: dict[str, int] = {
     "layer4_post_gate": 4,
 }
 
-FORBIDDEN_ENGINE_IO_ROOTS = frozenset({"openai", "aiosqlite", "fastembed", "fastapi", "uvicorn"})
+FORBIDDEN_ENGINE_IO_ROOTS = frozenset(
+    {"openai", "aiosqlite", "fastembed", "fastapi", "uvicorn", "httpx", "sqlite3"}
+)
 FORBIDDEN_APP_PREFIXES = ("app", "backend.app")
+COMPOSITION_RANK = max(LAYER_RANKS.values()) + 1
+
+# Explicit ranks for modules directly under backend/engine/ (no implicit layer-skip loophole).
+ROOT_MODULE_RANKS: dict[str, int] = {
+    "orchestrator.py": COMPOSITION_RANK,
+    "dialogue_pipeline.py": COMPOSITION_RANK,
+    "replay.py": LAYER_RANKS["layer4_post_gate"],
+}
+
+# Rare generic words that collide with a character name substring; reviewed when adding names.
+CHARACTER_SUBSTRING_WHITELIST: frozenset[str] = frozenset()
 
 
 def _configure_utf8_stdio() -> None:
@@ -58,16 +71,31 @@ def _configure_utf8_stdio() -> None:
         sys.stderr.reconfigure(encoding="utf-8")
 
 
-def _extract_imported_modules(tree: ast.AST) -> list[tuple[int, str]]:
-    """Return list of (lineno, dotted_module_name) imported by an AST."""
+def _extract_imported_modules(
+    tree: ast.AST, package_parts: list[str] | None = None
+) -> list[tuple[int, str]]:
+    """Return list of (lineno, absolute_dotted_module) imported by an AST (incl. relative/alias imports)."""
     found: list[tuple[int, str]] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 found.append((node.lineno, alias.name))
         elif isinstance(node, ast.ImportFrom):
-            if node.module:
-                found.append((node.lineno, node.module))
+            if node.level:
+                base = list(package_parts or [])
+                cut = max(0, len(base) - (node.level - 1))
+                prefix_parts = base[:cut]
+                if node.module:
+                    prefix_parts.extend(node.module.split("."))
+                base_mod = ".".join(prefix_parts)
+            else:
+                base_mod = node.module or ""
+            if base_mod:
+                found.append((node.lineno, base_mod))
+            for alias in node.names:
+                if alias.name != "*":
+                    combined = f"{base_mod}.{alias.name}" if base_mod else alias.name
+                    found.append((node.lineno, combined))
     return found
 
 
@@ -87,6 +115,9 @@ def _check_engine_module_source(
     rel_label: str,
     current_layer: str | None,
     character_ids: set[str],
+    package_parts: list[str] | None = None,
+    root_modules: set[str] | None = None,
+    current_rank_override: int | None = None,
 ) -> list[str]:
     violations: list[str] = []
     try:
@@ -94,7 +125,13 @@ def _check_engine_module_source(
     except SyntaxError as exc:
         return [f"{rel_label}:{exc.lineno}: syntax error: {exc.msg}"]
 
-    for lineno, mod in _extract_imported_modules(tree):
+    if current_rank_override is not None:
+        current_rank = current_rank_override
+    else:
+        current_rank = LAYER_RANKS[current_layer] if current_layer is not None else COMPOSITION_RANK
+    current_label = current_layer if current_layer is not None else "engine_root"
+
+    for lineno, mod in _extract_imported_modules(tree, package_parts):
         root_pkg = mod.split(".")[0]
         if root_pkg in FORBIDDEN_ENGINE_IO_ROOTS:
             violations.append(
@@ -108,21 +145,35 @@ def _check_engine_module_source(
             )
             continue
 
-        if current_layer is not None:
-            target_layer = _resolve_target_layer(mod, current_layer)
-            if target_layer is not None and LAYER_RANKS[target_layer] > LAYER_RANKS[current_layer]:
-                violations.append(
-                    f"{rel_label}:{lineno}: upward layer dependency "
-                    f"'{current_layer}' (rank {LAYER_RANKS[current_layer]}) -> "
-                    f"'{target_layer}' (rank {LAYER_RANKS[target_layer]}) via '{mod}'"
-                )
+        if current_rank < COMPOSITION_RANK and root_modules and mod in root_modules:
+            violations.append(
+                f"{rel_label}:{lineno}: layer '{current_label}' must not import engine root module '{mod}'"
+            )
+            continue
+
+        target_layer = _resolve_target_layer(mod, current_layer)
+        if target_layer is not None and LAYER_RANKS[target_layer] > current_rank:
+            violations.append(
+                f"{rel_label}:{lineno}: upward layer dependency "
+                f"'{current_label}' (rank {current_rank}) -> "
+                f"'{target_layer}' (rank {LAYER_RANKS[target_layer]}) via '{mod}'"
+            )
 
     if character_ids:
+        substring_tokens = [
+            tok for tok in character_ids
+            if len(tok) >= 2 and tok not in CHARACTER_SUBSTRING_WHITELIST
+        ]
         for node in ast.walk(tree):
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
-                if node.value in character_ids:
+                val = node.value
+                if val in character_ids:
                     violations.append(
-                        f"{rel_label}:{node.lineno}: hardcoded character ID '{node.value}' inside backend/engine/"
+                        f"{rel_label}:{node.lineno}: hardcoded character ID/name '{val}' inside backend/engine/"
+                    )
+                elif any(tok in val for tok in substring_tokens):
+                    violations.append(
+                        f"{rel_label}:{node.lineno}: hardcoded character name/id substring inside '{val[:40]}' in backend/engine/"
                     )
 
     return violations
@@ -150,6 +201,10 @@ def _discover_character_names(characters_dir: Path) -> set[str]:
                 name = str(data.get("name", "")).strip()
                 if len(name) >= 2:
                     names.add(name)
+                for alias in data.get("aliases") or []:
+                    alias_s = str(alias).strip()
+                    if len(alias_s) >= 2:
+                        names.add(alias_s)
             except Exception:
                 continue
     return names
@@ -182,10 +237,20 @@ def check_backend_ast(backend_engine_dir: Path, characters_dir: Path) -> tuple[l
         return [], 0
 
     character_tokens = _discover_character_ids(characters_dir) | _discover_character_names(characters_dir)
+    root_modules: set[str] = set()
+    for direct in backend_engine_dir.glob("*.py"):
+        if direct.stem != "__init__":
+            root_modules.add(f"backend.engine.{direct.stem}")
     violations: list[str] = []
     for py_file in py_files:
         rel_parts = py_file.relative_to(backend_engine_dir).parts
         current_layer = rel_parts[0] if rel_parts and rel_parts[0] in LAYER_RANKS else None
+        root_rank = (
+            ROOT_MODULE_RANKS.get(rel_parts[0], COMPOSITION_RANK)
+            if current_layer is None and rel_parts
+            else None
+        )
+        pkg_parts = ["backend", "engine", *rel_parts[:-1]]
         source = py_file.read_text(encoding="utf-8")
         rel_label = str(py_file.relative_to(ROOT))
         violations.extend(
@@ -194,6 +259,9 @@ def check_backend_ast(backend_engine_dir: Path, characters_dir: Path) -> tuple[l
                 rel_label=rel_label,
                 current_layer=current_layer,
                 character_ids=character_tokens,
+                package_parts=pkg_parts,
+                root_modules=root_modules,
+                current_rank_override=root_rank,
             )
         )
     return violations, len(py_files)
@@ -243,15 +311,83 @@ def run_self_test() -> int:
             {"demo_char", "示例角色"},
             True,
         ),
+        (
+            "invalid_relative_upward_import",
+            "layer1_perception",
+            "from ..layer3_agent_loop import dialogue_runner\n",
+            set(),
+            True,
+        ),
+        (
+            "invalid_relative_from_import_alias",
+            "layer2_context_rag",
+            "from .. import layer4_post_gate\n",
+            set(),
+            True,
+        ),
+        (
+            "valid_root_composition_imports_layers",
+            None,
+            "from backend.engine.layer4_post_gate import streaming_gate\n",
+            set(),
+            False,
+        ),
+        (
+            "invalid_layer_imports_root_orchestrator",
+            "layer3_agent_loop",
+            "from backend.engine import orchestrator\n",
+            set(),
+            True,
+        ),
+        (
+            "invalid_httpx_in_engine",
+            "layer2_context_rag",
+            "import httpx\n",
+            set(),
+            True,
+        ),
+        (
+            "invalid_root_orchestrator_imports_app",
+            None,
+            "from backend.app.main import create_app\n",
+            set(),
+            True,
+        ),
+        (
+            "invalid_root_orchestrator_imports_sdk",
+            None,
+            "import openai\n",
+            set(),
+            True,
+        ),
+        (
+            "invalid_replay_root_imports_composition_root",
+            None,
+            "from backend.engine import orchestrator\n",
+            set(),
+            True,
+        ),
+        (
+            "invalid_hardcoded_char_name_substring",
+            "layer2_context_rag",
+            'GREETING = "欢迎示例角色来到后台"\n',
+            {"demo_char", "示例角色"},
+            True,
+        ),
     ]
 
     failures: list[str] = []
+    root_modules = {"backend.engine.orchestrator", "backend.engine.dialogue_pipeline"}
     for name, layer, source, char_ids, expect_violation in cases:
+        override = 4 if name == "invalid_replay_root_imports_composition_root" else None
         found = _check_engine_module_source(
             source=source,
             rel_label=f"<self-test:{name}>",
             current_layer=layer,
             character_ids=char_ids,
+            package_parts=["backend", "engine", layer] if layer else ["backend", "engine"],
+            root_modules=root_modules,
+            current_rank_override=override,
         )
         has_violation = bool(found)
         if has_violation != expect_violation:

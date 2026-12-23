@@ -1,4 +1,4 @@
-"""Heterogeneous offline rubric judge using DeepSeek Reasoner (`prompts/critic_gate.md`)."""
+"""Offline rubric judge (OpenAI-compatible endpoint, cross-family supported with watermark)."""
 
 from __future__ import annotations
 
@@ -8,8 +8,11 @@ import os
 import re
 from typing import Any
 
+import httpx
 from backend.engine.shared.models import CharacterCard
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, DefaultAsyncHttpxClient
+
+from evals.eval_gates import is_same_family
 
 _FENCED_JSON_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", flags=re.DOTALL)
 _OUTER_JSON_RE = re.compile(r"\{.*\}", flags=re.DOTALL)
@@ -54,6 +57,8 @@ def render_critic_prompt(
     state_and_memory_brief: str,
     user_input: str,
     candidate_output: str,
+    required_facts: list[str] | None = None,
+    forbidden_claims: list[str] | None = None,
 ) -> str:
     style_brief = (
         f"语气：{card.speech_style.tone}；自称：{card.speech_style.first_person_pronoun}；"
@@ -78,6 +83,15 @@ def render_critic_prompt(
     rendered = template
     for key, val in replacements.items():
         rendered = rendered.replace(key, val)
+    # Structured rubric constraints only (never verbatim expected_behavior answer text).
+    if required_facts or forbidden_claims:
+        block_lines = ["", "## 结构化事实核对约束"]
+        if required_facts:
+            block_lines.append("- 必须体现的事实要点（required_facts）：" + "；".join(required_facts))
+        if forbidden_claims:
+            block_lines.append("- 禁止断言的错误事实（forbidden_claims）：" + "；".join(forbidden_claims))
+        block_lines.append("请把上述事实约束并入 memory_consistency 与 boundary_safety 评分，不满足则扣分。")
+        rendered += "\n" + "\n".join(block_lines) + "\n"
     return rendered
 
 
@@ -92,6 +106,11 @@ def resolve_judge_config(
 ) -> tuple[str, str, str]:
     """Resolve judge (api_key, base_url, model), allowing cross-family OpenAI-compatible judges."""
     resolved_model = (judge_model or os.environ.get("EVAL_JUDGE_MODEL") or default_model).strip()
+    if not resolved_model:
+        raise RuntimeError(
+            "未指定评测裁判模型：请显式传 --judge-model 或设置 EVAL_JUDGE_MODEL"
+            "（非 DeepSeek 跨家族模型可避免自评偏差），或加 --no-judge 跳过 LLM 裁判。"
+        )
     resolved_base_url = (
         judge_base_url or os.environ.get("EVAL_JUDGE_BASE_URL") or default_base_url
     ).strip()
@@ -106,6 +125,13 @@ def resolve_judge_config(
     return resolved_key, resolved_base_url, resolved_model
 
 
+def _make_judge_http_client(trust_env: bool = True) -> DefaultAsyncHttpxClient:
+    try:
+        return DefaultAsyncHttpxClient(trust_env=trust_env)
+    except httpx.InvalidURL:
+        return DefaultAsyncHttpxClient(trust_env=False)
+
+
 class HeterogeneousJudge:
     """Offline evaluator judge backed by any OpenAI-compatible model (supports cross-family judges)."""
 
@@ -117,11 +143,28 @@ class HeterogeneousJudge:
         model: str = "deepseek-reasoner",
         template: str,
         timeout_seconds: float = 90.0,
+        dialogue_model: str = "deepseek-chat",
+        allow_same_family_judge: bool = False,
+        trust_env: bool = True,
     ) -> None:
-        self._client = AsyncOpenAI(api_key=api_key, base_url=base_url)
+        self._http_client = _make_judge_http_client(trust_env)
+        self._client = AsyncOpenAI(api_key=api_key, base_url=base_url, http_client=self._http_client)
         self._model = model
         self._template = template
         self._timeout = timeout_seconds
+        self.self_family_judge = is_same_family(model, dialogue_model)
+        self.independent_blind_pass_allowed = (
+            not self.self_family_judge or allow_same_family_judge
+        )
+        if self.self_family_judge and not allow_same_family_judge:
+            import sys
+
+            print(
+                f"[WARN] Judge model '{model}' is same provider family as dialogue model "
+                f"'{dialogue_model}'; report watermarked self_family_judge=true and CANNOT close "
+                "an independent blind-test milestone (pass --allow-same-family-judge to acknowledge).",
+                file=sys.stderr,
+            )
 
     async def close(self) -> None:
         await self._client.close()
@@ -133,6 +176,8 @@ class HeterogeneousJudge:
         state_and_memory_brief: str,
         user_input: str,
         candidate_output: str,
+        required_facts: list[str] | None = None,
+        forbidden_claims: list[str] | None = None,
         retries: int = 3,
     ) -> dict[str, Any]:
         prompt = render_critic_prompt(
@@ -141,6 +186,8 @@ class HeterogeneousJudge:
             state_and_memory_brief=state_and_memory_brief,
             user_input=user_input,
             candidate_output=candidate_output,
+            required_facts=required_facts,
+            forbidden_claims=forbidden_claims,
         )
         is_reasoner = "reasoner" in self._model.lower()
         last_exc: Exception | None = None
@@ -174,11 +221,13 @@ class HeterogeneousJudge:
                 passed = bool(parsed.get("pass")) if "pass" in parsed else (score >= 0.75)
                 return {
                     "pass": passed,
+                    "status": "ok" if passed else "fail",
                     "score": score,
                     "rubric": rubric,
                     "issues": issues,
                     "fix_instruction": str(parsed.get("fix_instruction") or "").strip(),
                     "judge_model": self._model,
+                    "self_family_judge": self.self_family_judge,
                     "reasoning_chars": len(reasoning),
                 }
             except Exception as exc:
@@ -187,11 +236,14 @@ class HeterogeneousJudge:
 
         return {
             "pass": False,
+            "status": "judge_error",
             "score": 0.0,
             "rubric": {k: 0.0 for k in _RUBRIC_KEYS},
             "issues": [f"judge_error: {last_exc}"],
             "fix_instruction": "",
             "judge_model": self._model,
+            "self_family_judge": self.self_family_judge,
             "reasoning_chars": 0,
             "error": True,
+            "judge_error": str(last_exc),
         }

@@ -108,7 +108,7 @@
         "entities": { "type": "array", "items": { "type": "string" } },
         "status": {
           "type": "string",
-          "enum": ["active", "consolidated", "expired", "forgotten"],
+          "enum": ["active", "consolidated", "expired", "forgotten", "superseded"],
           "default": "active"
         },
         "ttl_days": {

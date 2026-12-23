@@ -31,8 +31,7 @@ class MockLLMClient:
         sampling: dict[str, Any],
         timeout_seconds: float,
     ) -> AsyncIterator[LlmChunk]:
-        tail = messages[-1]["content"]
-        is_deep = "执行模式：deep_inline" in tail
+        is_deep = False  # R1: unified single-stage non-thought generation format
         chunks = (
             [
                 "<thought>制作人突然这么认真，我得稳住表情。</thought>",
@@ -140,7 +139,8 @@ async def _main_async(args: argparse.Namespace) -> int:
             return 2
         base_url = os.environ.get("DEEPSEEK_BASE_URL") or cfg.pipeline.llm_provider.base_url
         llm = DeepSeekLLMClient(api_key=api_key, base_url=base_url,
-                                max_retries=cfg.pipeline.llm_provider.max_retries)
+                                max_retries=cfg.pipeline.llm_provider.max_retries,
+                                trust_env=cfg.pipeline.llm_provider.trust_env)
 
     orchestrator = TurnOrchestrator(assets=assets, store=store, llm_client=llm,
                                     web_search=None if args.mock else PublicSearch())

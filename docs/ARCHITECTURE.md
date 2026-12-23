@@ -4,11 +4,11 @@
 
 ## 分层与请求
 
-FastAPI 在 `backend/app/main.py` 装配 SQLite、BGE、DeepSeek、联网检索和角色资产。单进程运行 `uvicorn backend.app.main:app --workers 1`。`backend/engine/` 只依赖协议，具体角色名、关系、剧情和示例来自 `characters/<id>/`。
+FastAPI 在 `backend/app/main.py` 装配 SQLite、BGE、DeepSeek、联网检索和角色资产。单进程工厂模式运行 `uvicorn backend.app.main:create_app --factory --workers 1`（模块导入无实例化副作用）。`backend/engine/` 只依赖协议，具体角色名、关系、剧情和示例来自 `characters/<id>/`。
 
 1. **感知**：前置安全门禁 → 配置时区的时钟与情绪衰减 → 群聊回复意愿 → 规则、共享查询向量和灰区路由。寒暄绕开向量、灰区改写、联网及二次演绎。只有查询变化才需重算检索结果。
-2. **上下文**：并行检索用户记忆、原作、语气和公开资料。群聊复用第一层精确及模糊关系命中。原作词法用 IDF 降低高频泛词权重；剧情、关系和世界书仍检查原有阶段与标志。用户记忆使用每角色 jieba、FTS5/BM25、BGE 余弦准入与 RRF；时效、发言人和作用域在候选截断之前检查。
-3. **生成**：`fast_path`、`deep_inline` 默认一次生成。可选 Option B 只在第二阶段使用动态表演指导；演示表情固定，动态草稿表情在尾部，失败回退至已检查的草稿。可选只读工具环路默认关闭，与公开资料查询分离。DeepSeek 由 SDK 处理 429/5xx 退避，收到流后不重发；流请求包含 usage。
+2. **上下文**：并行检索用户记忆、原作、语气和公开资料。群聊复用第一层精确及模糊关系命中。原作词法用 IDF 降低高频泛词权重；剧情、关系和世界书默认关闭知识阶段门槛（`knowledge_stage_gate_enabled: false`）但保留标志门禁（`respect_flag_gates: true`），知识解锁与好感阶段解耦。用户记忆使用每角色 jieba、FTS5/BM25、BGE 余弦准入与 RRF；时效、发言人和作用域在候选截断之前检查。
+3. **生成**：`fast_path`、`deep_inline` 默认一次生成（G1 人类盲评 `LOCK_SINGLE_STAGE (A0)`：默认关闭风格样例 RAG 与 voice_guidance/二次改写，配置可显式开启用于实验）。可选 Option B 只在第二阶段使用动态表演指导；演示表情固定，动态草稿表情在尾部，失败回退至已检查的草稿。可选只读工具环路默认关闭，与公开资料查询分离。DeepSeek 由 SDK 处理 429/5xx 退避，收到流后不重发；流请求包含 usage。
 4. **输出与后处理**：表达标签、首句缓冲、正文检查后产生增量气泡，已结束的气泡不因后续文本重排。正文兜底通过 `message_replace` 整轮替换。前台一次事务落盘消息、同步字段和 Trace；后台每会话 FIFO 提取用户证据、处理遗忘，维护状态门禁与摘要。空闲 worker 回收，重载前排空后台任务，有活跃读者则返回 409。
 
 ## 提示与联网边界
@@ -20,9 +20,9 @@ FastAPI 在 `backend/app/main.py` 装配 SQLite、BGE、DeepSeek、联网检索�
 
 ## 存储与群聊
 
-`PRAGMA user_version=1`。旧画像迁移为 `(character_id, session_id, speaker_id, key)` 主键，旧会话数据属于 `default`。旧 `scene_json` 的地点和活动在解析时忽略，保留时段。文件库使用 WAL 独立读连接。提取、向量推理在写锁外；批写的事务所有者在同一写连接中读自己的变更，异常整批回滚。撤销日志保留槽位删除前值和发言人，恢复 active 情景记忆时同步重建 FTS。
+`PRAGMA user_version=2`（v1->v2 幂等迁移：DDL 前用 sqlite3 在线备份 API 落盘到 `backups/`，补齐 `state_source_turn`/`superseded_by_id`/`state_checkpoints`/`metric_counters` 等列与表）。旧画像迁移为 `(character_id, session_id, speaker_id, key)` 主键，旧会话数据属于 `default`。旧 `scene_json` 的地点和活动在解析时忽略，保留时段。文件库使用 WAL 独立读连接。提取、向量推理在写锁外；批写的事务所有者在同一写连接中读自己的变更，异常整批回滚。撤销日志保留槽位删除前值和发言人，恢复 active 情景记忆时同步重建 FTS。
 
-群聊平台应传稳定的非保留 `speaker_id`；缺 ID 时仅以昵称回退，匿名输入跳过个人记忆写入。`default` 为私聊，`*` 为本群明确共享事件。角色全局资料仍为只读共享。发言人隔离覆盖画像、里程碑、情景召回、忘记、去重、合并、历史上下文和重生成。公开群流由 `recent_messages` 提供，不把群成员的私有记忆写入会话公共摘要。好感度和心情仍属会话。调试接口可查看全会话，`GET /api/sessions/{id}/memories?speaker_id=...` 可筛选；这是本地调试服务，不是公网权限系统。
+群聊平台应传稳定的非保留 `speaker_id`；缺 ID 时仅以昵称回退，匿名输入跳过个人记忆写入。`default` 为私聊，`*` 为本群明确共享事件。角色全局资料仍为只读共享。发言人隔离覆盖画像、里程碑、情景召回、忘记、去重、合并和个人锚点；群会话（`mode="group"`，G2 方案 A）不运行 Block Eviction、不写共享 `rolling_summary`，公开上下文由服务端从 SQLite `messages` 读最近 20 条公共房间消息放入尾部；私聊按 speaker 过滤个人记忆与历史。公开群流另由 `recent_messages` 提供。好感度和心情仍属会话；同步衰减 `mood` 与消费锚点在提交时通过 `base_snapshot` 条件合并不覆盖后台 analyzer 的新写入，个人锚点精确匹配目标轮 `for_turn == next_turn_idx`（`for_turn < next_turn_idx` 判过期作废并累计 `anchor_dropped_expired_total`，`for_turn > next_turn_idx` 未来锚点原样保留）。调试接口可查看全会话，`GET /api/sessions/{id}/memories?speaker_id=...` 可筛选；这是本地调试服务，不是公网权限系统。
 
 ## 接口
 
@@ -35,6 +35,27 @@ FastAPI 在 `backend/app/main.py` 装配 SQLite、BGE、DeepSeek、联网检索�
 
 私聊省略 `group_context`。V3 前端启用 `incremental_bubbles`，消费 `bubble_chunk {index,delta}`、`bubble_end {index}`。索引从 0 开始；`message_replace` 清除旧分段，`trace_complete` 是最终快照。重生成可带 `?incremental_bubbles=true`。旧客户端保留 `token` 与最终 `bubbles`，不会同时收到两套正文。`reply_skipped` 表示未插话。后台独立 SSE 使用 `Last-Event-ID` 在内存保留期内补发，重启或空闲回收后通过 REST 重新拉取状态。
 
-`python scripts/onebot_bridge.py --character-id fujita_kotone` 读取标准输入的 OneBot v11 群消息 JSONL，输出 `send_group_msg` 动作 JSONL。示例按群建会话，按用户编号隔离记忆，识别消息段中的 `at`。由外层宿主负责平台鉴权、收发、去重与重连。桥接器按气泡积累正文，等待最终替换门禁后才输出不可撤回的发送动作。
+`python scripts/onebot_bridge.py --character-id fujita_kotone` 读取标准输入的 OneBot v11 群消息 JSONL，输出 `send_group_msg` 动作 JSONL。示例按群建会话，按用户编号隔离记忆，识别消息段中的 `at`。桥接器内置每群 `asyncio.Queue` 串行消费、跨群并发、`message_id` LRU(5000) 去重与自发过滤、HTTP 409/conflict 1s/2s/4s 退避重试；按气泡积累正文并在 `message_replace` 时采用替换后文本，气泡间 0.8~1.5s 间隔与每分钟发送封顶。
 
 旧版本的详细记录见 [架构归档](ARCHITECTURE_v2.md)。当前验收见 [V3 报告](V3_EVAL_REPORT.md)。
+
+
+## 角色包分层契约与群聊实验模式
+
+### 角色包文件分层契约（R6-2）
+- **最小角色包（3 文件）**：`character_card.json` + `initial_state.json` + `lorebook.json`。承诺能力：开放域私聊、基础好感/心情、用户画像槽位与情景记忆、`lorebook` 词法检索。**不宣称**关系模糊检索、全量 `canon_episodes` 剧情 RAG 或声纹样例 RAG（存储/加载器对缺失可选 JSON 返回空包，`run_acceptance.py --character-asset-profile minimal` 仅跑适用子集）。
+- **完整角色包（7 文件）**：在 3 文件基础上追加 `relationships.json`、`canon_episodes.json`、`style_exemplars.json`、`voice_model.json`，承诺全链路能力。`style_exemplars.mood_gear` 为任意字符串（非固定四档枚举）。
+
+### 群聊模式（G2 方案 A：`experimental` 诚实降级）
+- 群聊模式正式标注为 **`experimental`**：仅承诺按 `speaker_id` 隔离私有画像槽位与私有情景记忆、显式“忘掉我的事”只删本人私有条目（`speaker_id='*'` 的全群共享事件仅做公共上下文，不进入个人私有画像）。
+- **共享好感与回滚边界**：群聊中的心情/好感度是房间共享氛围而非个人好感；回滚为整个会话时间线回滚，会影响回滚点之后的所有群友。群聊会话服务端与前端调试台均**仅允许回滚最后 1 轮**（调试台禁用更早回退并弹出明确警告）。
+- **公共上下文与 Prefix Cache**：群聊不运行 Block Eviction，不推进 `active_window_start_turn`、不写入群共享 `rolling_summary`；群公共历史由服务端从 SQLite `messages` 查询最近 20 条公共房间消息，放入末轮 user 尾部的 `[群聊公共上下文]`（Bridge 重启不丢历史，也不依赖客户端内存 deque）。群聊 Analyzer/驱逐 prompt 使用 `用户（{speaker_name} / id={speaker_id}）` 标签。
+- OneBot Bridge（`scripts/onebot_bridge.py`）采用 asyncio 每群 `asyncio.Queue` 串行消费 + 跨群并发、HTTP 409 / `code=conflict` 的 1s/2s/4s 退避重试、`message_id` 有界 LRU(5000) 去重、自发过滤、气泡间隔 0.8~1.5s 与每分钟发送封顶；`reply_skipped` 视为正常结束。
+
+
+## 关键指标树与测量口径（R4 / R6）
+
+- **私聊可靠性北极星**：80 轮混合脚本（含不逐轮 drain 交错）下改口后新偏好正确率目标 100%、已遗忘信息复现率 0%、回滚后旧状态/未来摘要复活率 0%（由 `state_checkpoints` + `memory_undo` 日志保证，确定性乱序单测 ≥15 项固化）。
+- **护栏指标**：非联网热缓存可见 TTFT P50 ≤650ms / P95 ≤1200ms；非联网平均提示 tokens 较 V3 基线 3980 下降 ≥20%；联网车道单列 P95（天气 ≤3.5s、文本搜索 ≤4.5s，Trace 记录 `search_latency_ms`/`search_turn_ttft_ms`/`search_query_sent`），不混入非联网 P95。
+- **记忆与开放域**：新留出集自然回忆 Recall@4 ≥85%、纯闲聊误注入 ≤2/40、干扰题最终回答错引 ≤2/40（离线候选准入率仅作诊断）；非寒暄 OOC 场景锚点率 ≤2%、默认“制作人”误称呼 0；真实注入戏内偏转 ≥92%、正常技术讨论误伤 0%。
+- **评测纪律**：空选 exit 2、judge_error 计分母且记 0 分、断言否定感知判分、同家族裁判自动打 `self_family_judge: true` 水印；无跨家族裁判或无人工盲评时验收结论只能标“条件通过（待异构盲评补签）”。阈值 SSOT 见 `configs/eval_thresholds.yaml`。
