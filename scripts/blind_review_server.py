@@ -16,16 +16,21 @@ from __future__ import annotations
 import argparse
 import csv
 import os
+import sys
 import threading
 import webbrowser
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 ROOT = Path(__file__).resolve().parent.parent
+# When launched as `python scripts/blind_review_server.py`, sys.path[0] is scripts/ rather than repo root.
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
 DEFAULT_OUT_DIR = ROOT / "data" / "voice_route_ab"
 DEFAULT_DECISION_DOC = ROOT / "docs" / "VOICE_ROUTE_DECISION.md"
 FIELDNAMES = [
@@ -71,6 +76,13 @@ def create_blind_review_app(
     doc_path = (decision_doc or DEFAULT_DECISION_DOC).resolve()
     app = FastAPI(title="G1 Blind Review Tool", docs_url=None, redoc_url=None)
     lock = threading.RLock()
+
+    @app.exception_handler(Exception)
+    async def on_unhandled(_req: Request, exc: Exception) -> JSONResponse:
+        return JSONResponse(
+            status_code=500,
+            content={"detail": f"服务器内部错误 {type(exc).__name__}：{str(exc)[:200]}"},
+        )
 
     def csv_path(sheet_id: str) -> Path:
         if sheet_id not in SHEET_IDS:
@@ -352,10 +364,14 @@ function showToast(msg) {
 
 async function api(url, opts) {
   const r = await fetch(url, opts);
-  const data = await r.json();
-  if (!r.ok) {
-    const detail = typeof data.detail === 'string' ? data.detail : (data.detail && data.detail.message) || JSON.stringify(data.detail);
-    throw new Error(detail || ('HTTP ' + r.status));
+  const raw = await r.text();
+  let data = null;
+  try { data = JSON.parse(raw); } catch (_) { data = null; }
+  if (!r.ok || data === null) {
+    let msg = (data && data.detail)
+      ? (typeof data.detail === 'string' ? data.detail : (data.detail.message || JSON.stringify(data.detail)))
+      : ('服务器异常 (HTTP ' + r.status + ')：' + raw.slice(0, 120));
+    throw new Error(msg);
   }
   return data;
 }
@@ -541,7 +557,8 @@ async function unlockScore() {
     document.getElementById('modalMask').style.display = 'flex';
   } catch (e) {
     showToast(e.message || '评分未完成');
-    alert(e.message || '评分未完成');
+    document.getElementById('modalBody').innerHTML = `<h3>暂时不能生成裁决</h3><p>${e.message || '评分未完成'}</p><button class="btn btn-primary" onclick="document.getElementById('modalMask').style.display='none'">返回检查</button>`;
+    document.getElementById('modalMask').style.display = 'flex';
   }
 }
 
@@ -581,7 +598,9 @@ def main(argv: list[str] | None = None) -> int:
         threading.Timer(1.2, lambda: webbrowser.open(url)).start()
     print(f"G1 盲评工作台已启动：{url}（关闭请按 Ctrl+C）")
     print("键盘提示：←/L/1 选左，→/R/2 选右，↓/T/3 平局，A/S 标 OOC，每次选择自动保存。")
-    uvicorn.run(create_blind_review_app(), host=args.host, port=args.port, log_level="warning")
+    out_dir = Path(os.environ["BLIND_REVIEW_OUT_DIR"]) if os.environ.get("BLIND_REVIEW_OUT_DIR") else None
+    doc_path = Path(os.environ["BLIND_REVIEW_DECISION_DOC"]) if os.environ.get("BLIND_REVIEW_DECISION_DOC") else None
+    uvicorn.run(create_blind_review_app(out_dir=out_dir, decision_doc=doc_path), host=args.host, port=args.port, log_level="warning")
     return 0
 
 

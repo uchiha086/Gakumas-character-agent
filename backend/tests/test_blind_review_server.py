@@ -96,3 +96,56 @@ def test_score_blocked_before_all_rated_and_unlocks_after(isolated_client: tuple
     assert data["human_scores"]["A0"]["win"] + data["human_scores"]["A0"]["loss"] + data["human_scores"]["A0"]["tie"] == 40
     assert Path(data["decision_doc"]).exists()
     assert (tmp_path / "g1_decision.json").exists()
+
+
+def test_direct_script_launch_can_unlock_score_end_to_end(isolated_client: tuple[TestClient, Path]) -> None:
+    """Reproduce `python scripts/blind_review_server.py` direct-file launch (scripts/ on sys.path[0])."""
+    import socket
+    import subprocess
+    import sys
+    import time
+
+    import httpx
+
+    client, tmp_path = isolated_client
+    for sid in ("s1", "s2", "s3"):
+        for it in client.get(f"/api/sheets/{sid}/items").json()["items"]:
+            client.post("/api/rate", json={"sheet_id": sid, "pos": it["pos"], "choice": "L"})
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    root = Path(__file__).resolve().parents[2]
+    env = {
+        **__import__("os").environ,
+        "BLIND_REVIEW_OUT_DIR": str(tmp_path),
+        "BLIND_REVIEW_DECISION_DOC": str(tmp_path / "decision_sub.md"),
+        "NO_PROXY": "127.0.0.1,localhost",
+        "no_proxy": "127.0.0.1,localhost",
+    }
+    proc = subprocess.Popen(
+        [sys.executable, str(root / "scripts" / "blind_review_server.py"), "--port", str(port), "--no-browser"],
+        cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    try:
+        base = f"http://127.0.0.1:{port}"
+        deadline = time.monotonic() + 15.0
+        with httpx.Client(trust_env=False, timeout=3.0) as hc:
+            while True:
+                try:
+                    if hc.get(f"{base}/api/sheets").status_code == 200:
+                        break
+                except Exception:
+                    pass
+                if time.monotonic() > deadline:
+                    raise AssertionError("blind review server did not start in time")
+                time.sleep(0.15)
+            res = hc.post(f"{base}/api/score")
+            assert res.status_code == 200, res.text
+            assert "decision" in res.json()
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
