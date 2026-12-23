@@ -74,3 +74,15 @@ def test_world_canon_label_and_tail_prompt_explicitly_separate_bio_from_private_
     assert "绝不代表你没听过这个名字" in tail
     assert "官方漫画《GOLD RUSH》中的大学部制作人科天才学生" in tail
     assert "游戏本篇里的琴音不认识他" not in tail
+
+
+def test_solo_song_lorebook_triggers_on_best_song_questions() -> None:
+    assets, cfg, state = _env()
+    lb = LorebookRetriever(cfg.context_budget.lorebook)
+    lorebook = assets.get_lorebook("fujita_kotone")
+
+    for q in ("你的哪首歌最好听", "你最喜欢哪首", "哪首歌最代表你", "まじで是你的歌吗"):
+        entries = lb.retrieve(lorebook=lorebook, state=state, query=q)
+        assert "lore_solo_song_overview" in [e.id for e in entries], f"missed song lorebook for {q!r}"
+        body = next(e.content for e in entries if e.id == "lore_solo_song_overview")
+        assert "清单之外的词" in body and "《世界一可愛い私》" in body

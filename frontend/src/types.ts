@@ -200,6 +200,10 @@ export interface TurnTrace {
   sampling?: Record<string, number>;
   lorebook_hits: string[];
   rag_retrieval?: RagRetrievalMetrics;
+  search_mode?: string;
+  search_reason?: string;
+  trimmed_items?: string[];
+  injected_context_counts?: Record<string, number>;
   inner_monologue: string;
   streaming_buffer_gate: StreamingGateMetrics;
   post_gate: PostGateMetrics;

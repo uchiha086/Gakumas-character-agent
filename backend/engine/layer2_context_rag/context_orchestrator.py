@@ -784,7 +784,16 @@ class ContextOrchestrator:
                 trimmed.append(label)
                 tail, est_tokens = _build_and_count()
 
-        # Safety pass: floors yield only after all categories hit their floors and budget still exceeds.
+        # No character-level slicing of tail blocks: whole items above and whole history turns below
+        # keep XML tags intact. Frozen Msg0/summary are never cut by routine truncation.
+        # Oldest history turns are dropped BEFORE breaching protected world/canon fact floors.
+        while est_tokens > max_tokens and history_groups:
+            dropped_turn, _ = history_groups.pop(0)
+            trimmed.append(f"history_turn:{dropped_turn}")
+            history_msgs, turn_ids, fixed_tokens = _prefix_and_history_tokens()
+            tail, est_tokens = _build_and_count()
+
+        # Safety pass: floors yield only after history is exhausted and budget still exceeds.
         if est_tokens > max_tokens:
             for cat in self._resolved_trim_order():
                 while est_tokens > max_tokens:
@@ -793,14 +802,6 @@ class ContextOrchestrator:
                         break
                     trimmed.append(label)
                     tail, est_tokens = _build_and_count()
-
-        # No character-level slicing of tail blocks: whole items above and whole history turns below
-        # keep XML tags intact. Frozen Msg0/summary are never cut by routine truncation.
-        while est_tokens > max_tokens and history_groups:
-            dropped_turn, _ = history_groups.pop(0)
-            trimmed.append(f"history_turn:{dropped_turn}")
-            history_msgs, turn_ids, fixed_tokens = _prefix_and_history_tokens()
-            tail, est_tokens = _build_and_count()
 
         exceeds_budget = est_tokens > max_tokens
         if exceeds_budget:

@@ -271,6 +271,23 @@ export function InspectorPane({
                             top1={activeTrace.rag_retrieval.embedding_top1_cosine.toFixed(3)} · drop={activeTrace.rag_retrieval.dropped_below_threshold}
                           </span>
                         </div>
+                        <div className="mb-2 space-y-1 text-[11px] text-slate-600 dark:text-slate-300">
+                          <div>
+                            联网：{activeTrace.search_status ?? "not_requested"}
+                            {activeTrace.search_mode ? ` (${activeTrace.search_mode})` : ""}
+                            {activeTrace.search_reason ? ` · 原因=${activeTrace.search_reason}` : ""}
+                          </div>
+                          {activeTrace.injected_context_counts && (
+                            <div className="rounded bg-emerald-50 px-2 py-1 text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300">
+                              裁剪后实际注入：世界书 {activeTrace.injected_context_counts.lorebook ?? 0} · 剧情 {activeTrace.injected_context_counts.canon ?? 0} · 世界事实 {activeTrace.injected_context_counts.world_facts ?? 0} · 关系 {activeTrace.injected_context_counts.world_relations ?? 0} · 事件 {activeTrace.injected_context_counts.world_events ?? 0} · 情景记忆 {activeTrace.injected_context_counts.episodic ?? 0}
+                            </div>
+                          )}
+                          {(activeTrace.trimmed_items?.length ?? 0) > 0 && (
+                            <div className="rounded bg-rose-50 px-2 py-1 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">
+                              预算裁剪删掉的条目：{(activeTrace.trimmed_items ?? []).join("、")}
+                            </div>
+                          )}
+                        </div>
                         {activeTrace.rag_retrieval.episodic_hits.length === 0 ? (
                           <div className="text-[11px] text-slate-400">本轮未注入情景记忆</div>
                         ) : (

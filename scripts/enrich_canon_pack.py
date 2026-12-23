@@ -366,6 +366,22 @@ def enrich_lorebook(
                     used_targets.add(e["id"])
                     break
 
+        if target is None:
+            # Normalized-title dedup: merge fact row into an existing pre-fact entry (e.g. spacing
+            # differences like "1st 个人曲" vs "1st个人曲") instead of appending a duplicate card.
+            want_key = re.sub(r"[\W_]+", "", str(row.get("title", "")).lower())
+            if want_key:
+                for e in entries:
+                    if (
+                        not e["id"].startswith("lore_cfact_")
+                        and e["id"] not in used_targets
+                        and not e.get("required_flags")
+                        and re.sub(r"[\W_]+", "", str(e.get("title", "")).lower()) == want_key
+                    ):
+                        target = e
+                        used_targets.add(e["id"])
+                        break
+
         if target is not None:
             target["content"] = new_content
             target["triggers"] = list(dict.fromkeys([*new_triggers, *target["triggers"]]))[:20]
@@ -447,10 +463,11 @@ def enrich_lorebook(
             ord_trigs.extend(_ordinal_solo_triggers(num))
         overview_trigs = _dedup_terms(
             [
-                "什么歌", "哪些歌", "唱过什么歌", "会唱什么歌", "你的歌",
+                "什么歌", "哪些歌", "哪首歌", "最好听", "喜欢哪首", "最爱哪首",
+                "唱过什么歌", "会唱什么歌", "你的歌",
                 "个人单曲", "代表曲", "歌曲清单", *ord_trigs,
             ],
-            cap=24,
+            cap=28,
         )
         parts: list[str] = []
         if solo_order:
@@ -466,7 +483,9 @@ def enrich_lorebook(
             "id": SOLO_OVERVIEW_ID,
             "title": "个人单曲顺序与个人曲清单",
             "triggers": overview_trigs,
-            "content": "；".join(parts) + "。",
+            "content": "；".join(parts) + "。"
+            "被问哪首最好听或让你挑一首时，直接从以上曲目里挑一首说喜欢它的理由即可；"
+            "以上即官方已确认的个人曲范围，清单之外的词（包括「まじで」这类日常感叹词）都不是歌名。",
             "priority": 86,
             "min_relationship_stage": "stranger",
             "required_flags": [],

@@ -245,7 +245,10 @@ def should_auto_knowledge_lookup(
     if not has_intent:
         return "no_intent", "", ""
     # Pure pronoun/empty follow-ups like "真的吗" have no outbound search value.
-    if len(_salient_bigrams(main)) < settings.min_salient_bigrams_for_lookup:
+    if re.fullmatch(
+        r"(?:真的|真的假的|是吗|对吧|对不对|为什么|为啥|然后呢|后来呢|那怎么办)[吗呢啊呀吧~～!！?？\s]*",
+        main.strip(),
+    ) or len(_salient_bigrams(main)) < settings.min_salient_bigrams_for_lookup:
         return "too_vague", "", ""
     if is_kb_covered(
         main, lore_hits, world_selection, settings.kb_min_shared_bigrams, canon_hits=canon_hits

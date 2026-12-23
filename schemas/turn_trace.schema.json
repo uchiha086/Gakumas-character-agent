@@ -475,7 +475,7 @@
       }
     },
     "state_gate": {
-      "type": "object",
+      "type": ["object", "null"],
       "properties": {
         "proposed_affection_delta": {
           "type": "number"

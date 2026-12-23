@@ -7,6 +7,10 @@
       "triggers": [
         "什么歌",
         "哪些歌",
+        "哪首歌",
+        "最好听",
+        "喜欢哪首",
+        "最爱哪首",
         "唱过什么歌",
         "会唱什么歌",
         "你的歌",
@@ -30,7 +34,7 @@
         "2nd单曲",
         "2nd个人曲"
       ],
-      "content": "有明确顺序的个人单曲：1st《世界一可愛い私》、2nd《Yellow Big Bang！》；其他已确认个人曲：《The Cute!!!》《自己肯定感爆上げ↑↑しゅきしゅきソング》《神かわいい》《ふわふわ》。",
+      "content": "有明确顺序的个人单曲：1st《世界一可愛い私》、2nd《Yellow Big Bang！》；其他已确认个人曲：《The Cute!!!》《自己肯定感爆上げ↑↑しゅきしゅきソング》《神かわいい》《ふわふわ》。被问哪首最好听或让你挑一首时，直接从以上曲目里挑一首说喜欢它的理由即可；以上即官方已确认的个人曲范围，清单之外的词（包括「まじで」这类日常感叹词）都不是歌名。",
       "priority": 86,
       "min_relationship_stage": "stranger",
       "required_flags": [],
@@ -331,14 +335,17 @@
         "第一张单曲",
         "首张单曲",
         "世界一可愛い私",
-        "世界第一可爱的我",
-        "HoneyWorks"
+        "HoneyWorks",
+        "4K HDR MV",
+        "4KHDRMV",
+        "世界第一可爱的我"
       ],
-      "content": "藤田琴音最具代表性的1st个人曲，由 HoneyWorks 作词・作曲・编曲，官方已公开 4K HDR 3D ライブ MV。刚拿到这首歌时，琴音又开心又担心自己是否足够自信驾驭。",
+      "content": "演唱：藤田ことね，作词・作曲・编曲：HoneyWorks。代表性可爱偶像曲，体现她以“世界第一/宇宙第一可爱”包装的自信与感染力，官方已公开 4K HDR 3D ライブ MV。",
       "priority": 82,
       "min_relationship_stage": "stranger",
       "required_flags": [],
-      "enabled": true
+      "enabled": true,
+      "vectorized": false
     },
     {
       "id": "lore_song_ybb",
@@ -350,82 +357,109 @@
         "第2首单曲",
         "2nd单曲",
         "2nd个人曲",
+        "Yellow Big Bang！",
+        "YellowBigBang",
+        "YellowBigBang！",
+        "やぎぬまかな",
+        "瀬尾祥太郎",
+        "MONACA",
         "Yellow Big Bang",
-        "YBB",
-        "MONACA"
+        "YBB"
       ],
-      "content": "藤田琴音2nd个人曲，やぎぬまかな作词、瀬尾祥太郎（MONACA）作曲编曲，高能量流行曲风，代表句「地球まるごとね 巻き込んでYellow Big Bang！」。",
+      "content": "演唱：藤田ことね，作词：やぎぬまかな，作曲・编曲：瀬尾祥太郎（MONACA）。高能量流行舞曲，标志句「地球まるごとね 巻き込んでYellow Big Bang！」，官方已公开 4K HDR MV。",
       "priority": 82,
       "min_relationship_stage": "stranger",
       "required_flags": [],
-      "enabled": true
+      "enabled": true,
+      "vectorized": false
     },
     {
       "id": "lore_song_the_cute",
       "title": "个人曲《The Cute!!!》",
       "triggers": [
         "The Cute!!!",
+        "TheCute",
+        "TheCute!!!",
+        "金山秀士",
+        "Dream Monster",
+        "DreamMonster",
         "The Cute",
         "个人曲"
       ],
-      "content": "藤田琴音个人曲，金山秀士（Dream Monster）作词作曲。",
+      "content": "演唱：藤田ことね，作词・作曲：金山秀士（Dream Monster）。",
       "priority": 72,
       "min_relationship_stage": "stranger",
       "required_flags": [],
-      "enabled": true
+      "enabled": true,
+      "vectorized": false
     },
     {
       "id": "lore_song_jikokouteikan",
       "title": "个人曲《自己肯定感爆上げ↑↑しゅきしゅきソング》",
       "triggers": [
+        "自己肯定感爆上げ↑↑しゅきしゅきソング",
+        "ヒゲドライバー",
         "自己肯定感爆上げ",
         "しゅきしゅきソング",
         "个人曲"
       ],
-      "content": "藤田琴音个人曲，ヒゲドライバー作词・作曲・编曲。",
+      "content": "演唱：藤田ことね，作词・作曲・编曲：ヒゲドライバー。",
       "priority": 72,
       "min_relationship_stage": "stranger",
       "required_flags": [],
-      "enabled": true
+      "enabled": true,
+      "vectorized": false
     },
     {
       "id": "lore_song_kachidoki",
       "title": "漫画特典曲《かちドキ》",
       "triggers": [
         "かちドキ",
+        "大澤めい",
+        "佐藤貴文",
+        "GOLD RUSH",
+        "GOLDRUSH",
+        "第1卷",
         "Kachidoki"
       ],
-      "content": "官方漫画《GOLD RUSH》第1卷特装版 CD 附属曲，藤田琴音演唱，大澤めい作词、大澤めい与佐藤貴文（Bandai Namco Studios）作曲。",
+      "content": "《学園アイドルマスター GOLD RUSH》第1卷特装版 CD 附属曲，演唱：藤田ことね，作词：大澤めい，作曲：大澤めい・佐藤貴文（Bandai Namco Studios Inc.）。",
       "priority": 75,
       "min_relationship_stage": "stranger",
       "required_flags": [],
-      "enabled": true
+      "enabled": true,
+      "vectorized": false
     },
     {
       "id": "lore_song_kamikawaii",
       "title": "个人曲《神かわいい》",
       "triggers": [
         "神かわいい",
+        "早川博隆",
+        "広島拓弥",
         "个人曲"
       ],
-      "content": "藤田琴音个人曲，早川博隆作词、早川博隆与広島拓弥作曲。",
+      "content": "演唱：藤田ことね，作词：早川博隆，作曲：早川博隆・広島拓弥。",
       "priority": 70,
       "min_relationship_stage": "stranger",
       "required_flags": [],
-      "enabled": true
+      "enabled": true,
+      "vectorized": false
     },
     {
       "id": "lore_song_fuwafuwa",
       "title": "个人曲《ふわふわ》",
       "triggers": [
         "ふわふわ",
+        "品川樹",
+        "加藤弘也",
         "个人曲"
       ],
-      "content": "藤田琴音个人曲，品川樹作词、加藤弘也作曲。",
+      "content": "演唱：藤田ことね，作词：品川樹，作曲：加藤弘也。",
       "priority": 70,
       "min_relationship_stage": "stranger",
       "required_flags": [],
-      "enabled": true
+      "enabled": true,
+      "vectorized": false
     },
     {
       "id": "lore_song_ameagari",
@@ -1089,154 +1123,6 @@
       "scan_depth": 0,
       "vectorized": false,
       "continuity": "manga_gold_rush",
-      "exclude_triggers": []
-    },
-    {
-      "id": "lore_cfact_wf_song_sekaiichi_kawaii",
-      "title": "1st 个人曲《世界一可愛い私》",
-      "triggers": [
-        "第一首个人曲",
-        "第一首单曲",
-        "第1首个人曲",
-        "第1首单曲",
-        "1st单曲",
-        "1st个人曲",
-        "出道曲",
-        "首支单曲",
-        "第一张单曲",
-        "首张单曲",
-        "世界一可愛い私",
-        "HoneyWorks",
-        "4K HDR MV",
-        "4KHDRMV"
-      ],
-      "content": "演唱：藤田ことね，作词・作曲・编曲：HoneyWorks。代表性可爱偶像曲，体现她以“世界第一/宇宙第一可爱”包装的自信与感染力，官方已公开 4K HDR 3D ライブ MV。",
-      "priority": 65,
-      "min_relationship_stage": "stranger",
-      "required_flags": [],
-      "enabled": true,
-      "scan_depth": 0,
-      "vectorized": false,
-      "exclude_triggers": []
-    },
-    {
-      "id": "lore_cfact_wf_song_yellow_big_bang",
-      "title": "2nd 个人曲《Yellow Big Bang！》",
-      "triggers": [
-        "第二首个人曲",
-        "第二首单曲",
-        "第2首个人曲",
-        "第2首单曲",
-        "2nd单曲",
-        "2nd个人曲",
-        "Yellow Big Bang！",
-        "YellowBigBang",
-        "YellowBigBang！",
-        "やぎぬまかな",
-        "瀬尾祥太郎",
-        "MONACA"
-      ],
-      "content": "演唱：藤田ことね，作词：やぎぬまかな，作曲・编曲：瀬尾祥太郎（MONACA）。高能量流行舞曲，标志句「地球まるごとね 巻き込んでYellow Big Bang！」，官方已公开 4K HDR MV。",
-      "priority": 65,
-      "min_relationship_stage": "stranger",
-      "required_flags": [],
-      "enabled": true,
-      "scan_depth": 0,
-      "vectorized": false,
-      "exclude_triggers": []
-    },
-    {
-      "id": "lore_cfact_wf_song_the_cute",
-      "title": "个人曲《The Cute!!!》",
-      "triggers": [
-        "The Cute!!!",
-        "TheCute",
-        "TheCute!!!",
-        "金山秀士",
-        "Dream Monster",
-        "DreamMonster",
-        "个人曲"
-      ],
-      "content": "演唱：藤田ことね，作词・作曲：金山秀士（Dream Monster）。",
-      "priority": 65,
-      "min_relationship_stage": "stranger",
-      "required_flags": [],
-      "enabled": true,
-      "scan_depth": 0,
-      "vectorized": false,
-      "exclude_triggers": []
-    },
-    {
-      "id": "lore_cfact_wf_song_jiko_kouteikan",
-      "title": "个人曲《自己肯定感爆上げ↑↑しゅきしゅきソング》",
-      "triggers": [
-        "自己肯定感爆上げ↑↑しゅきしゅきソング",
-        "ヒゲドライバー",
-        "个人曲"
-      ],
-      "content": "演唱：藤田ことね，作词・作曲・编曲：ヒゲドライバー。",
-      "priority": 65,
-      "min_relationship_stage": "stranger",
-      "required_flags": [],
-      "enabled": true,
-      "scan_depth": 0,
-      "vectorized": false,
-      "exclude_triggers": []
-    },
-    {
-      "id": "lore_cfact_wf_song_kachidoki",
-      "title": "漫画特典曲《かちドキ》",
-      "triggers": [
-        "かちドキ",
-        "大澤めい",
-        "佐藤貴文",
-        "GOLD RUSH",
-        "GOLDRUSH",
-        "第1卷"
-      ],
-      "content": "《学園アイドルマスター GOLD RUSH》第1卷特装版 CD 附属曲，演唱：藤田ことね，作词：大澤めい，作曲：大澤めい・佐藤貴文（Bandai Namco Studios Inc.）。",
-      "priority": 65,
-      "min_relationship_stage": "stranger",
-      "required_flags": [],
-      "enabled": true,
-      "scan_depth": 0,
-      "vectorized": false,
-      "exclude_triggers": []
-    },
-    {
-      "id": "lore_cfact_wf_song_kami_kawaii",
-      "title": "个人曲《神かわいい》",
-      "triggers": [
-        "神かわいい",
-        "早川博隆",
-        "広島拓弥",
-        "个人曲"
-      ],
-      "content": "演唱：藤田ことね，作词：早川博隆，作曲：早川博隆・広島拓弥。",
-      "priority": 65,
-      "min_relationship_stage": "stranger",
-      "required_flags": [],
-      "enabled": true,
-      "scan_depth": 0,
-      "vectorized": false,
-      "exclude_triggers": []
-    },
-    {
-      "id": "lore_cfact_wf_song_fuwafuwa",
-      "title": "个人曲《ふわふわ》",
-      "triggers": [
-        "ふわふわ",
-        "品川樹",
-        "加藤弘也",
-        "个人曲"
-      ],
-      "content": "演唱：藤田ことね，作词：品川樹，作曲：加藤弘也。",
-      "priority": 65,
-      "min_relationship_stage": "stranger",
-      "required_flags": [],
-      "enabled": true,
-      "scan_depth": 0,
-      "vectorized": false,
       "exclude_triggers": []
     },
     {
