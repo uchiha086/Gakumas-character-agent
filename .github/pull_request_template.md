@@ -1,7 +1,7 @@
 ## Change Tier
 - [ ] **L1** — Micro fix / single gate rule / config tweak (1 regression case or test + gate green)
 - [ ] **L2** — Standard feature / RAG tweak / adapter / small refactor (inline 10-15 line plan w/ Non-Goals + gate green)
-- [ ] **L3** — Skeleton change (4-layer contract / state transition / bounded loop termination — fill Micro-Spec below)
+- [x] **L3** — Skeleton change (4-layer contract / state transition / bounded loop termination — fill Micro-Spec below)
 
 ## Summary
 - 
@@ -13,7 +13,7 @@
 - **Invariants** (max steps, hard gate path, cache layout, single-writer ownership): 只读共享包不触碰会话 SQLite；`WorldCanonRetriever` 为 rank 2 纯内存确定性检索，不 import I/O SDK、不硬编码角色 ID；连续性与 `allow_profile_stat`/亲历过滤在 prompt 组装前强制执行；新世界知识只进入 Final User Tail 的 `<trusted_canon_context>`（pack 数据），冻结 Msg 0/rolling_summary/history 不变；`truncation_priority` 可整项裁剪 `world_canon` 且绝不切 XML；bounded loop 上限仍为 `deep_tool_hard_cap <= 2`。
 
 ## Verification Checklist
-- [ ] `python scripts/gate.py` passed locally
-- [ ] If fixing OOC / language drift / RAG miss / gate bug: regression case added via `scripts/add_regression.py`
-- [ ] No hardcoded character logic introduced into `backend/engine/`
-- [ ] No concrete I/O SDK imports introduced into `backend/engine/`
+- [x] `python scripts/gate.py` passed locally
+- [x] If fixing OOC / language drift / RAG miss / gate bug: regression case added via `scripts/add_regression.py`
+- [x] No hardcoded character logic introduced into `backend/engine/`
+- [x] No concrete I/O SDK imports introduced into `backend/engine/`

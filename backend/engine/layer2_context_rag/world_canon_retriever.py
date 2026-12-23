@@ -50,6 +50,9 @@ _REL_TOPIC_RE = re.compile(
 )
 _SELF_INTRO_RE = re.compile(r"自我介绍|介绍一下你|你的资料|你的档案|个人资料")
 _WH_HINT = re.compile(r"谁|什么|哪|几|多少|吗|怎么|为什么|认识|熟|关系")
+_GENERIC_KW = frozenset(
+    {"是什么", "什么是", "什么意思", "是啥", "是谁", "为什么", "怎么样", "如何", "多少", "哪些"}
+)
 
 _RULE_PREDICATES = frozenset(
     {"rule", "definition", "format", "curriculum", "mechanics", "term", "exam_rule"}
@@ -260,6 +263,7 @@ class WorldCanonRetriever:
             kw_hits = [
                 kw for kw in fact.keywords
                 if len(_compact(kw)) >= 2
+                and kw not in _GENERIC_KW
                 and _compact(kw) not in subj_terms
                 and _compact(kw) in q_comp
             ]
@@ -299,16 +303,9 @@ class WorldCanonRetriever:
                 continue
 
             # Topic cues ("是什么" / "规则") alone never pull all global definition/rule cards;
-            # without a matched subject they require non-generic keyword hits (question phrases excluded).
-            _specific_kws = [
-                kw for kw in kw_hits
-                if kw not in (
-                    "是什么", "什么是", "什么意思", "是啥", "是谁",
-                    "为什么", "怎么样", "如何", "多少", "哪些",
-                )
-            ]
+            # without a matched subject they require at least one non-generic keyword hit.
             if not subj_match and not self_bio_default and (
-                len(_specific_kws) < 2 and not (topic_pred_match and _specific_kws)
+                len(kw_hits) < 2 and not (topic_pred_match and kw_hits)
             ):
                 continue
 
@@ -326,14 +323,14 @@ class WorldCanonRetriever:
             score = base
             if pred_hit:
                 score += 32.0
-            score += min(36.0, len(kw_hits) * 9.0)
+            score += min(36.0, len(kw_hits) * 14.0)
             if topic_pred_match:
-                score += 24.0
+                score += 14.0
             if self_intro and is_self_subj:
                 score += 25.0
             if not specific_match and subj_match:
                 # Bare mention of a person/entity: only high-priority summary/overview facts.
-                if fact.predicate not in ("official_summary", "definition", "overview", "school_role"):
+                if fact.predicate not in ("official_summary", "definition", "school_role"):
                     score -= 25.0
             score += min(0.9, _char_bigram_overlap(q_comp, fact.fact_text + " " + " ".join(fact.keywords)) * 5)
 
@@ -341,7 +338,7 @@ class WorldCanonRetriever:
             layer_label = _LAYER_LABELS.get(fact.fact_layer, fact.fact_layer)
             fam_label = _FAM_LABELS.get(fam, fam)
             label_parts = [cont_label, layer_label]
-            if not is_self_subj:
+            if not is_self_subj and fact.fact_layer != "world_rule":
                 label_parts.append(fam_label)
             elif fact.fact_layer == "profile_stat":
                 label_parts.append("本人官方档案")
@@ -354,14 +351,20 @@ class WorldCanonRetriever:
         picked_facts: list[WorldFact] = []
         fact_labels: dict[str, str] = {}
         generic_per_subject: dict[str, int] = {}
+        per_pred_count: dict[tuple[str, str], int] = {}
         for _score, _prio, fact, label, specific_match in scored_facts:
             if len(picked_facts) >= self._config.max_facts:
                 break
+            pred_key = (fact.subject_entity_id, fact.predicate)
+            p_cnt = per_pred_count.get(pred_key, 0)
+            if p_cnt >= (2 if specific_match else 1):
+                continue
             if not specific_match:
                 cnt = generic_per_subject.get(fact.subject_entity_id, 0)
                 if cnt >= 2:
                     continue
                 generic_per_subject[fact.subject_entity_id] = cnt + 1
+            per_pred_count[pred_key] = p_cnt + 1
             picked_facts.append(fact)
             fact_labels[fact.id] = label
 
@@ -396,12 +399,26 @@ class WorldCanonRetriever:
         pub_ids = set(view.public_known_story_ids) if view is not None else set()
         meta_plot_q = bool(re.search(r"第.{1,4}话|第.{1,4}章|原作剧情|哪一集|哪集|剧情里|原作里", query))
         ev_candidates: list[tuple[float, int, WorldCanonEvent, str]] = []
+        mentioned_aliases_comp = {
+            _compact(t)
+            for eid in mentioned_ids
+            for t in (
+                entities_by_id[eid].name_ja,
+                entities_by_id[eid].name_zh,
+                *entities_by_id[eid].aliases,
+            )
+        }
         for ev in pack.events:
             if not ev.enabled or ev.continuity not in allowed_cont:
                 continue
             p_match = len(set(ev.participant_entity_ids) & mentioned_ids)
             kw_hit = sum(
-                1 for k in ev.keywords if len(_compact(k)) >= 2 and _compact(k) in q_comp
+                1
+                for k in ev.keywords
+                if len(_compact(k)) >= 2
+                and k not in _GENERIC_KW
+                and _compact(k) not in mentioned_aliases_comp
+                and _compact(k) in q_comp
             )
             if p_match == 0 and kw_hit == 0:
                 continue
@@ -413,7 +430,12 @@ class WorldCanonRetriever:
                 ev_label = "原作剧情客观梗概｜非角色亲历记忆，勿当作自己经历讲述"
             else:
                 continue
-            score = p_match * 35.0 + kw_hit * 12.0 + ev.priority * 0.1
+            score = (
+                p_match * 35.0
+                + kw_hit * 16.0
+                + (18.0 if p_match >= 2 else 0.0)
+                + ev.priority * 0.1
+            )
             ev_candidates.append((score, ev.priority, ev, ev_label))
         ev_candidates.sort(key=lambda item: (-item[0], -item[1], item[2].id))
         picked_events: list[WorldCanonEvent] = []
