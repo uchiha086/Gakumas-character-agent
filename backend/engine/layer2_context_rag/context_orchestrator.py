@@ -10,6 +10,7 @@ Layout invariant:
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from html import escape
@@ -43,6 +44,9 @@ from backend.engine.shared.text_utils import (
     strip_thought_tags,  # noqa: F401
 )
 
+_EMPTY_FACT_MISS_Q_RE = re.compile(
+    r"以前|上次|答应|说过|许过|约定|让我等|等我|单曲|什么歌|哪些歌|代表曲|生日|身高|血型"
+)
 _MOOD_LABELS_ZH: dict[str, str] = {
     "neutral": "平静自然",
     "calm": "平静放松",
@@ -494,6 +498,19 @@ class ContextOrchestrator:
         if opener_streak:
             streak_esc = escape(opener_streak, quote=False)
             note_lines.append(f"开场变化：上一轮刚以「{streak_esc}」开头，这次换个开场（招牌口癖放到句中自然带即可）。")
+        has_fact_context = bool(
+            lorebook_hits or canon_hits or relationship_hits or fuzzy_relationship_hits
+            or episodic_hits or (world_canon is not None and not world_canon.is_empty())
+        )
+        if (
+            not has_fact_context
+            and not deflect_in_character
+            and _EMPTY_FACT_MISS_Q_RE.search(user_input)
+        ):
+            note_lines.append(
+                "本轮没检索到可核实的相关记录：不确定的往事或细节就自然说记不清、让对方提醒一句，"
+                "不要断言“从来没说过/没这回事”，也不要怪对方瞎编或自己加戏。"
+            )
 
         style_block = ""
         if style_section or voice_section or anchor_section:

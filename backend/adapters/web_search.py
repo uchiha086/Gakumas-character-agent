@@ -50,7 +50,14 @@ class PublicSearch:
 
     def _get_client(self) -> httpx.AsyncClient:
         if self._client is None:
-            self._client = _build_client(self._timeout_seconds)
+            # Public keyless lookups use direct egress: malformed host NO_PROXY (e.g. IPv6 "[::1]")
+            # crashes httpx lazily on request with trust_env=True, and local proxy tunnels drop wttr.in.
+            try:
+                self._client = httpx.AsyncClient(
+                    timeout=self._timeout_seconds, follow_redirects=False, trust_env=False
+                )
+            except httpx.InvalidURL:
+                self._client = _build_client(self._timeout_seconds)
         return self._client
 
     async def aclose(self) -> None:
@@ -69,8 +76,37 @@ class PublicSearch:
         city = extract_weather_city(query)
         if city and re.search(r"天气|气温|会下雨", query):
             url = "https://wttr.in/" + quote(city, safe="")
-            resp = await client.get(url, params={"format": "j1", "lang": "zh-cn"})
-            resp.raise_for_status()
+            # Two short attempts (<= 3.3s combined) absorb transient wttr.in 5xx/connect hiccups
+            # without exceeding lookup_public's outer timeout or the weather P95 budget.
+            resp: httpx.Response | None = None
+            for attempt, attempt_timeout in ((1, 2.2), (2, 1.1)):
+                try:
+                    candidate = await client.get(
+                        url,
+                        params={"format": "j1", "lang": "zh-cn"},
+                        timeout=min(self._timeout_seconds, attempt_timeout),
+                    )
+                    candidate.raise_for_status()
+                    resp = candidate
+                    break
+                except Exception as exc:
+                    status_code = getattr(getattr(exc, "response", None), "status_code", None)
+                    # Never retry deterministic 4xx (except 429); anyio.EndOfStream etc. retried once.
+                    if (
+                        status_code is not None
+                        and 400 <= status_code < 500
+                        and status_code != 429
+                    ):
+                        raise
+                    if attempt == 2:
+                        raise
+                    logger.warning(
+                        "wttr_in_transient_retry type=%s status_code=%s",
+                        type(exc).__name__,
+                        status_code,
+                    )
+            if resp is None:
+                return []
             data = resp.json()
             areas = data.get("nearest_area") or []
             place = areas[0]["areaName"][0]["value"] if areas else city

@@ -175,11 +175,23 @@ def _is_eligible(
     return True
 
 
+_ROLE_NAME_SUFFIXES = (
+    "前辈", "学园长", "园长", "社长", "会长", "老师", "同学",
+    "先生", "小姐", "校长", "理事长", "代表", "主任", "班长",
+)
+_NON_SURNAME_PREFIXES = frozenset(
+    {"打工", "兼职", "学园", "学園", "偶像", "校园", "学生会"}
+)
+
+
 def _extract_surname(target_name: str) -> str:
+    """Return 2-char CJK surname only for person-name-like strings, never job/role labels."""
     norm = _normalize_text(target_name.strip(), case_sensitive=False)
-    if len(norm) >= 3 and _CJK_SURNAME_RE.match(norm):
-        return norm[:2]
-    return ""
+    if not (3 <= len(norm) <= 4) or not _CJK_SURNAME_RE.match(norm):
+        return ""
+    if norm.endswith(_ROLE_NAME_SUFFIXES) or norm[:2] in _NON_SURNAME_PREFIXES:
+        return ""
+    return norm[:2]
 
 
 class RelationshipRetriever:
@@ -233,7 +245,14 @@ class RelationshipRetriever:
 
         haystack = _normalize_text(query, case_sensitive=self._config.case_sensitive)
         exact_ids = {e.id for e in exact_hits}
-        covered_surnames = {sn for e in exact_hits if (sn := _extract_surname(e.target_name))}
+        # A person card matched via alias (e.g. target_name="学园长", alias="十王邦夫")
+        # still covers that surname, so same-surname relatives are NOT "user typos".
+        covered_surnames = {
+            sn
+            for e in exact_hits
+            for term in [e.target_name, *e.aliases]
+            if (sn := _extract_surname(term))
+        }
 
         fuzzy: list[tuple[int, str, RelationshipEntry]] = []
         for entry in pack.entries:

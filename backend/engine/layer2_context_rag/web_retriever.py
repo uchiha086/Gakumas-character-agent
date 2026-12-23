@@ -46,6 +46,20 @@ def extract_weather_city(text: str) -> str:
     return name
 
 
+def search_observation_line(status: str) -> str:
+    """Character-agnostic tail guidance for non-ok web lookup statuses (empty string for ok/not_requested)."""
+    if status in ("ok", "not_requested"):
+        return ""
+    if status == "needs_detail":
+        return "联网查询还缺明确的城市或关键词：先用自然口吻问一句要查哪个地方/什么内容，不要编造结果。"
+    if status in ("timeout", "unavailable", "client_error"):
+        return (
+            "本轮联网只是临时查询失败（稍后可重试）：自然口语说“刚才没查出来/网不太好没查到”，"
+            "不要说成自己一直查不到、没有查询能力，也不要编造任何天气或实时数字。"
+        )
+    return "本轮联网未查到可用实时资料：自然说明暂时没查到确切结果，不编造数字。"
+
+
 def build_search_query(text: str, settings: WebSearchConfig, today: date) -> str:
     """Build the exact outbound query (nickname stripped, absolute dates, keyword cap)."""
     q = _ADDRESS_PREFIX_RE.sub("", text.strip())
@@ -92,7 +106,10 @@ async def lookup_public(
         logging.getLogger(__name__).warning("web_lookup_client_error type=%s", type(exc).__name__)
         return "client_error", []
     except Exception as exc:
-        logging.getLogger(__name__).warning("web_lookup_failed type=%s", type(exc).__name__)
+        status_code = getattr(getattr(exc, "response", None), "status_code", None)
+        logging.getLogger(__name__).warning(
+            "web_lookup_failed type=%s status_code=%s", type(exc).__name__, status_code
+        )
         return "unavailable", []
     hits = [r.model_copy(update={"snippet": r.snippet[:settings.max_snippet_chars]})
             for r in results[:settings.max_results]]

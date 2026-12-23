@@ -40,7 +40,11 @@ from backend.engine.layer2_context_rag.relationship_retriever import (
 from backend.engine.layer2_context_rag.style_retriever import StyleExemplarRetriever
 from backend.engine.layer2_context_rag.voice_anchor_selector import select_voice_anchors
 from backend.engine.layer2_context_rag.voice_guidance import VoiceGuidanceEngine
-from backend.engine.layer2_context_rag.web_retriever import build_search_query, lookup_public
+from backend.engine.layer2_context_rag.web_retriever import (
+    build_search_query,
+    lookup_public,
+    search_observation_line,
+)
 from backend.engine.layer2_context_rag.world_canon_retriever import WorldCanonRetriever
 from backend.engine.layer3_agent_loop.dialogue_runner import DialogueRunner
 from backend.engine.layer4_post_gate.bubble_splitter import BubbleStream
@@ -869,8 +873,10 @@ class TurnOrchestrator:
             td_text += " | 已取得联网参考。先核对下方日期与主题，直接回答有依据的部分，不假称无法上网。"
             observations.extend(f"[联网资料 {i}] {hit.title}：{hit.snippet}"
                                 for i, hit in enumerate(search_sources, 1))
-        elif search_status != "not_requested":
-            observations.append("当前无法核实实时信息；缺少城市或关键词就先询问，不编造结果。")
+        else:
+            obs_line = search_observation_line(search_status)
+            if obs_line:
+                observations.append(obs_line)
         vg_cfg = cfg.pipeline.context_budget.voice_guidance
         rewrite_enabled = (self._style_rewrite_override if self._style_rewrite_override is not None
                            else vg_cfg.style_rewrite_enabled)

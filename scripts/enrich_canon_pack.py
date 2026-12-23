@@ -53,6 +53,61 @@ CARD_EXTRA_TRIGGERS = ("育成卡", "卡牌", "卡名", "SSR", "SR")
 STOP_TRIGGERS = {"官方", "设定", "角色", "个人曲", "曲目", "剧情", "简介", "概览"}
 _SYMBOL_STRIP_RE = re.compile(r"[♡☆★!！？?~～·・\s]+")
 _CJK_RE = re.compile(r"[一-鿿]")
+_CN_ORDINALS = {1: "一", 2: "二", 3: "三", 4: "四", 5: "五", 6: "六", 7: "七", 8: "八"}
+_EN_SUFFIX = {1: "st", 2: "nd", 3: "rd"}
+SOLO_OVERVIEW_ID = "lore_solo_song_overview"
+
+
+def _unclosed_bracket(text: str) -> bool:
+    return any(text.count(a) != text.count(b) for a, b in (("《", "》"), ("【", "】"), ("「", "」")))
+
+
+def _is_clean_trigger(term: Any, min_chars: int = 2) -> bool:
+    return (
+        isinstance(term, str)
+        and len(term.strip()) >= min_chars
+        and not _unclosed_bracket(term)
+    )
+
+
+def _dedup_terms(terms: list[str], cap: int = 24) -> list[str]:
+    return list(dict.fromkeys(t for t in terms if _is_clean_trigger(t)))[:cap]
+
+
+def _solo_ordinal_from_title(title: str) -> tuple[int, str] | None:
+    """Extract explicit (ordinal, song_name) from a solo-song title; never guess unlabeled order."""
+    if "个人曲" not in title and not re.search(r"\d(?:st|nd|rd|th)", title, re.I):
+        return None
+    m_song = re.search(r"《([^》]+)》", title)
+    if not m_song:
+        return None
+    song_name = m_song.group(1).strip()
+    m_num = re.search(r"\b(\d)(st|nd|rd|th)", title, re.I)
+    num: int | None = None
+    if m_num:
+        num = int(m_num.group(1))
+    else:
+        m_cn = re.search(r"第([一二三四五六七八])首", title)
+        if m_cn:
+            num = next((k for k, v in _CN_ORDINALS.items() if v == m_cn.group(1)), None)
+    if num is None or num not in _CN_ORDINALS:
+        return None
+    return num, song_name
+
+
+def _ordinal_solo_triggers(num: int) -> list[str]:
+    cn = _CN_ORDINALS.get(num)
+    if not cn:
+        return []
+    suf = _EN_SUFFIX.get(num, "th")
+    trigs = [
+        f"第{cn}首个人曲", f"第{cn}首单曲",
+        f"第{num}首个人曲", f"第{num}首单曲",
+        f"{num}{suf}单曲", f"{num}{suf}个人曲",
+    ]
+    if num == 1:
+        trigs += ["出道曲", "首支单曲", "第一张单曲", "首张单曲"]
+    return trigs
 
 
 def _is_overview_title(title: str) -> bool:
@@ -205,8 +260,16 @@ def _fact_triggers(row: dict[str, Any]) -> list[str]:
         for song in re.findall(r"《([^》]+)》", title):
             add(song)
         if _is_overview_title(title):
-            for t in ("歌曲", "单曲", "组合曲"):
+            # Group/unit overview never hijacks bare "单曲" solo-single questions.
+            for t in ("歌曲", "组合曲", "全体曲"):
                 add(t)
+            if "个人" in title:
+                add("单曲")
+        else:
+            ord_info = _solo_ordinal_from_title(title)
+            if ord_info is not None:
+                for t in _ordinal_solo_triggers(ord_info[0]):
+                    add(t)
     elif cat == "official_manga":
         if "简介" in title or "概览" in title:
             add("漫画")
@@ -229,6 +292,7 @@ def _fact_triggers(row: dict[str, Any]) -> list[str]:
             2 <= len(chunk) <= 10
             and _CJK_RE.search(chunk)
             and chunk not in STOP_TRIGGERS
+            and not _unclosed_bracket(chunk)
             and not JAPANESE_LONG_RUN_RE.search(chunk)
         ):
             add(chunk)
@@ -252,11 +316,11 @@ def enrich_lorebook(
     ]
     for e in entries:
         e["title"] = STAGE_SUFFIX_RE.sub("", str(e.get("title", ""))).strip()
-        e["triggers"] = list(
-            dict.fromkeys(
-                t for t in e.get("triggers", []) if isinstance(t, str) and len(t.strip()) >= 2
-            )
-        )
+        trig_list = [t for t in e.get("triggers", []) if _is_clean_trigger(t)]
+        # Pre-existing group/unit song lists must not hijack bare solo-single queries via "单曲".
+        if ("全体曲" in e["title"] or "组合曲" in e["title"]) and "个人" not in e["title"]:
+            trig_list = [t for t in trig_list if t not in ("单曲",)]
+        e["triggers"] = list(dict.fromkeys(trig_list))
         if not e["triggers"]:
             e["triggers"] = [e["title"][:8]] if e["title"] else ["设定"]
 
@@ -334,6 +398,89 @@ def enrich_lorebook(
             if "可爱" not in e["triggers"]:
                 e["triggers"].append("可爱")
             e["secondary_triggers"] = ["为什么", "总把", "招牌", "目标", "口号"]
+
+    # Structural solo-song & graduation-tease trigger completion (character-agnostic, title-driven).
+    solo_order: dict[int, str] = {}
+    other_solo: list[str] = []
+    for e in entries:
+        if e.get("id") == SOLO_OVERVIEW_ID:
+            continue
+        title = str(e.get("title", ""))
+        content = str(e.get("content", ""))
+        ord_info = _solo_ordinal_from_title(title)
+        if ord_info is not None and not e.get("required_flags"):
+            num, song_name = ord_info
+            solo_order[num] = song_name
+            e["triggers"] = _dedup_terms(
+                [*_ordinal_solo_triggers(num), *e.get("triggers", [])]
+            )
+        elif "个人曲" in title and not e.get("required_flags"):
+            m_song = re.search(r"《([^》]+)》", title)
+            if m_song:
+                sname = m_song.group(1).strip()
+                if sname not in other_solo:
+                    other_solo.append(sname)
+            if "个人曲" not in e["triggers"]:
+                e["triggers"] = _dedup_terms([*e.get("triggers", []), "个人曲"])
+
+        # Romance/retirement promise meme: allow "等你到毕业" variants via secondary narrowing keys.
+        if (
+            not e.get("required_flags")
+            and "引退" in content
+            and "恋人" in content
+        ):
+            e["triggers"] = _dedup_terms(["毕业", "引退", *e.get("triggers", [])])
+            e["secondary_triggers"] = list(
+                dict.fromkeys(
+                    [
+                        *(e.get("secondary_triggers") or []),
+                        "等你", "让我等", "等琴音", "引退", "恋爱", "恋人",
+                    ]
+                )
+            )
+
+    if solo_order or other_solo:
+        ord_trigs: list[str] = []
+        for num in sorted(solo_order):
+            ord_trigs.extend(_ordinal_solo_triggers(num))
+        overview_trigs = _dedup_terms(
+            [
+                "什么歌", "哪些歌", "唱过什么歌", "会唱什么歌", "你的歌",
+                "个人单曲", "代表曲", "歌曲清单", *ord_trigs,
+            ],
+            cap=24,
+        )
+        parts: list[str] = []
+        if solo_order:
+            seq = "、".join(
+                f"{num}{_EN_SUFFIX.get(num, 'th')}《{solo_order[num]}》"
+                for num in sorted(solo_order)
+            )
+            parts.append(f"有明确顺序的个人单曲：{seq}")
+        if other_solo:
+            others = "".join(f"《{name}》" for name in other_solo[:8])
+            parts.append(f"其他已确认个人曲：{others}")
+        overview_entry = {
+            "id": SOLO_OVERVIEW_ID,
+            "title": "个人单曲顺序与个人曲清单",
+            "triggers": overview_trigs,
+            "content": "；".join(parts) + "。",
+            "priority": 86,
+            "min_relationship_stage": "stranger",
+            "required_flags": [],
+            "enabled": True,
+            "scan_depth": 0,
+            "vectorized": False,
+            "exclude_triggers": [],
+            "secondary_triggers": [],
+        }
+        existing_ov = by_id.get(SOLO_OVERVIEW_ID)
+        if existing_ov is not None:
+            existing_ov.clear()
+            existing_ov.update(overview_entry)
+        else:
+            entries.insert(0, overview_entry)
+            by_id[SOLO_OVERVIEW_ID] = overview_entry
 
     return {**lorebook, "entries": entries, "lorebook_version": "2.2.0"}
 

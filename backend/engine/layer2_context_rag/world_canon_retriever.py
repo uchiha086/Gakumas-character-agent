@@ -298,9 +298,17 @@ class WorldCanonRetriever:
             ):
                 continue
 
-            if (
-                not subj_match and not self_bio_default
-                and len(kw_hits) < 2 and not topic_pred_match
+            # Topic cues ("是什么" / "规则") alone never pull all global definition/rule cards;
+            # without a matched subject they require non-generic keyword hits (question phrases excluded).
+            _specific_kws = [
+                kw for kw in kw_hits
+                if kw not in (
+                    "是什么", "什么是", "什么意思", "是啥", "是谁",
+                    "为什么", "怎么样", "如何", "多少", "哪些",
+                )
+            ]
+            if not subj_match and not self_bio_default and (
+                len(_specific_kws) < 2 and not (topic_pred_match and _specific_kws)
             ):
                 continue
 

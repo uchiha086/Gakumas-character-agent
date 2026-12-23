@@ -551,6 +551,11 @@ def validate_world_canon(
                         f"{entry.parent.name}/lorebook.json {lore_entry.get('id')}: "
                         f"1-char CJK trigger {t!r} forbidden"
                     )
+                if any(t.count(a) != t.count(b) for a, b in (("《", "》"), ("【", "】"), ("「", "」"))):
+                    errors.append(
+                        f"{entry.parent.name}/lorebook.json {lore_entry.get('id')}: "
+                        f"unclosed-bracket trigger fragment {t!r} forbidden"
+                    )
     kv_schema = validators.get("knowledge_view.schema.json")
     if kv_schema:
         for kv_path in sorted(CHARACTERS_DIR.glob("*/knowledge_view.json")):
