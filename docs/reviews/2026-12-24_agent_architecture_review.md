@@ -1,7 +1,7 @@
 # Agent 架构与实现评审报告
 
 > **项目**：Gakumas-character-agent（v3.0 开放域角色聊天）
-> **评审基线**：`main @ 64b8f39`（2026-12-24，工作区无代码改动）
+> **评审基线**：`main @ 64b8f39`（2026-12-24，工作区无代码改动）；QQ 适配层补充见文末附录，基线 `bot @ 82f781f`
 > **关联**：本报告是对 [Issue #1](https://github.com/uchiha086/Gakumas-character-agent/issues/1) 摘要评审的完整版复核，结论均以当前 HEAD 为准。
 > **评审方法**：代码走查 + 配置/文档核对 + 本机执行 `python scripts/gate.py --no-rag` 与 `pytest`。本次**没有**重新调用真实 LLM 做在线评测；所有涉及评测数字的结论均来自仓库内报告与实际执行记录。
 > **综合评分：7.0 / 10**（架构设计 8 / 实现可靠性 7 / Agent 自主性 4 / 评测可信度 4 / 工程质量 6 / 安全隐私 6）
@@ -256,3 +256,56 @@
 - [configs/pipeline.config.yaml](../../configs/pipeline.config.yaml)、[scripts/onebot_bridge.py](../../scripts/onebot_bridge.py)
 
 *评审人：AI 助手（应开发请求生成），结论供维护者决策参考；涉及未执行的真实 LLM 评测请以新 CI run 为准。*
+
+---
+
+## 附录：bot 分支 QQ 适配层补充评审（`bot @ 82f781f`）
+
+> 主报告基线 `main @ 64b8f39` 不变，7.0 分不因本附录调整。维护者补充要求：体验评审应针对真实群聊中的聊天体验，而非网页/调试体验；对应产物为 [QQ 群聊实际聊天体验评审](./2026-12-24_qq_group_chat_experience_review.md)。本附录只补充 `bot` 分支适配层对整体架构的影响，行号以 `82f781f` 为准。
+
+### A.1 P0：群聊上下文的数据源契约不一致
+
+`bot` 分支在适配层为每个群维护 20 条内存 deque，把所有群消息（含非 @）记入 `_group_history`；触发时把快照放入 `GroupContext.recent_messages` 传给编排器（[bridge.py](https://github.com/uchiha086/Gakumas-character-agent/blob/82f781f/backend/adapters/qq_bot/bridge.py#L476-L499)）。但编排器群聊分支（[orchestrator.py](https://github.com/uchiha086/Gakumas-character-agent/blob/82f781f/backend/engine/orchestrator.py#L621-L653)）随后按 `session_id` 读 SQLite 并整体覆盖该字段。
+
+问题不在“从 DB 取”本身，而在**两个数据源代表的关系不同**：默认 `per_user` 的 `session_id` 是 `qq_grp_{group}_{member}`（[session_router.py](https://github.com/uchiha086/Gakumas-character-agent/blob/82f781f/backend/adapters/qq_bot/session_router.py#L50-L58)），DB 里只有这个成员自己的 @ 轮次；群聊公共上下文（其他人非 @ 发言、其他 bot 消息）只在适配层内存 deque。结果是适配层“已注入群历史”的测试通过，但最终发给模型的内容与群聊无关。`shared_group` 也只能包含 @ 轮次，仍漏掉非 @ 消息。
+
+**建议**：把“个人记忆/关系（per-user session）”与“群公共消息（group log）”建模为两个明确数据源；群 Prompt 从 group log 组装，不要用个人会话表替代。为最终 Prompt 增加 trace（来源、条数、是否含非 @），并补跨层集成测试，而不仅仅测适配层传参。
+
+### A.2 P1：群消息事件不落库，重启后群体记忆消失
+
+`_group_history` 是进程内 deque（maxlen=20），非 @ 消息、触发失败消息都不进入会话 DB；重启即失忆（[bridge.py](https://github.com/uchiha086/Gakumas-character-agent/blob/82f781f/backend/adapters/qq_bot/bridge.py#L636-L663)）。主报告 P0-2 已指出“跳过消息未落库”；在 bot 分支默认 `per_user` 下，此问题更严重：其他人正常 @ 触发的内容也不在该成员的会话库中。建议与 A.1 一并引入群公共消息持久化（带 speaker、message id、保留期和清理策略），避免把“群历史”寄存在单进程内存。
+
+### A.3 P1：适配层并发只有 per-session 队列，没有全局/每群背压
+
+桥接层为每个 session 创建 `asyncio.Queue(maxsize=2)` 和独立 worker（[bridge.py](https://github.com/uchiha086/Gakumas-character-agent/blob/82f781f/backend/adapters/qq_bot/bridge.py#L529-L554)）；后端未搜到全局 `Semaphore`，也没有每群速率/并发预算。`per_user` 默认下，群里 N 个成员同时 @ 就是 N 路并发模型调用（图片路径还可能先叠加视觉调用）。队列只保护“同一个成员内”的顺序；@ 风暴会让所有请求一起变慢并撞上被动回复 TTL。建议增加全局/每群信号量与公平调度，队列满时先保证“已接受请求不被 TTL 吃掉”，并将模型并发纳入配置与可观测指标。当前测试覆盖单会话溢出，不覆盖多会话争用。
+
+### A.4 P1：Owner 策略与文档、默认值发生语义漂移
+
+- 默认 `owner_openids=[]` 且 `owner_lock_enabled=True`：无 Owner 配置时所有成员都是非 Owner（`config.py:108-111`）。
+- 非 Owner 的 `SpeakerPolicy` 为 `max_affection=20.0`、`max_stage="close"`、`allow_new_milestones=True`、`allow_flag_updates=False`（[bridge.py](https://github.com/uchiha086/Gakumas-character-agent/blob/82f781f/backend/adapters/qq_bot/bridge.py#L325-L362)），即允许推进到 close 并新增 milestone，只是禁止 flag。
+- [QQ_BOT_GUIDE.md](https://github.com/uchiha086/Gakumas-character-agent/blob/82f781f/docs/QQ_BOT_GUIDE.md#L23-L27) 却写“非 Owner 无法推进好感、阶段、里程碑或 Flag”“关系阶段始终锁定”。
+
+这是架构不变量与产品文档的漂移：应当选定唯一语义，并由 `SpeakerPolicy`、Prompt、L4 门禁和指南四方共同测试锁定；无 Owner 的默认部署若保留锁，应有启动告警/失败，而不是静默让全员降级。
+
+### A.5 P2：群聊发送策略不是确定性的回复契约
+
+`BotpyReplySender.send_reply`（[botpy_client.py](https://github.com/uchiha086/Gakumas-character-agent/blob/82f781f/backend/adapters/qq_bot/botpy_client.py#L171-L208)）在默认 `avoid_group_at_reply=True` 时先尝试不带 `msg_id/msg_seq` 的主动群消息；失败才回退到带 `msg_id/msg_seq` 的被动回复。这意味着：
+
+- 成功路径没有引用、没有 @，失败路径每条气泡都被平台强制 @；
+- 主动消息可能受平台额度/策略影响，默认体验取决于平台是否接受；
+- 同一回复的可见形态不确定，且没有在回复文本中稳定表达“回复谁”。
+
+建议把回复锚定做成显式策略（被动回复 + 引用/称呼，或显式主动消息并在文本中署名对象），并为失败路径增加指标，避免“发送成功/失败”只留日志。
+
+### A.6 bot 适配层可保留的设计
+
+- 将群聊输入中的引用、图片 caption 放入不可信语境，避免污染 `<trusted_canon_context>`（`message_content.py`、`vision_caption.py`）。
+- Owner 双层策略（Prompt 角色标签 + L4 状态门禁）的方向正确；需要的是语义校准与默认值治理。
+- 输出清洗、安全词表与角色化降级台词、被动回复 TTL 检查、气泡分段的 `msg_seq` 递增、发送失败不杀 worker，都是必要的工程边界。
+- 27 个适配层测试覆盖了会话、指令、安全、Owner 策略、队列、发送失败、主动消息回退和运行时设置持久化；这为修复提供了回归基础。
+
+### A.7 验证记录（补充）
+
+- 在只读 worktree 执行 `python -m pytest backend/tests/test_qq_bot_adapter.py -q --no-header -p no:cacheprovider` → 退出码 0（27 个用例；输出主要为 deprecation warnings）。
+- 未接入真实 QQ 测试群，未调用真实 LLM/视觉模型；A.1 的上下文失效为静态代码路径结论，建议新增跨层回归测试后再上线。
+- 文档产物位于分支 `docs/review-2026-12-24`；未修改 `main` 运行时代码。
