@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://anime-character-agent.local/schemas/world_canon.schema.json",
+  "title": "WorldCanonPack",
+  "description": "Shared read-only canon world pack: entity registry, atomic facts, 1-hop relations, and global events with continuity and provenance.",
+  "type": "object",
+  "required": ["version", "split_policy", "default_continuity", "entities", "facts", "relations", "events"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "type": "string", "minLength": 1 },
+    "split_policy": { "type": "string", "enum": ["train_only", "train_dev", "all"] },
+    "default_continuity": { "$ref": "#/$defs/continuity" },
+    "entities": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/entity" }
+    },
+    "facts": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/fact" }
+    },
+    "relations": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/relation" }
+    },
+    "events": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/event" }
+    }
+  },
+  "$defs": {
+    "continuity": {
+      "type": "string",
+      "enum": ["game_main", "manga_gold_rush", "four_koma", "collab", "spinoff"]
+    },
+    "verification_status": {
+      "type": "string",
+      "enum": ["verified", "derived_from_canon"]
+    },
+    "entity": {
+      "type": "object",
+      "required": ["id", "entity_type", "name_ja", "name_zh", "aliases", "character_id", "code", "speaker_names", "profile_url", "summary_zh"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9_:-]{3,80}$" },
+        "entity_type": {
+          "type": "string",
+          "enum": ["person", "organization", "school", "place", "unit", "term", "event", "media", "work"]
+        },
+        "name_ja": { "type": "string", "minLength": 1 },
+        "name_zh": { "type": "string", "minLength": 1 },
+        "aliases": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "character_id": { "type": "string" },
+        "code": { "type": "string" },
+        "speaker_names": { "type": "array", "items": { "type": "string" } },
+        "profile_url": { "type": "string" },
+        "summary_zh": { "type": "string" }
+      }
+    },
+    "fact": {
+      "type": "object",
+      "required": ["id", "subject_entity_id", "predicate", "fact_text", "fact_layer", "keywords", "continuity", "time_scope", "evidence_quote", "source_refs", "verification_status", "priority", "enabled"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_.-]{3,96}$" },
+        "subject_entity_id": { "type": "string", "minLength": 1 },
+        "predicate": { "type": "string", "minLength": 1 },
+        "fact_text": { "type": "string", "minLength": 4, "maxLength": 420 },
+        "fact_layer": {
+          "type": "string",
+          "enum": ["world_rule", "entity_bio", "profile_stat", "private_event"]
+        },
+        "keywords": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "continuity": { "$ref": "#/$defs/continuity" },
+        "time_scope": { "type": "string" },
+        "evidence_quote": { "type": "string" },
+        "source_refs": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+        "verification_status": { "$ref": "#/$defs/verification_status" },
+        "priority": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "enabled": { "type": "boolean" }
+      }
+    },
+    "relation": {
+      "type": "object",
+      "required": ["id", "subject_entity_id", "predicate", "object_entity_id", "fact_text", "continuity", "time_scope", "source_refs", "priority", "enabled"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_.-]{3,96}$" },
+        "subject_entity_id": { "type": "string", "minLength": 1 },
+        "predicate": { "type": "string", "minLength": 1 },
+        "object_entity_id": { "type": "string", "minLength": 1 },
+        "fact_text": { "type": "string", "minLength": 4, "maxLength": 300 },
+        "continuity": { "$ref": "#/$defs/continuity" },
+        "time_scope": { "type": "string" },
+        "source_refs": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+        "priority": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "enabled": { "type": "boolean" }
+      }
+    },
+    "event": {
+      "type": "object",
+      "required": ["id", "story_id", "title", "story_category", "arc", "summary", "speaker_names", "participant_entity_ids", "keywords", "continuity", "publicly_announced", "split", "priority", "enabled"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_.-]{3,96}$" },
+        "story_id": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "story_category": { "type": "string", "minLength": 1 },
+        "arc": { "type": "string" },
+        "summary": { "type": "string", "minLength": 10, "maxLength": 500 },
+        "speaker_names": { "type": "array", "items": { "type": "string" } },
+        "participant_entity_ids": { "type": "array", "items": { "type": "string" } },
+        "keywords": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "continuity": { "$ref": "#/$defs/continuity" },
+        "publicly_announced": { "type": "boolean" },
+        "split": { "type": "string", "enum": ["train", "dev", "blind"] },
+        "priority": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "enabled": { "type": "boolean" }
+      }
+    }
+  }
+}

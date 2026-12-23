@@ -738,15 +738,19 @@ async def test_17_group_prompt_speaker_label_no_window_eviction_and_db_history_t
         )
         prompt = analyzer_llm.recorded_json_messages[-1][-1]["content"]
         assert "用户（小满 / id=u1）" in prompt
-        # Third turn from u2 with EMPTY client recent_messages still sees DB public room messages in tail.
+        # Third turn from u2 with EMPTY client recent_messages still sees DB public room messages
+        # (P1: rendered as native alternating user/assistant chat turns before ephemeral tail).
         gc = GroupContext(mode="group", speaker_id="u2", speaker_name="阿岚", force_reply=True)
         ev3 = [
             ev async for ev in orch.run_turn_stream(
                 session_id="g_lab", user_input="还记得刚才聊啥", group_context=gc
             )
         ]
-        trace = next(e.data for e in ev3 if e.event == "trace_complete")
-        assert "豆乳" in trace["ephemeral_tail"]
+        next(e for e in ev3 if e.event == "trace_complete")
+        final_msgs = llm.recorded_messages[-1]
+        assert any("豆乳" in m["content"] and m["role"] == "user" for m in final_msgs[:-1])
+        assert any(m["role"] == "assistant" for m in final_msgs[:-1])
+        assert final_msgs[-1]["role"] == "user" and "发言人：阿岚" in final_msgs[-1]["content"]
     finally:
         await store.close()
 

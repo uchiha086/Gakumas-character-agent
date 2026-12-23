@@ -1,0 +1,261 @@
+{
+  "version": "1.0.0",
+  "reliability": "primary_official",
+  "fetcher": "scripts/fetch_official_pages.py",
+  "proxy": "https://r.jina.ai/",
+  "sources": [
+    {
+      "url": "https://gakuen.idolmaster-official.jp/",
+      "local_cache_path": "data/raw_sources/official_web/top.md",
+      "fetched_at": "2026-12-23T10:12:38.450409+00:00",
+      "sha256": "2544939b901344af7e6c1f9271fb42f2ffff4c27a3e37ed4064a27b7533c7da2",
+      "title": "学園アイドルマスター（学マス）｜君と出会い、夢に翔ける",
+      "reliability": "primary_official",
+      "notes": "Fetched via Jina reader proxy (https://r.jina.ai/); accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy"
+    },
+    {
+      "url": "https://gakuen.idolmaster-official.jp/asari/",
+      "local_cache_path": "data/raw_sources/official_web/asari.md",
+      "fetched_at": "2026-12-23T10:12:38.450409+00:00",
+      "sha256": "fcc439e35984fb81cd5ce2b2d79bebd1f02f9c0734a5e805e8cfdccd8d159c31",
+      "title": "教えて！あさり先生 めざせA＋！特別授業 ｜ 学園アイドルマスター（学マス）｜君と出会い、夢に翔ける",
+      "reliability": "primary_official",
+      "notes": "Fetched via Jina reader proxy (https://r.jina.ai/); accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy"
+    },
+    {
+      "url": "https://gakuen.idolmaster-official.jp/chara/housoubu/",
+      "local_cache_path": "data/raw_sources/official_web/chara__housoubu.md",
+      "fetched_at": "2026-12-23T10:12:38.450409+00:00",
+      "sha256": "9e847fee1a87c18d9b744d020ebc4c767ab8d71d273aabb3b16bbf282b6c3d46",
+      "title": "放送部始動 ｜ 学園アイドルマスター（学マス）｜君と出会い、夢に翔ける",
+      "reliability": "primary_official",
+      "notes": "Fetched via Jina reader proxy (https://r.jina.ai/); accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy (Note: URL served/redirected to official top-page layout via Jina reader); accessed via Jina reader proxy"
+    },
+    {
+      "url": "https://gakuen.idolmaster-official.jp/chara/housoubu/hatsuboshi-commu/",
+      "local_cache_path": "data/raw_sources/official_web/chara__housoubu__hatsuboshi-commu.md",
+      "fetched_at": "2026-12-23T10:13:55.262975+00:00",
+      "sha256": "07fae5d1d0f0f9bceac94ec1ecef298d535af1f4161f8657e44f565d7afe6ec6",
+      "title": "学園アイドルマスター（学マス）｜君と出会い、夢に翔ける",
+      "reliability": "primary_official",
+      "notes": "Special official site link discovered from /media/ or official top page (Note: URL served/redirected to official top-page layout via Jina reader); accessed via Jina reader proxy"
+    },
+    {
+      "url": "https://gakuen.idolmaster-official.jp/hatsuboshi-commu/",
+      "local_cache_path": "data/raw_sources/official_web/hatsuboshi-commu.md",
+      "fetched_at": "2026-12-23T10:13:55.262975+00:00",
+      "sha256": "0eb3d9437b5377a0eeae6259e5ced9a02f59ce9a88c0ba4c095f417db6aa9bdc",
+      "title": "学園アイドルマスター Story of Re;IRIS ｜ 学園アイドルマスター（学マス）｜君と出会い、夢に翔ける",
+      "reliability": "primary_official",
+      "notes": "Special official site link discovered from /media/ or official top page; accessed via Jina reader proxy"
+    },
+    {
+      "url": "https://gakuen.idolmaster-official.jp/idol/",
+      "local_cache_path": "data/raw_sources/official_web/idol.md",
+      "fetched_at": "2026-12-23T10:12:38.450409+00:00",
+      "sha256": "9929ca781d96c989cb509de11d9c1bce8bc55028ee77d7e59bc800a18266921f",
+      "title": "花海 咲季 ｜ 学園アイドルマスター（学マス）｜君と出会い、夢に翔ける",
+      "reliability": "primary_official",
+      "notes": "Fetched via Jina reader proxy (https://r.jina.ai/); accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy"
+    },
+    {
+      "url": "https://gakuen.idolmaster-official.jp/idol/asari/",
+      "local_cache_path": "data/raw_sources/official_web/idol__asari.md",
+      "fetched_at": "2026-12-23T10:12:38.450409+00:00",
+      "sha256": "c9847232b9a2f1ff960fe8b3b24fd6269b1cc77e4d2b399ee36fe9f414618d1e",
+      "title": "根緒 亜紗里 ｜ 学園アイドルマスター（学マス）｜君と出会い、夢に翔ける",
+      "reliability": "primary_official",
+      "notes": "Fetched via Jina reader proxy (https://r.jina.ai/); accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy"
+    },
+    {
+      "url": "https://gakuen.idolmaster-official.jp/idol/china/",
+      "local_cache_path": "data/raw_sources/official_web/idol__china.md",
+      "fetched_at": "2026-12-23T10:12:38.450934+00:00",
+      "sha256": "84280417320b17641983cf41588bb15ff570bfa4db6ff8e8cfafb09f0846a43e",
+      "title": "倉本 千奈 ｜ 学園アイドルマスター（学マス）｜君と出会い、夢に翔ける",
+      "reliability": "primary_official",
+      "notes": "Fetched via Jina reader proxy (https://r.jina.ai/); accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy"
+    },
+    {
+      "url": "https://gakuen.idolmaster-official.jp/idol/hiro/",
+      "local_cache_path": "data/raw_sources/official_web/idol__hiro.md",
+      "fetched_at": "2026-12-23T10:12:38.450934+00:00",
+      "sha256": "e31464fcdba565cccc24860ea695cd1a09887481ebfe0e368be61874621903c1",
+      "title": "篠澤 広 ｜ 学園アイドルマスター（学マス）｜君と出会い、夢に翔ける",
+      "reliability": "primary_official",
+      "notes": "Fetched via Jina reader proxy (https://r.jina.ai/); accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy"
+    },
+    {
+      "url": "https://gakuen.idolmaster-official.jp/idol/kanae/",
+      "local_cache_path": "data/raw_sources/official_web/idol__kanae.md",
+      "fetched_at": "2026-12-23T10:12:38.450934+00:00",
+      "sha256": "206ce2945e32780a90ec65b346e832279a92022146ebe6f9d80a52b32b51df67",
+      "title": "氷渡 香名江 ｜ 学園アイドルマスター（学マス）｜君と出会い、夢に翔ける",
+      "reliability": "primary_official",
+      "notes": "Fetched via Jina reader proxy (https://r.jina.ai/); accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy"
+    },
+    {
+      "url": "https://gakuen.idolmaster-official.jp/idol/kotone/",
+      "local_cache_path": "data/raw_sources/official_web/idol__kotone.md",
+      "fetched_at": "2026-12-23T10:12:38.450934+00:00",
+      "sha256": "f9a45a3cf58f385290d8804e3e03baa79c5c4c709194fdf65eaf43cbea2063c1",
+      "title": "藤田 ことね ｜ 学園アイドルマスター（学マス）｜君と出会い、夢に翔ける",
+      "reliability": "primary_official",
+      "notes": "Fetched via Jina reader proxy (https://r.jina.ai/); accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy"
+    },
+    {
+      "url": "https://gakuen.idolmaster-official.jp/idol/kunio/",
+      "local_cache_path": "data/raw_sources/official_web/idol__kunio.md",
+      "fetched_at": "2026-12-23T10:12:38.450934+00:00",
+      "sha256": "e43253b85b706f4062326c0b1322794d8cb0a1634b8e7c51d7b466b74bedf2e4",
+      "title": "十王 邦夫 ｜ 学園アイドルマスター（学マス）｜君と出会い、夢に翔ける",
+      "reliability": "primary_official",
+      "notes": "Fetched via Jina reader proxy (https://r.jina.ai/); accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy"
+    },
+    {
+      "url": "https://gakuen.idolmaster-official.jp/idol/lilja/",
+      "local_cache_path": "data/raw_sources/official_web/idol__lilja.md",
+      "fetched_at": "2026-12-23T10:12:38.451454+00:00",
+      "sha256": "6789409f8a912c126372a9308393fbaafe047875109214445d8d7b98e10ed4ed",
+      "title": "葛城 リーリヤ ｜ 学園アイドルマスター（学マス）｜君と出会い、夢に翔ける",
+      "reliability": "primary_official",
+      "notes": "Fetched via Jina reader proxy (https://r.jina.ai/); accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy"
+    },
+    {
+      "url": "https://gakuen.idolmaster-official.jp/idol/mao/",
+      "local_cache_path": "data/raw_sources/official_web/idol__mao.md",
+      "fetched_at": "2026-12-23T10:12:38.451454+00:00",
+      "sha256": "afdbfbe67c9ca85f272567a52e7fb4a2b7cd6fe526038b68bacb0d378e744e6f",
+      "title": "有村 麻央 ｜ 学園アイドルマスター（学マス）｜君と出会い、夢に翔ける",
+      "reliability": "primary_official",
+      "notes": "Fetched via Jina reader proxy (https://r.jina.ai/); accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy"
+    },
+    {
+      "url": "https://gakuen.idolmaster-official.jp/idol/misuzu/",
+      "local_cache_path": "data/raw_sources/official_web/idol__misuzu.md",
+      "fetched_at": "2026-12-23T10:12:38.451454+00:00",
+      "sha256": "e137f731daf4ae3293fc5e5332a7fb469278f13ee63a23bea343a4e7b7e94116",
+      "title": "秦谷 美鈴 ｜ 学園アイドルマスター（学マス）｜君と出会い、夢に翔ける",
+      "reliability": "primary_official",
+      "notes": "Fetched via Jina reader proxy (https://r.jina.ai/); accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy"
+    },
+    {
+      "url": "https://gakuen.idolmaster-official.jp/idol/rinami/",
+      "local_cache_path": "data/raw_sources/official_web/idol__rinami.md",
+      "fetched_at": "2026-12-23T10:12:38.451454+00:00",
+      "sha256": "9b746e4044a8f1dc6fe60acecc27d9ee80cd08ecfb5680c0364e6eb106f07bf9",
+      "title": "姫崎 莉波 ｜ 学園アイドルマスター（学マス）｜君と出会い、夢に翔ける",
+      "reliability": "primary_official",
+      "notes": "Fetched via Jina reader proxy (https://r.jina.ai/); accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy"
+    },
+    {
+      "url": "https://gakuen.idolmaster-official.jp/idol/saki/",
+      "local_cache_path": "data/raw_sources/official_web/idol__saki.md",
+      "fetched_at": "2026-12-23T10:12:38.451454+00:00",
+      "sha256": "a8f00e2371642767691ccaf3f246d84f778cb9ac565b6ae1b07215691f317738",
+      "title": "学園アイドルマスター（学マス）｜君と出会い、夢に翔ける",
+      "reliability": "primary_official",
+      "notes": "Fetched via Jina reader proxy (https://r.jina.ai/); accessed via Jina reader proxy (Note: /idol/saki/ redirects to site top; Saki's official profile content is served at /idol/, cached as idol.md); accessed via Jina reader proxy (Note: /idol/saki/ redirects to site top; Saki's official profile content is served at /idol/, cached as idol.md); accessed via Jina reader proxy (Note: /idol/saki/ redirects to site top; Saki's official profile content is served at /idol/, cached as idol.md); accessed via Jina reader proxy (Note: /idol/saki/ redirects to site top; Saki's official profile content is served at /idol/, cached as idol.md); accessed via Jina reader proxy (Note: /idol/saki/ redirects to site top; Saki's official profile content is served at /idol/, cached as idol.md); accessed via Jina reader proxy"
+    },
+    {
+      "url": "https://gakuen.idolmaster-official.jp/idol/sena/",
+      "local_cache_path": "data/raw_sources/official_web/idol__sena.md",
+      "fetched_at": "2026-12-23T10:12:38.451454+00:00",
+      "sha256": "08ea330d2e71392f8f1ffd9bf994ad27ccf44465e154ebbfced1aa054b83743a",
+      "title": "十王 星南 ｜ 学園アイドルマスター（学マス）｜君と出会い、夢に翔ける",
+      "reliability": "primary_official",
+      "notes": "Fetched via Jina reader proxy (https://r.jina.ai/); accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy"
+    },
+    {
+      "url": "https://gakuen.idolmaster-official.jp/idol/sumika/",
+      "local_cache_path": "data/raw_sources/official_web/idol__sumika.md",
+      "fetched_at": "2026-12-23T10:12:38.451962+00:00",
+      "sha256": "12c3425cc936daa4a6ea8b541a61be76d34be1eeb6d7ab7c0c20e25351b2dd59",
+      "title": "紫雲 清夏 ｜ 学園アイドルマスター（学マス）｜君と出会い、夢に翔ける",
+      "reliability": "primary_official",
+      "notes": "Fetched via Jina reader proxy (https://r.jina.ai/); accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy"
+    },
+    {
+      "url": "https://gakuen.idolmaster-official.jp/idol/temari/",
+      "local_cache_path": "data/raw_sources/official_web/idol__temari.md",
+      "fetched_at": "2026-12-23T10:12:38.451962+00:00",
+      "sha256": "09e6f6b33db7d36505ac51b7a3abca493873fe7820a9f1f72b0256c838a5342a",
+      "title": "月村 手毬 ｜ 学園アイドルマスター（学マス）｜君と出会い、夢に翔ける",
+      "reliability": "primary_official",
+      "notes": "Fetched via Jina reader proxy (https://r.jina.ai/); accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy"
+    },
+    {
+      "url": "https://gakuen.idolmaster-official.jp/idol/tsubame/",
+      "local_cache_path": "data/raw_sources/official_web/idol__tsubame.md",
+      "fetched_at": "2026-12-23T10:12:38.451962+00:00",
+      "sha256": "52ffdc1d58817f08cb797195c01c72815e2d5714fb7d5afc0fb5c94e372081d6",
+      "title": "雨夜 燕 ｜ 学園アイドルマスター（学マス）｜君と出会い、夢に翔ける",
+      "reliability": "primary_official",
+      "notes": "Fetched via Jina reader proxy (https://r.jina.ai/); accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy"
+    },
+    {
+      "url": "https://gakuen.idolmaster-official.jp/idol/ume/",
+      "local_cache_path": "data/raw_sources/official_web/idol__ume.md",
+      "fetched_at": "2026-12-23T10:12:38.451962+00:00",
+      "sha256": "715d202bd8d8f5ca34d5c4e102e464f6360c49ada34aa5f1be65bac75752660a",
+      "title": "花海 佑芽 ｜ 学園アイドルマスター（学マス）｜君と出会い、夢に翔ける",
+      "reliability": "primary_official",
+      "notes": "Fetched via Jina reader proxy (https://r.jina.ai/); accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy"
+    },
+    {
+      "url": "https://gakuen.idolmaster-official.jp/introduction/",
+      "local_cache_path": "data/raw_sources/official_web/introduction.md",
+      "fetched_at": "2026-12-23T10:12:38.451962+00:00",
+      "sha256": "62fde434dfde0d39b42ee0bb635ade73161ede9409764713d0d26f28fab00070",
+      "title": "学園長挨拶 ｜ 学園アイドルマスター（学マス）｜君と出会い、夢に翔ける",
+      "reliability": "primary_official",
+      "notes": "Fetched via Jina reader proxy (https://r.jina.ai/); accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy (Note: Jina reader returned footer/title shell for /introduction/; full principal greeting text also verified on official top page /); accessed via Jina reader proxy"
+    },
+    {
+      "url": "https://gakuen.idolmaster-official.jp/media/",
+      "local_cache_path": "data/raw_sources/official_web/media.md",
+      "fetched_at": "2026-12-23T10:12:38.451962+00:00",
+      "sha256": "afa89dfe50154bcf7fd10381167509d24f055bc9aa9341f021d35653fb6b1238",
+      "title": "Media ｜ 学園アイドルマスター（学マス）｜君と出会い、夢に翔ける",
+      "reliability": "primary_official",
+      "notes": "Fetched via Jina reader proxy (https://r.jina.ai/); accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy"
+    },
+    {
+      "url": "https://gakuen.idolmaster-official.jp/media/comics/",
+      "local_cache_path": "data/raw_sources/official_web/media__comics.md",
+      "fetched_at": "2026-12-23T10:12:38.452488+00:00",
+      "sha256": "7eba0e2bc57e571cb913add2e6b892b7beba93f9e610180651aee667c90d0508",
+      "title": "Comics ｜ 学園アイドルマスター（学マス）｜君と出会い、夢に翔ける",
+      "reliability": "primary_official",
+      "notes": "Special official site link discovered from /media/ or official top page; accessed via Jina reader proxy"
+    },
+    {
+      "url": "https://gakuen.idolmaster-official.jp/road-to-a-plus/",
+      "local_cache_path": "data/raw_sources/official_web/road-to-a-plus.md",
+      "fetched_at": "2026-12-23T10:12:38.452488+00:00",
+      "sha256": "eca7d73a29d52760f315a94ed1307bcb134bcc33d63c11a22d7061e104fc7576",
+      "title": "Road to A ｜ 学園アイドルマスター（学マス）｜君と出会い、夢に翔ける",
+      "reliability": "primary_official",
+      "notes": "Fetched via Jina reader proxy (https://r.jina.ai/); accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy"
+    },
+    {
+      "url": "https://gakuen.idolmaster-official.jp/system/",
+      "local_cache_path": "data/raw_sources/official_web/system.md",
+      "fetched_at": "2026-12-23T10:17:57.444079+00:00",
+      "sha256": "087922e07ea7380882ab16e29b26c02099b71faae60612113cf2d79919e3559e",
+      "title": "プロデューサー科 ｜ 学園アイドルマスター（学マス）｜君と出会い、夢に翔ける",
+      "reliability": "primary_official",
+      "notes": "Fetched via Jina reader proxy (https://r.jina.ai/); accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy; accessed via Jina reader proxy"
+    },
+    {
+      "url": "https://gkmas-halfanniv2026.idolmaster-official.jp/",
+      "local_cache_path": "data/raw_sources/official_web/gkmas-halfanniv2026_idolmaster-official_jp__top.md",
+      "fetched_at": "2026-12-23T10:13:55.267679+00:00",
+      "sha256": "50bac0b4c898f6d8411c6b896819d73149292e828dca912c77274955cb5d8ecf",
+      "title": "学マス2.5周年「氷渡 香名江」特設サイト",
+      "reliability": "primary_official",
+      "notes": "Special official site link discovered from /media/ or official top page; accessed via Jina reader proxy"
+    }
+  ],
+  "failures": []
+}

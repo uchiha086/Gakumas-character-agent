@@ -6,6 +6,8 @@ offline:
   episodic_casual_fp_max: 0.12     # 当前 core 0% / merged 4%
   canon_recall_min: 0.90           # 当前 canon Recall@2 = 100%
   canon_casual_fp_max: 0.10        # 当前 canon 闲聊误注入 0%
+  canon_paraphrase_recall_min: 0.72 # 自然改写基准走完整 L2 策略的召回下限（实测约 77.5%）
+  canon_hard_casual_fp_max: 0.05    # 强干扰日常话题误注入率上限（实测 0%）
 
 live:
   judge_avg_score_min: 0.78        # judge 错误样本按 0 分计入分母后仍须达线

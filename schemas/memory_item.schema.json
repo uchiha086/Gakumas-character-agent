@@ -7,17 +7,35 @@
   "properties": {
     "user_profile_slot": {
       "type": "object",
-      "required": ["character_id", "key", "value", "confidence", "scope", "updated_at"],
+      "required": [
+        "character_id",
+        "key",
+        "value",
+        "confidence",
+        "scope",
+        "updated_at"
+      ],
       "properties": {
-        "speaker_id": { "type": "string", "default": "default" },
-        "character_id": { "type": "string" },
+        "speaker_id": {
+          "type": "string",
+          "default": "default"
+        },
+        "character_id": {
+          "type": "string"
+        },
         "session_id": {
-          "type": ["string", "null"],
+          "type": [
+            "string",
+            "null"
+          ],
           "description": "Null when scope is character_global."
         },
         "scope": {
           "type": "string",
-          "enum": ["session", "character_global"],
+          "enum": [
+            "session",
+            "character_global"
+          ],
           "default": "session"
         },
         "key": {
@@ -30,66 +48,153 @@
           "maxLength": 50,
           "description": "Sanitized authoritative value overwriting prior conflicting values (length capped against stored injection)."
         },
-        "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
-        "updated_at": { "type": "string", "format": "date-time" },
-        "source_turn": { "type": "integer", "minimum": 0 },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "source_turn": {
+          "type": "integer",
+          "minimum": 0
+        },
         "supersedes": {
-          "type": ["string", "null"],
+          "type": [
+            "string",
+            "null"
+          ],
           "description": "Previous value overwritten by this slot update."
         }
       }
     },
     "milestone": {
       "type": "object",
-      "required": ["id", "character_id", "scope", "title", "summary", "trigger_turn", "pinned", "created_at"],
+      "required": [
+        "id",
+        "character_id",
+        "scope",
+        "title",
+        "summary",
+        "trigger_turn",
+        "pinned",
+        "created_at"
+      ],
       "properties": {
-        "speaker_id": { "type": "string", "default": "default" },
-        "id": { "type": "string" },
-        "character_id": { "type": "string" },
+        "speaker_id": {
+          "type": "string",
+          "default": "default"
+        },
+        "id": {
+          "type": "string"
+        },
+        "character_id": {
+          "type": "string"
+        },
         "session_id": {
-          "type": ["string", "null"],
+          "type": [
+            "string",
+            "null"
+          ],
           "description": "Null when scope is character_global."
         },
         "scope": {
           "type": "string",
-          "enum": ["session", "character_global"],
+          "enum": [
+            "session",
+            "character_global"
+          ],
           "default": "session"
         },
-        "title": { "type": "string" },
-        "summary": { "type": "string", "description": "Permanent bonding event or major promise immune to forgetting." },
-        "trigger_turn": { "type": "integer", "minimum": 0 },
-        "pinned": { "type": "boolean", "default": true },
-        "created_at": { "type": "string", "format": "date-time" }
+        "title": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string",
+          "description": "Permanent bonding event or major promise immune to forgetting."
+        },
+        "trigger_turn": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pinned": {
+          "type": "boolean",
+          "default": true
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        }
       }
     },
     "episodic_memory": {
       "type": "object",
-      "required": ["id", "character_id", "scope", "content", "category", "source", "importance", "created_at"],
+      "required": [
+        "id",
+        "character_id",
+        "scope",
+        "content",
+        "category",
+        "source",
+        "importance",
+        "created_at"
+      ],
       "properties": {
-        "speaker_id": { "type": "string", "default": "default", "description": "* denotes an explicit group-shared event." },
-        "id": { "type": "string" },
-        "character_id": { "type": "string" },
+        "speaker_id": {
+          "type": "string",
+          "default": "default",
+          "description": "* denotes an explicit group-shared event."
+        },
+        "id": {
+          "type": "string"
+        },
+        "character_id": {
+          "type": "string"
+        },
         "session_id": {
-          "type": ["string", "null"],
+          "type": [
+            "string",
+            "null"
+          ],
           "description": "Null when scope is character_global."
         },
         "scope": {
           "type": "string",
-          "enum": ["session", "character_global"],
+          "enum": [
+            "session",
+            "character_global"
+          ],
           "default": "session"
         },
-        "content": { "type": "string", "description": "Atomic fact or event summary (relative dates converted to YYYY-MM-DD)." },
+        "content": {
+          "type": "string",
+          "description": "Atomic fact or event summary (relative dates converted to YYYY-MM-DD)."
+        },
         "category": {
           "type": "string",
-          "enum": ["user_profile", "shared_event", "promise", "preference", "emotional_milestone"]
+          "enum": [
+            "user_profile",
+            "shared_event",
+            "promise",
+            "preference",
+            "emotional_milestone"
+          ]
         },
         "source": {
           "type": "string",
-          "enum": ["user_fact", "mutual_promise"],
+          "enum": [
+            "user_fact",
+            "mutual_promise"
+          ],
           "description": "Anti-hallucination guard: only user-stated facts and mutual explicit promises are stored."
         },
         "event_date": {
-          "type": ["string", "null"],
+          "type": [
+            "string",
+            "null"
+          ],
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "description": "Normalized absolute calendar date YYYY-MM-DD when applicable."
         },
@@ -105,52 +210,141 @@
           "default": 1,
           "description": "Incremented when pre-write semantic dedup (cosine >= 0.88) merges a repeat mention."
         },
-        "entities": { "type": "array", "items": { "type": "string" } },
+        "entities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "status": {
           "type": "string",
-          "enum": ["active", "consolidated", "expired", "forgotten", "superseded"],
+          "enum": [
+            "active",
+            "consolidated",
+            "expired",
+            "forgotten",
+            "superseded"
+          ],
           "default": "active"
         },
         "ttl_days": {
-          "type": ["integer", "null"],
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 1,
           "description": "Optional expiration TTL for short-lived episodic events; null means no expiry."
         },
         "consolidated_into_id": {
-          "type": ["string", "null"],
+          "type": [
+            "string",
+            "null"
+          ],
           "description": "Target memory ID when merged during periodic consolidation."
         },
-        "created_at": { "type": "string", "format": "date-time" },
-        "last_accessed_at": { "type": "string", "format": "date-time" }
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "last_accessed_at": {
+          "type": "string",
+          "format": "date-time"
+        }
       }
     },
     "lorebook_entry": {
       "type": "object",
-      "required": ["id", "title", "triggers", "content", "priority"],
+      "required": [
+        "id",
+        "title",
+        "triggers",
+        "content",
+        "priority"
+      ],
       "properties": {
-        "id": { "type": "string" },
-        "title": { "type": "string" },
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
         "triggers": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "minItems": 1,
           "description": "Exact keywords or entity aliases (also loaded into jieba dictionary)."
         },
-        "content": { "type": "string" },
-        "priority": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "content": {
+          "type": "string"
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
         "min_relationship_stage": {
           "type": "string",
-          "enum": ["stranger", "acquaintance", "friend", "close", "intimate"],
+          "enum": [
+            "stranger",
+            "acquaintance",
+            "friend",
+            "close",
+            "intimate"
+          ],
           "default": "stranger",
           "description": "Minimum relationship stage required to unlock this lore entry."
         },
         "required_flags": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "default": [],
           "description": "Story/state custom_flags that must be truthy to unlock this entry."
         },
-        "enabled": { "type": "boolean", "default": true }
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "continuity": {
+          "type": "string",
+          "enum": [
+            "game_main",
+            "manga_gold_rush",
+            "four_koma",
+            "collab",
+            "spinoff"
+          ],
+          "default": "game_main",
+          "description": "Media continuity of this lore entry; non-game_main entries only unlock when query/flags reference that continuity."
+        },
+        "secondary_triggers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Optional secondary keys: when non-empty, at least one must also match (AND ANY)."
+        },
+        "exclude_triggers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "scan_depth": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8,
+          "default": 0
+        },
+        "vectorized": {
+          "type": "boolean",
+          "default": false
+        }
       }
     }
   }

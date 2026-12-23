@@ -177,6 +177,24 @@ def validate_templates_and_characters(
                         f"characters/{entry.name}/voice_model.json",
                         errors,
                     )
+                kv_path = entry / "knowledge_view.json"
+                kv_val = validators.get("knowledge_view.schema.json")
+                if kv_val and kv_path.exists():
+                    _validate_instance(
+                        _load_json(kv_path),
+                        kv_val,
+                        f"characters/{entry.name}/knowledge_view.json",
+                        errors,
+                    )
+                va_path = entry / "voice_anchors.json"
+                va_val = validators.get("voice_anchors.schema.json")
+                if va_val and va_path.exists():
+                    _validate_instance(
+                        _load_json(va_path),
+                        va_val,
+                        f"characters/{entry.name}/voice_anchors.json",
+                        errors,
+                    )
     print(f"[INFO] Checked templates + {char_packs} character pack(s)")
 
 
@@ -418,6 +436,8 @@ def validate_corpora(
                         char_dir / "canon_episodes.json",
                         char_dir / "style_exemplars.json",
                         char_dir / "voice_model.json",
+                        char_dir / "voice_anchors.json",
+                        char_dir / "knowledge_view.json",
                     ):
                         if not p.exists():
                             continue
@@ -436,6 +456,118 @@ def validate_corpora(
                             f"blind story_id(s) {leaked[:5]} referenced outside blind eval!"
                         )
     print(f"[INFO] Checked {checked} offline corpus pack(s) + blind split-leakage guardrail")
+
+
+def _norm_alias(text: str) -> str:
+    return re.sub(r"\s+", "", text).casefold()
+
+
+def validate_world_canon(
+    validators: dict[str, Draft202012Validator],
+    errors: list[str],
+) -> None:
+    """Validate shared world pack, entity disambiguation invariants, and per-character views."""
+    wc_val = validators.get("world_canon.schema.json")
+    wc_path = ROOT / "shared_canon" / "world_canon.json"
+    wc_doc: dict[str, Any] | None = None
+    if wc_val and wc_path.exists():
+        wc_doc = _load_json(wc_path)
+        _validate_instance(wc_doc, wc_val, "shared_canon/world_canon.json", errors)
+    elif not wc_path.exists():
+        errors.append("Missing shared_canon/world_canon.json (shared world canon pack required)")
+
+    entity_ids: set[str] = set()
+    if wc_doc is not None:
+        ents = wc_doc.get("entities", [])
+        facts = wc_doc.get("facts", [])
+        rels = wc_doc.get("relations", [])
+        events = wc_doc.get("events", [])
+        for coll_name, items in (("entities", ents), ("facts", facts), ("relations", rels), ("events", events)):
+            seen_ids: set[str] = set()
+            for item in items:
+                iid = item.get("id", "")
+                if iid in seen_ids:
+                    errors.append(f"world_canon duplicate id in {coll_name}: {iid}")
+                seen_ids.add(iid)
+        entity_ids = {e.get("id", "") for e in ents}
+
+        person_alias_owner: dict[str, str] = {}
+        for ent in ents:
+            eid = ent.get("id", "")
+            etype = ent.get("entity_type", "")
+            for alias in [ent.get("name_zh", ""), ent.get("name_ja", ""), *ent.get("aliases", [])]:
+                na = _norm_alias(str(alias))
+                if len(na) < 2:
+                    errors.append(f"world_canon entity {eid} has <2 char alias/name: {alias!r}")
+                    continue
+                if etype == "person":
+                    prev = person_alias_owner.get(na)
+                    if prev is not None and prev != eid:
+                        errors.append(
+                            f"world_canon person alias collision {alias!r}: {prev} vs {eid}"
+                        )
+                    else:
+                        person_alias_owner[na] = eid
+
+        ent_by_id = {e["id"]: e for e in ents}
+        for fact in facts:
+            sid = fact.get("subject_entity_id", "")
+            if sid not in entity_ids:
+                errors.append(f"world_canon fact {fact.get('id')} unknown subject {sid}")
+            if fact.get("verification_status") == "derived_from_canon" and not fact.get("evidence_quote"):
+                errors.append(f"world_canon fact {fact.get('id')} missing evidence_quote")
+        for rel in rels:
+            for ep_key in ("subject_entity_id", "object_entity_id"):
+                if rel.get(ep_key) not in entity_ids:
+                    errors.append(f"world_canon relation {rel.get('id')} bad {ep_key}")
+        for ev in events:
+            for peid in ev.get("participant_entity_ids", []):
+                if peid not in entity_ids:
+                    errors.append(f"world_canon event {ev.get('id')} bad participant {peid}")
+
+        # Regression invariants from observed pack bugs (offline asset contract only).
+        if "npc_juo_ryusei" in ent_by_id:
+            aliases = {_norm_alias(a) for a in ent_by_id["npc_juo_ryusei"].get("aliases", [])}
+            if _norm_alias("十王邦夫") in aliases:
+                errors.append("world_canon npc_juo_ryusei must NOT alias 十王邦夫")
+        if "npc_juo_kunio" in ent_by_id:
+            aliases = {_norm_alias(a) for a in ent_by_id["npc_juo_kunio"].get("aliases", [])}
+            if _norm_alias("十王社長") in aliases or _norm_alias("十王社长") in aliases:
+                errors.append("world_canon npc_juo_kunio must NOT alias 十王社長")
+        if "term_sho_live" in ent_by_id:
+            if "初" in ent_by_id["term_sho_live"].get("aliases", []):
+                errors.append("world_canon term_sho_live must NOT have bare 1-char alias 初")
+        if "idol_hkne" not in entity_ids:
+            errors.append("world_canon missing 14th playable idol idol_hkne (氷渡香名江)")
+
+    # Per-character knowledge view referential integrity + lorebook 1-char trigger hygiene.
+    for entry in sorted(CHARACTERS_DIR.glob("*/lorebook.json")):
+        lore = _load_json(entry)
+        for lore_entry in lore.get("entries", []):
+            for trig in lore_entry.get("triggers", []):
+                t = trig.strip()
+                if len(t) == 1 and ord(t) > 127:
+                    errors.append(
+                        f"{entry.parent.name}/lorebook.json {lore_entry.get('id')}: "
+                        f"1-char CJK trigger {t!r} forbidden"
+                    )
+    kv_schema = validators.get("knowledge_view.schema.json")
+    if kv_schema:
+        for kv_path in sorted(CHARACTERS_DIR.glob("*/knowledge_view.json")):
+            kv = _load_json(kv_path)
+            label = str(kv_path.relative_to(ROOT))
+            if wc_doc is not None:
+                if kv.get("self_entity_id") and kv.get("self_entity_id") not in entity_ids:
+                    errors.append(f"{label} unknown self_entity_id {kv.get('self_entity_id')}")
+                seen_ev: set[str] = set()
+                for ev in kv.get("entity_views", []):
+                    eid = ev.get("entity_id", "")
+                    if eid not in entity_ids:
+                        errors.append(f"{label} unknown entity_view entity_id {eid}")
+                    if eid in seen_ev:
+                        errors.append(f"{label} duplicate entity_view for {eid}")
+                    seen_ev.add(eid)
+    print("[INFO] Checked shared world canon integrity, disambiguation, and knowledge views")
 
 
 def _norm_compact(text: str) -> str:
@@ -534,6 +666,49 @@ def validate_holdout_leakage(errors: list[str]) -> int:
     return file_count
 
 
+def validate_voice_bench_leakage(errors: list[str]) -> int:
+    """Guard P0 voice_bench prompts against pack voice assets, and enforce blind-split reference rows."""
+    vb_dir = ROOT / "evals" / "datasets" / "voice_bench"
+    if not vb_dir.is_dir():
+        return 0
+    canon_file = vb_dir / "canon_pairs.jsonl"
+    drift_file = vb_dir / "drift_cases.jsonl"
+    if not canon_file.exists() or not drift_file.exists():
+        errors.append("Missing voice_bench datasets (canon_pairs.jsonl / drift_cases.jsonl)")
+        return 0
+
+    canon_rows = [json.loads(line) for line in canon_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+    drift_rows = [json.loads(line) for line in drift_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+    bad_splits = [r.get("id") for r in canon_rows if r.get("split") != "blind"]
+    if bad_splits:
+        errors.append(f"voice_bench canon_pairs must be blind-split only, violations: {bad_splits[:5]}")
+
+    queries: list[tuple[str, str]] = []
+    for r in drift_rows:
+        queries.append((str(r.get("id")), str(r.get("question", ""))))
+    for r in canon_rows:
+        queries.append((str(r.get("id")), str(r.get("prompt", ""))))
+
+    voice_names = ("character_card.json", "voice_anchors.json", "style_exemplars.json", "voice_model.json")
+    asset_texts: list[tuple[str, str]] = []
+    for pack_file in sorted(CHARACTERS_DIR.glob("*/*.json")):
+        if pack_file.name not in voice_names:
+            continue
+        obj = _load_json(pack_file)
+        for s in _iter_strings(obj):
+            asset_texts.append((str(pack_file.relative_to(ROOT)), s))
+        # Blind story_id references inside canon reference rows must never appear in voice assets.
+        canon_sids = {str(r.get("story_id", "")) for r in canon_rows if r.get("story_id")}
+        raw = pack_file.read_text(encoding="utf-8")
+        leaked_ids = sorted(sid for sid in canon_sids if sid and sid in raw)
+        if leaked_ids:
+            errors.append(f"Blind reference story_id(s) leaked into {pack_file.relative_to(ROOT)}: {leaked_ids[:5]}")
+
+    for leak in find_holdout_leaks(queries, asset_texts):
+        errors.append(f"voice_bench prompt leakage into pack voice asset: {leak}")
+    return 2  # number of files checked
+
+
 def main() -> int:
     _configure_utf8_stdio()
     errors: list[str] = []
@@ -543,7 +718,11 @@ def main() -> int:
     validate_configs(errors)
     validate_prompts(errors)
     validate_corpora(validators, errors)
+    validate_world_canon(validators, errors)
     holdout_files = validate_holdout_leakage(errors)
+    vb_checked = validate_voice_bench_leakage(errors)
+    if vb_checked:
+        print(f"[INFO] Checked voice_bench 4-gram anti-leakage across {vb_checked} dataset file(s)")
     print(f"[INFO] Checked holdout 4-gram anti-leakage across {holdout_files} file(s)")
 
     if errors:

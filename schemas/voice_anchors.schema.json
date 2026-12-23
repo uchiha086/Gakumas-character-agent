@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://anime-character-agent.local/schemas/voice_anchors.schema.json",
+  "title": "VoiceAnchorsPack",
+  "description": "P2 full trigger-to-reply dialogue pairs indexed by social act (train-only; never uses blind/dev or holdout prompts).",
+  "type": "object",
+  "required": ["version", "character_id", "split_policy", "pairs"],
+  "properties": {
+    "version": { "type": "string" },
+    "character_id": { "type": "string" },
+    "split_policy": { "type": "string", "enum": ["train_only"] },
+    "pairs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "social_act", "other", "reply"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "social_act": {
+            "type": "string",
+            "enum": [
+              "casual_banter",
+              "praise_fluster",
+              "tired_care",
+              "tech_calm",
+              "banter_tease",
+              "refuse_boundary",
+              "sweet_affection",
+              "daily_food_money"
+            ]
+          },
+          "other": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "reply": { "type": "string", "minLength": 1, "maxLength": 160 },
+          "trigger_keywords": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "story_id": { "type": "string" },
+          "enabled": { "type": "boolean" }
+        }
+      }
+    }
+  }
+}

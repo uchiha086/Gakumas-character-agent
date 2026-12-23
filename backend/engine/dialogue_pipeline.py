@@ -166,6 +166,7 @@ async def run_dialogue_stage(
                 async for chunk in dialogue_runner.stream_dialogue(
                     pipeline=cfg.pipeline, card=card, messages=assembled.messages,
                     disconnected=disconnected, long_form=long_form,
+                    is_group=(group_context is not None and group_context.mode == "group"),
                 ):
                     if is_disconnected is not None and await is_disconnected():
                         aborted = True

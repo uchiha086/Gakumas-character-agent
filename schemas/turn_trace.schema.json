@@ -14,15 +14,37 @@
     "latency_ms"
   ],
   "properties": {
-    "group_context": { "type": ["object", "null"] },
-    "audience_key": { "type": "string" },
-    "audience_cue": { "type": "string" },
-    "director_cue": { "type": "string" },
-    "search_status": { "type": "string" },
-    "search_query_sent": { "type": "string" },
+    "group_context": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "audience_key": {
+      "type": "string"
+    },
+    "audience_cue": {
+      "type": "string"
+    },
+    "director_cue": {
+      "type": "string"
+    },
+    "search_status": {
+      "type": "string"
+    },
+    "search_query_sent": {
+      "type": "string"
+    },
     "search_sources": {
       "type": "array",
-      "items": { "type": "object", "required": ["url", "title", "snippet"] }
+      "items": {
+        "type": "object",
+        "required": [
+          "url",
+          "title",
+          "snippet"
+        ]
+      }
     },
     "trace_id": {
       "type": "string"
@@ -311,6 +333,23 @@
         },
         "style_rewrite_error": {
           "type": "string"
+        },
+        "world_canon_hits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "fact_id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "score": {
+                "type": "number"
+              }
+            }
+          }
         }
       }
     },
@@ -509,14 +548,22 @@
         },
         "ttft_breakdown": {
           "type": "object",
-          "additionalProperties": { "type": "integer" }
+          "additionalProperties": {
+            "type": "integer"
+          }
         },
         "prompt_token_breakdown": {
           "type": "object",
-          "additionalProperties": { "type": "integer" }
+          "additionalProperties": {
+            "type": "integer"
+          }
         },
-        "search_latency_ms": { "type": "integer" },
-        "search_turn_ttft_ms": { "type": "integer" }
+        "search_latency_ms": {
+          "type": "integer"
+        },
+        "search_turn_ttft_ms": {
+          "type": "integer"
+        }
       }
     }
   }

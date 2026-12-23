@@ -1,0 +1,10 @@
+{
+  "version": "1.0.0",
+  "character_id": "fujita_kotone",
+  "counts": {
+    "canon_pairs": 100,
+    "drift_cases": 60,
+    "group_cases": 30
+  },
+  "isolation_rule": "canon_pairs are blind-split ONLY: never put into character packs, few-shot, or SFT data."
+}

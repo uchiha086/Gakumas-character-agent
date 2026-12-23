@@ -14,11 +14,14 @@ from backend.engine.shared.errors import CharacterNotFoundError, ConfigValidatio
 from backend.engine.shared.models import (
     CanonEpisodesPack,
     CharacterCard,
+    CharacterKnowledgeView,
     CharacterState,
     Lorebook,
     RelationshipsPack,
     StyleExemplarsPack,
+    VoiceAnchorsPack,
     VoiceModelPack,
+    WorldCanonPack,
 )
 
 
@@ -70,7 +73,10 @@ class FileSystemAssetProvider:
         self._canon_episodes: dict[str, CanonEpisodesPack] = {}
         self._style_exemplars: dict[str, StyleExemplarsPack] = {}
         self._voice_models: dict[str, VoiceModelPack] = {}
+        self._voice_anchors: dict[str, VoiceAnchorsPack] = {}
         self._initial_states: dict[str, CharacterState] = {}
+        self._knowledge_views: dict[str, CharacterKnowledgeView] = {}
+        self._world_canon: WorldCanonPack = WorldCanonPack()
         self._load_characters()
 
     def _load_config(self) -> RuntimeConfig:
@@ -104,7 +110,9 @@ class FileSystemAssetProvider:
         canon_packs: dict[str, CanonEpisodesPack] = {}
         style_packs: dict[str, StyleExemplarsPack] = {}
         voice_packs: dict[str, VoiceModelPack] = {}
+        anchor_packs: dict[str, VoiceAnchorsPack] = {}
         states: dict[str, CharacterState] = {}
+        views: dict[str, CharacterKnowledgeView] = {}
         if chars_dir.exists():
             for entry in sorted(chars_dir.iterdir()):
                 if not entry.is_dir() or entry.name.startswith("."):
@@ -143,13 +151,31 @@ class FileSystemAssetProvider:
                 canon_packs[card.id] = canon_pack
                 style_packs[card.id] = style_pack
                 voice_packs[card.id] = voice_pack
+                anchor_path = entry / "voice_anchors.json"
+                if anchor_path.exists():
+                    anchor_packs[card.id] = VoiceAnchorsPack.model_validate(_load_json(anchor_path))
+                else:
+                    anchor_packs[card.id] = VoiceAnchorsPack(character_id=card.id)
+                kv_path = entry / "knowledge_view.json"
+                if kv_path.exists():
+                    views[card.id] = CharacterKnowledgeView.model_validate(_load_json(kv_path))
+                else:
+                    views[card.id] = CharacterKnowledgeView(character_id=card.id)
                 states[card.id] = init_state
+        shared_path = self.root / "shared_canon" / "world_canon.json"
+        self._world_canon = (
+            WorldCanonPack.model_validate(_load_json(shared_path))
+            if shared_path.exists()
+            else WorldCanonPack()
+        )
         self._cards = cards
         self._lorebooks = lores
         self._relationships = rels
         self._canon_episodes = canon_packs
         self._style_exemplars = style_packs
         self._voice_models = voice_packs
+        self._voice_anchors = anchor_packs
+        self._knowledge_views = views
         self._initial_states = states
 
     def get_config(self) -> RuntimeConfig:
@@ -193,6 +219,21 @@ class FileSystemAssetProvider:
         if pack is None:
             return VoiceModelPack(character_id=character_id)
         return pack
+
+    def get_voice_anchors(self, character_id: str) -> VoiceAnchorsPack:
+        pack = self._voice_anchors.get(character_id)
+        if pack is None:
+            return VoiceAnchorsPack(character_id=character_id)
+        return pack
+
+    def get_world_canon(self) -> WorldCanonPack:
+        return self._world_canon
+
+    def get_knowledge_view(self, character_id: str) -> CharacterKnowledgeView:
+        view = self._knowledge_views.get(character_id)
+        if view is None:
+            return CharacterKnowledgeView(character_id=character_id)
+        return view
 
     def get_initial_state(self, character_id: str, session_id: str) -> CharacterState:
         template = self._initial_states.get(character_id)

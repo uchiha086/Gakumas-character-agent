@@ -47,7 +47,10 @@ async def test_minimal_three_file_pack_arimura_mao_full_dm_turn(tmp_path: Path) 
 
     pack_dir = REPO_ROOT / "characters" / "arimura_mao"
     present = {p.name for p in pack_dir.glob("*.json")}
-    assert present == {"character_card.json", "initial_state.json", "lorebook.json"}
+    core_minimal = {"character_card.json", "initial_state.json", "lorebook.json"}
+    optional_minimal = {"relationships.json", "knowledge_view.json"}
+    assert core_minimal <= present
+    assert present <= (core_minimal | optional_minimal)
 
     llm = ScriptedLLMClient(responses=[["[expr:smile]麻央在这儿呢，找我有什么事吗？"]])
     app = create_app(db_path=tmp_path / "mao.db", llm_client=llm, warmup_embeddings=False)

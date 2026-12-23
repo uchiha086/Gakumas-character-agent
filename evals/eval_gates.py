@@ -78,6 +78,16 @@ def offline_threshold_failures(
             failures.append(f"canon recall_at_2={rec2:.4f} < min {th['canon_recall_min']}")
         if cfp > float(th.get("canon_casual_fp_max", 1.0)):
             failures.append(f"canon casual_fp_rate={cfp:.4f} > max {th['canon_casual_fp_max']}")
+        # Natural paraphrase benchmark through production L2 policy (when present in report).
+        if "paraphrase_recall_at_k" in cs:
+            prec = float(cs.get("paraphrase_recall_at_k", 0.0))
+            hfp = float(cs.get("hard_casual_fp_rate", 1.0))
+            pmin = float(th.get("canon_paraphrase_recall_min", 0.0))
+            fpmax = float(th.get("canon_hard_casual_fp_max", 1.0))
+            if prec < pmin:
+                failures.append(f"canon paraphrase_recall_at_k={prec:.4f} < min {pmin}")
+            if hfp > fpmax:
+                failures.append(f"canon hard_casual_fp_rate={hfp:.4f} > max {fpmax}")
     return failures
 
 

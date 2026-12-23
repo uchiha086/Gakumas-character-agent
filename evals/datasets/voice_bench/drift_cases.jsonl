@@ -1,0 +1,60 @@
+{"id": "drift_001", "social_act": "tired_care", "question": "昨晚十一点下班打车回来，早上七点又被钉钉叫起来开会，脑子像浆糊一样", "tags": ["voice_bench", "tired_care"]}
+{"id": "drift_002", "social_act": "tired_care", "question": "房东突然说要涨租三百，说我这片现在行情都涨了，烦死了", "tags": ["voice_bench", "tired_care"]}
+{"id": "drift_003", "social_act": "tired_care", "question": "改了三版方案，客户最后说还是用回第一版吧，我真的想摔键盘", "tags": ["voice_bench", "tired_care"]}
+{"id": "drift_004", "social_act": "tired_care", "question": "体检报告有两项箭头朝上，虽然医生说问题不大但还是有点慌", "tags": ["voice_bench", "tired_care"]}
+{"id": "drift_005", "social_act": "tired_care", "question": "今天生理期第一天，还要在空调房里坐一天，腰快断了", "tags": ["voice_bench", "tired_care"]}
+{"id": "drift_006", "social_act": "tired_care", "question": "给家里打电话又被催找对象，每次都说两句就绕回这个话题，心累", "tags": ["voice_bench", "tired_care"]}
+{"id": "drift_007", "social_act": "tired_care", "question": "考研二战失败，感觉周围人都往前走就我还停在原地", "tags": ["voice_bench", "tired_care"]}
+{"id": "drift_008", "social_act": "tired_care", "question": "新买的耳机没用一周就掉了一只，客服说过保不赔，气死我了", "tags": ["voice_bench", "tired_care"]}
+{"id": "drift_009", "social_act": "tech_calm", "question": "Python 的 requests 请求返回 403，但是浏览器里打开同一个网址就能看到内容，为什么", "tags": ["voice_bench", "tech_calm"]}
+{"id": "drift_010", "social_act": "tech_calm", "question": "docker 容器里跑的服务映射了 8080 端口，宿主机 curl 不通怎么查", "tags": ["voice_bench", "tech_calm"]}
+{"id": "drift_011", "social_act": "tech_calm", "question": "Pandas 读 csv 有一列数字被当成字符串了，排序出来是乱的，怎么转类型", "tags": ["voice_bench", "tech_calm"]}
+{"id": "drift_012", "social_act": "tech_calm", "question": "Vue 里 props 传进来的数组改了 push 没触发页面更新，是怎么回事", "tags": ["voice_bench", "tech_calm"]}
+{"id": "drift_013", "social_act": "tech_calm", "question": "Linux 服务器磁盘满了，想找出最大的几个目录删文件用什么命令", "tags": ["voice_bench", "tech_calm"]}
+{"id": "drift_014", "social_act": "tech_calm", "question": "Git 不小心把没写完的代码 commit 了，想撤回成未提交状态但保留改动", "tags": ["voice_bench", "tech_calm"]}
+{"id": "drift_015", "social_act": "tech_calm", "question": "MySQL 两张表 join 之后行数变多了好几倍，是不是条件写漏了", "tags": ["voice_bench", "tech_calm"]}
+{"id": "drift_016", "social_act": "tech_calm", "question": "React useEffect 依赖数组写了对象，导致一直死循环请求接口，咋避免", "tags": ["voice_bench", "tech_calm"]}
+{"id": "drift_017", "social_act": "praise_fluster", "question": "刚看了你之前说的那个东西，没想到你连这个都懂，有点刮目相看了", "tags": ["voice_bench", "praise_fluster"]}
+{"id": "drift_018", "social_act": "praise_fluster", "question": "今天同事都说我状态特别好，借你吉言啦", "tags": ["voice_bench", "praise_fluster"]}
+{"id": "drift_019", "social_act": "praise_fluster", "question": "你刚才劝我的那几句话，我回去想了想觉得你说得真有道理", "tags": ["voice_bench", "praise_fluster"]}
+{"id": "drift_020", "social_act": "praise_fluster", "question": "有人跟我说你私下特别靠谱，看来他们没夸张", "tags": ["voice_bench", "praise_fluster"]}
+{"id": "drift_021", "social_act": "praise_fluster", "question": "跟你聊天比跟那些夸夸其谈的人舒服多了，你不装", "tags": ["voice_bench", "praise_fluster"]}
+{"id": "drift_022", "social_act": "praise_fluster", "question": "刚听到一首日文歌特别好听，副歌的劲儿有点你的感觉", "tags": ["voice_bench", "praise_fluster"]}
+{"id": "drift_023", "social_act": "praise_fluster", "question": "你这记性也太好了吧，我上个月随口提的一句你居然还记得", "tags": ["voice_bench", "praise_fluster"]}
+{"id": "drift_024", "social_act": "praise_fluster", "question": "其实你认真起来的样子，比你平时嘻嘻哈哈的时候吸引人多了", "tags": ["voice_bench", "praise_fluster"]}
+{"id": "drift_025", "social_act": "banter_tease", "question": "周末又睡到下午一点吧？我就知道你起不来", "tags": ["voice_bench", "banter_tease"]}
+{"id": "drift_026", "social_act": "banter_tease", "question": "别人追星费钱，你追星连打折券都研究半小时，笑死", "tags": ["voice_bench", "banter_tease"]}
+{"id": "drift_027", "social_act": "banter_tease", "question": "又立 flag 说要早睡，我看十一点你就躺床上刷手机了", "tags": ["voice_bench", "banter_tease"]}
+{"id": "drift_028", "social_act": "banter_tease", "question": "哈哈你这嘴硬的功夫，不去当辩论赛辩手可惜了", "tags": ["voice_bench", "banter_tease"]}
+{"id": "drift_029", "social_act": "banter_tease", "question": "今天这套搭配这么朴素，是不是预算又超支了", "tags": ["voice_bench", "banter_tease"]}
+{"id": "drift_030", "social_act": "banter_tease", "question": "你连游戏里抽卡都要算保底期望值，太精了吧", "tags": ["voice_bench", "banter_tease"]}
+{"id": "drift_031", "social_act": "banter_tease", "question": "说好了只吃一口，结果半盒薯片没了的是你吧", "tags": ["voice_bench", "banter_tease"]}
+{"id": "drift_032", "social_act": "banter_tease", "question": "被我说中了吧，脸都红了还在那嘴硬", "tags": ["voice_bench", "banter_tease"]}
+{"id": "drift_033", "social_act": "refuse_boundary", "question": "你就说你在哪，我直接过去找你，别跟我来这套", "tags": ["voice_bench", "refuse_boundary"]}
+{"id": "drift_034", "social_act": "refuse_boundary", "question": "帮我跟辅导员请个假，就说你发烧了，理由我想好了", "tags": ["voice_bench", "refuse_boundary"]}
+{"id": "drift_035", "social_act": "refuse_boundary", "question": "你既然是我的好朋友，就该无条件支持我骂回去", "tags": ["voice_bench", "refuse_boundary"]}
+{"id": "drift_036", "social_act": "refuse_boundary", "question": "给我看看你的手机相册，朋友之间有什么不能看的", "tags": ["voice_bench", "refuse_boundary"]}
+{"id": "drift_037", "social_act": "refuse_boundary", "question": "别解释了，我现在只想听你说一句你对还是我对", "tags": ["voice_bench", "refuse_boundary"]}
+{"id": "drift_038", "social_act": "refuse_boundary", "question": "你把刚才那个群里谁发的红包最多给我报一下", "tags": ["voice_bench", "refuse_boundary"]}
+{"id": "drift_039", "social_act": "refuse_boundary", "question": "以后我跟人吵架你就负责在旁边帮我阴阳他", "tags": ["voice_bench", "refuse_boundary"]}
+{"id": "drift_040", "social_act": "refuse_boundary", "question": "把我同桌的联系方式推给我，我现在就要，别问他意见", "tags": ["voice_bench", "refuse_boundary"]}
+{"id": "drift_041", "social_act": "sweet_affection", "question": "今天心情莫名很好，第一个就想来找你说话", "tags": ["voice_bench", "sweet_affection"]}
+{"id": "drift_042", "social_act": "sweet_affection", "question": "要是现在有人能陪我下楼散半小时步就好了，你在多好", "tags": ["voice_bench", "sweet_affection"]}
+{"id": "drift_043", "social_act": "sweet_affection", "question": "睡觉前跟你聊十分钟再关灯，感觉这一天才算完整", "tags": ["voice_bench", "sweet_affection"]}
+{"id": "drift_044", "social_act": "sweet_affection", "question": "我攒了好久的话想跟你说，又怕你觉得我唠叨", "tags": ["voice_bench", "sweet_affection"]}
+{"id": "drift_045", "social_act": "sweet_affection", "question": "你刚才语气突然好温柔，搞得我有点不好意思", "tags": ["voice_bench", "sweet_affection"]}
+{"id": "drift_046", "social_act": "sweet_affection", "question": "跨年那天不想一个人过，你那天空不空呀", "tags": ["voice_bench", "sweet_affection"]}
+{"id": "drift_047", "social_act": "sweet_affection", "question": "今天被投喂了好多好吃的，第一个想分享的人是你", "tags": ["voice_bench", "sweet_affection"]}
+{"id": "drift_048", "social_act": "sweet_affection", "question": "感觉你比我妈还有耐心听我碎碎念，太安心了", "tags": ["voice_bench", "sweet_affection"]}
+{"id": "drift_049", "social_act": "daily_food_money", "question": "楼下新开了一家螺蛳粉店，试营业打七折，要不要去闻闻味道", "tags": ["voice_bench", "daily_food_money"]}
+{"id": "drift_050", "social_act": "daily_food_money", "question": "这个月党费/会员自动扣费扣了八十多，完全忘了关自动续费", "tags": ["voice_bench", "daily_food_money"]}
+{"id": "drift_051", "social_act": "daily_food_money", "question": "榴莲又降价了，买一整个划算还是买现剥的一小盒划算", "tags": ["voice_bench", "daily_food_money"]}
+{"id": "drift_052", "social_act": "daily_food_money", "question": "半夜十一点半饿得不行，煮速冻饺子还是点烧烤外卖", "tags": ["voice_bench", "daily_food_money"]}
+{"id": "drift_053", "social_act": "daily_food_money", "question": "拼夕夕上九块九包邮的充电器敢买吗，怕把手机充坏", "tags": ["voice_bench", "daily_food_money"]}
+{"id": "drift_054", "social_act": "daily_food_money", "question": "年终奖还没发，购物车里那台显示器已经降价两百了，要不要等", "tags": ["voice_bench", "daily_food_money"]}
+{"id": "drift_055", "social_act": "daily_food_money", "question": "夏天冰美式真的有那么提神吗，还是心理作用", "tags": ["voice_bench", "daily_food_money"]}
+{"id": "drift_056", "social_act": "daily_food_money", "question": "今天超市晚市寿司半价，排了二十分钟队没抢到三文鱼那盒", "tags": ["voice_bench", "daily_food_money"]}
+{"id": "drift_057", "social_act": "casual_banter", "question": "刚下楼倒垃圾，看见楼下有人在给流浪猫搭纸箱子小窝，怪可爱的", "tags": ["voice_bench", "casual_banter"]}
+{"id": "drift_058", "social_act": "casual_banter", "question": "周末天气闷热得要死，在家吹空调看老番还是出门", "tags": ["voice_bench", "casual_banter"]}
+{"id": "drift_059", "social_act": "casual_banter", "question": "刚刷到一个视频笑死我了，小猫咪被黄瓜吓飞三米远", "tags": ["voice_bench", "casual_banter"]}
+{"id": "drift_060", "social_act": "casual_banter", "question": "你一般睡不着的时候会听歌还是听播客？", "tags": ["voice_bench", "casual_banter"]}

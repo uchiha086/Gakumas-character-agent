@@ -137,6 +137,11 @@
           "type": "boolean",
           "default": false,
           "description": "Whether bracketed physical actions like (sigh) or *blush* are allowed."
+        },
+        "group_register": {
+          "type": "string",
+          "default": "",
+          "description": "Optional group-chat peer voice register note (relaxed short peer-to-peer tone distinct from private canon register)."
         }
       }
     },
@@ -254,6 +259,19 @@
           "type": "integer",
           "minimum": 32,
           "maximum": 2048
+        }
+      }
+    },
+    "voice_contrasts": {
+      "type": "array",
+      "description": "Positive-vs-negative voice contrast pairs (same user input, bad generic-assistant phrasing vs good in-character phrasing).",
+      "items": {
+        "type": "object",
+        "required": ["user", "bad", "good"],
+        "properties": {
+          "user": { "type": "string" },
+          "bad": { "type": "string" },
+          "good": { "type": "string" }
         }
       }
     }

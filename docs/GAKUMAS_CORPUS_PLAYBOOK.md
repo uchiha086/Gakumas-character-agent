@@ -35,7 +35,7 @@
 | **DreamGallery/Campus-Story** | https://github.com/DreamGallery/Campus-Story | `CSV/` 下含 `cidol` / `csprt` / `dear` / `event` / `live` / `other` / `pevent` / `pgrowth` / `pstory` / `unit` 共 4,098 话（另有对应 Aegisub `.ass` 字幕）。README 另附卡面 ID 对照索引（`vertesan/gakumasu-diff` 的 `SupportCard.yaml` 与 `IdolCard.yaml`）以及 B 站剧情翻译频道 `https://space.bilibili.com/2546078`（后者仅作中文实体参考，不作原作红线来源）。 | CSV 列：`id,name,text,trans`（取 `text`） |
 | **imas-tools/gakuen-adapted-stories** | https://github.com/imas-tools/gakuen-adapted-stories | `data/adv/` 下含更细粒度目录分类：`gasha`、`pstep`、`pweek`、`presult`、`produce`、`startup`、`tutorial`、`cidol-*`、`csprt-*`、`dear`、`event`、`live`、`pevent`、`pgrowth`、`pstory`、`unit`。共 4,098 个 CSV，与 `Campus-Story` 按内容哈希合并去重。 | CSV 列：`id,name,text,trans`（取 `text`） |
 
-#### 初星学园 13 位偶像代码对照表
+#### 初星学园 14 位育成偶像代码对照表（截至 2.5 周年，含氷渡香名江）
 
 | 代码 | 日文名 | 中文常用名 | 官方页 slug（示例） |
 | :--- | :--- | :--- | :--- |
@@ -52,8 +52,15 @@
 | `shro` | 篠澤広 | 筱泽广 | `hiro` |
 | `ssmk` | 紫雲清夏 | 紫云清夏 | `sumika` |
 | `ttmr` | 月村手毬 | 月村手毬 | `temari` |
+| `hkne` | 氷渡香名江 | 冰渡香名江 | `kanae` |
 
 常见 NPC / 系统代码：`nasr`（根緒亜紗里）、`jkno`（十王邦夫）、`trvo` / `trda` / `trvi`（各科训练师）、`krnh`、`andk`、`sson`、`sgka`、`ktko`、`cmmn`。
+非育成/教职工官方页：学园长十王邦夫 `https://gakuen.idolmaster-official.jp/idol/kunio/`、根緒亜紗里 `https://gakuen.idolmaster-official.jp/idol/asari/`、放送部等团体 `/chara/<slug>/`（如 `/chara/housoubu/`）。**极月学园 4 人**（賀陽燐羽、藍井撫子、白草四音、白草月花）与 **100Pro 社长十王龍正（台词标签 `十王社長`）** 目前无独立 `/idol/` 页，须以 N.I.A / 个人剧情原文为准（严禁把 `十王社長` 挂到 `十王邦夫` 名下）。
+
+#### 官网学校设定一手页（除 `/idol/` 外必须采集）
+
+- `/introduction/`（学園長挨拶）、`/system/`（プロデューサー科介绍与课程カリキュラム）、`/media/`（学園案内・公式出版物索引）、`/road-to-a-plus/`（在校生向プロデュース建议）、`/asari/`（教えて！あさり先生 特別授業）。
+- 本机直连 `gakuen.idolmaster-official.jp` 若出现 TLS 握手失败，可用公开阅读代理 `https://r.jina.ai/https://gakuen.idolmaster-official.jp/<path>` 抓取，并配合 `httpx.Client(trust_env=False)` 避开环境变量 `NO_PROXY` 中 `[::1]` 导致的端口解析异常。统一入口：`python scripts/fetch_official_pages.py`（缓存至 gitignored 的 `data/raw_sources/official_web/` 并写 provenance）。
 
 ### Tier 1B：主界面语音与资源清单工具（实测核验边界）
 
@@ -77,6 +84,30 @@
 | `https://seesaawiki.jp/gakumas/` | 档案表、亲爱度解锁条件、通知语音列表、公式四格索引、卡面列表 | 严禁把玩家评价/推测写入 `canon/` |
 | `https://zh.moegirl.org.cn/` | 中文常用译名、班级/升学、Unit 成员名称核对 | 仅作中文实体与交叉核验 |
 | `https://atwiki.jp/`、`https://wikiwiki.jp/` | 活动时间线、漫画卷数与卡面列表交叉核验 | 与 Tier 1 冲突时以 Tier 1 为准 |
+
+### 2.5 共享世界知识包与角色知情视图（跨角色设定层）
+
+剧情话数 RAG 解决“我经历过哪一话”，但**世界观规则、其他角色档案、组织关系**不能靠“某角色恰好开口了某话”来兜底。因此运行时新增一份跨角色共享的只读世界包和每角色的认知视图：
+
+- `shared_canon/world_canon.json`（契约 `schemas/world_canon.schema.json`）：
+  - `entities`：全局实体注册表（人物/学校/组织/组合/赛事术语/媒体分线）。`id` 固定唯一，`aliases` **严禁单字**（禁 `"初"`、`"燕"`），同一人物的中文译名/日文/常见异体（如 `根緒亜紗里`/`根绪亚纱里`/`根绪亚里纱`）归并到同一实体。
+  - `facts`：原子事实。`fact_layer` 分 `world_rule`（公开制度规则）、`entity_bio`（设定/履历）、`profile_stat`（身高体重三围等官方档案数值）、`private_event`（私下事件）。每条必须有 `source_refs` 与 `verification_status`（`verified` 官方一手 / `derived_from_canon` 原剧本行号证据），禁止把 `secondary_wiki` 未经原文核验的猜测直接塞进共享包。
+  - `relations`：带方向、带 `time_scope` 和 `continuity` 的关系边（家族世代、班级/社团归属、前组合成员等；身份随篇章变化时写明 `time_scope`，不要把 N.I.A 后转学/编入身份倒灌到初星篇）。
+  - `events`：全局事件卡（不再以“目标角色是否开口”为入库门槛）。含 `speaker_names`、`participant_entity_ids`、`publicly_announced` 与 `split`。
+- `characters/<id>/knowledge_view.json`（可选增强文件，契约 `schemas/knowledge_view.schema.json`；minimal 3 文件底线不变）：
+  - `self_entity_id` 指向本人在实体表中的 `id`（引擎靠 `character_id` 或此字段定位自我，不写死角色 ID）。
+  - `experienced_story_ids` 按**精确说话人标签**（拆分多人 `・＆&、,/／` 后精确相等，严禁子串）预计算。
+  - `entity_views` 记录她对每个实体的 `familiarity`（`self/close/familiar/public_only/heard_only/unfamiliar`）、`relation_summary` 与 `allow_profile_stat`。例如琴音对氷渡香名江为 `heard_only` 且 `allow_profile_stat: false`：能自然回应“千奈身边那位女仆”，但不报三围、不编私下交情。
+- **媒体连续性隔离**：`continuity` 枚举为 `game_main`（默认）、`manga_gold_rush`、`four_koma`、`collab`、`spinoff`。非 `game_main` 事实和 `lorebook` 条目只有在用户 query 明确提到对应媒体/人物（如 `GOLD RUSH`、`犬束`）或 custom flag 点亮时才检索，且注入时标注“非游戏本篇”，避免把漫画制作人犬束静紅的路线串成游戏制作人路线。
+- **构建命令与本地高价值语料目录**：
+
+  ```powershell
+  python scripts/fetch_official_pages.py        # 抓取官网 /idol/ /system/ /introduction/ 等一手页（带缓存）
+  python scripts/build_shared_canon.py          # 挖掘本地 CSV + 蒸馏事实/事件 + 生成 knowledge_view（可断点续传）
+  python scripts/build_shared_canon.py --offline # 仅用 data/shared_canon_cache/ 离线重建，结果可复现
+  ```
+
+  本地剧本优先挖掘顺序：① `pstory` 下 **`world-explanation*.csv`**（亚纱里老师直接讲「初」定期公演的中间/最终试验、N.I.A 多校合办、H.I.F 新规则/課題曲/自由曲/`プリマステラ`）；② 主线 `unit/01-01`~`01-04` 全 66 话（即使目标角色未开口也进全局事件库，角色知情由 `experienced_story_ids` 过滤）；③ `tutorial`、`produce` 与含 `cmmn` 的公共课程脚本（严格剔除纯 UI/卡组选项行）；④ N.I.A / 极月学园关键词（`極月学園`、`賀陽`、`藍井`、`白草`、`SyngUp`、`100プロ`、`961プロ`）命中的高信号剧情；⑤ 全体 14 位育成偶像各自的 `cidol`/`dear` 本篇，而非只收目标角色提及片段。
 
 ---
 

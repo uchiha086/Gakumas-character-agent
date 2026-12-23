@@ -9,6 +9,16 @@ from pydantic import BaseModel, Field
 
 RelationshipStage = Literal["stranger", "acquaintance", "friend", "close", "intimate"]
 ExecutionPath = Literal["fast_path", "deep_inline", "deep_tool"]
+Continuity = Literal[
+    "game_main", "manga_gold_rush", "four_koma", "collab", "spinoff"
+]
+WorldEntityType = Literal[
+    "person", "organization", "school", "place", "unit", "term", "event", "media", "work"
+]
+WorldFactLayer = Literal["world_rule", "entity_bio", "profile_stat", "private_event"]
+KnowledgeFamiliarity = Literal[
+    "self", "close", "familiar", "public_only", "heard_only", "unfamiliar"
+]
 STAGE_ORDER: tuple[RelationshipStage, ...] = (
     "stranger",
     "acquaintance",
@@ -38,6 +48,7 @@ class SpeechStyle(BaseModel):
     stage_address_forms: dict[str, str] = Field(default_factory=dict)
     response_length_guideline: str
     use_action_narration: bool = False
+    group_register: str = ""
 
 
 class FewShotExample(BaseModel):
@@ -52,6 +63,12 @@ class CharacterTaboos(BaseModel):
     ooc_behaviors: list[str]
     deflection_style: str
     post_gate_whitelist: list[str] = Field(default_factory=list)
+
+
+class VoiceContrast(BaseModel):
+    user: str
+    bad: str
+    good: str
 
 
 class SamplingOverrides(BaseModel):
@@ -77,6 +94,24 @@ class CharacterCard(BaseModel):
     fallback_lines: list[str]
     moderation_fallback_lines: list[str] = Field(default_factory=list)
     sampling_overrides: SamplingOverrides | None = None
+    voice_contrasts: list[VoiceContrast] = Field(default_factory=list)
+
+
+class VoiceAnchor(BaseModel):
+    id: str
+    social_act: str
+    other: str
+    reply: str
+    trigger_keywords: list[str] = Field(default_factory=list)
+    story_id: str = ""
+    enabled: bool = True
+
+
+class VoiceAnchorsPack(BaseModel):
+    version: str = "1.0.0"
+    character_id: str = ""
+    split_policy: Literal["train_only"] = "train_only"
+    pairs: list[VoiceAnchor] = Field(default_factory=list)
 
 
 class LorebookEntry(BaseModel):
@@ -88,6 +123,11 @@ class LorebookEntry(BaseModel):
     min_relationship_stage: RelationshipStage = "stranger"
     required_flags: list[str] = Field(default_factory=list)
     enabled: bool = True
+    continuity: Continuity = "game_main"
+    secondary_triggers: list[str] = Field(default_factory=list)
+    exclude_triggers: list[str] = Field(default_factory=list)
+    scan_depth: int = Field(default=0, ge=0, le=8)
+    vectorized: bool = False
 
 
 class Lorebook(BaseModel):
@@ -143,6 +183,9 @@ class CanonEpisode(BaseModel):
     priority: int = 50
     split: Literal["train", "dev", "blind"] = "train"
     enabled: bool = True
+    arc_path: str = ""
+    episode_kind: Literal["episode", "macro"] = "episode"
+    recall_hint: str = ""
 
 
 class CanonEpisodesPack(BaseModel):
@@ -159,6 +202,112 @@ class CanonHitTrace(BaseModel):
     raw_cosine: float
     lexical_rank: int | None = None
     score: float
+
+
+class WorldEntity(BaseModel):
+    id: str
+    entity_type: WorldEntityType
+    name_ja: str
+    name_zh: str
+    aliases: list[str] = Field(default_factory=list)
+    character_id: str = ""
+    code: str = ""
+    speaker_names: list[str] = Field(default_factory=list)
+    profile_url: str = ""
+    summary_zh: str = ""
+
+
+class WorldFact(BaseModel):
+    id: str
+    subject_entity_id: str
+    predicate: str
+    fact_text: str
+    fact_layer: WorldFactLayer
+    keywords: list[str] = Field(default_factory=list)
+    continuity: Continuity = "game_main"
+    time_scope: str = ""
+    evidence_quote: str = ""
+    source_refs: list[str] = Field(default_factory=list)
+    verification_status: Literal["verified", "derived_from_canon"] = "verified"
+    priority: int = 50
+    enabled: bool = True
+
+
+class EntityRelation(BaseModel):
+    id: str
+    subject_entity_id: str
+    predicate: str
+    object_entity_id: str
+    fact_text: str
+    continuity: Continuity = "game_main"
+    time_scope: str = ""
+    source_refs: list[str] = Field(default_factory=list)
+    priority: int = 50
+    enabled: bool = True
+
+
+class WorldCanonEvent(BaseModel):
+    id: str
+    story_id: str
+    title: str
+    story_category: str
+    arc: str = ""
+    summary: str
+    speaker_names: list[str] = Field(default_factory=list)
+    participant_entity_ids: list[str] = Field(default_factory=list)
+    keywords: list[str] = Field(default_factory=list)
+    continuity: Continuity = "game_main"
+    publicly_announced: bool = False
+    split: Literal["train", "dev", "blind"] = "train"
+    priority: int = 50
+    enabled: bool = True
+
+
+class WorldCanonPack(BaseModel):
+    version: str = "1.0.0"
+    split_policy: Literal["train_only", "train_dev", "all"] = "all"
+    default_continuity: Continuity = "game_main"
+    entities: list[WorldEntity] = Field(default_factory=list)
+    facts: list[WorldFact] = Field(default_factory=list)
+    relations: list[EntityRelation] = Field(default_factory=list)
+    events: list[WorldCanonEvent] = Field(default_factory=list)
+
+
+class EntityKnowledgeView(BaseModel):
+    entity_id: str
+    familiarity: KnowledgeFamiliarity = "public_only"
+    relation_summary: str = ""
+    allow_profile_stat: bool = True
+
+
+class CharacterKnowledgeView(BaseModel):
+    version: str = "1.0.0"
+    character_id: str = ""
+    self_entity_id: str = ""
+    split_policy: Literal["train_only", "train_dev", "all"] = "train_only"
+    experienced_story_ids: list[str] = Field(default_factory=list)
+    public_known_story_ids: list[str] = Field(default_factory=list)
+    entity_views: list[EntityKnowledgeView] = Field(default_factory=list)
+
+
+class WorldFactTrace(BaseModel):
+    fact_id: str
+    title: str = ""
+    score: float = 0.0
+
+
+class WorldCanonSelection(BaseModel):
+    facts: list[WorldFact] = Field(default_factory=list)
+    relations: list[EntityRelation] = Field(default_factory=list)
+    events: list[WorldCanonEvent] = Field(default_factory=list)
+    context_entities: list[WorldEntity] = Field(default_factory=list)
+    fact_labels: dict[str, str] = Field(default_factory=dict)
+    event_labels: dict[str, str] = Field(default_factory=dict)
+    entity_labels: dict[str, str] = Field(default_factory=dict)
+    traces: list[WorldFactTrace] = Field(default_factory=list)
+
+    def is_empty(self) -> bool:
+        return not (self.facts or self.relations or self.events or self.context_entities)
 
 
 class StyleExemplar(BaseModel):
@@ -267,6 +416,7 @@ class GroupMessageItem(BaseModel):
     timestamp: str = ""
     reply_to_speaker: str = ""
     is_bot: bool = False
+    message_id: str = ""
 
 
 class GroupContext(BaseModel):
@@ -278,6 +428,11 @@ class GroupContext(BaseModel):
     mentioned_bot: bool = False
     force_reply: bool = False
     recent_messages: list[GroupMessageItem] = Field(default_factory=list)
+    trigger_message_id: str = ""
+    reply_to_message_id: str = ""
+    reply_to_is_bot: bool = False
+    reply_to_excerpt: str = ""
+    chat_mode: Literal["", "quiet", "normal", "active"] = ""
 
     @property
     def memory_owner(self) -> str:
@@ -293,6 +448,8 @@ class WillingnessDecision(BaseModel):
     should_reply: bool
     score: float
     reason: str
+    addressee_speaker: str = ""
+    reply_message_id: str = ""
 
 
 class OutputBubble(BaseModel):
@@ -435,6 +592,7 @@ class RagRetrievalMetrics(BaseModel):
     episodic_hits: list[RagHitTrace] = Field(default_factory=list)
     dropped_below_threshold: int = 0
     canon_story_hits: list[CanonHitTrace] = Field(default_factory=list)
+    world_canon_hits: list[WorldFactTrace] = Field(default_factory=list)
     style_exemplar_hits: list[StyleHitTrace] = Field(default_factory=list)
     voice_policy_id: str = ""
     style_rewritten: bool = False
