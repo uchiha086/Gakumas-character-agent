@@ -32,6 +32,9 @@
     "search_status": {
       "type": "string"
     },
+    "search_mode": {
+      "type": "string"
+    },
     "search_query_sent": {
       "type": "string"
     },

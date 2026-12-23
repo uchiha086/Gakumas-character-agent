@@ -470,6 +470,16 @@ class WebSearchConfig(BaseModel):
     max_results: int = Field(default=3, ge=1, le=5)
     max_query_chars: int = Field(default=120, ge=1)
     max_snippet_chars: int = Field(default=240, ge=32, le=500)
+    # Knowledge-gap research pre-pass (server-side deepseek_web_search; off by default for legacy callers)
+    auto_knowledge_lookup: bool = False
+    research_model: str = "deepseek-flash"
+    research_timeout_seconds: float = Field(default=14.0, gt=1, le=60)
+    research_max_tokens: int = Field(default=650, ge=100, le=4000)
+    research_brief_max_chars: int = Field(default=420, ge=80, le=1200)
+    research_context_max_chars: int = Field(default=240, ge=40, le=1000)
+    research_cache_ttl_seconds: float = Field(default=600.0, ge=0, le=86400)
+    kb_min_shared_bigrams: int = Field(default=2, ge=1, le=6)
+    knowledge_research_preserve_voice_rewrite: bool = True
 
 
 class PipelineConfig(BaseModel):
@@ -537,7 +547,9 @@ class GatesConfig(BaseModel):
     shared_event: str = r"^(?:群公告|全群共享|群共享事件)[:：]"
     web_search_trigger: str = r"联网查|搜一下|最新消息"
     web_search_exclude: str = r"不要联网|别搜"
-    web_search_sensitive: str = r"\d{11}|@|://"
+    web_search_sensitive: str = r"\d{11}|://"
+    web_question_intent: str = r"是什么|是啥|这啥|是谁|叫什么|什么意思|为什么|为啥|多少|几号|哪天|什么时候|在哪|哪个|哪些|区别|真的假的|价格|发售|上映|攻略"
+    web_personal_skip: str = r"你想我|爱我|喜欢我|亲我|抱我|陪我|我难过|我累了|我饿了|早安|晚安"
     memory_question: str = r"[？?]|还记得"
     relationship_origin_question: str = (
         r"怎么认识|咋认识|如何认识|怎么熟|熟不熟|关系怎么样|关系好不好|怎么相处|初次见面|第一次见|印象怎么样|是什么关系|同班|同事|一起共事"

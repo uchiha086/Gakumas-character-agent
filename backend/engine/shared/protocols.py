@@ -19,6 +19,7 @@ from backend.engine.shared.models import (
     MemorySnippet,
     Milestone,
     RelationshipsPack,
+    ResearchBrief,
     SearchHit,
     SessionSummary,
     StyleExemplar,
@@ -91,6 +92,12 @@ class TokenizerProtocol(Protocol):
 
 class WebSearchProtocol(Protocol):
     async def search(self, query: str, *, limit: int) -> list[SearchHit]: ...
+
+
+class ExternalResearchProtocol(Protocol):
+    """Server-side web research (distinct from deep_tool function calling)."""
+
+    async def research_text(self, question: str, *, context: str = "") -> ResearchBrief: ...
 
 
 class MemoryStoreProtocol(Protocol):
