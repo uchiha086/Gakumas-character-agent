@@ -344,6 +344,19 @@
         "vectorized": {
           "type": "boolean",
           "default": false
+        },
+        "story_refs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Explicit canon story_id or episode id anchors recalled together when this lore entry fires."
+        },
+        "self_profile_only": {
+          "type": "boolean",
+          "default": false,
+          "description": "If true, skip this body/attribute profile entry when query names another person as possessive owner."
         }
       }
     }

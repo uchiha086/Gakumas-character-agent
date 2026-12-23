@@ -601,7 +601,8 @@
       "min_relationship_stage": "stranger",
       "required_flags": [],
       "enabled": true,
-      "vectorized": false
+      "vectorized": false,
+      "self_profile_only": true
     },
     {
       "id": "lore_specialty_remember_faces",
@@ -708,6 +709,9 @@
         "引退",
         "恋爱",
         "恋人"
+      ],
+      "story_refs": [
+        "adv_dear_fktn_037"
       ]
     },
     {

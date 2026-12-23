@@ -1084,6 +1084,22 @@
       "speaker_names": [],
       "profile_url": "https://gakuen.idolmaster-official.jp/hatsuboshi-commu/",
       "summary_zh": "官方影像作品《Story of Re;IRIS》（初星コミュ/hatsuboshi-commu特别网站），2026年1月起在日本流媒体平台配信。"
+    },
+    {
+      "id": "term_producer",
+      "entity_type": "term",
+      "name_ja": "プロデューサー",
+      "name_zh": "制作人",
+      "aliases": [
+        "Producer",
+        "プロデューサー",
+        "制作人"
+      ],
+      "character_id": "",
+      "code": "",
+      "speaker_names": [],
+      "profile_url": "https://gakuen.idolmaster-official.jp/system/",
+      "summary_zh": "负责培养、支援偶像的制作人；粉丝讨论中常用首字母简称 P 指代。"
     }
   ],
   "facts": [
@@ -16843,6 +16859,28 @@
       ],
       "verification_status": "verified",
       "priority": 80,
+      "enabled": true
+    },
+    {
+      "id": "f_term_producer_p_alias",
+      "subject_entity_id": "term_producer",
+      "predicate": "definition",
+      "fact_text": "在偶像与粉丝语境中，“P”是 Producer（制作人）的常用英文首字母简称，指培养、支援偶像的制作人；大家聊“P”的八卦时通常是在聊制作人这个话题。",
+      "fact_layer": "world_rule",
+      "keywords": [
+        "制作人",
+        "Producer",
+        "粉丝称呼",
+        "制作人简称"
+      ],
+      "continuity": "game_main",
+      "time_scope": "通用",
+      "evidence_quote": "",
+      "source_refs": [
+        "https://gakuen.idolmaster-official.jp/system/"
+      ],
+      "verification_status": "verified",
+      "priority": 90,
       "enabled": true
     }
   ],

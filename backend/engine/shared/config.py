@@ -227,6 +227,8 @@ class CanonStoryRagConfig(BaseModel):
     summary_overlap_min_ratio: float = Field(default=0.26, ge=0.0, le=1.0)
     summary_overlap_min_cosine: float = Field(default=0.42, ge=0.0, le=1.0)
     summary_overlap_score_weight: float = Field(default=0.22, ge=0.0, le=1.0)
+    lore_story_link_enabled: bool = True
+    lore_story_link_max: int = Field(default=2, ge=0, le=6)
 
 
 class WorldCanonRagConfig(BaseModel):
@@ -237,6 +239,7 @@ class WorldCanonRagConfig(BaseModel):
     max_context_entities: int = Field(default=4, ge=0, le=10)
     max_total_chars: int = Field(default=1800, ge=200, le=6000)
     respect_continuity: bool = True
+    abbr_entity_map: dict[str, str] = Field(default_factory=dict)
     wh_question_pattern: str = (
         r"是什么|什么是|为什么|谁|哪位|哪个|哪班|几年级|什么关系|区别|规则|制度|多少|多高|多重|"
         r"生日|血型|身高|体重|三围|出身|兴趣|爱好|特技|特长|声优|CV|介绍|知道吗|认识|了解|熟吗|在哪|属于"

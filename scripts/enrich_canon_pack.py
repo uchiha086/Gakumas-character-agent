@@ -371,6 +371,8 @@ def enrich_lorebook(
             target["triggers"] = list(dict.fromkeys([*new_triggers, *target["triggers"]]))[:20]
             target["priority"] = max(int(target.get("priority", 50)), prio)
             target["vectorized"] = False
+            if row.get("id") == "id_basic_stats":
+                target["self_profile_only"] = True
         else:
             entry: dict[str, Any] = {
                 "id": fact_id,

@@ -235,6 +235,8 @@ context_budget:
     summary_overlap_min_ratio: 0.26       # 净化疑问虚词后的摘要二元词组重合率准入线
     summary_overlap_min_cosine: 0.42      # 词面重合救援所需的最低语义余弦底座
     summary_overlap_score_weight: 0.22    # 摘要内容词重合度在综合排序分中的权重
+    lore_story_link_enabled: true         # lorebook 命中梗时确定性联动其出处原作剧情集数（仍受 stage/flag/enabled 门约束）
+    lore_story_link_max: 2                # 每轮最多前置锚定的 lore 联动剧情集数，避免挤爆原作剧情块
     macro_query_bonus: 0.05
     rrf_k: 60
     respect_stage_gates: true
@@ -258,6 +260,7 @@ context_budget:
     max_context_entities: 4              # 本轮提及人物的角色视角定位卡上限
     max_total_chars: 1800                # 世界设定块整体字符预算硬顶
     respect_continuity: true             # 非 game_main 连续性默认隔离（query/flags 显式指向才解锁）
+    abbr_entity_map: {"P": "term_producer"}  # 粉丝单字母缩写→世界观概念实体（词边界匹配，不写进实体 aliases 以守 >=2 字规则）
     wh_question_pattern: '是什么|什么是|为什么|谁|哪位|哪个|哪班|几年级|什么关系|区别|规则|制度|多少|多高|多重|生日|血型|身高|体重|三围|出身|兴趣|爱好|特技|特长|声优|CV|介绍|知道吗|认识|了解|熟吗|在哪|属于'
   style_exemplar_rag:
     enabled: false                      # G1 人类盲评裁决 LOCK_SINGLE_STAGE (A0)：默认关闭（可手动开启做实验）
