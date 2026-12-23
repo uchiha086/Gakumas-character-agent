@@ -31,8 +31,23 @@ class DialogueRunner:
         self._llm = llm_client
 
     def build_sampling_params(
-        self, *, pipeline: PipelineConfig, card: CharacterCard, long_form: bool = False
+        self,
+        *,
+        pipeline: PipelineConfig,
+        card: CharacterCard,
+        long_form: bool = False,
+        is_group: bool = False,
     ) -> dict[str, Any]:
+        group_short = is_group and not long_form
+        if group_short:
+            gs = pipeline.group_chat.sampling
+            return {
+                "temperature": gs.temperature,
+                "top_p": gs.top_p,
+                "frequency_penalty": gs.frequency_penalty,
+                "presence_penalty": gs.presence_penalty,
+                "max_tokens": gs.max_tokens,
+            }
         base = (
             pipeline.sampling.dialogue_generator_long
             if long_form
@@ -67,8 +82,11 @@ class DialogueRunner:
         messages: list[dict[str, str]],
         disconnected: asyncio.Event | None = None,
         long_form: bool = False,
+        is_group: bool = False,
     ) -> AsyncIterator[LlmChunk]:
-        sampling = self.build_sampling_params(pipeline=pipeline, card=card, long_form=long_form)
+        sampling = self.build_sampling_params(
+            pipeline=pipeline, card=card, long_form=long_form, is_group=is_group
+        )
         model = pipeline.models.dialogue_generator
         timeout = pipeline.llm_provider.request_timeout_seconds
         stream = self._llm.stream_chat(

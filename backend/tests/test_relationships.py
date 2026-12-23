@@ -251,7 +251,7 @@ def test_prefix_cache_invariance_with_relationship_card() -> None:
     assert p_plain.system_prompt_hash == p_rel.system_prompt_hash
     assert "[人物关系硬事实与边界" in p_rel.ephemeral_tail
     assert "主角不是学生会成员" in p_rel.ephemeral_tail
-    assert "否定边界" in p_plain.messages[0]["content"]
+    assert "人物关系边界" in p_plain.messages[0]["content"]
 
 
 def test_group_social_posture_and_fuzzy_block_preserve_prefix_cache() -> None:
@@ -355,7 +355,7 @@ def test_signature_phrase_triggers_and_zero_casual_fp() -> None:
         next_turn_anchor="",
     )
     assert "★本轮命中对方招牌台词/梗「奇遇ですね」" in assembled.ephemeral_tail
-    assert "上语法课" in assembled.messages[0]["content"]
+    assert "外语课" in assembled.messages[0]["content"]
 
 
 def test_ascii_word_boundary_aliases_and_peeled_tonkatsu() -> None:

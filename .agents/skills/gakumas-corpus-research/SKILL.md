@@ -28,7 +28,7 @@ description: >-
 - **Asset Manifest Tool Caveat**:
   - `https://github.com/AllenHeartcore/GkmasObjectManager` exports asset manifests only (`objectName,md5,name,size,state`). `home_cmmn` / `sud_vo_system_<code>` reference `.awb` audio bundles, NOT subtitle tables. Never probe live game APIs or bypass auth; source home/system lines from `startup/tutorial/gasha/pweek/live` CSVs + SeesaaWiki notification voice tables.
 - **Official Web Sources (Tier 1)**:
-  - Character bio: `https://gakuen.idolmaster-official.jp/idol/<english_name>`
+  - Character bio: `https://gakuen.idolmaster-official.jp/idol/<english_name>`（14 位育成偶像 + `/idol/kunio/` 学园长 + `/idol/asari/` 亜紗里老师 + `/chara/` 团体页；学校页 `/introduction/` `/system/` `/media/` `/road-to-a-plus/` `/asari/`）
   - Official 4-koma: `https://gakuen.idolmaster-official.jp/media/comics`
   - Official manga (`GOLD RUSH`): `https://idolmaster-official.jp/` (cross-checked via `dengekionline.com`, `k-manga.jp`, `cmoa.jp`)
   - Music/lyrics/credits: `https://www.uta-net.com/`, `https://game8.jp/`, `https://hitkyoku.com/`
@@ -36,9 +36,9 @@ description: >-
 - **Cross-Check Wikis (Tier 2 — never promote fan theory to canon)**:
   - `https://seesaawiki.jp/gakumas/`, `https://zh.moegirl.org.cn/`, `https://atwiki.jp/`, `https://wikiwiki.jp/`
 
-## 13 Character Codes
+## 14 Playable Character Codes (incl. 2.5th anniv `hkne`)
 
-`amao` 有村麻央 | `atbm` 雨夜燕 | `fktn` 藤田ことね | `hmsz` 秦谷美鈴 | `hrnm` 姫崎莉波 | `hski` 花海咲季 | `hume` 花海佑芽 | `jsna` 十王星南 | `kcna` 倉本千奈 | `kllj` 葛城リーリヤ | `shro` 篠澤広 | `ssmk` 紫雲清夏 | `ttmr` 月村手毬
+`amao` 有村麻央 | `atbm` 雨夜燕 | `fktn` 藤田ことね | `hmsz` 秦谷美鈴 | `hrnm` 姫崎莉波 | `hski` 花海咲季 | `hume` 花海佑芽 | `jsna` 十王星南 | `kcna` 倉本千奈 | `kllj` 葛城リーリヤ | `shro` 篠澤広 | `ssmk` 紫雲清夏 | `ttmr` 月村手毬 | `hkne` 氷渡香名江
 
 ## 6-Step Execution Checklist
 
@@ -69,6 +69,12 @@ description: >-
    ```powershell
    python scripts/distill_canon_episodes.py --character-id <id> --corpus-dir corpus/<id> --mode episodes --splits train,dev,blind --concurrency 8
    ```
+
+## Shared World Pack & Epistemic Boundary (v3.1)
+
+- Cross-character world rules, entity bios and 1-hop relations live in `shared_canon/world_canon.json` (`WorldCanonPack`); each character's familiarity / personally-experienced story IDs live in `characters/<id>/knowledge_view.json`.
+- Rebuild offline/online via `python scripts/fetch_official_pages.py` and `python scripts/build_shared_canon.py` (`--offline` reuses cache). Mine `pstory` `world-explanation*.csv`, all 66 `unit` main episodes, `tutorial`/`produce` diegetic lessons, and Gokugetsu/N.I.A scripts — not only stories where the target character speaks.
+- Never merge `十王社長` (十王龍正, 100Pro CEO) with 学园长 `十王邦夫`. Never use 1-char aliases/triggers (`初`). Keep `manga_gold_rush` / `four_koma` continuity out of `game_main` experience unless explicitly queried and labelled.
 
 ## Top Pitfalls to Avoid
 

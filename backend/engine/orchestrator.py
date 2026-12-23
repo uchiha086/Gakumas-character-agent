@@ -18,20 +18,34 @@ from backend.engine.layer1_perception.lane_router import LaneRouter
 from backend.engine.layer1_perception.pre_gate import PreGate
 from backend.engine.layer1_perception.reply_willingness import ReplyWillingnessGate
 from backend.engine.layer1_perception.time_delta import TimeDeltaHook
-from backend.engine.layer2_context_rag.canon_retriever import CanonStoryRetriever
+from backend.engine.layer2_context_rag.canon_retriever import (
+    CanonStoryRetriever,
+    build_guided_selection_messages,
+    parse_guided_selection,
+    should_retrieve_canon,
+)
 from backend.engine.layer2_context_rag.context_orchestrator import (
     AssembledPrompt,
     ContextOrchestrator,
 )
 from backend.engine.layer2_context_rag.episodic_retriever import HybridEpisodicRetriever
-from backend.engine.layer2_context_rag.lorebook import LorebookRetriever
+from backend.engine.layer2_context_rag.lorebook import (
+    LorebookRetriever,
+    compute_lore_vector_scores,
+)
 from backend.engine.layer2_context_rag.relationship_retriever import (
     RelationshipRetriever,
     filter_canon_hits_for_relationship_query,
 )
 from backend.engine.layer2_context_rag.style_retriever import StyleExemplarRetriever
+from backend.engine.layer2_context_rag.voice_anchor_selector import select_voice_anchors
 from backend.engine.layer2_context_rag.voice_guidance import VoiceGuidanceEngine
-from backend.engine.layer2_context_rag.web_retriever import build_search_query, lookup_public
+from backend.engine.layer2_context_rag.web_retriever import (
+    build_search_query,
+    lookup_public,
+    search_observation_line,
+)
+from backend.engine.layer2_context_rag.world_canon_retriever import WorldCanonRetriever
 from backend.engine.layer3_agent_loop.dialogue_runner import DialogueRunner
 from backend.engine.layer4_post_gate.bubble_splitter import BubbleStream
 from backend.engine.layer4_post_gate.post_turn_analyzer import PostTurnAnalyzer
@@ -49,6 +63,7 @@ from backend.engine.shared.models import (
     GroupContext,
     GroupMessageItem,
     LatencyMetrics,
+    LorebookEntry,
     MemorySnippet,
     Milestone,
     PostGateMetrics,
@@ -60,7 +75,9 @@ from backend.engine.shared.models import (
     StyleHitTrace,
     TurnTrace,
     UserProfileSlot,
+    VoiceAnchor,
     VoiceGuidancePlan,
+    WorldCanonSelection,
     utc_now,
 )
 from backend.engine.shared.protocols import (
@@ -205,6 +222,10 @@ class TurnOrchestrator:
         self._willingness = ReplyWillingnessGate(cfg.pipeline.group_chat)
         self._router = LaneRouter(cfg)
         self._lorebook = LorebookRetriever(cfg.pipeline.context_budget.lorebook)
+        self._lore_vec_cache: dict[str, dict[str, list[float]]] = {}
+        self._world_canon_retriever = WorldCanonRetriever(
+            cfg.pipeline.context_budget.world_canon_rag
+        )
         self._relationships = RelationshipRetriever(cfg.pipeline.context_budget.relationships)
         self._canon_retriever: CanonStoryRetriever | None = (
             CanonStoryRetriever(
@@ -283,6 +304,7 @@ class TurnOrchestrator:
         self._willingness.update_config(cfg.pipeline.group_chat)
         self._router.update_config(cfg)
         self._lorebook.update_config(cfg.pipeline.context_budget.lorebook)
+        self._world_canon_retriever.update_config(cfg.pipeline.context_budget.world_canon_rag)
         self._relationships.update_config(cfg.pipeline.context_budget.relationships)
         if self._canon_retriever is not None:
             self._canon_retriever.update_config(cfg.pipeline.context_budget.canon_story_rag)
@@ -514,17 +536,20 @@ class TurnOrchestrator:
             # Group history comes from DB public messages (never client deque or eviction window).
             assemble_history_from = 0
         history = await self._store.get_messages(session_id, from_turn=assemble_history_from)
+        speaker_familiarity_note = ""
         if not is_group:
             history = [m for m in history if m.speaker_id == owner]
         elif group_context is not None:
-            db_recent = await self._store.get_recent_messages(session_id, limit=20)
-            traces_recent = await self._store.get_traces(session_id, limit=40)
+            group_cfg = cfg.pipeline.group_chat
+            win_limit = max(20, group_cfg.native_history_max_messages)
+            db_recent = await self._store.get_recent_messages(session_id, limit=win_limit)
+            traces_recent = await self._store.get_traces(session_id, limit=max(40, win_limit * 2))
             name_by_turn = {
                 int(tr.turn_index): (tr.group_context.speaker_name if tr.group_context else "")
                 for tr in traces_recent
             }
             gm_items = []
-            for m in db_recent[-20:]:
+            for m in db_recent[-win_limit:]:
                 if m.role == "assistant":
                     gm_items.append(GroupMessageItem(
                         speaker_id="bot", speaker_name=card.name, content=m.content,
@@ -539,6 +564,18 @@ class TurnOrchestrator:
                         timestamp=m.created_at.isoformat(),
                     ))
             group_context = group_context.model_copy(update={"recent_messages": gm_items})
+            # Per-speaker familiarity in THIS room (computed from public turn count of this speaker only).
+            prior_speaker_turns = sum(
+                1 for m in history if m.role == "user" and m.speaker_id == owner
+            )
+            if prior_speaker_turns == 0:
+                speaker_familiarity_note = "这是你第一次在这群里跟她搭话"
+            elif prior_speaker_turns <= 5:
+                speaker_familiarity_note = "你们刚认识不久，还不太熟"
+            elif prior_speaker_turns <= 20:
+                speaker_familiarity_note = "你们平时在群里偶尔会聊上几句"
+            else:
+                speaker_familiarity_note = "你们在群里挺聊得来的，算熟人了"
         if phatic:
             route.need_episodic_rag = False
         if route.execution_path == "deep_tool" and not isinstance(self._llm, ToolPlannerProtocol):
@@ -578,11 +615,6 @@ class TurnOrchestrator:
         # Layer 2: Lorebook + 3-tier memory + Prefix-Cache context assembly
         t_l2 = time.perf_counter()
         same_query = query == pre_res.sanitized_input
-        lore_hits = []
-        if route.need_lorebook:
-            lore_hits = quick_lore if same_query and quick_lore is not None else self._lorebook.retrieve(
-                lorebook=lorebook, state=working_state, query=query)
-        lore_titles = [e.title for e in lore_hits]
         rel_hits: list[RelationshipEntry] = []
         fuzzy_rel_hits: list[RelationshipEntry] = []
         if not pre_res.deflect_in_character and route.intent != "meta_attack":
@@ -596,20 +628,13 @@ class TurnOrchestrator:
                           if m.pinned][:cfg.pipeline.context_budget.milestones.max_pinned]
 
         episodic_hits: list[MemorySnippet] = []
-        rag_metrics = RagRetrievalMetrics(
-            lorebook_hits=lore_titles,
-            relationship_hits=[r.target_name for r in (*rel_hits, *fuzzy_rel_hits)],
-            embedding_top1_cosine=round(top1_cosine or 0.0, 4),
-        )
         canon_cfg = cfg.pipeline.context_budget.canon_story_rag
-        canon_intent_hit = bool(re.search(canon_cfg.canon_query_intent, query))
-        want_canon = (
-            self._canon_retriever is not None
-            and canon_cfg.enabled
-            and not pre_res.deflect_in_character
-            and route.intent != "meta_attack"
-            and not phatic
-            and (bool(lore_hits or rel_hits or fuzzy_rel_hits) or canon_intent_hit)
+        want_canon = should_retrieve_canon(
+            config=canon_cfg,
+            has_retriever=self._canon_retriever is not None,
+            deflect_in_character=pre_res.deflect_in_character,
+            is_meta_attack=(route.intent == "meta_attack"),
+            phatic=phatic,
         )
         want_style = (
             self._style_retriever is not None
@@ -625,15 +650,60 @@ class TurnOrchestrator:
             and not pre_res.deflect_in_character
             and route.intent != "meta_attack"
         )
+        lore_cfg = cfg.pipeline.context_budget.lorebook
+        vec_lore_entries = [e for e in lorebook.entries if e.enabled and e.vectorized]
+        want_lore_vec = bool(route.need_lorebook and self._embed is not None and vec_lore_entries)
         embed_ms = 0
         if (
             query_vector is None
             and self._embed is not None
-            and (route.need_episodic_rag or want_canon or want_style or want_voice)
+            and (route.need_episodic_rag or want_canon or want_style or want_voice or want_lore_vec)
         ):
             t_embed = time.perf_counter()
             query_vector = await self._embed.embed_query(query)
             embed_ms = int((time.perf_counter() - t_embed) * 1000)
+
+        # Lorebook literal/secondary/scan-depth + optional vectorized activation (pack-only content).
+        lore_vec_scores: dict[str, float] = {}
+        if want_lore_vec and self._embed is not None:
+            cache_key = card.id + ":" + str(
+                hash(tuple((e.id, e.title, e.content) for e in vec_lore_entries))
+            )
+            entry_vectors = self._lore_vec_cache.get(cache_key)
+            if entry_vectors is None:
+                texts = [f"{e.title}。{e.content}" for e in vec_lore_entries]
+                vecs = await self._embed.embed_documents(texts)
+                entry_vectors = {e.id: v for e, v in zip(vec_lore_entries, vecs, strict=True)}
+                self._lore_vec_cache = {cache_key: entry_vectors}
+            lore_vec_scores = compute_lore_vector_scores(
+                query_vector=query_vector, entry_vectors=entry_vectors
+            )
+        lore_hits: list[LorebookEntry] = []
+        lore_depth = max(0, int(getattr(lore_cfg, "context_scan_depth", 0)))
+        lore_ctx_texts = (
+            [m.content for m in history if m.role == "user"][-lore_depth:]
+            if lore_depth > 0
+            else None
+        )
+        if route.need_lorebook:
+            lore_hits = (
+                quick_lore
+                if same_query and quick_lore is not None and not lore_vec_scores and not lore_ctx_texts
+                else self._lorebook.retrieve(
+                    lorebook=lorebook,
+                    state=working_state,
+                    query=query,
+                    context_texts=lore_ctx_texts,
+                    vector_scores=lore_vec_scores,
+                )
+            )
+        lore_titles = [e.title for e in lore_hits]
+        rag_metrics = RagRetrievalMetrics(
+            lorebook_hits=lore_titles,
+            relationship_hits=[r.target_name for r in (*rel_hits, *fuzzy_rel_hits)],
+            embedding_top1_cosine=round(top1_cosine or 0.0, 4),
+        )
+        canon_trait_hint = ""
 
         # Run independent Layer 2 retrievers concurrently once query_vector is ready
         async def _run_episodic() -> tuple[list[MemorySnippet], RagRetrievalMetrics | None]:
@@ -652,20 +722,66 @@ class TurnOrchestrator:
             return [], None
 
         async def _run_canon() -> tuple[list[CanonEpisode], list[CanonHitTrace]]:
+            nonlocal canon_trait_hint
             if not (want_canon and self._canon_retriever is not None):
                 return [], []
-            chits, ctraces = await self._canon_retriever.retrieve_with_metrics(
+            chits, ctraces, gs_pool_pairs = await self._canon_retriever.retrieve_with_pool(
                 character_id=card.id,
                 state=working_state,
                 query=query,
                 precomputed_query_vector=query_vector,
             )
-            if (rel_hits or fuzzy_rel_hits) and re.search(cfg.gates.relationship_origin_question, query):
+            rel_origin_q = bool(
+                (rel_hits or fuzzy_rel_hits)
+                and re.search(cfg.gates.relationship_origin_question, query)
+            )
+            if rel_origin_q and chits:
                 chits = filter_canon_hits_for_relationship_query(
                     chits, [*rel_hits, *fuzzy_rel_hits]
                 )
                 kept_ids = {ep.id for ep in chits}
                 ctraces = [tr for tr in ctraces if tr.episode_id in kept_ids]
+
+            if canon_cfg.guided_selection_enabled and gs_pool_pairs:
+                pool_eps = [ep for ep, _ in gs_pool_pairs]
+                cos_map = {ep.id: rc for ep, rc in gs_pool_pairs}
+                try:
+                    raw = await self._llm.complete_json(
+                        messages=build_guided_selection_messages(
+                            query=query, pool=pool_eps,
+                            max_picked=canon_cfg.guided_selection_max_picked,
+                        ),
+                        model=(cfg.pipeline.models.canon_selector
+                               or cfg.pipeline.models.planner_and_tools),
+                        temperature=0.1,
+                        max_tokens=160,
+                        timeout_seconds=canon_cfg.guided_selection_timeout_seconds,
+                    )
+                    gs_picked, hint = parse_guided_selection(
+                        raw=raw, pool=pool_eps,
+                        max_picked=canon_cfg.guided_selection_max_picked,
+                    )
+                    if gs_picked is not None:
+                        if rel_origin_q and gs_picked:
+                            gs_picked = filter_canon_hits_for_relationship_query(
+                                gs_picked, [*rel_hits, *fuzzy_rel_hits]
+                            )
+                        chits = gs_picked
+                        ctraces = [
+                            CanonHitTrace(
+                                episode_id=ep.id,
+                                story_id=ep.story_id,
+                                title=ep.title,
+                                raw_cosine=round(cos_map.get(ep.id, 0.0), 4),
+                                lexical_rank=None,
+                                score=round(cos_map.get(ep.id, 0.0), 4),
+                            )
+                            for ep in chits
+                        ]
+                        canon_trait_hint = hint
+                except Exception:
+                    # Guided selection is strictly best-effort: fall back to local retrieval.
+                    pass
             return chits, ctraces
 
         async def _run_style() -> tuple[list[StyleExemplar], list[StyleHitTrace]]:
@@ -719,6 +835,17 @@ class TurnOrchestrator:
             hybrid_metrics.relationship_hits = rag_metrics.relationship_hits
             rag_metrics = hybrid_metrics
         rag_metrics.canon_story_hits = canon_hit_traces
+        if pre_res.deflect_in_character or route.intent == "meta_attack":
+            world_selection = WorldCanonSelection()
+        else:
+            world_selection = self._world_canon_retriever.retrieve(
+                pack=self._assets.get_world_canon(),
+                view=self._assets.get_knowledge_view(state.character_id),
+                state=working_state,
+                query=pre_res.sanitized_input,
+                character_id=state.character_id,
+            )
+        rag_metrics.world_canon_hits = world_selection.traces
         rag_metrics.style_exemplar_hits = style_hit_traces
         if voice_plan is not None:
             rag_metrics.voice_policy_id = voice_plan.policy.id
@@ -753,8 +880,10 @@ class TurnOrchestrator:
             td_text += " | 已取得联网参考。先核对下方日期与主题，直接回答有依据的部分，不假称无法上网。"
             observations.extend(f"[联网资料 {i}] {hit.title}：{hit.snippet}"
                                 for i, hit in enumerate(search_sources, 1))
-        elif search_status != "not_requested":
-            observations.append("当前无法核实实时信息；缺少城市或关键词就先询问，不编造结果。")
+        else:
+            obs_line = search_observation_line(search_status)
+            if obs_line:
+                observations.append(obs_line)
         vg_cfg = cfg.pipeline.context_budget.voice_guidance
         rewrite_enabled = (self._style_rewrite_override if self._style_rewrite_override is not None
                            else vg_cfg.style_rewrite_enabled)
@@ -772,6 +901,23 @@ class TurnOrchestrator:
         )
 
         assemble_history = [] if is_group else history
+        native_group_history = bool(is_group and cfg.pipeline.group_chat.native_history_enabled)
+        picked_anchors: list[VoiceAnchor] = []
+        anchor_cfg = cfg.pipeline.context_budget.voice_anchor_rag
+        if anchor_cfg.enabled and not pre_res.deflect_in_character and route.intent != "meta_attack":
+            _, picked_anchors = select_voice_anchors(
+                pack=self._assets.get_voice_anchors(card.id),
+                query=pre_res.sanitized_input,
+                turn_count=working_state.turn_count,
+                cfg=anchor_cfg,
+            )
+        if is_group:
+            nick_slot = next(
+                (s for s in profile_slots if s.key in ("user.preferred_name", "user.nickname") and s.value.strip()),
+                None,
+            )
+            if nick_slot is not None:
+                speaker_familiarity_note += f"，对方平时喜欢被叫「{nick_slot.value.strip()}」"
 
         def assemble(feedback: str = "") -> AssembledPrompt:
             return self._context.assemble(
@@ -788,6 +934,13 @@ class TurnOrchestrator:
                 next_turn_anchor=active_anchor, profile_slots=profile_slots, milestones=milestones,
                 retry_feedback=feedback, observations=observations, now=current_time,
                 opener_avoid=opener_avoid, opener_streak=opener_streak,
+                voice_anchor_pairs=picked_anchors,
+                native_group_history=native_group_history,
+                speaker_familiarity_note=speaker_familiarity_note,
+                group_register_note=card.speech_style.group_register if is_group else "",
+                group_history_max_messages=cfg.pipeline.group_chat.native_history_max_messages,
+                canon_trait_hint=canon_trait_hint,
+                world_canon=world_selection,
             )
 
         assembled = assemble()
@@ -901,7 +1054,7 @@ class TurnOrchestrator:
 
         total_ms = int((time.perf_counter() - t_start) * 1000)
         sampling = self._dialogue.build_sampling_params(
-            pipeline=cfg.pipeline, card=card, long_form=long_form
+            pipeline=cfg.pipeline, card=card, long_form=long_form, is_group=is_group
         )
         model = cfg.pipeline.models.dialogue_generator
         trace = TurnTrace(

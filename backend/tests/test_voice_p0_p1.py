@@ -121,10 +121,10 @@ def test_assemble_renders_opener_cues_even_without_voice_plan() -> None:
         deflect_in_character=False, next_turn_anchor="", voice_plan=None,
         opener_avoid=["嗯", "诶"], opener_streak="真是",
     ).ephemeral_tail
-    assert "口癖频率纠偏" in tail and "开场变化" in tail
+    assert "开头偏多" in tail and "换个开场" in tail
     assert "嗯" in tail and "诶" in tail and "真是" in tail
-    assert tail.index("口癖频率纠偏") > tail.index("</trusted_canon_context>")
-    assert tail.index("开场变化") > tail.index("</trusted_canon_context>")
+    assert tail.index("开头偏多") > tail.index("</trusted_canon_context>")
+    assert tail.index("换个开场") > tail.index("</trusted_canon_context>")
 
 
 def _orchestrator_ctx(assets: Any) -> ContextOrchestrator:
@@ -140,7 +140,18 @@ def test_single_stage_voice_section_and_opener_boundary() -> None:
     assets = FileSystemAssetProvider(REPO_ROOT)
     card = assets.get_character_card("fujita_kotone")
     state = assets.get_initial_state(card.id, "s_tail")
-    ctx = _orchestrator_ctx(assets)
+    cfg = assets.get_config()
+    ctx = ContextOrchestrator(
+        budget_config=cfg.pipeline.context_budget.model_copy(
+            update={
+                "voice_guidance": cfg.pipeline.context_budget.voice_guidance.model_copy(
+                    update={"render_fingerprint": True}
+                )
+            }
+        ),
+        dialogue_template=assets.get_prompt_template("dialogue_generator"),
+        eviction_template=assets.get_prompt_template("block_eviction_summarizer"),
+    )
     td = TimeDeltaInfo(elapsed_seconds=0, gap_bucket="continuous", local_time_of_day="afternoon")
     plan = VoiceGuidancePlan(
         policy=VoicePolicy(id="p1", label="日常", target_chars_range=[10, 30]),
@@ -162,9 +173,9 @@ def test_single_stage_voice_section_and_opener_boundary() -> None:
     tail = p_voice.ephemeral_tail
     assert "16" in tail and "短促嘴硬" in tail
     assert "还、还好啦，你才是吧" in tail
-    assert "口癖频率纠偏" in tail and "诶" in tail
+    assert "开头偏多" in tail and "诶" in tail
     trusted_end = tail.index("</trusted_canon_context>")
-    assert tail.index("口癖频率纠偏") > trusted_end  # history-derived data outside canon trust block
+    assert tail.index("开头偏多") > trusted_end  # history-derived data outside canon trust block
 
 
 def test_select_opener_cues_calibrates_to_canon() -> None:

@@ -42,8 +42,8 @@ sampling:
   dialogue_generator:
     temperature: 1.2                 # Phase 0A Spike 验证：1.0/1.2/1.3 均 6/6 干净，1.2 活人感与稳定性最优
     top_p: 0.9
-    frequency_penalty: 0.25
-    presence_penalty: 0.20
+    frequency_penalty: 0.15          # P2：降低重复惩罚避免模型刻意避开自身惯用句式导致措辞生硬
+    presence_penalty: 0.10           # P2：降低主题漂移惩罚，减少强行换生僻词
     max_tokens: 320                  # 日常闲聊物理防止长篇大论说教
   dialogue_generator_long:           # 用户明确要求写代码/详细展开时切换的采样档（配合 post_gate.max_output_chars_long）
     temperature: 1.1
@@ -70,6 +70,7 @@ models:
   dialogue_generator: "deepseek-chat"
   critic_gate: "deepseek-chat"
   post_turn_analyzer: "deepseek-chat"      # 统一异步后处理（记忆 + 状态 + OOC 复盘）
+  canon_selector: "deepseek-chat"          # canon_story_rag.guided_selection_enabled=true 时的精排模型
   offline_eval_judge: ""                   # 不硬编码默认裁判：须用 --judge-model / EVAL_JUDGE_MODEL 显式指定（建议跨家族），或 --no-judge
 
 # 本地 Embedding 方案（补齐 DeepSeek 无官方 Embeddings API 的缺口）
@@ -137,6 +138,7 @@ context_budget:
     - "tool_observation"
     - "episodic_memory"
     - "canon_story"
+    - "world_canon"
     - "style_exemplar"
     - "lorebook_low_priority"
     - "group_message"
@@ -147,11 +149,15 @@ context_budget:
   evict_batch_turns: 8                   # 触发时一次批量压入滚动摘要的轮数
   memory_scope_default: "session"        # session | character_global
   lorebook:
-    max_entries: 3
+    max_entries: 5
     case_sensitive: false
     respect_stage_gates: true
     knowledge_stage_gate_enabled: false   # R3-1: 公开知识不按好感阶段锁
     respect_flag_gates: true              # 私密 flag 门始终保留
+    respect_continuity: true              # 非 game_main 媒体分线条目需 query/flag 明确指向该分线才触发
+    min_trigger_chars: 2                  # 过滤单字高噪音触发词（如“初”）
+    context_scan_depth: 0                 # 默认只匹配本轮 query，防跨话题旧触发词残留；条目可用 scan_depth 单独开启
+    vector_min_cosine: 0.54               # vectorized=true 条目的语义激活下限
   relationships:
     enabled: true
     max_entries: 3
@@ -219,14 +225,40 @@ context_budget:
       importance: 0.20
   canon_story_rag:
     enabled: true
-    top_k: 2
-    min_semantic_similarity: 0.60        # 角色只读原作剧情记忆：纯余弦准入防闲聊误注入（P4实测闲聊最高0.5561）
-    lexical_min_cosine_floor: 0.53       # jieba 词法命中时放宽的语义下限（P4实测词法闲聊最高0.5190）
+    top_k: 3
+    min_semantic_similarity: 0.56         # 基础纯向量准入线（不再要求前置关键词门放行）
+    intent_semantic_floor: 0.50           # 命中显式原作意图或角色经历问句时的向量准入线
+    lexical_min_cosine_floor: 0.52        # 完整关键词/实体短语命中且词法检索上榜时的下限
+    keyword_min_cosine_floor: 0.47        # >=3 字强特征词命中 + 问题/词法佐证时的最低余弦
+    lexical_min_rank: 12
+    candidate_pool_size: 32               # 候选池扩到 32 防目标在 top20 之外被截掉
+    summary_overlap_min_ratio: 0.26       # 净化疑问虚词后的摘要二元词组重合率准入线
+    summary_overlap_min_cosine: 0.42      # 词面重合救援所需的最低语义余弦底座
+    summary_overlap_score_weight: 0.22    # 摘要内容词重合度在综合排序分中的权重
+    macro_query_bonus: 0.05
     rrf_k: 60
     respect_stage_gates: true
     knowledge_stage_gate_enabled: false
     respect_flag_gates: true
-    canon_query_intent: '剧情|那集|这一集|活动|台词|新曲|单曲|卡面|漫画|官方|原作|演唱会|演出|solo'
+    canon_query_intent: '剧情|那集|这一集|活动|台词|新曲|单曲|卡面|卡牌|SSR|sr|漫画|官方|原作|演唱会|演出|solo|主线|外传|章节|第.{1,4}话|第.{1,4}章|声优|STEP|step'
+    character_question_intent: '(?:你|她).{0,18}(?:为什么|是不是|有没有|吗|什么|怎么|第一次|小时候|以前|生日|血型|身高|喜欢|讨厌|擅长|不擅长)|(?:第一次|初次|初遇).{0,10}(?:见面|搭话|相遇|遇到|上台|演出|登台)'
+    # 可选在线 Guided Selection + Attribute Extraction 精排（Amadeus GS/AE 精简版，默认关闭零额外调用）
+    guided_selection_enabled: false
+    guided_selection_pool_size: 8
+    guided_selection_max_picked: 3
+    guided_selection_pool_min_cosine: 0.42
+    guided_selection_timeout_seconds: 4.0
+    meta_profile_intent: '声优|身高|体重|三围|血型|星座|罗马音|(?:生日|年龄).{0,3}(?:几|多少|哪天|哪一天|多大)'
+    plot_word_intent: '剧情|初遇|第一次|演出|舞台|比赛|公演|故事|经历|相处|发生什么|怎么认识|训练|练习'
+  world_canon_rag:                       # 共享世界设定/实体档案/关系边 RAG（与角色知情视图配合）
+    enabled: true
+    max_facts: 5                         # 单次最多注入原子事实条数（防 lorebook 3~5 槽挤占）
+    max_relations: 4                     # 1 跳实体关系边上限
+    max_events: 2                        # 共享事件卡上限（仅本人亲历/公开事件/明确剧情考据）
+    max_context_entities: 4              # 本轮提及人物的角色视角定位卡上限
+    max_total_chars: 1800                # 世界设定块整体字符预算硬顶
+    respect_continuity: true             # 非 game_main 连续性默认隔离（query/flags 显式指向才解锁）
+    wh_question_pattern: '是什么|什么是|为什么|谁|哪位|哪个|哪班|几年级|什么关系|区别|规则|制度|多少|多高|多重|生日|血型|身高|体重|三围|出身|兴趣|爱好|特技|特长|声优|CV|介绍|知道吗|认识|了解|熟吗|在哪|属于'
   style_exemplar_rag:
     enabled: false                      # G1 人类盲评裁决 LOCK_SINGLE_STAGE (A0)：默认关闭（可手动开启做实验）
     top_k: 2
@@ -251,6 +283,7 @@ context_budget:
   voice_guidance:
     enabled: false                      # G1 人类盲评裁决 LOCK_SINGLE_STAGE (A0)：默认关闭（A2/B1 实验仍可覆盖开启）
     style_rewrite_enabled: false         # V3 同集 A/B：默认单阶段，保留可选的双阶段语气改写
+    render_fingerprint: false            # 不向模型暴露 p25/中位数字符统计
     min_semantic_similarity: 0.42
     lexical_min_cosine_floor: 0.34
     rrf_k: 60
@@ -263,11 +296,26 @@ context_budget:
     opener_min_count: 2                # 最少出现次数，单次开头绝不进硬回避
     opener_excess_factor: 2.5          # 会话占比 ≥ 原作占比 * factor 且满足 margin 才算超额 AI 口癖
     opener_excess_margin: 0.12
+  # P2：按社交动作桶检索完整「触发→回应」对话对（区别于 G1 已关闭的 60 字碎片 BGE 检索）
+  voice_anchor_rag:
+    enabled: true                      # 社交动作条件完整对话对锚点；与 A0 纯静态基线做 A/B 时用 false 关闭
+    top_k: 2                           # 每次注入 2 个完整对话对（other + 完整 reply，不截断 60 字）
+    contrast_limit: 6                  # 静态系统提示中「坏 AI 腔 vs 角色腔」同题对照组数上限
+    tech_query_regex: '(?:代码|报错|bug|Bug|BUG|python|Python|java|Java|函数|接口|编译|调试|脚本|程序|编程|SQL|sql|算法|怎么实现|写一个|命令行|终端|数组|变量|正则|报错信息|依赖|安装包)'
+    social_act_keywords:
+      praise_fluster: [可爱, 厉害, 真棒, 好看, 耀眼, 好听, 靠谱, 能干, 夸, 宝藏, 崇拜]
+      sweet_affection: [想你, 喜欢你, 爱你, 陪我, 抱抱, 约会, 宝贝, 撒娇, 亲一下, 想我]
+      tired_care: [加班, 熬夜, 睡不着, 失眠, 辛苦, 崩溃, 心累, 难受, 不想上班, 撑不住, 好累, 疲惫, 难过, 委屈, 焦虑, 压力大, 被老板骂]
+      banter_tease: [哈哈哈, 笑死, 笨蛋, 傻子, 太菜, 气死, 逗你, 吹牛, 摸鱼, 摆烂, 鸽了, 懒死, 嫌弃, 嘚瑟, 幼稚]
+      refuse_boundary: [别管我, 你懂什么, 关你什么事, 认错人, 你认错, 别说教, 不想听道理, 替我答, 逼我, 随你便]
+      daily_food_money: [吃什么, 外卖, 奶茶, 火锅, 烧烤, 甜品, 咖啡, 拉面, 宵夜, 夜宵, 贵, 便宜, 划算, 打折, 工资, 报销, 省钱, 兼职, 钱包, 吃饭]
 
 # P4.5: 多人群聊回复意愿门控与防刷屏冷却（仅 mode="group" 生效）
 group_chat:
   enabled: true
+  mode: "normal"                       # P1 三档发言模式：quiet（仅@/引用bot/叫名字）| normal | active（活跃接梗）
   reply_threshold: 0.55
+  active_reply_threshold: 0.40          # active 档有机发言阈值
   mention_score: 1.0
   direct_reply_score: 0.90
   topic_relevance_weight: 0.45
@@ -276,6 +324,14 @@ group_chat:
   cooldown_consecutive_bot_turns: 3
   cooldown_penalty: 0.40
   max_recent_group_messages: 12
+  native_history_enabled: true          # P1：原生 user/assistant 多轮群聊历史替代尾部日志列表（A/B 可关）
+  native_history_max_messages: 24       # P1：原生 user/assistant 多轮群聊历史窗口
+  sampling:                             # P1：群闲聊独立短句采样（long_form 详细展开请求仍走长采样档）
+    temperature: 1.05
+    top_p: 0.9
+    frequency_penalty: 0.1
+    presence_penalty: 0.05
+    max_tokens: 160
 
 # P4.5: 拆条气泡与拟人打字延迟（输出层切分，不破坏流式门禁与单轮落库）
 output_bubbles:

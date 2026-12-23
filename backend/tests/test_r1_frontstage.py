@@ -271,15 +271,18 @@ async def test_single_embed_per_turn_and_canon_intent_gating() -> None:
         assets = app.state.assets
         canon_calls = {"n": 0}
         assert engine._canon_retriever is not None
-        orig_canon = engine._canon_retriever.retrieve_with_metrics
+        orig_canon = engine._canon_retriever.retrieve_with_pool
 
         async def spy_canon(*args: Any, **kwargs: Any) -> Any:
             canon_calls["n"] += 1
             return await orig_canon(*args, **kwargs)
 
-        engine._canon_retriever.retrieve_with_metrics = spy_canon  # type: ignore[method-assign]
+        engine._canon_retriever.retrieve_with_pool = spy_canon  # type: ignore[method-assign]
         cid = assets.list_characters()[0].id
         await store.create_session(assets.get_initial_state(cid, "s_r1_embed"))
+
+        # Turn 1: pure coding chat -> at most 1 query embed and ZERO canon plot injected into tail.
+        embed.query_calls = 0
         ev1 = [
             e async for e in engine.run_turn_stream(
                 session_id="s_r1_embed", user_input="帮我写个简单的番茄钟脚本思路"
@@ -287,17 +290,32 @@ async def test_single_embed_per_turn_and_canon_intent_gating() -> None:
         ]
         assert any(e.event == "trace_complete" for e in ev1)
         assert embed.query_calls <= 1
-        assert canon_calls["n"] == 0  # pure coding chat does not query canon
+        trace1 = next(e.data for e in reversed(ev1) if e.event == "trace_complete")
+        assert trace1["rag_retrieval"]["canon_story_hits"] == []
 
+        # Turn 2: explicit canon question -> queries canon once and shares single embed_query.
         embed.query_calls = 0
+        calls_before_t2 = canon_calls["n"]
         ev2 = [
             e async for e in engine.run_turn_stream(
                 session_id="s_r1_embed", user_input="那集活动剧情里十王星南说了什么台词？"
             )
         ]
         assert any(e.event == "trace_complete" for e in ev2)
-        assert canon_calls["n"] == 1
-        assert embed.query_calls == 1  # episodic + canon + style share exactly one query vector
+        assert canon_calls["n"] - calls_before_t2 == 1
+        assert embed.query_calls == 1
+
+        # Turn 3: paraphrased plot question WITHOUT 剧情/官方 trigger words still runs canon retrieval.
+        embed.query_calls = 0
+        calls_before_t3 = canon_calls["n"]
+        ev3 = [
+            e async for e in engine.run_turn_stream(
+                session_id="s_r1_embed", user_input="她和手毬刚认识的时候两个人发生过什么呀？"
+            )
+        ]
+        assert any(e.event == "trace_complete" for e in ev3)
+        assert canon_calls["n"] - calls_before_t3 == 1
+        assert embed.query_calls == 1  # episodic + canon + lore share one query vector
 
 
 @pytest.mark.asyncio

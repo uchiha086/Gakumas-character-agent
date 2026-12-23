@@ -14,18 +14,27 @@ from backend.engine.shared.protocols import (
 
 
 def _episode_doc_text(ep: CanonEpisode) -> str:
-    parts = [ep.title, ep.summary]
+    parts = [p for p in (ep.arc_path, ep.title, ep.summary) if p]
     if ep.participants:
         parts.append("人物：" + " ".join(ep.participants))
     terms = [*ep.entities, *ep.keywords]
     if terms:
         parts.append("关键词：" + " ".join(terms))
-    return "。".join(p for p in parts if p)
+    return "。".join(parts)
 
 
 def _episode_hash_rows(episodes: list[CanonEpisode]) -> list[object]:
     return [
-        [e.id, e.title, e.summary, e.participants, e.entities, e.keywords]
+        [
+            e.id,
+            e.title,
+            e.summary,
+            e.participants,
+            e.entities,
+            e.keywords,
+            e.arc_path,
+            e.episode_kind,
+        ]
         for e in episodes
     ]
 
@@ -76,3 +85,12 @@ class InMemoryCanonStore(BaseInMemoryVectorStore[CanonEpisode]):
         top_k: int = 10,
     ) -> list[str]:
         return await self._search_lexical(character_id, query_text, top_k=top_k)
+
+    def get_canon_by_ids(
+        self, character_id: str, episode_ids: list[str]
+    ) -> list[CanonEpisode]:
+        if not episode_ids:
+            return []
+        items = self._pack_items(self._get_or_load_pack(character_id))
+        by_id = {item.id: item for item in items}
+        return [by_id[eid] for eid in dict.fromkeys(episode_ids) if eid in by_id]

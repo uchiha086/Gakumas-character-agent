@@ -1,0 +1,30 @@
+{"id": "g_q_1", "mode": "quiet", "text": "中午吃啥", "speaker_name": "小满", "mentioned_bot": true, "expected_reply": true, "expect_reason": "mentioned"}
+{"id": "g_q_2", "mode": "quiet", "text": "就是就是", "speaker_name": "阿杰", "reply_to_is_bot": true, "expected_reply": true, "expect_reason": "direct_reply"}
+{"id": "g_q_3", "mode": "quiet", "text": "有人在吗？帮我看看这个", "speaker_name": "路人乙", "expected_reply": false, "expect_reason": "skipped:quiet_mode"}
+{"id": "g_q_4", "mode": "quiet", "text": "琴音你觉得周末去哪好", "speaker_name": "小满", "expected_reply": true, "expect_reason": "mentioned"}
+{"id": "g_n_1", "mode": "normal", "text": "你们看琴音刚才说的那个太逗了", "speaker_name": "阿杰", "expected_reply": true, "expect_reason": "mentioned"}
+{"id": "g_n_2", "mode": "normal", "text": "谢谢，帮大忙了", "speaker_name": "小满", "reply_to_speaker": "藤田琴音", "expected_reply": true, "expect_reason": "direct_reply"}
+{"id": "g_n_3", "mode": "normal", "text": "对了我昨天买的那本书到了", "speaker_name": "阿杰", "reply_to_speaker": "小满", "expected_reply": false, "expect_reason": "low"}
+{"id": "g_n_4", "mode": "normal", "text": "哈哈哈确实是这样", "speaker_name": "阿杰", "reply_to_speaker": "路人丙", "expected_reply": false, "expect_reason": "low"}
+{"id": "g_n_5", "mode": "normal", "text": "没人叫你，别插嘴", "speaker_name": "路人丁", "reply_to_speaker": "小满", "expected_reply": false, "expect_reason": "low"}
+{"id": "g_n_6", "mode": "normal", "text": "@琴音 帮我看下时间", "speaker_name": "小满", "mentioned_bot": true, "bot_tail": 4, "expected_reply": true, "expect_reason": "mentioned"}
+{"id": "g_a_1", "mode": "active", "text": "今天天气真不错呀？", "speaker_name": "小满", "recent_bot_last": true, "expected_reply": true, "expect_reason": "continuation"}
+{"id": "g_n_low", "mode": "normal", "text": "今天天气真不错呀？", "speaker_name": "小满", "expected_reply": false, "expect_reason": "low"}
+{"id": "g_q_5", "mode": "quiet", "text": "琴音在不在", "speaker_name": "小满", "expected_reply": true, "expect_reason": "mentioned"}
+{"id": "g_q_6", "mode": "quiet", "text": "快来陪我聊两句", "speaker_name": "阿岚", "force_reply": true, "expected_reply": true, "expect_reason": "force_reply"}
+{"id": "g_n_cool1", "mode": "normal", "text": "今天天气不错", "speaker_name": "路人", "bot_tail": 3, "expected_reply": false, "expect_reason": "cooldown"}
+{"id": "g_n_cool2", "mode": "normal", "text": "嗯嗯这样啊", "speaker_name": "路人", "bot_tail": 3, "expected_reply": false, "expect_reason": "cooldown"}
+{"id": "g_a_2", "mode": "active", "text": "大家觉得这个方案怎么样？", "speaker_name": "小满", "lorebook_hit_count": 2, "recent_bot_last": true, "expected_reply": true, "expect_reason": "topic_match"}
+{"id": "g_a_3", "mode": "active", "text": "有什么好吃的推荐吗？", "speaker_name": "阿杰", "lorebook_hit_count": 2, "recent_bot_last": true, "expected_reply": true, "expect_reason": "topic_match"}
+{"id": "g_a_4", "mode": "active", "text": "我刚到楼下拿了个快递", "speaker_name": "路人", "expected_reply": false, "expect_reason": "low"}
+{"id": "g_n_shortname", "mode": "normal", "text": "琴音你觉得这个怎么样呢", "speaker_name": "阿杰", "expected_reply": true, "expect_reason": "mentioned"}
+{"id": "g_n_fullname", "mode": "normal", "text": "藤田琴音在吗在吗", "speaker_name": "小满", "expected_reply": true, "expect_reason": "mentioned"}
+{"id": "g_n_replyname", "mode": "normal", "text": "没错就是这个意思", "speaker_name": "小满", "reply_to_speaker": "琴音", "expected_reply": true, "expect_reason": "direct_reply"}
+{"id": "g_n_replyother", "mode": "normal", "text": "嗯你说得对，明天就试试", "speaker_name": "阿杰", "reply_to_speaker": "小满", "expected_reply": false, "expect_reason": "low"}
+{"id": "g_q_replyother", "mode": "quiet", "text": "那件事后来怎样了", "speaker_name": "阿杰", "reply_to_speaker": "小满", "expected_reply": false, "expect_reason": "skipped:quiet_mode"}
+{"id": "g_a_banter", "mode": "active", "text": "哈哈哈哈笑死我了", "speaker_name": "路人", "expected_reply": false, "expect_reason": "low"}
+{"id": "g_n_openq_hi", "mode": "normal", "text": "有人知道周末去哪吃好吗，大家推荐一下？", "speaker_name": "小满", "lorebook_hit_count": 2, "expected_reply": true, "expect_reason": "topic_match"}
+{"id": "g_n_openq_lo", "mode": "normal", "text": "有人知道这个怎么吃吗？", "speaker_name": "路人", "lorebook_hit_count": 1, "expected_reply": false, "expect_reason": "low"}
+{"id": "g_dm_1", "mode": "normal", "ctx_mode": "dm", "text": "随便说句话就行", "speaker_name": "小满", "expected_reply": true, "expect_reason": "dm_mode"}
+{"id": "g_n_replybotid", "mode": "normal", "text": "你说的是哪家店呀？", "speaker_name": "小满", "reply_to_speaker": "藤田琴音", "expected_reply": true, "expect_reason": "direct_reply"}
+{"id": "g_n_lonely", "mode": "normal", "text": "……", "speaker_name": "路人", "expected_reply": false, "expect_reason": "low"}

@@ -57,7 +57,10 @@
           "type": "string",
           "enum": ["train", "dev", "blind"]
         },
-        "enabled": { "type": "boolean" }
+        "enabled": { "type": "boolean" },
+        "arc_path": { "type": "string", "maxLength": 120, "default": "" },
+        "episode_kind": { "type": "string", "enum": ["episode", "macro"], "default": "episode" },
+        "recall_hint": { "type": "string", "maxLength": 200, "default": "" }
       },
       "additionalProperties": false
     }

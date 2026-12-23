@@ -39,9 +39,20 @@ class ReplyWillingnessGate:
             return WillingnessDecision(should_reply=True, score=1.0, reason="dm_mode")
 
         if group_context.force_reply:
-            return WillingnessDecision(should_reply=True, score=1.0, reason="force_reply")
+            return WillingnessDecision(
+                should_reply=True,
+                score=1.0,
+                reason="force_reply",
+                addressee_speaker=group_context.speaker_name,
+                reply_message_id=group_context.trigger_message_id,
+            )
 
         cfg = self._config
+        mode = group_context.chat_mode or cfg.mode
+        if mode not in ("quiet", "normal", "active"):
+            mode = "normal"
+        addressee = group_context.speaker_name or "群友"
+        trigger_mid = group_context.trigger_message_id
         cleaned = text.strip()
         short_name = card.name[-2:] if len(card.name) >= 2 else card.name
         mentioned = group_context.mentioned_bot or (
@@ -50,7 +61,13 @@ class ReplyWillingnessGate:
 
         if mentioned:
             score = min(1.0, max(0.0, cfg.mention_score))
-            return WillingnessDecision(should_reply=True, score=round(score, 4), reason="mentioned")
+            return WillingnessDecision(
+                should_reply=True,
+                score=round(score, 4),
+                reason="mentioned",
+                addressee_speaker=addressee,
+                reply_message_id=trigger_mid,
+            )
 
         # Count trailing consecutive bot messages for anti-spam cooldown
         trailing_bot_turns = 0
@@ -83,12 +100,26 @@ class ReplyWillingnessGate:
         cooldown = cfg.cooldown_penalty if trailing_bot_turns >= cfg.cooldown_consecutive_bot_turns else 0.0
 
         reply_target = group_context.reply_to_speaker.strip()
-        if reply_target and (reply_target == card.name or (len(short_name) >= 2 and reply_target == short_name)):
+        is_direct_bot_reply = group_context.reply_to_is_bot or bool(
+            reply_target and (reply_target == card.name or (len(short_name) >= 2 and reply_target == short_name))
+        )
+        if is_direct_bot_reply:
             score = max(0.0, min(1.0, cfg.direct_reply_score - cooldown * 0.5))
             return WillingnessDecision(
                 should_reply=score >= cfg.reply_threshold,
                 score=round(score, 4),
                 reason="direct_reply" if score >= cfg.reply_threshold else "direct_reply_cooled",
+                addressee_speaker=addressee,
+                reply_message_id=trigger_mid or group_context.reply_to_message_id,
+            )
+
+        if mode == "quiet":
+            return WillingnessDecision(
+                should_reply=False,
+                score=0.0,
+                reason="skipped:quiet_mode",
+                addressee_speaker=addressee,
+                reply_message_id=trigger_mid,
             )
 
         # Compute organic group engagement score
@@ -119,7 +150,8 @@ class ReplyWillingnessGate:
             score += cfg.continuation_bonus
             reasons.append("continuation")
 
-        if any(cue in cleaned for cue in _ENGAGEMENT_CUES) and not reply_target:
+        open_cue = any(cue in cleaned for cue in _ENGAGEMENT_CUES) and not reply_target
+        if open_cue:
             score += 0.15
             reasons.append("open_cue")
 
@@ -128,7 +160,8 @@ class ReplyWillingnessGate:
             reasons.append("cooldown")
 
         final_score = round(max(0.0, min(1.0, score)), 4)
-        should_reply = final_score >= cfg.reply_threshold
+        threshold = cfg.active_reply_threshold if mode == "active" else cfg.reply_threshold
+        should_reply = final_score >= threshold
         if not reasons:
             reason_str = "low_relevance"
         else:
@@ -137,4 +170,6 @@ class ReplyWillingnessGate:
             should_reply=should_reply,
             score=final_score,
             reason=reason_str if should_reply else f"skipped:{reason_str}",
+            addressee_speaker=addressee,
+            reply_message_id=trigger_mid,
         )

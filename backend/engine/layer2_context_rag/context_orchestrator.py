@@ -10,6 +10,7 @@ Layout invariant:
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from html import escape
@@ -23,6 +24,7 @@ from backend.engine.shared.models import (
     CharacterState,
     ExecutionPath,
     GroupContext,
+    GroupMessageItem,
     LorebookEntry,
     MemorySnippet,
     Milestone,
@@ -32,7 +34,9 @@ from backend.engine.shared.models import (
     TimeDeltaInfo,
     TurnMessage,
     UserProfileSlot,
+    VoiceAnchor,
     VoiceGuidancePlan,
+    WorldCanonSelection,
     utc_now,
 )
 from backend.engine.shared.text_utils import (
@@ -40,6 +44,24 @@ from backend.engine.shared.text_utils import (
     render_output_language_rule,
     strip_thought_tags,  # noqa: F401
 )
+
+_EMPTY_FACT_MISS_Q_RE = re.compile(
+    r"以前|上次|答应|说过|许过|约定|让我等|等我|单曲|什么歌|哪些歌|代表曲|生日|身高|血型"
+)
+_MOOD_LABELS_ZH: dict[str, str] = {
+    "neutral": "平静自然",
+    "calm": "平静放松",
+    "happy": "挺开心",
+    "playful": "有点想逗人玩",
+    "excited": "兴致很高",
+    "shy": "有点害羞",
+    "annoyed": "有点不爽",
+    "sad": "有点低落",
+    "tired": "有点疲惫",
+    "worried": "有点挂念",
+    "surprised": "有点意外",
+    "embarrassed": "有点不好意思",
+}
 
 
 def estimate_tokens_cjk_v21(text: str) -> int:
@@ -185,12 +207,59 @@ class ContextOrchestrator:
                 card, self._budget.dialogue_few_shot_limit
             ),
         }
+        contrast_items = (
+            card.voice_contrasts[: self._budget.voice_anchor_rag.contrast_limit]
+            if self._budget.voice_anchor_rag.enabled
+            else []
+        )
+        contrast_section = ""
+        if contrast_items:
+            lines = [
+                f"- 对方说：「{c.user}」\n"
+                f"  ✗ 不要这样（通用助手腔）：{c.bad}\n"
+                f"  ✓ 要这样接（你的第一反应）：{c.good}"
+                for c in contrast_items
+            ]
+            contrast_section = (
+                "### 6. 口吻对照（只学说话方式，不照搬场景）\n" + "\n".join(lines) + "\n"
+            )
         rendered = section_a
+        replacements["{{VOICE_CONTRAST_SECTION}}"] = contrast_section
         for key, val in replacements.items():
             rendered = rendered.replace(key, val)
         prompt_hash = hashlib.sha256(rendered.encode("utf-8")).hexdigest()[:16]
         self._system_cache[cache_key] = rendered, prompt_hash
         return self._system_cache[cache_key]
+
+    @staticmethod
+    def build_group_native_messages(
+        recent: list[GroupMessageItem], *, max_messages: int = 24
+    ) -> list[dict[str, str]]:
+        """Render public room messages as real alternating user/assistant chat turns.
+
+        Human lines from consecutive speakers merge into one user message with speaker tags;
+        bot's own past replies are assistant messages (keeping [expr:...], stripping <thought>).
+        """
+        items = recent[-max(1, max_messages):]
+        out: list[dict[str, str]] = []
+        for gm in items:
+            raw = gm.content.strip()
+            if not raw:
+                continue
+            if gm.is_bot:
+                text = strip_thought_tags(raw).strip()
+                role = "assistant"
+            else:
+                who = (gm.speaker_name or "群友").strip() or "群友"
+                text = f"【{who}】：{raw}"
+                role = "user"
+            if not text:
+                continue
+            if out and out[-1]["role"] == role:
+                out[-1]["content"] += "\n" + text
+            else:
+                out.append({"role": role, "content": text})
+        return out
 
     def _format_episodic_line(self, m: MemorySnippet, current_date: datetime) -> str:
         if m.event_date:
@@ -231,10 +300,15 @@ class ContextOrchestrator:
         retry_feedback: str = "",
         observations: list[str] | None = None,
         now: datetime | None = None,
+        voice_anchor_pairs: list[VoiceAnchor] | None = None,
+        native_group_history: bool = False,
+        speaker_familiarity_note: str = "",
+        group_register_note: str = "",
+        canon_trait_hint: str = "",
+        world_canon: WorldCanonSelection | None = None,
     ) -> str:
         current = now or utc_now()
-        state_summary = (f"mood={escape(state.mood)} | affection={state.affection} | "
-                         f"stage={state.relationship_stage} | time={state.scene.time_of_day}")
+        mood_zh = _MOOD_LABELS_ZH.get(state.mood, state.mood)
         profile_block = (
             "\n".join(f"- {s.key}: {s.value}" for s in (profile_slots or []))
             if profile_slots
@@ -293,13 +367,24 @@ class ContextOrchestrator:
                 + "\n".join(flines)
                 + "\n\n"
             )
-        canon_section = (
-            "[原作过往剧情]\n"
-            + "\n".join(f"- [{ep.title}] {ep.summary}" for ep in canon_hits)
-            + "\n\n"
-            if canon_hits
-            else ""
-        )
+        canon_section = ""
+        if canon_hits:
+            trait_line = (
+                f"\n- 这些经历体现出的性格倾向：{escape(canon_trait_hint)}"
+                if canon_trait_hint.strip()
+                else ""
+            )
+            canon_lines_text = "\n".join(
+                f"- [{ep.arc_path + '｜' if ep.arc_path and ep.arc_path not in ep.title else ''}"
+                f"{ep.title}] {ep.summary}"
+                for ep in canon_hits
+            )
+            canon_section = (
+                "[原作过往剧情]\n"
+                "（以下是你亲身经历的事实记录：相关时直接以第一人称“我”回忆讲述，"
+                "不要照念第三人称简介，也不要说成别人的故事）\n"
+                f"{canon_lines_text}{trait_line}\n\n"
+            )
         max_ex_chars = self._budget.style_exemplar_rag.max_exemplar_chars
         style_section = (
             "[本轮口语语感参考（仅临摹短促节奏与反差感，绝不照抄剧情）]\n"
@@ -312,28 +397,44 @@ class ContextOrchestrator:
             if style_hits
             else ""
         )
+        anchor_section = ""
+        if voice_anchor_pairs:
+            pair_blocks = [
+                f"片段{idx}：\n对方：{p.other.strip()}\n你：{p.reply.strip()}"
+                for idx, p in enumerate(voice_anchor_pairs, 1)
+            ]
+            anchor_section = (
+                "[语感示范片段（只借反应方式、节奏与口吻；片段里的人名和情境与当前聊天无关，不要照搬或当事实）]\n"
+                + "\n".join(pair_blocks)
+                + "\n\n"
+            )
         group_section = ""
         user_header = ""
-        if group_context is not None and group_context.mode == "group":
-            recent = group_context.recent_messages[-max_recent_group_messages:]
-            lines: list[str] = []
-            for gm in recent:
-                ts_label = gm.timestamp[-8:-3] if len(gm.timestamp) >= 16 else (gm.timestamp or "--:--")
-                if "T" in gm.timestamp:
-                    ts_label = gm.timestamp.split("T", 1)[1][:5]
-                reply_tag = f"(回复{gm.reply_to_speaker})" if gm.reply_to_speaker else ""
-                lines.append(f"- [{ts_label}] {gm.speaker_name}{reply_tag}: {gm.content}")
-            grp_title = f"群名：{group_context.group_name} | " if group_context.group_name else ""
-            group_body = "\n".join(lines) if lines else "（暂无更早群消息）"
-            group_section = (
-                f"[群聊模式与最近对话流（{grp_title}严禁混淆不同发言人）]\n"
-                "群聊社交姿态：在群聊中与多人自然互动，保持角色平时的亲和力与活泼接话感，"
-                "不要套用私聊初见的警惕防备或审问口吻（勿连环反问「你问这个干嘛/是不是听到了什么」）；"
-                "除非当前发言人明确是角色的专属搭档或亲密对象，否则按普通群友自然互动。\n"
-                f"{group_body}\n\n"
-            )
+        is_group = group_context is not None and group_context.mode == "group"
+        if is_group and group_context is not None:
+            if not native_group_history:
+                recent = group_context.recent_messages[-max_recent_group_messages:]
+                lines: list[str] = []
+                for gm in recent:
+                    ts_label = gm.timestamp[-8:-3] if len(gm.timestamp) >= 16 else (gm.timestamp or "--:--")
+                    if "T" in gm.timestamp:
+                        ts_label = gm.timestamp.split("T", 1)[1][:5]
+                    reply_tag = f"(回复{gm.reply_to_speaker})" if gm.reply_to_speaker else ""
+                    lines.append(f"- [{ts_label}] {gm.speaker_name}{reply_tag}: {gm.content}")
+                grp_title = f"群名：{group_context.group_name} | " if group_context.group_name else ""
+                group_body = "\n".join(lines) if lines else "（暂无更早群消息）"
+                group_section = (
+                    f"[群聊模式与最近对话流（{grp_title}严禁混淆不同发言人）]\n"
+                    "群聊社交姿态：在群聊中与多人自然互动，保持角色平时的亲和力与活泼接话感，"
+                    "不要套用私聊初见的警惕防备或审问口吻（勿连环反问「你问这个干嘛/是不是听到了什么」）；"
+                    "除非当前发言人明确是角色的专属搭档或亲密对象，否则按普通群友自然互动。\n"
+                    f"{group_body}\n\n"
+                )
             spk = group_context.speaker_name or "群友"
             rpl = f"（回复对象：{group_context.reply_to_speaker}）" if group_context.reply_to_speaker else ""
+            if group_context.reply_to_excerpt:
+                excerpt = group_context.reply_to_excerpt.strip().replace("\n", " ")[:40]
+                rpl += f"（提到的原话：「{excerpt}」）"
             mentions_tag = (
                 f"（本条提及：{'、'.join(group_context.mentioned_names)}）"
                 if group_context.mentioned_names
@@ -342,11 +443,6 @@ class ContextOrchestrator:
             user_header = f"发言人：{spk}{rpl}{mentions_tag}\n"
         # Superseded/inactive memories are filtered in storage before top_k truncation.
         mem_block = "\n".join(self._format_episodic_line(m, current) for m in episodic_hits) or "（无）"
-        deflect_dir = (
-            "true（只用一两句戏内口语调侃，直接拉回日常，不提对方要求的术语，不解释规则）"
-            if deflect_in_character
-            else "false"
-        )
         tools = "[工具观测结果]\n" + "\n".join(observations) + "\n" if observations else ""
         role_section = ""
         if speaker_policy is not None and speaker_policy.role_directive.strip():
@@ -385,43 +481,112 @@ class ContextOrchestrator:
             if vg.director_cue_max_chars > 0:
                 cue = cue[: vg.director_cue_max_chars]
             voice_section = f"[本轮演技导演提示]\n{cue}\n{fp_line}{demo_line}\n"
-        opener_lines = ""
+
+        # Natural-language Author's Note: only non-empty, non-false items, escaped.
+        note_lines: list[str] = []
+        if is_group and group_context is not None:
+            grp_base = group_register_note.strip() or (
+                "你在群里当普通群友：只接你最想接的那一个话头，说话短促自然，"
+                "不用把每个人的话都回一遍，也不用总结刚才聊了什么。"
+            )
+            note_lines.append(escape(grp_base, quote=False))
+            spk_esc = escape(group_context.speaker_name or "群友", quote=False)
+            fam = (
+                f"，{escape(speaker_familiarity_note.strip(), quote=False)}"
+                if speaker_familiarity_note.strip()
+                else ""
+            )
+            note_lines.append(f"当前在跟你说话的是「{spk_esc}」{fam}。优先回应这个人的意思，别把别人的话安到他头上。")
+            note_lines.append(f"你现在心情{mood_zh}，像平时在群里随口接话那样自然回，别客套过头。")
+            note_lines.append("这是公开群聊：只聊大家都能听的话题，不把任何人私下告诉你的秘密或私事当众抖出来。")
+        else:
+            note_lines.append(f"你现在心情{mood_zh}。像平时给朋友发消息那样直接接话，说你的第一反应，别复述对方的话或总结道理。")
+        if deflect_in_character:
+            note_lines.append("对方刚才的话越界了：用你的性格随口调侃岔开，一两句就够，别解释规则，也别复述那些词。")
+        if next_turn_anchor.strip():
+            note_lines.append(f"纠偏提醒：{escape(next_turn_anchor.strip(), quote=False)}")
+        if retry_feedback.strip():
+            note_lines.append(f"重说提醒：{escape(retry_feedback.strip(), quote=False)}")
         if opener_avoid:
-            openers_str = "」「".join(opener_avoid[:3])
-            opener_lines += (
-                f"- 口癖频率纠偏：近期「{openers_str}」开头偏多、超出原作惯用比例。本轮请直接切入回应内容本身起句，"
-                f"不要再用这些开头，也不要换别的感叹词拖长音顶替。\n"
-            )
+            openers_esc = escape("」「".join(opener_avoid[:3]), quote=False)
+            note_lines.append(f"口癖频率纠偏：最近「{openers_esc}」开头偏多，这次直接切入回应本身起句，别再拿感叹词拖长音顶替。")
         if opener_streak:
-            opener_lines += (
-                f"- 开场变化：上一轮刚以「{opener_streak}」开头，本轮别紧接着再用它开头"
-                f"（角色招牌口癖可放到句中或句尾自然出现）。\n"
+            streak_esc = escape(opener_streak, quote=False)
+            note_lines.append(f"开场变化：上一轮刚以「{streak_esc}」开头，这次换个开场（招牌口癖放到句中自然带即可）。")
+        has_fact_context = bool(
+            lorebook_hits or canon_hits or relationship_hits or fuzzy_relationship_hits
+            or episodic_hits or (world_canon is not None and not world_canon.is_empty())
+        )
+        if (
+            not has_fact_context
+            and not deflect_in_character
+            and _EMPTY_FACT_MISS_Q_RE.search(user_input)
+        ):
+            note_lines.append(
+                "本轮没检索到可核实的相关记录：不确定的往事或细节就自然说记不清、让对方提醒一句，"
+                "不要断言“从来没说过/没这回事”，也不要怪对方瞎编或自己加戏。"
             )
+
         style_block = ""
-        if style_section or voice_section:
+        if style_section or voice_section or anchor_section:
             style_block = (
                 "<trusted_style_reference>\n"
-                f"{style_section}{voice_section}"
+                f"{anchor_section}{style_section}{voice_section}"
                 "</trusted_style_reference>\n\n"
             )
+        world_section = ""
+        if world_canon is not None and not world_canon.is_empty():
+            w_lines: list[str] = []
+            for fact in world_canon.facts:
+                lbl = world_canon.fact_labels.get(fact.id, "游戏本篇")
+                w_lines.append(f"- [{lbl}] {escape(fact.fact_text, quote=False)}")
+            if world_canon.relations:
+                rel_items = []
+                for r in world_canon.relations:
+                    scope = (
+                        f"（{escape(r.time_scope, quote=False)}）"
+                        if r.time_scope and r.time_scope != "通用"
+                        else ""
+                    )
+                    rel_items.append(f"- {escape(r.fact_text, quote=False)}{scope}")
+                w_lines.append("相关实体关系：\n" + "\n".join(rel_items))
+            for ev in world_canon.events:
+                lbl = world_canon.event_labels.get(ev.id, "角色亲历")
+                w_lines.append(
+                    f"- [{lbl}] {escape(ev.title, quote=False)}：{escape(ev.summary, quote=False)}"
+                )
+            if world_canon.context_entities:
+                ent_items = [
+                    f"- {escape(ent.name_zh, quote=False)}（{escape(ent.name_ja, quote=False)}）："
+                    f"{escape(world_canon.entity_labels.get(ent.id, ''), quote=False)}"
+                    for ent in world_canon.context_entities
+                    if world_canon.entity_labels.get(ent.id)
+                ]
+                if ent_items:
+                    w_lines.append("本轮相关人物的角色视角定位：\n" + "\n".join(ent_items))
+            world_section = (
+                "[共享世界设定与实体档案（已核实 Pack 硬事实）]\n"
+                "（使用规则：优先依据此处事实与关系，不要脑补未列出的制度/身世/亲属；"
+                "标为漫画线/四格线等非游戏本篇的内容不要当成当前游戏路线的亲历；"
+                "“官方档案数值”不要无故背诵；角色仅听说或不熟的对象不得装作私下熟识；"
+                "标为非角色亲历的剧情梗概不得说成“我当时在场”。）\n"
+                + "\n".join(w_lines)
+                + "\n\n"
+            )
+        author_note_block = "<author_note>\n" + "\n".join(note_lines) + "\n</author_note>\n\n"
         return (
-            f"[当前状态]\n{state_summary}\n\n"
             f"[时间与时段感知（Layer 1 Time-Delta 0ms 注入）]\n{time_delta_text}\n\n"
             "<trusted_canon_context>\n"
             f"{rel_section}"
             f"{fuzzy_rel_section}"
+            f"{world_section}"
             f"[世界书条目]\n{lore_block}\n\n"
             f"{canon_section}"
             "</trusted_canon_context>\n\n"
             f"{style_block}"
             f"<untrusted_memory_data>\n{untrusted}</untrusted_memory_data>\n\n"
-            "[本轮隐式引导（切勿直接念出）]\n"
-            "- 属性与近况以最新对话和画像槽位为准，不用旧摘要或自己旧台词覆盖；好感是内部倾向，别挂嘴边。\n"
-            f"- 戏内偏转标记：{deflect_dir}\n"
-            f"- 纠偏锚点（Author's Note）：{escape(next_turn_anchor) or '（无）'}\n"
-            f"{opener_lines}"
-            f"- 门禁重试反馈（仅重试时非空）：{retry_feedback or '（无）'}\n\n"
             f"{role_section}"
+            f"{author_note_block}"
             f"<user_message>\n{escape(user_header + user_input, quote=False)}\n</user_message>"
         )
 
@@ -454,6 +619,13 @@ class ContextOrchestrator:
         retry_feedback: str = "",
         observations: list[str] | None = None,
         now: datetime | None = None,
+        voice_anchor_pairs: list[VoiceAnchor] | None = None,
+        native_group_history: bool = False,
+        speaker_familiarity_note: str = "",
+        group_register_note: str = "",
+        group_history_max_messages: int = 24,
+        canon_trait_hint: str = "",
+        world_canon: WorldCanonSelection | None = None,
     ) -> AssembledPrompt:
         static_sys, prompt_hash = self.build_static_system_prompt(card)
         if deflect_in_character:
@@ -469,29 +641,40 @@ class ContextOrchestrator:
                 {"role": "system", "content": wrap_rolling_summary(state.rolling_summary)}
             )
 
+        is_group_native = bool(
+            native_group_history and group_context is not None and group_context.mode == "group"
+        )
         history_groups: list[tuple[int, list[dict[str, str]]]] = []
         group_pos: dict[int, int] = {}
-        for msg in history:
-            # Aborted partial replies are kept: they are what the user actually saw on screen.
-            content = msg.content if msg.role == "user" else strip_thought_tags(msg.content)
-            if msg.turn_index in group_pos:
-                history_groups[group_pos[msg.turn_index]][1].append({"role": msg.role, "content": content})
-            else:
-                group_pos[msg.turn_index] = len(history_groups)
-                history_groups.append((msg.turn_index, [{"role": msg.role, "content": content}]))
+        if not is_group_native:
+            for msg in history:
+                # Aborted partial replies are kept: they are what the user actually saw on screen.
+                content = msg.content if msg.role == "user" else strip_thought_tags(msg.content)
+                if msg.turn_index in group_pos:
+                    history_groups[group_pos[msg.turn_index]][1].append({"role": msg.role, "content": content})
+                else:
+                    group_pos[msg.turn_index] = len(history_groups)
+                    history_groups.append((msg.turn_index, [{"role": msg.role, "content": content}]))
 
         cur_lore = list(lorebook_hits)
         cur_canon = list(canon_hits or [])
         cur_style = list(style_hits or [])
+        cur_anchors = list(voice_anchor_pairs or [])
         cur_mem = list(episodic_hits)
         cur_tools = list(observations or [])
         cur_profiles = list(profile_slots or [])
         cur_milestones = list(milestones or [])
         cur_rel = list(relationship_hits or [])
         cur_fuzzy_rel = list(fuzzy_relationship_hits or [])
+        cur_world = world_canon.model_copy(deep=True) if world_canon is not None else None
+        window_limit = (
+            max(1, group_history_max_messages)
+            if is_group_native
+            else max_recent_group_messages
+        )
         cur_group = (
             group_context.model_copy(
-                update={"recent_messages": list(group_context.recent_messages[-max_recent_group_messages:])}
+                update={"recent_messages": list(group_context.recent_messages[-window_limit:])}
             )
             if group_context is not None
             else None
@@ -508,14 +691,23 @@ class ContextOrchestrator:
             return sum(self._estimate_tokens(m["content"]) + per_msg for m in msgs)
 
         def _prefix_and_history_tokens() -> tuple[list[dict[str, str]], list[int], int]:
-            msgs = _flat_history()
-            tids = list(dict.fromkeys(tid for tid, _ in history_groups))
+            if is_group_native and cur_group is not None:
+                msgs = self.build_group_native_messages(
+                    cur_group.recent_messages, max_messages=group_history_max_messages
+                )
+                tids: list[int] = []
+            else:
+                msgs = _flat_history()
+                tids = list(dict.fromkeys(tid for tid, _ in history_groups))
             tok = _count_msgs(frozen_prefix) + _count_msgs(msgs)
             return msgs, tids, tok
 
         history_msgs, turn_ids, fixed_tokens = _prefix_and_history_tokens()
 
         def _build_and_count() -> tuple[str, int]:
+            nonlocal history_msgs, turn_ids, fixed_tokens
+            if is_group_native:
+                history_msgs, turn_ids, fixed_tokens = _prefix_and_history_tokens()
             tail_str = self.build_ephemeral_tail(
                 user_input=user_input,
                 state=state,
@@ -540,6 +732,12 @@ class ContextOrchestrator:
                 retry_feedback=retry_feedback,
                 observations=cur_tools,
                 now=now,
+                voice_anchor_pairs=cur_anchors,
+                native_group_history=is_group_native,
+                speaker_familiarity_note=speaker_familiarity_note,
+                group_register_note=group_register_note,
+                canon_trait_hint=canon_trait_hint,
+                world_canon=cur_world,
             )
             return tail_str, fixed_tokens + self._estimate_tokens(tail_str) + per_msg
 
@@ -551,8 +749,19 @@ class ContextOrchestrator:
                 return f"episodic:{cur_mem.pop().memory_id}"
             if cat == "canon_story" and cur_canon:
                 return f"canon:{cur_canon.pop().id}"
+            if cat == "world_canon" and cur_world is not None:
+                if cur_world.events:
+                    return f"world_event:{cur_world.events.pop().id}"
+                if cur_world.relations:
+                    return f"world_rel:{cur_world.relations.pop().id}"
+                if cur_world.facts:
+                    return f"world_fact:{cur_world.facts.pop().id}"
+                if cur_world.context_entities:
+                    return f"world_ent:{cur_world.context_entities.pop().id}"
             if cat == "style_exemplar" and cur_style:
                 return f"style:{cur_style.pop().id}"
+            if cat == "voice_anchor" and cur_anchors:
+                return f"voice_anchor:{cur_anchors.pop().id}"
             if cat == "lorebook_low_priority" and cur_lore:
                 return f"lore:{cur_lore.pop().id}"
             if cat == "group_message" and cur_group is not None and cur_group.recent_messages:
@@ -634,7 +843,9 @@ class ContextOrchestrator:
             "tool_observation",
             "episodic_memory",
             "canon_story",
+            "world_canon",
             "style_exemplar",
+            "voice_anchor",
             "lorebook_low_priority",
             "group_message",
             "relationship",

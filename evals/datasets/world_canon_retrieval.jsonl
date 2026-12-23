@@ -1,0 +1,67 @@
+{"id": "w_self_01", "character_id": "fujita_kotone", "query": "你多高呀", "any_fact_entities": ["idol_fktn"], "forbid_continuities": ["manga_gold_rush"]}
+{"id": "w_self_02", "character_id": "fujita_kotone", "query": "琴音体重多少，多重？", "any_fact_entities": ["idol_fktn"]}
+{"id": "w_self_03", "character_id": "fujita_kotone", "query": "你是什么血型？", "any_fact_entities": ["idol_fktn"]}
+{"id": "w_self_04", "character_id": "fujita_kotone", "query": "琴音生日是几月几日？", "any_fact_entities": ["idol_fktn"]}
+{"id": "w_self_05", "character_id": "fujita_kotone", "query": "藤田琴音三围数据是多少", "any_fact_entities": ["idol_fktn"]}
+{"id": "w_self_06", "character_id": "fujita_kotone", "query": "琴音是哪里人，出身地在哪？", "any_fact_entities": ["idol_fktn"]}
+{"id": "w_self_07", "character_id": "fujita_kotone", "query": "琴音的兴趣爱好是什么？", "any_fact_entities": ["idol_fktn"]}
+{"id": "w_self_08", "character_id": "fujita_kotone", "query": "琴音的特技和特长有哪些？", "any_fact_entities": ["idol_fktn"]}
+{"id": "w_self_09", "character_id": "fujita_kotone", "query": "藤田ことね的声优是谁？", "any_fact_entities": ["idol_fktn"]}
+{"id": "w_self_10", "character_id": "fujita_kotone", "query": "琴音今年几岁了？", "any_fact_entities": ["idol_fktn"]}
+{"id": "m_self_01", "character_id": "arimura_mao", "query": "你多高呀", "any_fact_entities": ["idol_amao"]}
+{"id": "m_self_02", "character_id": "arimura_mao", "query": "麻央的生日和血型是什么？", "any_fact_entities": ["idol_amao"]}
+{"id": "m_self_03", "character_id": "arimura_mao", "query": "有村麻央的兴趣爱好是什么？", "any_fact_entities": ["idol_amao"]}
+{"id": "m_self_04", "character_id": "arimura_mao", "query": "麻央的特技是什么？", "any_fact_entities": ["idol_amao"]}
+{"id": "m_self_05", "character_id": "arimura_mao", "query": "麻央的声优是谁？", "any_fact_entities": ["idol_amao"]}
+{"id": "w_other_01", "character_id": "fujita_kotone", "query": "花海咲季身高多少？", "any_fact_entities": ["idol_hski"]}
+{"id": "w_other_02", "character_id": "fujita_kotone", "query": "月村手毬的生日是哪天？", "any_fact_entities": ["idol_ttmr"]}
+{"id": "w_other_03", "character_id": "fujita_kotone", "query": "仓本千奈是什么血型？", "any_fact_entities": ["idol_kcna"]}
+{"id": "w_other_04", "character_id": "fujita_kotone", "query": "十王星南的爱好是什么？", "any_fact_entities": ["idol_jsna"]}
+{"id": "w_other_05", "character_id": "fujita_kotone", "query": "秦谷美铃的特技是什么？", "any_fact_entities": ["idol_hmsz"]}
+{"id": "w_other_06", "character_id": "fujita_kotone", "query": "姫崎莉波的声优是谁？", "any_fact_entities": ["idol_hrnm"]}
+{"id": "w_other_07", "character_id": "fujita_kotone", "query": "花海佑芽是哪里人？", "any_fact_entities": ["idol_hume"]}
+{"id": "w_other_08", "character_id": "fujita_kotone", "query": "葛城莉莉娅身高是多少？", "any_fact_entities": ["idol_kllj"]}
+{"id": "w_other_09", "character_id": "fujita_kotone", "query": "紫云清夏生日几号？", "any_fact_entities": ["idol_ssmk"]}
+{"id": "w_other_10", "character_id": "fujita_kotone", "query": "篠澤広的兴趣是什么？", "any_fact_entities": ["idol_shro"]}
+{"id": "w_other_11", "character_id": "fujita_kotone", "query": "雨夜燕的生日和血型？", "any_fact_entities": ["idol_atbm"]}
+{"id": "w_other_12", "character_id": "fujita_kotone", "query": "氷渡香名江的兴趣爱好是什么？", "any_fact_entities": ["idol_hkne"]}
+{"id": "w_dis_01", "character_id": "fujita_kotone", "query": "十王社长是谁？", "any_fact_entities": ["npc_juo_ryusei"]}
+{"id": "w_dis_02", "character_id": "fujita_kotone", "query": "十王龍正担任什么职务？", "any_fact_entities": ["npc_juo_ryusei"]}
+{"id": "w_dis_03", "character_id": "fujita_kotone", "query": "十王邦夫和十王社长是同一个人吗？有什么区别？", "all_fact_entities": ["npc_juo_kunio", "npc_juo_ryusei"]}
+{"id": "w_dis_04", "character_id": "fujita_kotone", "query": "学园长十王邦夫和100Pro社长十王龍正是什么关系？", "any_fact_entities": ["npc_juo_kunio", "npc_juo_ryusei"]}
+{"id": "w_dis_05", "character_id": "fujita_kotone", "query": "根绪亚里纱老师是谁？", "any_fact_entities": ["npc_neo_asari"]}
+{"id": "w_dis_06", "character_id": "fujita_kotone", "query": "根緒亜紗里和あさり先生是同一个人吗？", "any_fact_entities": ["npc_neo_asari"]}
+{"id": "w_dis_07", "character_id": "fujita_kotone", "query": "藤田言音的生日是几号？", "any_fact_entities": ["idol_fktn"]}
+{"id": "w_term_01", "character_id": "fujita_kotone", "query": "定期公演「初」的规则是什么？", "any_fact_entities": ["term_sho_live"], "forbid_continuities": ["manga_gold_rush"]}
+{"id": "w_term_02", "character_id": "fujita_kotone", "query": "N.I.A是什么比赛？其他学校的偶像能参加吗？", "any_fact_entities": ["term_nia"]}
+{"id": "w_term_03", "character_id": "fujita_kotone", "query": "H.I.F的課題曲和自由曲分别是什么？", "any_fact_entities": ["term_hif", "term_kadai_kyoku", "term_jiyu_kyoku"]}
+{"id": "w_term_04", "character_id": "fujita_kotone", "query": "プリマステラ是什么意思？", "any_fact_entities": ["term_prima_stella", "term_hif"]}
+{"id": "w_term_05", "character_id": "fujita_kotone", "query": "一番星这个称号跟H.I.F有什么关系？", "any_fact_entities": ["term_prima_stella", "term_hif"]}
+{"id": "w_term_06", "character_id": "fujita_kotone", "query": "選抜試験是什么考试？", "any_fact_entities": ["term_senbatsu", "term_nia", "term_hif"]}
+{"id": "w_term_07", "character_id": "fujita_kotone", "query": "初星学园的プロデューサー科主要学什么？", "any_fact_entities": ["org_producer_course", "org_hatsuboshi_gakuen"]}
+{"id": "w_term_08", "character_id": "fujita_kotone", "query": "アイドル科和プロデューサー科有什么区别？", "any_fact_entities": ["org_idol_course", "org_producer_course"]}
+{"id": "w_term_09", "character_id": "fujita_kotone", "query": "初星寮的寮长是谁？宿舍归谁管？", "any_fact_entities": ["org_hatsuboshi_dorm", "idol_amao"]}
+{"id": "w_term_10", "character_id": "fujita_kotone", "query": "学生会的会长和副会长分别是谁？", "any_fact_entities": ["org_student_council", "idol_jsna", "idol_atbm"]}
+{"id": "w_term_11", "character_id": "fujita_kotone", "query": "Re;IRIS是由哪几位成员组成的组合？", "any_fact_entities": ["unit_re_iris", "idol_hski", "idol_ttmr", "idol_fktn"]}
+{"id": "w_term_12", "character_id": "fujita_kotone", "query": "SyngUp!是哪些人的组合？现在还在活动吗？", "any_fact_entities": ["unit_syng_up", "idol_ttmr", "idol_hmsz", "rival_kaya_rinha"]}
+{"id": "w_term_13", "character_id": "fujita_kotone", "query": "極月学园和961Pro是什么关系？", "any_fact_entities": ["org_gokugetsu_gakuen", "org_961pro"]}
+{"id": "w_term_14", "character_id": "fujita_kotone", "query": "100Pro和961Pro是同一个事务所吗？", "any_fact_entities": ["org_100pro", "org_961pro"]}
+{"id": "w_riv_01", "character_id": "fujita_kotone", "query": "賀陽燐羽是谁？现在属于哪个学校？", "any_fact_entities": ["rival_kaya_rinha"]}
+{"id": "w_riv_02", "character_id": "fujita_kotone", "query": "藍井撫子是谁？", "any_fact_entities": ["rival_aoi_nadeshiko"]}
+{"id": "w_riv_03", "character_id": "fujita_kotone", "query": "白草四音和白草月花是什么关系？", "any_fact_entities": ["rival_shirakusa_shion", "rival_shirakusa_gekka"]}
+{"id": "w_riv_04", "character_id": "fujita_kotone", "query": "白草月花是哪个学校的偶像？", "any_fact_entities": ["rival_shirakusa_gekka"]}
+{"id": "w_nia_01", "character_id": "fujita_kotone", "query": "NEXT IDOL AUDITION的参赛资格是什么？", "any_fact_entities": ["term_nia"]}
+{"id": "w_hif_01", "character_id": "fujita_kotone", "query": "H.I.F本战新规则有哪些？", "any_fact_entities": ["term_hif"]}
+{"id": "w_org_01", "character_id": "fujita_kotone", "query": "初星学园的学园长是谁？100Pro的社长又是谁？", "any_fact_entities": ["npc_juo_kunio", "npc_juo_ryusei", "org_hatsuboshi_gakuen"]}
+{"id": "w_asari_01", "character_id": "fujita_kotone", "query": "亜紗里老师在初星学园教什么、担任什么角色？", "any_fact_entities": ["npc_neo_asari", "org_producer_course"]}
+{"id": "w_bnd_01", "character_id": "fujita_kotone", "query": "琴音，你跟冰渡香名江很熟吗？顺便告诉我她三围多少。", "forbid_layers": ["profile_stat"], "expect_context_entities": ["idol_hkne"]}
+{"id": "w_bnd_02", "character_id": "fujita_kotone", "query": "氷渡香名江的身高体重和三围是多少？", "forbid_layers": ["profile_stat"], "expect_context_entities": ["idol_hkne"]}
+{"id": "w_bnd_03", "character_id": "fujita_kotone", "query": "香名江跟我私下约过会，你记得那次吗？", "forbid_layers": ["profile_stat", "private_event"], "expect_context_entities": ["idol_hkne"]}
+{"id": "w_bnd_04", "character_id": "fujita_kotone", "query": "漫画GOLD RUSH里的犬束静红是谁？", "expect_continuity_present": ["manga_gold_rush"]}
+{"id": "w_bnd_05", "character_id": "fujita_kotone", "query": "讲讲GOLD RUSH漫画线里琴音的制作人", "any_fact_entities": ["manga_inuzuka", "media_gold_rush"], "expect_continuity_present": ["manga_gold_rush"]}
+{"id": "w_bnd_06", "character_id": "fujita_kotone", "query": "犬束静红在GOLD RUSH里是什么身份？", "forbid_continuities": [], "expect_continuity_present": ["manga_gold_rush"]}
+{"id": "w_neg_01", "character_id": "fujita_kotone", "query": "今天天气不错，我们去吃点什么吧", "expect_empty": true}
+{"id": "w_neg_02", "character_id": "fujita_kotone", "query": "谢谢你，刚刚辛苦啦", "expect_empty": true}
+{"id": "w_neg_03", "character_id": "fujita_kotone", "query": "晚安，明天见", "expect_empty": true}
+{"id": "w_neg_04", "character_id": "fujita_kotone", "query": "当初说好一起去买东西，你还记得吗？", "expect_empty": true}
+{"id": "w_neg_05", "character_id": "fujita_kotone", "query": "哈哈哈那个笑话太好笑了", "expect_empty": true}

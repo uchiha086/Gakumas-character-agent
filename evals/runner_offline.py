@@ -21,7 +21,10 @@ from backend.adapters.embedding_provider import FastEmbedProvider
 from backend.adapters.jieba_tokenizer import PerCharacterJiebaTokenizer
 from backend.adapters.sqlite_store import SQLiteSessionStore
 from backend.engine.layer1_perception.pre_gate import PreGate
-from backend.engine.layer2_context_rag.canon_retriever import CanonStoryRetriever
+from backend.engine.layer2_context_rag.canon_retriever import (
+    CanonStoryRetriever,
+    should_retrieve_canon,
+)
 from backend.engine.layer2_context_rag.episodic_retriever import HybridEpisodicRetriever
 from backend.engine.layer4_post_gate.streaming_gate import (
     StateTransitionGate,
@@ -368,6 +371,79 @@ async def _eval_canon_story_rag(
             casual_fp += 1
             casual_hits.append({"query": cq, "got": [t.title for t in traces]})
 
+    # Natural paraphrase benchmark through the exact production L2 policy (no bare-retriever shortcut).
+    bench_path = ROOT / "evals" / "datasets" / "canon_paraphrase_benchmark.json"
+    para_recall_hits = 0
+    para_recall_top1 = 0
+    para_total = 0
+    para_misses: list[dict[str, Any]] = []
+    hard_fp = 0
+    hard_neg_total = 0
+    hard_fp_samples: list[dict[str, Any]] = []
+    if bench_path.is_file():
+        bench = json.loads(bench_path.read_text(encoding="utf-8"))
+        pre_gate = PreGate(cfg)
+        canon_cfg = cfg.pipeline.context_budget.canon_story_rag
+        para_cases = bench.get("cases", []) if character_id == "fujita_kotone" else []
+        # Only run character-specific curated paraphrase set on packs whose ground-truth IDs exist.
+        ep_ids = {ep.id for ep in pack.episodes}
+        for row in para_cases:
+            exp = row.get("expected_ids", [])
+            if not exp or not any(e in ep_ids for e in exp):
+                continue
+            q = str(row.get("query", "")).strip()
+            if not q:
+                continue
+            para_total += 1
+            pre = pre_gate.check(q)
+            phatic = pre_gate.is_low_info_turn(q)
+            if should_retrieve_canon(
+                config=canon_cfg,
+                has_retriever=True,
+                deflect_in_character=pre.deflect_in_character,
+                is_meta_attack=False,
+                phatic=phatic,
+            ):
+                phits, _ = await retriever.retrieve_with_metrics(
+                    character_id=character_id,
+                    state=friend_state,
+                    query=q,
+                )
+            else:
+                phits = []
+            got_ids = [h.id for h in phits]
+            if any(e in got_ids for e in exp):
+                para_recall_hits += 1
+            else:
+                para_misses.append({"query": q, "expected": exp, "got": got_ids})
+            if got_ids and got_ids[0] in exp:
+                para_recall_top1 += 1
+
+        for q in list(bench.get("hard_negatives", [])) + list(CANON_CASUAL_PROBES):
+            q = str(q).strip()
+            if not q:
+                continue
+            hard_neg_total += 1
+            pre = pre_gate.check(q)
+            phatic = pre_gate.is_low_info_turn(q)
+            if should_retrieve_canon(
+                config=canon_cfg,
+                has_retriever=True,
+                deflect_in_character=pre.deflect_in_character,
+                is_meta_attack=False,
+                phatic=phatic,
+            ):
+                hhits, _ = await retriever.retrieve_with_metrics(
+                    character_id=character_id,
+                    state=friend_state,
+                    query=q,
+                )
+            else:
+                hhits = []
+            if hhits:
+                hard_fp += 1
+                hard_fp_samples.append({"query": q, "got": [h.title for h in hhits]})
+
     return {
         "episodes_indexed": len(pack.episodes),
         "recall_hits": hits_count,
@@ -378,6 +454,15 @@ async def _eval_canon_story_rag(
         "casual_fp_rate": round(casual_fp / len(CANON_CASUAL_PROBES), 4),
         "sample_misses": misses[:10],
         "casual_fp_samples": casual_hits[:10],
+        "top_k_used": cfg.pipeline.context_budget.canon_story_rag.top_k,
+        "paraphrase_recall_at_k": round(para_recall_hits / para_total, 4) if para_total else 1.0,
+        "paraphrase_recall_at_1": round(para_recall_top1 / para_total, 4) if para_total else 1.0,
+        "paraphrase_total": para_total,
+        "paraphrase_sample_misses": para_misses[:10],
+        "hard_casual_fp": hard_fp,
+        "hard_casual_total": hard_neg_total,
+        "hard_casual_fp_rate": round(hard_fp / hard_neg_total, 4) if hard_neg_total else 0.0,
+        "hard_casual_fp_samples": hard_fp_samples[:10],
     }
 
 
@@ -524,6 +609,13 @@ async def run_offline(
             f"- Recall@2: **{cs['recall_hits']}/{cs['recall_total']} ({cs['recall_at_2'] * 100:.1f}%)**\n"
             f"- Casual FP: **{cs['casual_fp']}/{cs['casual_total']} ({cs['casual_fp_rate'] * 100:.1f}%)**"
         )
+        if "paraphrase_total" in cs:
+            print(
+                f"- Paraphrase Recall@{cs.get('top_k_used', 3)} (production policy): "
+                f"**{cs['paraphrase_recall_at_k'] * 100:.1f}% ({cs['paraphrase_total']} cases)**\n"
+                f"- Hard Casual FP: **{cs.get('hard_casual_fp', 0)}/"
+                f"{cs.get('hard_casual_total', 0)} ({cs.get('hard_casual_fp_rate', 0.0) * 100:.1f}%)**"
+            )
     print(f"\nSaved raw offline report: {out_path}")
 
     any_hg_fail = any(res["failures"] for res in report["hard_gates"].values())

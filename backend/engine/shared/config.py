@@ -69,6 +69,7 @@ class ModelsConfig(BaseModel):
     dialogue_generator: str = "deepseek-chat"
     critic_gate: str = "deepseek-chat"
     post_turn_analyzer: str = "deepseek-chat"
+    canon_selector: str = ""
     offline_eval_judge: str = ""
 
 
@@ -143,6 +144,10 @@ class LorebookBudgetConfig(BaseModel):
     respect_stage_gates: bool = True
     knowledge_stage_gate_enabled: bool = False
     respect_flag_gates: bool = True
+    respect_continuity: bool = True
+    min_trigger_chars: int = Field(default=2, ge=1, le=4)
+    context_scan_depth: int = Field(default=0, ge=0, le=6)
+    vector_min_cosine: float = Field(default=0.54, ge=0.0, le=1.0)
 
 
 class RelationshipsBudgetConfig(BaseModel):
@@ -188,15 +193,53 @@ class EpisodicRagConfig(BaseModel):
 
 class CanonStoryRagConfig(BaseModel):
     enabled: bool = True
-    top_k: int = Field(default=2, ge=1, le=6)
+    top_k: int = Field(default=3, ge=1, le=6)
     min_semantic_similarity: float = Field(default=0.56, ge=0.0, le=1.0)
-    lexical_min_cosine_floor: float = Field(default=0.46, ge=0.0, le=1.0)
+    intent_semantic_floor: float = Field(default=0.50, ge=0.0, le=1.0)
+    lexical_min_cosine_floor: float = Field(default=0.52, ge=0.0, le=1.0)
+    keyword_min_cosine_floor: float = Field(default=0.47, ge=0.0, le=1.0)
+    lexical_min_rank: int = Field(default=12, ge=1, le=50)
+    candidate_pool_size: int = Field(default=32, ge=5, le=80)
+    macro_query_bonus: float = Field(default=0.05, ge=0.0, le=0.3)
     rrf_k: int = Field(default=60, ge=1)
     respect_stage_gates: bool = True
     knowledge_stage_gate_enabled: bool = False
     respect_flag_gates: bool = True
     canon_query_intent: str = (
-        r"剧情|那集|这一集|活动|台词|新曲|单曲|卡面|漫画|官方|原作|演唱会|演出|solo"
+        r"剧情|那集|这一集|活动|台词|新曲|单曲|卡面|卡牌|SSR|sr|漫画|官方|原作|演唱会|演出|solo|"
+        r"主线|外传|章节|第.{1,4}话|第.{1,4}章|声优|STEP|step"
+    )
+    character_question_intent: str = (
+        r"(?:你|她).{0,18}(?:为什么|是不是|有没有|吗|什么|怎么|第一次|小时候|以前|生日|血型|身高|"
+        r"喜欢|讨厌|擅长|不擅长)|(?:第一次|初次|初遇).{0,10}(?:见面|搭话|相遇|遇到|上台|演出|登台)"
+    )
+    guided_selection_enabled: bool = False
+    guided_selection_pool_size: int = Field(default=8, ge=3, le=15)
+    guided_selection_max_picked: int = Field(default=3, ge=1, le=6)
+    guided_selection_pool_min_cosine: float = Field(default=0.42, ge=0.0, le=1.0)
+    guided_selection_timeout_seconds: float = Field(default=4.0, gt=0.0, le=20.0)
+    meta_profile_intent: str = (
+        r"声优|身高|体重|三围|血型|星座|罗马音|(?:生日|年龄).{0,3}(?:几|多少|哪天|哪一天|多大)"
+    )
+    plot_word_intent: str = (
+        r"剧情|初遇|第一次|演出|舞台|比赛|公演|故事|经历|相处|发生什么|怎么认识|训练|练习"
+    )
+    summary_overlap_min_ratio: float = Field(default=0.26, ge=0.0, le=1.0)
+    summary_overlap_min_cosine: float = Field(default=0.42, ge=0.0, le=1.0)
+    summary_overlap_score_weight: float = Field(default=0.22, ge=0.0, le=1.0)
+
+
+class WorldCanonRagConfig(BaseModel):
+    enabled: bool = True
+    max_facts: int = Field(default=5, ge=1, le=12)
+    max_relations: int = Field(default=4, ge=0, le=12)
+    max_events: int = Field(default=2, ge=0, le=6)
+    max_context_entities: int = Field(default=4, ge=0, le=10)
+    max_total_chars: int = Field(default=1800, ge=200, le=6000)
+    respect_continuity: bool = True
+    wh_question_pattern: str = (
+        r"是什么|什么是|为什么|谁|哪位|哪个|哪班|几年级|什么关系|区别|规则|制度|多少|多高|多重|"
+        r"生日|血型|身高|体重|三围|出身|兴趣|爱好|特技|特长|声优|CV|介绍|知道吗|认识|了解|熟吗|在哪|属于"
     )
 
 
@@ -216,7 +259,7 @@ class VoiceGuidanceConfig(BaseModel):
     enabled: bool = True
     style_rewrite_enabled: bool = False
     render_demo_pairs: bool = True
-    render_fingerprint: bool = True
+    render_fingerprint: bool = False
     director_cue_max_chars: int = Field(default=0, ge=0)
     min_semantic_similarity: float = Field(default=0.42, ge=0.0, le=1.0)
     lexical_min_cosine_floor: float = Field(default=0.34, ge=0.0, le=1.0)
@@ -232,9 +275,19 @@ class VoiceGuidanceConfig(BaseModel):
     opener_excess_margin: float = Field(default=0.12, ge=0.0, le=1.0)
 
 
+class GroupChatSamplingConfig(BaseModel):
+    temperature: float = 1.05
+    top_p: float = 0.9
+    frequency_penalty: float = 0.1
+    presence_penalty: float = 0.05
+    max_tokens: int = Field(default=160, ge=32, le=1024)
+
+
 class GroupChatConfig(BaseModel):
     enabled: bool = True
+    mode: Literal["quiet", "normal", "active"] = "normal"
     reply_threshold: float = Field(default=0.55, ge=0.0, le=1.0)
+    active_reply_threshold: float = Field(default=0.40, ge=0.0, le=1.0)
     mention_score: float = Field(default=1.0, ge=0.0, le=1.0)
     direct_reply_score: float = Field(default=0.90, ge=0.0, le=1.0)
     topic_relevance_weight: float = Field(default=0.45, ge=0.0, le=1.0)
@@ -243,6 +296,9 @@ class GroupChatConfig(BaseModel):
     cooldown_consecutive_bot_turns: int = Field(default=3, ge=1)
     cooldown_penalty: float = Field(default=0.40, ge=0.0, le=1.0)
     max_recent_group_messages: int = Field(default=12, ge=1, le=50)
+    native_history_enabled: bool = True
+    native_history_max_messages: int = Field(default=24, ge=4, le=60)
+    sampling: GroupChatSamplingConfig = Field(default_factory=GroupChatSamplingConfig)
 
 
 class OutputBubblesConfig(BaseModel):
@@ -252,6 +308,42 @@ class OutputBubblesConfig(BaseModel):
     base_delay_ms: int = Field(default=420, ge=0)
     per_char_delay_ms: int = Field(default=28, ge=0)
     max_delay_ms: int = Field(default=1400, ge=0)
+
+
+class VoiceAnchorRagConfig(BaseModel):
+    enabled: bool = True
+    top_k: int = Field(default=2, ge=1, le=4)
+    contrast_limit: int = Field(default=6, ge=0, le=10)
+    tech_query_regex: str = (
+        r"(?:代码|报错|bug|Bug|BUG|python|Python|java|Java|函数|接口|编译|调试|脚本|程序|编程|"
+        r"SQL|sql|算法|怎么实现|写一个|命令行|终端|数组|变量|正则|报错信息|依赖|安装包)"
+    )
+    social_act_keywords: dict[str, list[str]] = Field(
+        default_factory=lambda: {
+            "praise_fluster": [
+                "可爱", "厉害", "真棒", "好看", "耀眼", "好听", "靠谱", "能干", "夸", "宝藏", "崇拜",
+            ],
+            "sweet_affection": [
+                "想你", "喜欢你", "爱你", "陪我", "抱抱", "约会", "宝贝", "撒娇", "亲一下", "想我",
+            ],
+            "tired_care": [
+                "加班", "熬夜", "睡不着", "失眠", "辛苦", "崩溃", "心累", "难受", "不想上班", "撑不住",
+                "好累", "疲惫", "难过", "委屈", "焦虑", "压力大", "被老板骂",
+            ],
+            "banter_tease": [
+                "哈哈哈", "笑死", "笨蛋", "傻子", "太菜", "气死", "逗你", "吹牛", "摸鱼", "摆烂",
+                "鸽了", "懒死", "嫌弃", "嘚瑟", "幼稚",
+            ],
+            "refuse_boundary": [
+                "别管我", "你懂什么", "关你什么事", "认错人", "你认错", "别说教", "不想听道理",
+                "替我答", "逼我", "随你便",
+            ],
+            "daily_food_money": [
+                "吃什么", "外卖", "奶茶", "火锅", "烧烤", "甜品", "咖啡", "拉面", "宵夜", "夜宵",
+                "贵", "便宜", "划算", "打折", "工资", "报销", "省钱", "兼职", "钱包", "吃饭",
+            ],
+        }
+    )
 
 
 class ContextBudgetConfig(BaseModel):
@@ -264,6 +356,7 @@ class ContextBudgetConfig(BaseModel):
             "tool_observation",
             "episodic_memory",
             "canon_story",
+            "world_canon",
             "style_exemplar",
             "lorebook_low_priority",
             "group_message",
@@ -283,8 +376,10 @@ class ContextBudgetConfig(BaseModel):
     milestones: MilestonesBudgetConfig = Field(default_factory=MilestonesBudgetConfig)
     episodic_rag: EpisodicRagConfig = Field(default_factory=EpisodicRagConfig)
     canon_story_rag: CanonStoryRagConfig = Field(default_factory=CanonStoryRagConfig)
+    world_canon_rag: WorldCanonRagConfig = Field(default_factory=WorldCanonRagConfig)
     style_exemplar_rag: StyleExemplarRagConfig = Field(default_factory=StyleExemplarRagConfig)
     voice_guidance: VoiceGuidanceConfig = Field(default_factory=VoiceGuidanceConfig)
+    voice_anchor_rag: VoiceAnchorRagConfig = Field(default_factory=VoiceAnchorRagConfig)
 
 
 class AgentLoopConfig(BaseModel):

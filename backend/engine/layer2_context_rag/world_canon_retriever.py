@@ -1,0 +1,513 @@
+"""Layer 2 pure-engine shared world canon retriever (entity + lexical + 1-hop graph).
+
+Read-only and deterministic: no I/O SDK imports, no hardcoded character IDs, and no session DB access.
+Enforces continuity, character familiarity / profile-stat privacy, and event experience boundaries
+BEFORE anything is injected into the prompt.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+
+from backend.engine.shared.config import WorldCanonRagConfig
+from backend.engine.shared.models import (
+    CharacterKnowledgeView,
+    CharacterState,
+    EntityKnowledgeView,
+    EntityRelation,
+    WorldCanonEvent,
+    WorldCanonPack,
+    WorldCanonSelection,
+    WorldEntity,
+    WorldFact,
+    WorldFactTrace,
+)
+from backend.engine.shared.text_utils import detect_allowed_continuities
+
+_WS_RE = re.compile(r"\s+")
+_ASCII_BOUNDARY_FMT = r"(?<![a-z0-9]){}(?![a-z0-9])"
+
+_PREDICATE_HINTS: dict[str, tuple[str, ...]] = {
+    "height": ("身高", "身長", "多高", "个子"),
+    "weight": ("体重", "多重"),
+    "three_size": ("三围", "スリーサイズ"),
+    "blood_type": ("血型",),
+    "birthday": ("生日", "誕生日", "几月生", "哪天生日"),
+    "zodiac": ("星座",),
+    "age": ("年龄", "几岁", "多大年纪", "年齢"),
+    "birthplace": ("出身", "哪里人", "哪儿人", "来自哪里", "来自哪"),
+    "hobby": ("兴趣", "爱好", "趣味"),
+    "specialty": ("特长", "特技", "擅长"),
+    "dominant_hand": ("惯用手", "利き手", "左撇子", "右撇子"),
+    "cv": ("声优", "配音", "CV"),
+}
+
+_RULE_TOPIC_RE = re.compile(r"规则|赛制|怎么比|流程|制度|条件|资格|选拔|考试|试验|区别|不同")
+_DEF_TOPIC_RE = re.compile(r"是什么|什么是|什么意思|是啥|介绍|讲讲|科普")
+_REL_TOPIC_RE = re.compile(
+    r"什么关系|关系|亲属|父子|父女|祖孙|爷孙|爸爸|父亲|妈妈|祖父|爷爷|儿子|女儿|姐妹|兄弟|搭档|队友"
+)
+_SELF_INTRO_RE = re.compile(r"自我介绍|介绍一下你|你的资料|你的档案|个人资料")
+_WH_HINT = re.compile(r"谁|什么|哪|几|多少|吗|怎么|为什么|认识|熟|关系")
+_GENERIC_KW = frozenset(
+    {"是什么", "什么是", "什么意思", "是啥", "是谁", "为什么", "怎么样", "如何", "多少", "哪些"}
+)
+
+_RULE_PREDICATES = frozenset(
+    {"rule", "definition", "format", "curriculum", "mechanics", "term", "exam_rule"}
+)
+_REL_PREDICATES = frozenset(
+    {"family", "relation", "member", "membership", "role", "affiliation", "leader", "unit_member"}
+)
+
+_FAM_LABELS: dict[str, str] = {
+    "self": "角色本人",
+    "close": "角色亲近/熟悉的人",
+    "familiar": "角色熟悉的人",
+    "public_only": "角色仅公开层面了解",
+    "heard_only": "角色仅听说·未深交",
+    "unfamiliar": "角色不熟·勿编造交集",
+}
+_CONT_LABELS: dict[str, str] = {
+    "game_main": "游戏本篇",
+    "manga_gold_rush": "漫画GOLD RUSH线·非游戏本篇",
+    "four_koma": "官方四格线",
+    "collab": "联动企划",
+    "spinoff": "外传/衍生线",
+}
+_LAYER_LABELS: dict[str, str] = {
+    "world_rule": "世界/制度设定",
+    "entity_bio": "设定/履历",
+    "profile_stat": "官方档案数值·勿无故背诵",
+    "private_event": "私下经历",
+}
+
+
+def _norm(text: str) -> str:
+    return unicodedata.normalize("NFKC", text).casefold()
+
+
+def _compact(text: str) -> str:
+    return _WS_RE.sub("", _norm(text))
+
+
+def _has_cjk(text: str) -> bool:
+    return any(
+        (0x4E00 <= ord(ch) <= 0x9FFF)
+        or (0x3040 <= ord(ch) <= 0x30FF)
+        or (0x3400 <= ord(ch) <= 0x4DBF)
+        for ch in text
+    )
+
+
+def _alias_matches(alias: str, query_norm: str, query_compact: str) -> bool:
+    a_comp = _compact(alias)
+    if not a_comp:
+        return False
+    if len(a_comp) < 2:
+        return query_compact == a_comp
+    if _has_cjk(alias):
+        return a_comp in query_compact
+    # ASCII / numeric / dotted codes (e.g. N.I.A, HIF, SSR, hkne): word-ish boundaries.
+    pattern = _ASCII_BOUNDARY_FMT.format(re.escape(_norm(alias).strip()))
+    return re.search(pattern, query_norm, flags=re.IGNORECASE) is not None
+
+
+def _char_bigram_overlap(query_compact: str, target_text: str) -> float:
+    t_comp = _compact(target_text)
+    if len(query_compact) < 4 or len(t_comp) < 4:
+        return 0.0
+    q_grams = {query_compact[i : i + 2] for i in range(len(query_compact) - 1)}
+    t_grams = {t_comp[i : i + 2] for i in range(len(t_comp) - 1)}
+    if not q_grams or not t_grams:
+        return 0.0
+    return len(q_grams & t_grams) / len(q_grams)
+
+
+class WorldCanonRetriever:
+    def __init__(self, config: WorldCanonRagConfig) -> None:
+        self._config = config
+        self._wh_re = re.compile(config.wh_question_pattern, re.IGNORECASE)
+        self._pred_res: dict[str, re.Pattern[str]] = {
+            pred: re.compile("|".join(re.escape(t) for t in terms), re.IGNORECASE)
+            for pred, terms in _PREDICATE_HINTS.items()
+        }
+
+    def update_config(self, config: WorldCanonRagConfig) -> None:
+        self._config = config
+        self._wh_re = re.compile(config.wh_question_pattern, re.IGNORECASE)
+        self._pred_res = {
+            pred: re.compile("|".join(re.escape(t) for t in terms), re.IGNORECASE)
+            for pred, terms in _PREDICATE_HINTS.items()
+        }
+
+    def _allowed_continuities(self, query: str, state: CharacterState) -> set[str]:
+        if not self._config.respect_continuity:
+            return {"game_main", "manga_gold_rush", "four_koma", "collab", "spinoff"}
+        return set(detect_allowed_continuities(query, state.custom_flags))
+
+    def retrieve(
+        self,
+        *,
+        pack: WorldCanonPack,
+        view: CharacterKnowledgeView | None,
+        state: CharacterState,
+        query: str,
+        character_id: str,
+    ) -> WorldCanonSelection:
+        empty = WorldCanonSelection()
+        if not self._config.enabled or not pack.entities or not query.strip():
+            return empty
+
+        entities_by_id = {e.id: e for e in pack.entities}
+        view_map: dict[str, EntityKnowledgeView] = {}
+        if view is not None:
+            view_map = {ev.entity_id: ev for ev in view.entity_views}
+
+        self_id = ""
+        if view is not None and view.self_entity_id in entities_by_id:
+            self_id = view.self_entity_id
+        if not self_id and character_id:
+            self_id = next(
+                (e.id for e in pack.entities if e.character_id == character_id), ""
+            )
+
+        query_norm = _norm(query)
+        q_comp = _compact(query)
+        mentioned: dict[str, int] = {}
+        for ent in pack.entities:
+            best_len = 0
+            for term in (ent.name_ja, ent.name_zh, *ent.aliases):
+                if _alias_matches(term, query_norm, q_comp):
+                    best_len = max(best_len, len(_compact(term)))
+            if best_len > 0:
+                mentioned[ent.id] = best_len
+
+        mentioned_ids = set(mentioned)
+        other_mentioned_ids = mentioned_ids - ({self_id} if self_id else set())
+        # Alias start/end positions in compact query for binding attribute words to the
+        # nearest preceding mentioned person (e.g. "琴音...香名江...她三围" -> 三围 belongs to 香名江).
+        mention_spans: dict[str, list[tuple[int, int]]] = {}
+        for ent in pack.entities:
+            if ent.id not in mentioned_ids:
+                continue
+            spans: list[tuple[int, int]] = []
+            for term in (ent.name_ja, ent.name_zh, *ent.aliases):
+                t_comp = _compact(term)
+                if len(t_comp) < 2 or (not _has_cjk(term)):
+                    continue
+                start = q_comp.find(t_comp)
+                while start != -1:
+                    spans.append((start, start + len(t_comp)))
+                    start = q_comp.find(t_comp, start + 1)
+            mention_spans[ent.id] = spans
+
+        def attr_belongs_to_subj(subj_id: str, pred: str) -> bool:
+            if not other_mentioned_ids:
+                return True
+            owner_ends: list[tuple[int, str]] = []
+            for eid, spans in mention_spans.items():
+                for _s, end in spans:
+                    owner_ends.append((end, eid))
+            for m in self._pred_res[pred].finditer(q_comp):
+                p = m.start()
+                prior = [(end, eid) for end, eid in owner_ends if 0 <= p - end <= 20]
+                if prior:
+                    nearest_eid = max(prior, key=lambda pair: (pair[0], pair[1] == subj_id))[1]
+                    if nearest_eid == subj_id:
+                        return True
+            return False
+        strong_person_subjects = {
+            eid for eid in mentioned_ids
+            if entities_by_id[eid].entity_type == "person" and mentioned[eid] >= 3
+        }
+        allowed_cont = self._allowed_continuities(query, state)
+        # Strongly named non-main-route persons may surface their own public bio tagged by continuity.
+        explicit_person_cont_ok = strong_person_subjects
+
+        wh_query = bool(self._wh_re.search(query)) or bool(_WH_HINT.search(query))
+        rule_topic = bool(_RULE_TOPIC_RE.search(query))
+        def_topic = bool(_DEF_TOPIC_RE.search(query))
+        rel_topic = bool(_REL_TOPIC_RE.search(query))
+        self_intro = bool(_SELF_INTRO_RE.search(query))
+
+        pred_hits = {p for p, rgx in self._pred_res.items() if rgx.search(query)}
+
+        def familiarity_for(subj_id: str) -> str:
+            if subj_id == self_id:
+                return "self"
+            ev = view_map.get(subj_id)
+            return ev.familiarity if ev is not None else "public_only"
+
+        def continuity_ok(cont: str, subj_id: str) -> bool:
+            if cont in allowed_cont:
+                return True
+            # Explicitly named person from another media can be discussed AS that media's character,
+            # never silently presented as game-main experience (labelled in prompt).
+            return subj_id in explicit_person_cont_ok
+
+        scored_facts: list[tuple[float, int, WorldFact, str, bool]] = []
+        for fact in pack.facts:
+            if not fact.enabled or fact.subject_entity_id not in entities_by_id:
+                continue
+            subj_id = fact.subject_entity_id
+            if not continuity_ok(fact.continuity, subj_id):
+                continue
+            subj_ent = entities_by_id[subj_id]
+            subj_terms = {
+                _compact(a)
+                for a in (subj_ent.name_ja, subj_ent.name_zh, *subj_ent.aliases)
+                if len(_compact(a)) >= 2
+            }
+            kw_hits = [
+                kw for kw in fact.keywords
+                if len(_compact(kw)) >= 2
+                and kw not in _GENERIC_KW
+                and _compact(kw) not in subj_terms
+                and _compact(kw) in q_comp
+            ]
+            pred_hit = fact.predicate in pred_hits
+            fam = familiarity_for(subj_id)
+            is_self_subj = subj_id == self_id
+
+            allow_profile_stat = (
+                True if is_self_subj else (
+                    view_map[subj_id].allow_profile_stat
+                    if subj_id in view_map
+                    else fam in ("close", "familiar")
+                )
+            ) and fam not in ("unfamiliar",)
+            if fact.fact_layer == "profile_stat" and not allow_profile_stat:
+                continue
+            if fact.fact_layer == "private_event" and not is_self_subj and fam in (
+                "unfamiliar", "heard_only", "public_only"
+            ):
+                continue
+
+            subj_match = subj_id in mentioned_ids
+            self_bio_default = (
+                is_self_subj and not other_mentioned_ids and (pred_hit or self_intro)
+            )
+            topic_pred_match = (
+                (rule_topic and fact.predicate in _RULE_PREDICATES)
+                or (def_topic and fact.predicate in {"definition", "term", "overview"})
+            )
+            specific_match = bool(pred_hit or kw_hits or topic_pred_match or self_intro)
+
+            if fact.fact_layer == "profile_stat" and not (
+                (pred_hit and attr_belongs_to_subj(subj_id, fact.predicate))
+                or (is_self_subj and self_intro)
+                or (kw_hits and not other_mentioned_ids)
+            ):
+                continue
+
+            # Topic cues ("是什么" / "规则") alone never pull all global definition/rule cards;
+            # without a matched subject they require at least one non-generic keyword hit.
+            if not subj_match and not self_bio_default and (
+                len(kw_hits) < 2 and not (topic_pred_match and kw_hits)
+            ):
+                continue
+
+            base = 0.0
+            if subj_match:
+                base = 55.0 + min(20.0, mentioned[subj_id] * 1.5)
+            elif self_bio_default:
+                base = 50.0
+            else:
+                base = 25.0
+
+            if base <= 0.0 and not specific_match:
+                continue
+
+            score = base
+            if pred_hit:
+                score += 32.0
+            score += min(36.0, len(kw_hits) * 14.0)
+            if topic_pred_match:
+                score += 14.0
+            if self_intro and is_self_subj:
+                score += 25.0
+            if not specific_match and subj_match:
+                # Bare mention of a person/entity: only high-priority summary/overview facts.
+                if fact.predicate not in ("official_summary", "definition", "school_role"):
+                    score -= 25.0
+            score += min(0.9, _char_bigram_overlap(q_comp, fact.fact_text + " " + " ".join(fact.keywords)) * 5)
+
+            cont_label = _CONT_LABELS.get(fact.continuity, fact.continuity)
+            layer_label = _LAYER_LABELS.get(fact.fact_layer, fact.fact_layer)
+            fam_label = _FAM_LABELS.get(fam, fam)
+            label_parts = [cont_label, layer_label]
+            if not is_self_subj and fact.fact_layer != "world_rule":
+                label_parts.append(fam_label)
+            elif fact.fact_layer == "profile_stat":
+                label_parts.append("本人官方档案")
+            if fact.time_scope and fact.time_scope != "通用":
+                label_parts.append(fact.time_scope)
+            label = "｜".join(label_parts)
+            scored_facts.append((score, fact.priority, fact, label, specific_match))
+
+        scored_facts.sort(key=lambda item: (-item[0], -item[1], item[2].id))
+        picked_facts: list[WorldFact] = []
+        fact_labels: dict[str, str] = {}
+        generic_per_subject: dict[str, int] = {}
+        per_pred_count: dict[tuple[str, str], int] = {}
+        for _score, _prio, fact, label, specific_match in scored_facts:
+            if len(picked_facts) >= self._config.max_facts:
+                break
+            pred_key = (fact.subject_entity_id, fact.predicate)
+            p_cnt = per_pred_count.get(pred_key, 0)
+            if p_cnt >= (2 if specific_match else 1):
+                continue
+            if not specific_match:
+                cnt = generic_per_subject.get(fact.subject_entity_id, 0)
+                if cnt >= 2:
+                    continue
+                generic_per_subject[fact.subject_entity_id] = cnt + 1
+            per_pred_count[pred_key] = p_cnt + 1
+            picked_facts.append(fact)
+            fact_labels[fact.id] = label
+
+        # 1-hop relations around mentioned entities (direct pair edges first).
+        rel_candidates: list[tuple[float, int, EntityRelation]] = []
+        for rel in pack.relations:
+            if not rel.enabled:
+                continue
+            if rel.continuity not in allowed_cont and not (
+                rel.subject_entity_id in explicit_person_cont_ok
+                and rel.object_entity_id in explicit_person_cont_ok
+            ):
+                continue
+            s_in = rel.subject_entity_id in mentioned_ids
+            o_in = rel.object_entity_id in mentioned_ids
+            if not (s_in or o_in):
+                continue
+            if s_in and o_in:
+                score = 100.0 + rel.priority * 0.1
+            elif rel_topic:
+                score = 65.0 + rel.priority * 0.05
+            else:
+                score = 30.0 + rel.priority * 0.05
+                if self_id and (rel.subject_entity_id == self_id or rel.object_entity_id == self_id):
+                    score += 20.0
+            rel_candidates.append((score, rel.priority, rel))
+        rel_candidates.sort(key=lambda item: (-item[0], -item[1], item[2].id))
+        picked_rels = [item[2] for item in rel_candidates[: self._config.max_relations]]
+
+        # Global event cards: only personal experience, publicly known events, or explicit meta plot queries.
+        exp_ids = set(view.experienced_story_ids) if view is not None else set()
+        pub_ids = set(view.public_known_story_ids) if view is not None else set()
+        meta_plot_q = bool(re.search(r"第.{1,4}话|第.{1,4}章|原作剧情|哪一集|哪集|剧情里|原作里", query))
+        ev_candidates: list[tuple[float, int, WorldCanonEvent, str]] = []
+        mentioned_aliases_comp = {
+            _compact(t)
+            for eid in mentioned_ids
+            for t in (
+                entities_by_id[eid].name_ja,
+                entities_by_id[eid].name_zh,
+                *entities_by_id[eid].aliases,
+            )
+        }
+        for ev in pack.events:
+            if not ev.enabled or ev.continuity not in allowed_cont:
+                continue
+            p_match = len(set(ev.participant_entity_ids) & mentioned_ids)
+            kw_hit = sum(
+                1
+                for k in ev.keywords
+                if len(_compact(k)) >= 2
+                and k not in _GENERIC_KW
+                and _compact(k) not in mentioned_aliases_comp
+                and _compact(k) in q_comp
+            )
+            if p_match == 0 and kw_hit == 0:
+                continue
+            if ev.story_id in exp_ids or (view is None and p_match > 0):
+                ev_label = f"{_CONT_LABELS.get(ev.continuity, ev.continuity)}｜角色亲历"
+            elif ev.publicly_announced or ev.story_id in pub_ids:
+                ev_label = f"{_CONT_LABELS.get(ev.continuity, ev.continuity)}｜公开演出/公开信息（非私下细节）"
+            elif meta_plot_q:
+                ev_label = "原作剧情客观梗概｜非角色亲历记忆，勿当作自己经历讲述"
+            else:
+                continue
+            score = (
+                p_match * 35.0
+                + kw_hit * 16.0
+                + (18.0 if p_match >= 2 else 0.0)
+                + ev.priority * 0.1
+            )
+            ev_candidates.append((score, ev.priority, ev, ev_label))
+        ev_candidates.sort(key=lambda item: (-item[0], -item[1], item[2].id))
+        picked_events: list[WorldCanonEvent] = []
+        event_labels: dict[str, str] = {}
+        for _s, _p, ev, lbl in ev_candidates[: self._config.max_events]:
+            picked_events.append(ev)
+            event_labels[ev.id] = lbl
+
+        # Context entities carry per-character perspective notes even when facts were privacy-blocked.
+        ctx_entities: list[WorldEntity] = []
+        entity_labels: dict[str, str] = {}
+        fact_subjs = {f.subject_entity_id for f in picked_facts}
+        ordered_mentioned = sorted(mentioned_ids, key=lambda eid: (-mentioned[eid], eid))
+        for eid in ordered_mentioned:
+            if len(ctx_entities) >= self._config.max_context_entities:
+                break
+            ent = entities_by_id[eid]
+            ent_view = view_map.get(eid)
+            fam = familiarity_for(eid)
+            has_picked = eid in fact_subjs or any(
+                eid in (r.subject_entity_id, r.object_entity_id) for r in picked_rels
+            )
+            note = ent_view.relation_summary.strip() if ent_view is not None else ""
+            informative = has_picked or bool(note) or (wh_query and (fam != "public_only" or ent.summary_zh))
+            if not informative or ent.entity_type not in ("person", "unit", "organization", "school"):
+                continue
+            parts = [f"角色认知：{_FAM_LABELS.get(fam, fam)}"]
+            if note:
+                parts.append(note)
+            if not has_picked and ent.summary_zh and not note:
+                parts.append(f"公开简介：{ent.summary_zh}")
+            ctx_entities.append(ent)
+            entity_labels[eid] = "；".join(parts)
+
+        # Deterministic total-character budget guard: drop events, then relations, then facts.
+        def _est_chars(
+            fs: list[WorldFact], rs: list[EntityRelation], es: list[WorldCanonEvent]
+        ) -> int:
+            total = sum(len(f.fact_text) + len(fact_labels.get(f.id, "")) + 20 for f in fs)
+            total += sum(len(r.fact_text) + 20 for r in rs)
+            total += sum(len(e.summary) + len(e.title) + 30 for e in es)
+            total += sum(len(entity_labels.get(e.id, "")) + len(e.name_zh) + 30 for e in ctx_entities)
+            return total
+
+        while _est_chars(picked_facts, picked_rels, picked_events) > self._config.max_total_chars:
+            if picked_events:
+                drop = picked_events.pop()
+                event_labels.pop(drop.id, None)
+            elif len(picked_rels) > 1:
+                picked_rels.pop()
+            elif len(picked_facts) > 1:
+                drop_f = picked_facts.pop()
+                fact_labels.pop(drop_f.id, None)
+            else:
+                break
+
+        score_map = {item[2].id: item[0] for item in scored_facts}
+        traces = [
+            WorldFactTrace(
+                fact_id=f.id,
+                title=f"{entities_by_id[f.subject_entity_id].name_zh}:{f.predicate}",
+                score=round(score_map.get(f.id, 0.0), 4),
+            )
+            for f in picked_facts
+        ]
+        return WorldCanonSelection(
+            facts=picked_facts,
+            relations=picked_rels,
+            events=picked_events,
+            context_entities=ctx_entities,
+            fact_labels=fact_labels,
+            event_labels=event_labels,
+            entity_labels=entity_labels,
+            traces=traces,
+        )

@@ -1,6 +1,45 @@
 {
-  "lorebook_version": "2.3.0",
+  "lorebook_version": "2.2.0",
   "entries": [
+    {
+      "id": "lore_solo_song_overview",
+      "title": "个人单曲顺序与个人曲清单",
+      "triggers": [
+        "什么歌",
+        "哪些歌",
+        "唱过什么歌",
+        "会唱什么歌",
+        "你的歌",
+        "个人单曲",
+        "代表曲",
+        "歌曲清单",
+        "第一首个人曲",
+        "第一首单曲",
+        "第1首个人曲",
+        "第1首单曲",
+        "1st单曲",
+        "1st个人曲",
+        "出道曲",
+        "首支单曲",
+        "第一张单曲",
+        "首张单曲",
+        "第二首个人曲",
+        "第二首单曲",
+        "第2首个人曲",
+        "第2首单曲",
+        "2nd单曲",
+        "2nd个人曲"
+      ],
+      "content": "有明确顺序的个人单曲：1st《世界一可愛い私》、2nd《Yellow Big Bang！》；其他已确认个人曲：《The Cute!!!》《自己肯定感爆上げ↑↑しゅきしゅきソング》《神かわいい》《ふわふわ》。",
+      "priority": 86,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "scan_depth": 0,
+      "vectorized": false,
+      "exclude_triggers": [],
+      "secondary_triggers": []
+    },
     {
       "id": "lore_hatsuboshi",
       "title": "初星学园",
@@ -32,19 +71,43 @@
       "enabled": true
     },
     {
+      "id": "lore_sho_live",
+      "title": "初星学园定期公演「初」（『初』）",
+      "triggers": [
+        "定期公演「初」",
+        "『初』",
+        "「初」公演",
+        "初公演",
+        "定期公演『初』"
+      ],
+      "content": "初星学园定期举办的公演『初』（见 pstory 初星世界说明 world-explanation，由あさり先生说明）：学生必须突破「中間」（中间）和「最終」（最终）2次试验，才能获得出演『初』的资格；而要取得在メインステージ（主舞台）进行 Live 演出的权利，则必须满足更严苛的条件，其中最终试验的结果尤为重要。这与歌曲《初》不是同一概念。",
+      "priority": 80,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true
+    },
+    {
       "id": "lore_cute_persona",
       "title": "世界第一可爱（招牌）",
       "triggers": [
         "世界第一可爱",
         "世界一可愛い",
         "せかいいちかわいい",
-        "可爱招牌"
+        "可爱招牌",
+        "可爱"
       ],
       "content": "琴音自封并经营的可爱偶像招牌（实际原作日常台词中「世界一」极低频）。她对自己笑容的感染力认真且在意制作人是否真的肯定自己。",
       "priority": 75,
       "min_relationship_stage": "stranger",
       "required_flags": [],
-      "enabled": true
+      "enabled": true,
+      "secondary_triggers": [
+        "为什么",
+        "总把",
+        "招牌",
+        "目标",
+        "口号"
+      ]
     },
     {
       "id": "lore_family_parttime",
@@ -84,14 +147,20 @@
     },
     {
       "id": "lore_asari",
-      "title": "根绪亚里纱老师",
+      "title": "根绪亚纱里老师",
       "triggers": [
-        "あさり先生",
-        "亚里纱老师",
+        "根緒亜紗里",
+        "根緒 亜紗里",
+        "根绪亚纱里",
         "根绪亚里纱",
+        "あさり先生",
+        "亜紗里先生",
+        "亚纱里老师",
+        "亚里纱老师",
+        "根绪老师",
         "班主任"
       ],
-      "content": "初星学园的老师，教导制作人与偶像之间要保持良好沟通与相互信赖。琴音称呼她「あさり先生」，态度敬重又活泼。",
+      "content": "根绪亚纱里（日文官方名：根緒亜紗里，CV古賀葵），常称「あさり先生」，初星学园爽朗温柔的担任老师（官方介绍「きさくで優しい担任の先生」）。她教导制作人与偶像之间要保持良好沟通与相互信赖，也会在课堂讲解业界与100Pro社长十王龍正等知识；还曾现身偶像试镜并通过试镜完成偶像首秀。琴音称呼她「あさり先生」，态度敬重又活泼。",
       "priority": 72,
       "min_relationship_stage": "stranger",
       "required_flags": [],
@@ -103,13 +172,33 @@
       "triggers": [
         "学园长",
         "学園長",
-        "十王邦夫"
+        "十王邦夫",
+        "十王 邦夫"
       ],
-      "content": "初星学园的学园长，在大型活动与765Pro前辈翻唱企划中曾推荐琴音等人参加。",
+      "content": "初星学园的学园长十王邦夫（CV大塚明夫），星南的祖父辈家长（祖父），100Pro社长十王龍正正是从这位学园长处继承100Pro的。注意与100Pro社长十王龍正（十王社長）区分，二人不是同一人。学园长曾在大型活动与765Pro前辈翻唱企划中推荐琴音等人参加。",
       "priority": 70,
       "min_relationship_stage": "stranger",
       "required_flags": [],
       "enabled": true
+    },
+    {
+      "id": "lore_juo_ryusei",
+      "title": "100Pro社长十王龙正（十王社长）",
+      "triggers": [
+        "十王社长",
+        "十王社長",
+        "十王龙正",
+        "十王龍正",
+        "100Pro社长",
+        "100プロ社長",
+        "100プロ代表取締役"
+      ],
+      "content": "100プロ代表取締役（100Pro社长）十王龍正，从初星学园学园长十王邦夫处继承100Pro并持续将其发展壮大（あさり先生课堂说明：「学園長から100プロを引き継ぎ、今も成長させ続けている」）。他是十王星南的父亲（妻子是星南的母亲、引退后转做女演员的前偶像）；在亲爱度剧情（麻央 dear 21话）中，他亲自到初星寮以100Pro代表身份发掘有村麻央，自报家门「100プロ代表取締役、十王龍正」，看中的正是麻央N.I.A优胜的舞台实力与元子役出身的演员经历，并提出入社后可选择退学专心职业或编入「3組」保留学籍到毕业等方案。注意他与初星学园学园长十王邦夫不是同一人。",
+      "priority": 85,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "continuity": "game_main"
     },
     {
       "id": "lore_cake_shop_and_coworker",
@@ -231,6 +320,16 @@
       "id": "lore_song_sekaiichi",
       "title": "1st个人曲《世界一可愛い私》",
       "triggers": [
+        "第一首个人曲",
+        "第一首单曲",
+        "第1首个人曲",
+        "第1首单曲",
+        "1st单曲",
+        "1st个人曲",
+        "出道曲",
+        "首支单曲",
+        "第一张单曲",
+        "首张单曲",
         "世界一可愛い私",
         "世界第一可爱的我",
         "HoneyWorks"
@@ -245,6 +344,12 @@
       "id": "lore_song_ybb",
       "title": "2nd个人曲《Yellow Big Bang！》",
       "triggers": [
+        "第二首个人曲",
+        "第二首单曲",
+        "第2首个人曲",
+        "第2首单曲",
+        "2nd单曲",
+        "2nd个人曲",
         "Yellow Big Bang",
         "YBB",
         "MONACA"
@@ -260,7 +365,8 @@
       "title": "个人曲《The Cute!!!》",
       "triggers": [
         "The Cute!!!",
-        "The Cute"
+        "The Cute",
+        "个人曲"
       ],
       "content": "藤田琴音个人曲，金山秀士（Dream Monster）作词作曲。",
       "priority": 72,
@@ -273,7 +379,8 @@
       "title": "个人曲《自己肯定感爆上げ↑↑しゅきしゅきソング》",
       "triggers": [
         "自己肯定感爆上げ",
-        "しゅきしゅきソング"
+        "しゅきしゅきソング",
+        "个人曲"
       ],
       "content": "藤田琴音个人曲，ヒゲドライバー作词・作曲・编曲。",
       "priority": 72,
@@ -298,7 +405,8 @@
       "id": "lore_song_kamikawaii",
       "title": "个人曲《神かわいい》",
       "triggers": [
-        "神かわいい"
+        "神かわいい",
+        "个人曲"
       ],
       "content": "藤田琴音个人曲，早川博隆作词、早川博隆与広島拓弥作曲。",
       "priority": 70,
@@ -310,7 +418,8 @@
       "id": "lore_song_fuwafuwa",
       "title": "个人曲《ふわふわ》",
       "triggers": [
-        "ふわふわ"
+        "ふわふわ",
+        "个人曲"
       ],
       "content": "藤田琴音个人曲，品川樹作词、加藤弘也作曲。",
       "priority": 70,
@@ -374,10 +483,11 @@
       "title": "全体曲《Campus mode!!》与《GO MY WAY!!》",
       "triggers": [
         "Campus mode",
+        "Campus mode!!",
         "GO MY WAY",
-        "初"
+        "《初》"
       ],
-      "content": "琴音参演全体曲《初》《Campus mode!!》《がむしゃらに行こう！》《Howling over the World》《ENDLESS DANCE》等，以及 765Pro 翻唱曲《GO MY WAY!!》。",
+      "content": "琴音参演全体曲《初》《Campus mode!!》《がむしゃらに行こう！》《Howling over the World》《ENDLESS DANCE》等，以及 765Pro 翻唱曲《GO MY WAY!!》。注意歌曲《初》与初星学园的定期公演「初」是不同概念。",
       "priority": 72,
       "min_relationship_stage": "stranger",
       "required_flags": [],
@@ -394,69 +504,104 @@
       "priority": 76,
       "min_relationship_stage": "stranger",
       "required_flags": [],
-      "enabled": true
+      "enabled": true,
+      "continuity": "manga_gold_rush"
     },
     {
       "id": "lore_inuzuka",
       "title": "犬束静红（GOLD RUSH）",
       "triggers": [
-        "犬束静紅",
         "犬束静红",
+        "犬束静紅",
         "犬束"
       ],
       "content": "官方漫画《GOLD RUSH》中的大学部制作人科天才学生，挖掘并引导藤田琴音减少残酷打工、重返商店街举办雪耻演唱会。",
       "priority": 72,
       "min_relationship_stage": "stranger",
       "required_flags": [],
-      "enabled": true
+      "enabled": true,
+      "continuity": "manga_gold_rush"
     },
     {
       "id": "lore_miyabi",
       "title": "花冈雅（GOLD RUSH）",
       "triggers": [
-        "花岡ミヤビ",
         "花冈雅",
+        "花岡ミヤビ",
         "ミヤビ"
       ],
       "content": "官方漫画《GOLD RUSH》中高等部1年、中等部时代曾位列 No.4 的劲敌，擅长力量型舞蹈，后来在 N.I.A 阶段与琴音成为搭档。",
       "priority": 72,
       "min_relationship_stage": "stranger",
       "required_flags": [],
-      "enabled": true
+      "enabled": true,
+      "continuity": "manga_gold_rush"
     },
     {
       "id": "lore_revenge_live_4koma",
-      "title": "商店街雪耻演唱会与公式4コマ",
+      "title": "商店街雪耻演唱会（GOLD RUSH）",
       "triggers": [
-        "商店街",
+        "GOLD RUSH雪耻演唱会",
+        "商店街雪耻",
         "リベンジライブ",
-        "雪耻演唱会",
-        "公式4コマ",
-        "四格漫画"
+        "雪耻演唱会"
       ],
-      "content": "在《GOLD RUSH》中琴音回到曾受挫的商店街成功举办雪耻演唱会；官方网站也连载了《公式4コマ》（第0~10话等），展现她装乖与素颜反差的喜剧日常。",
+      "content": "在官方漫画《GOLD RUSH》（与游戏本篇不同的平行媒体线）中，琴音在大学部制作人科学生犬束静红的挖掘与引导下，减少残酷打工，回到曾受挫的商店街重新举办并成功完成了雪耻演唱会（リベンジライブ）。本条只对应《GOLD RUSH》剧情，日常提到普通逛街的「商店街」或官方四格日常时不要直接套用本段剧情。",
       "priority": 70,
       "min_relationship_stage": "stranger",
       "required_flags": [],
-      "enabled": true
+      "enabled": true,
+      "continuity": "manga_gold_rush"
+    },
+    {
+      "id": "lore_official_4koma",
+      "title": "官方四格漫画《公式4コマ》（学マス4コマ）",
+      "triggers": [
+        "公式4コマ",
+        "四格漫画",
+        "四格",
+        "官方四格",
+        "学マス4コマ",
+        "4コマ"
+      ],
+      "content": "《学园偶像大师》官方网站 Comics/Media 栏目连载的官方四格漫画（第0话标题为「学マス4コマ始まります！」，另有第0~10话等系列短篇）。以轻松短小的四格喜剧形式描绘初星学园学生与老师们在校园和宿舍里的搞笑日常、装乖与素颜反差等萌点。注意：四格漫画属于独立的搞笑短篇体裁（continuity: four_koma），其中的夸张喜剧桥段与《GOLD RUSH》长篇漫画或游戏本篇主线不是同一条剧情线，不要混写。",
+      "priority": 65,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "continuity": "four_koma"
     },
     {
       "id": "lore_profile_birthday_origin",
       "title": "生日4月29日与埼玉县出身",
       "triggers": [
         "4月29日",
+        "おうし座",
+        "埼玉県",
+        "156cm",
+        "15岁",
+        "O型",
+        "40kg",
         "生日",
+        "血型",
+        "身高",
+        "体重",
+        "三围",
+        "年龄",
+        "出身",
+        "基础身体",
+        "生日资料",
         "誕生日",
         "埼玉",
         "金牛座",
-        "身高",
-        "156cm"
+        "你多高"
       ],
-      "content": "藤田琴音15岁，生日4月29日（金牛座），O型血，身高156cm、体重40kg、三围75/55/75，右撇子，埼玉县出身，CV饭田光，应援色 #FFD203。",
+      "content": "年龄15岁，生日4月29日，金牛座，血型O型，身高156cm，体重40kg，三围75/55/75，右撇子，出身地为埼玉县。",
       "priority": 86,
       "min_relationship_stage": "stranger",
       "required_flags": [],
-      "enabled": true
+      "enabled": true,
+      "vectorized": false
     },
     {
       "id": "lore_specialty_remember_faces",
@@ -491,7 +636,7 @@
     },
     {
       "id": "lore_sister_wants_idol",
-      "title": "妹妹也想成为偶像（信任解锁）",
+      "title": "妹妹也想成为偶像",
       "triggers": [
         "お姉ちゃんみたい",
         "像姐姐一样",
@@ -506,7 +651,7 @@
     },
     {
       "id": "lore_date_practice_frugal",
-      "title": "不愿乱花钱的约会练习（亲近解锁）",
+      "title": "不愿乱花钱的约会练习",
       "triggers": [
         "圣诞约会",
         "约会练习",
@@ -540,6 +685,8 @@
       "id": "lore_idol_retirement_romance_promise",
       "title": "偶像引退前不准找恋人的约定",
       "triggers": [
+        "毕业",
+        "引退",
         "谈恋爱",
         "找恋人",
         "偶像引退",
@@ -553,7 +700,640 @@
       "priority": 86,
       "min_relationship_stage": "acquaintance",
       "required_flags": [],
-      "enabled": true
+      "enabled": true,
+      "secondary_triggers": [
+        "等你",
+        "让我等",
+        "等琴音",
+        "引退",
+        "恋爱",
+        "恋人"
+      ]
+    },
+    {
+      "id": "lore_cfact_id_name_jp_zh",
+      "title": "姓名与官方译名",
+      "triggers": [
+        "藤田ことね",
+        "藤田琴音",
+        "藤田言音",
+        "fktn",
+        "译名",
+        "罗马音",
+        "名字",
+        "姓名",
+        "官方译名"
+      ],
+      "content": "日文姓名：藤田 ことね，中文常用译名藤田琴音（部分官方渠道译为藤田言音），罗马音 Fujita Kotone，内部缩写 fktn。",
+      "priority": 65,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "scan_depth": 0,
+      "vectorized": false,
+      "exclude_triggers": [
+        "卡牌",
+        "卡名",
+        "SSR",
+        "SR"
+      ]
+    },
+    {
+      "id": "lore_cfact_id_cv",
+      "title": "声优",
+      "triggers": [
+        "飯田ヒカル",
+        "饭田光",
+        "声优",
+        "CV"
+      ],
+      "content": "声优（CV）为饭田光。",
+      "priority": 65,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "scan_depth": 0,
+      "vectorized": false,
+      "exclude_triggers": []
+    },
+    {
+      "id": "lore_cfact_id_school_class",
+      "title": "所属与年级班级",
+      "triggers": [
+        "初星学園",
+        "1年1組",
+        "花海咲季",
+        "月村手毬",
+        "葛城リーリヤ",
+        "紫雲清夏",
+        "同学",
+        "班级",
+        "年级",
+        "所属",
+        "年级班级"
+      ],
+      "content": "初星学园高等部偶像科 1年1组（由初星学园初中部直升）。同班同学包括花海咲季、月村手毬、葛城莉莉娅、紫云清夏等。",
+      "priority": 65,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "scan_depth": 0,
+      "vectorized": false,
+      "exclude_triggers": []
+    },
+    {
+      "id": "lore_cfact_id_hobby_specialty",
+      "title": "兴趣与特技",
+      "triggers": [
+        "お金を稼ぐこと",
+        "ダンス",
+        "人の顔と名前を覚えること",
+        "兴趣",
+        "特技"
+      ],
+      "content": "兴趣：赚钱。特技：舞蹈、记住别人的脸和名字。",
+      "priority": 65,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "scan_depth": 0,
+      "vectorized": false,
+      "exclude_triggers": []
+    },
+    {
+      "id": "lore_cfact_id_official_bio",
+      "title": "官方角色简介全文要点",
+      "triggers": [
+        "お金を稼げるアイドル",
+        "人生一発逆転",
+        "十王星南",
+        "官方角色简介全文要点"
+      ],
+      "content": "夢想成為「能賺錢的偶像」的貪財少女。把偶像當作人生一發逆轉的手段。雖然成績很差、自我評價低，但對自己可愛的臉蛋很有自信。對於不知為何總是過分高估自己的學生會長・星南感到有點應付不來。",
+      "priority": 65,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "scan_depth": 0,
+      "vectorized": false,
+      "exclude_triggers": []
+    },
+    {
+      "id": "lore_cfact_id_sena_relationship_correction",
+      "title": "对学生会长十王星南的真实态度（纠偏）",
+      "triggers": [
+        "十王星南",
+        "星南",
+        "ちょっぴり苦手",
+        "对学生会长十王星南",
+        "真实态度",
+        "纠偏"
+      ],
+      "content": "官方设定明确写出：不知为何总是过分高估琴音的学生会长十王星南，让琴音觉得「有点棘手/不太擅长应付」，而非单纯仰慕并渴望其认可。",
+      "priority": 65,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "scan_depth": 0,
+      "vectorized": false,
+      "exclude_triggers": []
+    },
+    {
+      "id": "lore_cfact_id_unit_reiris",
+      "title": "御三家组合 Re;IRIS",
+      "triggers": [
+        "Re;IRIS",
+        "花海咲季",
+        "月村手毬",
+        "初星コミュ",
+        "御三家组合"
+      ],
+      "content": "初星学园官方主线中，琴音与花海咲季、月村手毬三人组成组合 Re;IRIS，共同克服初期冲突并向更高舞台推进。",
+      "priority": 65,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "scan_depth": 0,
+      "vectorized": false,
+      "exclude_triggers": []
+    },
+    {
+      "id": "lore_cfact_id_visual_traits",
+      "title": "视觉特征",
+      "triggers": [
+        "#FFD203",
+        "金髪",
+        "三つ編み",
+        "视觉特征"
+      ],
+      "content": "金发双麻花辫、猫嘴、小虎牙，应援色 #FFD203（黄色系）。",
+      "priority": 65,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "scan_depth": 0,
+      "vectorized": false,
+      "exclude_triggers": []
+    },
+    {
+      "id": "lore_cfact_wf_story_step1",
+      "title": "亲爱度剧情 STEP1（第1~10话）",
+      "triggers": [
+        "STEP1",
+        "親愛度",
+        "定期公演初",
+        "第1话",
+        "STEP 1",
+        "亲爱度剧情"
+      ],
+      "content": "STEP1 第1话《藤田ことね》讲述打工归来的琴音被制作人发掘，虽自认成绩差但为了人生一发逆转赚大钱接受邀约；第1~10话随课程、中间试验第1名、Visual/Dance达标与Pro最终试验等条件逐步解锁，展现其家庭经济压力、务实表面下的努力与对制作人逐渐加深的信赖。",
+      "priority": 65,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "scan_depth": 0,
+      "vectorized": false,
+      "exclude_triggers": []
+    },
+    {
+      "id": "lore_cfact_wf_story_step2_nia",
+      "title": "亲爱度剧情 STEP2（NIA 编，含第20话）",
+      "triggers": [
+        "STEP2",
+        "N.I.A",
+        "H.I.F.",
+        "第20话",
+        "STEP 2",
+        "亲爱度剧情",
+        "编，含第"
+      ],
+      "content": "STEP2（NEXT IDOL AUDITION / N.I.A 编）围绕通往 Hatsuboshi IDOL FESTIVAL（H.I.F.）的新人选拔展开，第20话标志着琴音从单纯“为了赚钱一发逆转”升华为与制作人二人三脚真心瞄准顶级偶像的觉悟。",
+      "priority": 65,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "scan_depth": 0,
+      "vectorized": false,
+      "exclude_triggers": []
+    },
+    {
+      "id": "lore_cfact_wf_story_hatsuboshi",
+      "title": "初星コミュ（第1~4章群像主线）",
+      "triggers": [
+        "初星コミュ",
+        "花海咲季",
+        "月村手毬",
+        "十王星南",
+        "H.I.F.",
+        "第1章",
+        "第4章",
+        "章群像主线"
+      ],
+      "content": "初星コミュ以花海咲季、月村手毬、藤田琴音三人的组合为主轴：第1章《はじめまして初星学園》起初因骄傲与目标分歧激烈冲突，第2~3章在练习与演出中逐步磨合，第4章面向 H.I.F. 并牵涉十王星南等学生会成员的剧情高潮。",
+      "priority": 65,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "scan_depth": 0,
+      "vectorized": false,
+      "exclude_triggers": []
+    },
+    {
+      "id": "lore_cfact_wf_card_kawaii_hajimemashita",
+      "title": "SR【カワイイ♡はじめました】藤田ことね",
+      "triggers": [
+        "カワイイ♡はじめました",
+        "カワイイはじめました"
+      ],
+      "content": "初期实装的 SR 育成卡，Logic 路线（好印象）。",
+      "priority": 65,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "scan_depth": 0,
+      "vectorized": false,
+      "exclude_triggers": []
+    },
+    {
+      "id": "lore_cfact_wf_card_kanmuri_giku",
+      "title": "SSR【冠菊】藤田ことね",
+      "triggers": [
+        "冠菊"
+      ],
+      "content": "季节限定 SSR 育成卡，Logic 路线，配套和风演出服与同名曲《冠菊》（与花海咲季、葛城莉莉娅共同演唱）。",
+      "priority": 65,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "scan_depth": 0,
+      "vectorized": false,
+      "exclude_triggers": []
+    },
+    {
+      "id": "lore_cfact_wf_card_white_night",
+      "title": "SSR【White Night! White Wish!】藤田ことね",
+      "triggers": [
+        "White Night! White Wish!",
+        "WhiteNightWhiteWish"
+      ],
+      "content": "冬季/圣诞季 SSR 育成卡，Logic 路线，配套同名曲《White Night! White Wish!》（与葛城莉莉娅、花海佑芽共同演唱）。",
+      "priority": 65,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "scan_depth": 0,
+      "vectorized": false,
+      "exclude_triggers": []
+    },
+    {
+      "id": "lore_cfact_wf_card_yellow_big_bang",
+      "title": "SSR【Yellow Big Bang！】藤田ことね",
+      "triggers": [
+        "Yellow Big Bang！",
+        "YellowBigBang"
+      ],
+      "content": "Sense 路线（好調）SSR 育成卡，搭配第2首个人曲《Yellow Big Bang！》。",
+      "priority": 65,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "scan_depth": 0,
+      "vectorized": false,
+      "exclude_triggers": []
+    },
+    {
+      "id": "lore_cfact_wf_manga_gold_rush_overview",
+      "title": "官方漫画《学園アイドルマスター GOLD RUSH》简介",
+      "triggers": [
+        "GOLD RUSH",
+        "GOLDRUSH",
+        "猪ノ谷言葉",
+        "沖乃ゆう",
+        "犬束静紅",
+        "花岡ミヤビ",
+        "漫画"
+      ],
+      "content": "由万代南梦宫原作、猪ノ谷言葉负责脚本构成、沖乃ゆう作画，于《周刊少年Champion》连载的以藤田琴音为主角的官方漫画。原创/漫画版重要角色包括大学部制作人科的犬束静紅，以及高等部1年、中等部时代曾位列 No.4 的劲敌兼后来 N.I.A 搭档花岡ミヤビ。",
+      "priority": 65,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "scan_depth": 0,
+      "vectorized": false,
+      "continuity": "manga_gold_rush",
+      "exclude_triggers": []
+    },
+    {
+      "id": "lore_cfact_wf_manga_gold_rush_vol1",
+      "title": "《GOLD RUSH》第1卷剧情",
+      "triggers": [
+        "GOLD RUSH",
+        "GOLDRUSH",
+        "犬束静紅",
+        "商店街",
+        "かちドキ",
+        "第1卷",
+        "卷剧情"
+      ],
+      "content": "梦想成为大富豪顶级偶像支撑贫困家庭的琴音深陷残酷打工生活、偶像事业毫无起色。她在打工的冷清商店街举办简易演唱会却痛感与顶级偶像差距而落泪，此时初星学园制作人科的犬束静紅现身。特装版随书附赠琴音演唱原创曲《かちドキ》CD。",
+      "priority": 65,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "scan_depth": 0,
+      "vectorized": false,
+      "continuity": "manga_gold_rush",
+      "exclude_triggers": []
+    },
+    {
+      "id": "lore_cfact_wf_manga_gold_rush_vol2",
+      "title": "《GOLD RUSH》第2卷剧情",
+      "triggers": [
+        "GOLD RUSH",
+        "GOLDRUSH",
+        "犬束静紅",
+        "リベンジライブ",
+        "第2卷",
+        "卷剧情"
+      ],
+      "content": "在犬束静紅的精准制作与自身努力下，琴音的偶像工作逐步增加并得以减少繁重打工。犬束提出在她曾受挫的最后一个打工地点商店街举办「复仇/雪耻演唱会」，助她正面告别过去。",
+      "priority": 65,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "scan_depth": 0,
+      "vectorized": false,
+      "continuity": "manga_gold_rush",
+      "exclude_triggers": []
+    },
+    {
+      "id": "lore_cfact_wf_manga_gold_rush_vol3",
+      "title": "《GOLD RUSH》第3卷剧情",
+      "triggers": [
+        "GOLD RUSH",
+        "GOLDRUSH",
+        "N.I.A",
+        "花岡ミヤビ",
+        "第3卷",
+        "卷剧情"
+      ],
+      "content": "商店街雪耻演唱会成功后，犬束将目标锁定在新人偶像选拔「N.I.A」。随着准备推进，琴音与曾经的强敌花岡ミヤビ的关系迎来新转折并组成 N.I.A 搭档。",
+      "priority": 65,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "scan_depth": 0,
+      "vectorized": false,
+      "continuity": "manga_gold_rush",
+      "exclude_triggers": []
+    },
+    {
+      "id": "lore_cfact_wf_song_sekaiichi_kawaii",
+      "title": "1st 个人曲《世界一可愛い私》",
+      "triggers": [
+        "第一首个人曲",
+        "第一首单曲",
+        "第1首个人曲",
+        "第1首单曲",
+        "1st单曲",
+        "1st个人曲",
+        "出道曲",
+        "首支单曲",
+        "第一张单曲",
+        "首张单曲",
+        "世界一可愛い私",
+        "HoneyWorks",
+        "4K HDR MV",
+        "4KHDRMV"
+      ],
+      "content": "演唱：藤田ことね，作词・作曲・编曲：HoneyWorks。代表性可爱偶像曲，体现她以“世界第一/宇宙第一可爱”包装的自信与感染力，官方已公开 4K HDR 3D ライブ MV。",
+      "priority": 65,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "scan_depth": 0,
+      "vectorized": false,
+      "exclude_triggers": []
+    },
+    {
+      "id": "lore_cfact_wf_song_yellow_big_bang",
+      "title": "2nd 个人曲《Yellow Big Bang！》",
+      "triggers": [
+        "第二首个人曲",
+        "第二首单曲",
+        "第2首个人曲",
+        "第2首单曲",
+        "2nd单曲",
+        "2nd个人曲",
+        "Yellow Big Bang！",
+        "YellowBigBang",
+        "YellowBigBang！",
+        "やぎぬまかな",
+        "瀬尾祥太郎",
+        "MONACA"
+      ],
+      "content": "演唱：藤田ことね，作词：やぎぬまかな，作曲・编曲：瀬尾祥太郎（MONACA）。高能量流行舞曲，标志句「地球まるごとね 巻き込んでYellow Big Bang！」，官方已公开 4K HDR MV。",
+      "priority": 65,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "scan_depth": 0,
+      "vectorized": false,
+      "exclude_triggers": []
+    },
+    {
+      "id": "lore_cfact_wf_song_the_cute",
+      "title": "个人曲《The Cute!!!》",
+      "triggers": [
+        "The Cute!!!",
+        "TheCute",
+        "TheCute!!!",
+        "金山秀士",
+        "Dream Monster",
+        "DreamMonster",
+        "个人曲"
+      ],
+      "content": "演唱：藤田ことね，作词・作曲：金山秀士（Dream Monster）。",
+      "priority": 65,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "scan_depth": 0,
+      "vectorized": false,
+      "exclude_triggers": []
+    },
+    {
+      "id": "lore_cfact_wf_song_jiko_kouteikan",
+      "title": "个人曲《自己肯定感爆上げ↑↑しゅきしゅきソング》",
+      "triggers": [
+        "自己肯定感爆上げ↑↑しゅきしゅきソング",
+        "ヒゲドライバー",
+        "个人曲"
+      ],
+      "content": "演唱：藤田ことね，作词・作曲・编曲：ヒゲドライバー。",
+      "priority": 65,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "scan_depth": 0,
+      "vectorized": false,
+      "exclude_triggers": []
+    },
+    {
+      "id": "lore_cfact_wf_song_kachidoki",
+      "title": "漫画特典曲《かちドキ》",
+      "triggers": [
+        "かちドキ",
+        "大澤めい",
+        "佐藤貴文",
+        "GOLD RUSH",
+        "GOLDRUSH",
+        "第1卷"
+      ],
+      "content": "《学園アイドルマスター GOLD RUSH》第1卷特装版 CD 附属曲，演唱：藤田ことね，作词：大澤めい，作曲：大澤めい・佐藤貴文（Bandai Namco Studios Inc.）。",
+      "priority": 65,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "scan_depth": 0,
+      "vectorized": false,
+      "exclude_triggers": []
+    },
+    {
+      "id": "lore_cfact_wf_song_kami_kawaii",
+      "title": "个人曲《神かわいい》",
+      "triggers": [
+        "神かわいい",
+        "早川博隆",
+        "広島拓弥",
+        "个人曲"
+      ],
+      "content": "演唱：藤田ことね，作词：早川博隆，作曲：早川博隆・広島拓弥。",
+      "priority": 65,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "scan_depth": 0,
+      "vectorized": false,
+      "exclude_triggers": []
+    },
+    {
+      "id": "lore_cfact_wf_song_fuwafuwa",
+      "title": "个人曲《ふわふわ》",
+      "triggers": [
+        "ふわふわ",
+        "品川樹",
+        "加藤弘也",
+        "个人曲"
+      ],
+      "content": "演唱：藤田ことね，作词：品川樹，作曲：加藤弘也。",
+      "priority": 65,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "scan_depth": 0,
+      "vectorized": false,
+      "exclude_triggers": []
+    },
+    {
+      "id": "lore_cfact_wf_pv_official_mv",
+      "title": "官方 4K HDR MV / PV",
+      "triggers": [
+        "アイドルマスターチャンネル",
+        "世界一可愛い私",
+        "Yellow Big Bang！",
+        "YellowBigBang",
+        "YellowBigBang！",
+        "4K HDR",
+        "4KHDR"
+      ],
+      "content": "YouTube アイドルマスターチャンネル公开了藤田琴音《世界一可愛い私》（Short / Full）与《Yellow Big Bang！》的 4K HDR 官方 MV/Live 影像。",
+      "priority": 65,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "scan_depth": 0,
+      "vectorized": false,
+      "exclude_triggers": []
+    },
+    {
+      "id": "lore_cfact_wf_card_other_ssr_r",
+      "title": "其他已确认育成卡列表",
+      "triggers": [
+        "世界一可愛い私",
+        "Campus mode!!",
+        "Campusmode",
+        "Campusmode!!",
+        "雨上がりのアイリス",
+        "自己肯定感爆上げ↑↑しゅきしゅきソング",
+        "ガラクタロード",
+        "育成卡",
+        "卡牌",
+        "卡名",
+        "SSR",
+        "SR",
+        "其他已确认育成卡列表"
+      ],
+      "content": "包括初期 SSR【世界一可愛い私】、SSR【GO MY WAY!!】、【がむしゃらに行こう！】、【自己肯定感爆上げ↑↑しゅきしゅきソング】、【雨上がりのアイリス】、【Campus mode!!】、【ガラクタロード】，以及 R【学園生活】、【初声】。",
+      "priority": 72,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "scan_depth": 0,
+      "vectorized": false,
+      "exclude_triggers": []
+    },
+    {
+      "id": "lore_cfact_wf_manga_4koma",
+      "title": "官方网站公式4コマ（琴音主要登场回）",
+      "triggers": [
+        "公式4コマ",
+        "追加プロフィール",
+        "気が緩む瞬間",
+        "同学",
+        "四格",
+        "4コマ",
+        "短篇",
+        "官方网站公式",
+        "琴音主要登场回"
+      ],
+      "content": "在公式サイト連載的公式4コマ中，琴音以擅长猫被り（装乖）与素颜反差、务实爱财以及和同学/制作人的搞笑互动登场。已核实早期登场回包括：第0話《学マス4コマ始まります！》、第1話《追加プロフィール》、第2話《厳しさの裏では...》、第4話《気が緩む瞬間》、第5話《初星学園は自由がいっぱい》、第7話《わたしのこと》、第8話《アイドル科のいいところ》、第9話《頑張りすぎる君に》、第10話《プロデューサー科とは》。",
+      "priority": 65,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "scan_depth": 0,
+      "vectorized": false,
+      "exclude_triggers": []
+    },
+    {
+      "id": "lore_cfact_wf_song_group_and_unit",
+      "title": "全体曲与组合曲参演清单",
+      "triggers": [
+        "Campus mode!!",
+        "Campusmode",
+        "Campusmode!!",
+        "雨上がりのアイリス",
+        "冠菊",
+        "White Night! White Wish!",
+        "WhiteNightWhiteWish",
+        "WhiteNight!WhiteWish!",
+        "FANTASTIC GATHERING!",
+        "FANTASTICGATHERING",
+        "FANTASTICGATHERING!",
+        "歌曲",
+        "组合曲",
+        "全体曲",
+        "组合曲参演清单"
+      ],
+      "content": "参演全体曲《初》《Campus mode!!》《がむしゃらに行こう！》《Howling over the World》《ミラクルナナウ(ﾟ∀ﾟ)！》《古今東西ちょちょいのちょい》《ENDLESS DANCE》；组合曲《雨上がりのアイリス》（Re;IRIS）、《冠菊》、《White Night! White Wish!》、《FANTASTIC GATHERING!》。",
+      "priority": 65,
+      "min_relationship_stage": "stranger",
+      "required_flags": [],
+      "enabled": true,
+      "scan_depth": 0,
+      "vectorized": false,
+      "exclude_triggers": []
     }
   ]
 }
