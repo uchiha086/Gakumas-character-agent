@@ -589,6 +589,8 @@ async def test_14_real_agent_db_copy_migrates_v1_to_v2_preserving_counts(tmp_pat
     }
     version_before = dst.execute("PRAGMA user_version").fetchone()[0]
     dst.close()
+    if version_before >= 2:
+        pytest.skip("local data/agent.db already migrated past v1")
     assert version_before == 1
 
     store = SQLiteSessionStore(copy_path)
