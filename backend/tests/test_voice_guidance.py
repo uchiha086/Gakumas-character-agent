@@ -196,6 +196,8 @@ async def test_two_stage_rewrite_and_lossless_fallback() -> None:
         tok = PerCharacterJiebaTokenizer()
         embed = _FakeEmbedder()
         voice_store = InMemoryVoiceModelStore(assets=assets, embedding_provider=embed, tokenizer=tok)
+        # G1 locked A0 as default (voice_guidance off); opt in explicitly to test optional Stage 2.
+        assets.get_config().pipeline.context_budget.voice_guidance.enabled = True
 
         # Case 1: Normal two-stage success
         llm = _TwoStageLLM(
@@ -307,3 +309,39 @@ def test_prefix_cache_invariant_with_voice_plan() -> None:
     )
     assert p1.system_prompt_hash == p2.system_prompt_hash
     assert "[本轮演技导演提示]" in p2.ephemeral_tail
+
+
+@pytest.mark.asyncio
+async def test_a0_default_lock_single_stage() -> None:
+    """G1 human blind decision LOCK_SINGLE_STAGE (A0): runtime defaults skip style/voice RAG and Stage 2."""
+    from backend.tests.conftest import ScriptedLLMClient
+
+    assets = FileSystemAssetProvider(REPO_ROOT)
+    cfg = assets.get_config()
+    assert cfg.pipeline.context_budget.style_exemplar_rag.enabled is False
+    assert cfg.pipeline.context_budget.voice_guidance.enabled is False
+    assert cfg.pipeline.context_budget.voice_guidance.style_rewrite_enabled is False
+
+    card = assets.get_character_card("fujita_kotone")
+    store = SQLiteSessionStore(":memory:")
+    await store.initialize()
+    try:
+        llm = ScriptedLLMClient(responses=[["[expr:happy]好呀，吃炸猪排！"], ["不应该发生二次改写"]])
+        orch = TurnOrchestrator(
+            assets=assets,
+            store=store,
+            llm_client=llm,
+            embedding_provider=_FakeEmbedder(),
+            style_store=None,
+            voice_store=None,
+        )
+        await store.create_session(assets.get_initial_state(card.id, "s_a0_default"))
+        trace: dict[str, Any] = {}
+        async for evt in orch.run_turn_stream(session_id="s_a0_default", user_input="你会吃炸猪排饭吗"):
+            if evt.event == "trace_complete":
+                trace = evt.data
+        assert len(llm.recorded_messages) == 1
+        assert trace["rag_retrieval"]["style_rewritten"] is False
+        assert trace["rag_retrieval"]["voice_policy_id"] == ""
+    finally:
+        await store.close()

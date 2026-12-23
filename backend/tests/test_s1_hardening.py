@@ -241,6 +241,8 @@ async def test_stage2_true_streaming_usage_merge_and_replay_parity() -> None:
         tok = PerCharacterJiebaTokenizer()
         embed = _FakeEmbedder()
         voice_store = InMemoryVoiceModelStore(assets=assets, embedding_provider=embed, tokenizer=tok)
+        # G1 locked A0 as default (voice_guidance off); opt in explicitly to test optional Stage 2.
+        assets.get_config().pipeline.context_budget.voice_guidance.enabled = True
         llm = _ChunkedTwoStageLLM(
             "[expr:neutral]今天下午练完舞了，稍微休息一下。",
             [

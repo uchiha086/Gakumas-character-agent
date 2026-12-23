@@ -228,7 +228,7 @@ context_budget:
     respect_flag_gates: true
     canon_query_intent: '剧情|那集|这一集|活动|台词|新曲|单曲|卡面|漫画|官方|原作|演唱会|演出|solo'
   style_exemplar_rag:
-    enabled: true
+    enabled: false                      # G1 人类盲评裁决 LOCK_SINGLE_STAGE (A0)：默认关闭（可手动开启做实验）
     top_k: 2
     max_exemplar_chars: 60
     min_semantic_similarity: 0.45        # 动态口语语感范例库：复用 Layer 1 单次 embed_query
@@ -249,7 +249,7 @@ context_budget:
       tired: sincere_vulnerable
       neutral: casual_banter
   voice_guidance:
-    enabled: true
+    enabled: false                      # G1 人类盲评裁决 LOCK_SINGLE_STAGE (A0)：默认关闭（A2/B1 实验仍可覆盖开启）
     style_rewrite_enabled: false         # V3 同集 A/B：默认单阶段，保留可选的双阶段语气改写
     min_semantic_similarity: 0.42
     lexical_min_cosine_floor: 0.34
