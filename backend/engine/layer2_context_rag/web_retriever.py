@@ -8,12 +8,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import unicodedata
 from datetime import date
 
 from backend.engine.shared.config import RuntimeConfig, WebSearchConfig
 from backend.engine.shared.dates import resolved_dates
 from backend.engine.shared.errors import SearchClientError
-from backend.engine.shared.models import SearchHit
+from backend.engine.shared.models import LorebookEntry, SearchHit, WorldCanonSelection
 from backend.engine.shared.protocols import WebSearchProtocol
 
 _ADDRESS_PREFIX_RE = re.compile(
@@ -53,7 +54,7 @@ def extract_weather_city(text: str) -> str:
 
 def search_observation_line(status: str) -> str:
     """Character-agnostic tail guidance for non-ok web lookup statuses (empty string for ok/not_requested)."""
-    if status in ("ok", "not_requested"):
+    if status in ("ok", "researched", "not_requested"):
         return ""
     if status == "needs_detail":
         return "联网查询还缺明确的城市或关键词：先用自然口吻问一句要查哪个地方/什么内容，不要编造结果。"
@@ -119,3 +120,131 @@ async def lookup_public(
     hits = [r.model_copy(update={"snippet": r.snippet[:settings.max_snippet_chars]})
             for r in results[:settings.max_results]]
     return ("ok" if hits else "empty"), hits
+
+
+# --- Knowledge-gap pre-research helpers (pure stdlib; private memory never leaves engine) ---
+
+_QQ_FACE_RE = re.compile(r"<faceType=[^>]*>", re.IGNORECASE)
+_QQ_AT_TAG_RE = re.compile(r"<@[^>]+>")
+_RESEARCH_NOTE_RE = re.compile(r"\[联网检索参考\].*?(?:\[/联网检索参考\]|$)", re.DOTALL)
+_SECTION_HEADING_RE = re.compile(r"^\[[^\]\n]{4,}\][^\n]*$", re.MULTILINE)
+_STOPWORD_PHRASES: tuple[str, ...] = (
+    "请帮我查一下", "帮我查一下", "帮我查", "告诉我", "想知道", "我想知道", "请问一下", "请问",
+    "是什么", "是啥", "这啥", "是谁", "叫什么", "什么意思", "为什么", "为啥", "怎么", "怎么样",
+    "多少", "几号", "哪天", "什么时候", "在哪", "哪个", "哪些", "有没有", "是不是", "真的假的",
+    "能不能", "可以", "能不能帮我", "一下", "这个", "那个", "这张图", "这个图", "图片", "图里",
+)
+_GENERIC_KB_TERMS = frozenset({"角色", "人物", "剧情", "设定", "官方", "世界", "学园", "游戏", "偶像"})
+
+
+def strip_web_research_notes(text: str) -> str:
+    """Remove [联网检索参考] blocks before post-turn memory extraction."""
+    return _RESEARCH_NOTE_RE.sub(" ", text or "").strip()
+
+
+def split_user_question_and_quote(text: str) -> tuple[str, str]:
+    """Return (clean_user_question, public_quote_context); image-caption turns return ('', '')."""
+    clean = strip_web_research_notes(text)
+    if "[图片内容识别" in clean:
+        return "", ""
+    clean = _QQ_FACE_RE.sub(" ", clean)
+    clean = _QQ_AT_TAG_RE.sub(" ", clean)
+    paras = clean.split("\n\n")
+    main = " ".join(paras[0].split()).strip(" \t\r\n")
+    # Strip a leading "@昵称 " prefix only when separated by whitespace (never eats Chinese question).
+    main = re.sub(r"^@[^\s]{1,24}\s+", "", main).strip()
+    rest = "\n".join(paras[1:]).strip()
+    qctx = _SECTION_HEADING_RE.sub("", rest)
+    qctx = _QQ_FACE_RE.sub(" ", qctx)
+    qctx = _QQ_AT_TAG_RE.sub(" ", qctx)
+    qctx = " ".join(qctx.split()).strip()
+    return main, qctx
+
+
+def _salient_bigrams(text: str) -> set[str]:
+    s = unicodedata.normalize("NFKC", text or "").lower()
+    for w in _STOPWORD_PHRASES:
+        s = s.replace(w.lower(), " ")
+    out: set[str] = set()
+    for run in re.findall(r"[a-z0-9]{2,}|[\u4e00-\u9fff]{2,}", s):
+        if run[0].isascii():
+            out.add(run)
+            if len(run) >= 4:
+                out.update(run[i : i + 2] for i in range(len(run) - 1))
+        else:
+            out.update(run[i : i + 2] for i in range(len(run) - 1))
+    return out
+
+
+def is_kb_covered(
+    question: str,
+    lore_hits: list[LorebookEntry],
+    world_selection: WorldCanonSelection | None,
+    min_shared_bigrams: int = 2,
+) -> bool:
+    """Conservative KB coverage: entity/title hit AND content bigram overlap on asked detail."""
+    q_bg = _salient_bigrams(question)
+    if len(q_bg) < min_shared_bigrams:
+        return False
+
+    for e in lore_hits:
+        terms = [t for t in [e.title, *e.triggers] if t and len(t) >= 2 and t not in _GENERIC_KB_TERMS]
+        if not any(t in question for t in terms):
+            continue
+        e_bg = _salient_bigrams(f"{e.title} {e.content}")
+        if len(q_bg & e_bg) >= min_shared_bigrams:
+            return True
+
+    if world_selection is not None:
+        mentioned_entity_ids: set[str] = set()
+        for ent in world_selection.context_entities:
+            names = [ent.name_zh, ent.name_ja, *ent.aliases, *ent.speaker_names]
+            if any(n and len(n) >= 2 and n in question for n in names):
+                mentioned_entity_ids.add(ent.id)
+        for f in world_selection.facts:
+            kw_hit = any(k and len(k) >= 2 and k in question for k in f.keywords)
+            if f.subject_entity_id not in mentioned_entity_ids and not kw_hit:
+                continue
+            f_bg = _salient_bigrams(f"{f.fact_text} {' '.join(f.keywords)}")
+            if len(q_bg & f_bg) >= min_shared_bigrams:
+                return True
+    return False
+
+
+def is_research_text_safe(text: str, cfg: RuntimeConfig) -> bool:
+    settings, gates = cfg.pipeline.web_search, cfg.gates
+    if not text or len(text) > settings.max_query_chars:
+        return False
+    return not bool(
+        re.search(gates.web_search_sensitive, text) or re.search(gates.web_search_exclude, text)
+    )
+
+
+def should_auto_knowledge_lookup(
+    text: str,
+    cfg: RuntimeConfig,
+    lore_hits: list[LorebookEntry],
+    world_selection: WorldCanonSelection | None,
+) -> tuple[str, str, str]:
+    """Decide whether an external knowledge-gap lookup is warranted; returns (reason, q, context)."""
+    settings = cfg.pipeline.web_search
+    gates = cfg.gates
+    if not settings.enabled or not settings.auto_knowledge_lookup:
+        return "disabled", "", ""
+    main, qctx = split_user_question_and_quote(text)
+    if not main or len(main) < 3 or len(main) > settings.max_query_chars:
+        return "length_or_empty", "", ""
+    if re.search(gates.web_search_exclude, main) or re.search(gates.web_personal_skip, main):
+        return "excluded", "", ""
+    if re.search(gates.web_search_sensitive, main):
+        return "sensitive", "", ""
+    has_intent = bool(re.search(gates.web_question_intent, main)) or main.rstrip().endswith(("?", "？"))
+    if not has_intent:
+        return "no_intent", "", ""
+    if is_kb_covered(main, lore_hits, world_selection, settings.kb_min_shared_bigrams):
+        return "kb_covered", "", ""
+    return (
+        "knowledge_gap",
+        main[: settings.max_query_chars],
+        qctx[: settings.research_context_max_chars],
+    )

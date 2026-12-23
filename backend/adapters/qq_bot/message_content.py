@@ -14,6 +14,7 @@ from typing import Any
 from backend.adapters.qq_bot.formatter import strip_qq_at_prefix, strip_reply_mentions
 
 _MSG_DIVIDER_RE = re.compile(r"^=+\s*消息\s*\d+\s*=+$")
+_QQ_FACE_RE = re.compile(r"<faceType=[^>]*>", re.IGNORECASE)
 _IMAGE_URL_HINTS = (".png", ".jpg", ".jpeg", ".webp", ".gif")
 
 MAX_QUOTE_ITEMS = 12
@@ -84,7 +85,7 @@ def _author_info(author: Any, alias_lookup: Callable[[str], str] | None) -> tupl
 
 def _clean_quoted_text(text: str) -> str:
     cleaned_lines: list[str] = []
-    for line in (text or "").splitlines():
+    for line in _QQ_FACE_RE.sub(" ", text or "").splitlines():
         s = line.strip()
         if not s or _MSG_DIVIDER_RE.match(s):
             continue
@@ -326,7 +327,7 @@ def format_model_user_input(
             src = "被引用消息里的图片" if img.origin == "quote" else "对方随消息附带的图片"
             cap = captions[idx].strip() if idx < len(captions) and captions[idx] else ""
             if cap:
-                cap_lines.append(f"- {src}{idx + 1}：{cap[:450]}")
+                cap_lines.append(f"- {src}{idx + 1}：{cap[:620]}")
             else:
                 cap_lines.append(f"- {src}{idx + 1}：已附带图片，但暂时未能识别画面内容（不要声称对方没发图）")
         blocks.append(

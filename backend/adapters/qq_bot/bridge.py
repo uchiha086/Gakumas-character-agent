@@ -153,6 +153,22 @@ class QQBotBridge:
         self._rng: Callable[[], float] = rng if rng is not None else random.random
         self._vision_captioner = vision_captioner
         self._owns_vision_captioner = False
+        self._known_entity_terms_cache: set[str] | None = None
+
+    def _known_world_entity_terms(self) -> set[str]:
+        if self._known_entity_terms_cache is not None:
+            return self._known_entity_terms_cache
+        terms: set[str] = set()
+        try:
+            pack = self.assets.get_world_canon()
+            for ent in pack.entities:
+                for n in (ent.name_zh, ent.name_ja, ent.code, *ent.aliases):
+                    if n and len(n.strip()) >= 2:
+                        terms.add(n.strip())
+        except Exception:
+            pass
+        self._known_entity_terms_cache = terms
+        return terms
 
     def _get_vision_captioner(self) -> Any | None:
         if self._vision_captioner is not None:
@@ -170,6 +186,11 @@ class QQBotBridge:
             base_url=base_url,
             model=self.config.vision_model,
             timeout_seconds=float(self.config.vision_timeout_seconds),
+            web_research_enabled=self.config.vision_web_research_enabled,
+            web_research_timeout_seconds=float(
+                self.config.vision_web_research_timeout_seconds
+            ),
+            known_entity_terms=self._known_world_entity_terms(),
         )
         self._vision_captioner = cap
         self._owns_vision_captioner = True
@@ -548,13 +569,37 @@ class QQBotBridge:
                         for im in parsed.images
                     ]
                     try:
-                        raw_caps = await asyncio.wait_for(
-                            capper.describe_many(
-                                image_items,
-                                max_images=self.config.vision_max_images_per_turn,
-                            ),
-                            timeout=float(self.config.vision_timeout_seconds) + 5.0,
+                        card_name = char_id
+                        try:
+                            card_name = self.assets.get_character_card(char_id).name or char_id
+                        except Exception:
+                            pass
+                        recent_txt = " / ".join(
+                            gm.content[:50] for gm in group_recent[-3:] if gm.content.strip()
+                        )[:140]
+                        context_hint = (
+                            f"当前聊天机器人角色：{card_name}。\n"
+                            f"用户本轮说的话：{parsed.text or clean_text}\n"
+                            f"公开引用/近期群聊上下文：{(parsed.quote_text_joined()[:160] + ' ' + recent_txt).strip()}"
                         )
+                        try:
+                            raw_caps = await asyncio.wait_for(
+                                capper.describe_many(
+                                    image_items,
+                                    max_images=self.config.vision_max_images_per_turn,
+                                    context_hint=context_hint,
+                                ),
+                                timeout=float(self.config.vision_total_timeout_seconds),
+                            )
+                        except TypeError:
+                            # Compatibility with injected test doubles lacking context_hint kwarg.
+                            raw_caps = await asyncio.wait_for(
+                                capper.describe_many(
+                                    image_items,
+                                    max_images=self.config.vision_max_images_per_turn,
+                                ),
+                                timeout=float(self.config.vision_total_timeout_seconds),
+                            )
                         captions = [str(c or "") for c in raw_caps][: len(parsed.images)]
                     except Exception:
                         captions = []

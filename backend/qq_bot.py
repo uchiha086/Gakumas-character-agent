@@ -60,6 +60,7 @@ def build_live_orchestrator(
     embed: FastEmbedProvider | None,
     canon_store: InMemoryCanonStore | None,
     style_store: InMemoryStyleStore | None,
+    external_research: Any | None = None,
 ) -> TurnOrchestrator:
     """Live QQ orchestrator with the same public web-search wiring as the API app."""
     return TurnOrchestrator(
@@ -71,6 +72,7 @@ def build_live_orchestrator(
         canon_store=canon_store,
         style_store=style_store,
         web_search=PublicSearch(),
+        external_research=external_research,
     )
 
 
@@ -112,6 +114,7 @@ async def _main_async(args: argparse.Namespace) -> int:
 
     llm: Any
     embed_provider: FastEmbedProvider | None = None
+    research_client: Any | None = None
     orchestrator: TurnOrchestrator
     if args.mock:
         llm = MockLLMClient()
@@ -149,7 +152,23 @@ async def _main_async(args: argparse.Namespace) -> int:
         except Exception as exc:
             print(f"[QQBot] WARNING: Embedding/RAG warmup failed (continuing degraded): {exc}")
         mode_label = "live"
-        orchestrator = build_live_orchestrator(assets, store, llm, embed, canon_store, style_store)
+        ws = pipe_cfg.web_search
+        if ws.enabled:
+            from backend.adapters.deepseek_research import DeepSeekResearchClient
+
+            research_client = DeepSeekResearchClient(
+                api_key=api_key,
+                base_url=base_url,
+                model=ws.research_model,
+                timeout_seconds=ws.research_timeout_seconds,
+                max_tokens=ws.research_max_tokens,
+                brief_max_chars=ws.research_brief_max_chars,
+                cache_ttl_seconds=ws.research_cache_ttl_seconds,
+            )
+        orchestrator = build_live_orchestrator(
+            assets, store, llm, embed, canon_store, style_store,
+            external_research=research_client,
+        )
 
     sender = NoopReplySender()
     bridge = QQBotBridge(
@@ -201,6 +220,11 @@ async def _main_async(args: argparse.Namespace) -> int:
             uvicorn_server.should_exit = True
         await bridge.shutdown()
         await orchestrator.shutdown()
+        if research_client is not None and hasattr(research_client, "aclose"):
+            await research_client.aclose()
+        ws_client = getattr(orchestrator, "_web_search", None)
+        if ws_client is not None and hasattr(ws_client, "aclose"):
+            await ws_client.aclose()
         await store.close()
     return 0
 

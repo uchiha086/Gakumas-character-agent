@@ -757,12 +757,23 @@ class SearchHit(BaseModel):
     snippet: str
 
 
+class ResearchBrief(BaseModel):
+    """Bounded result from an external web-research pre-pass (never injected into trusted canon)."""
+
+    summary: str = ""
+    sources: list[SearchHit] = Field(default_factory=list)
+    queries: list[str] = Field(default_factory=list)
+    searched: bool = False
+    tool_counts: dict[str, int] = Field(default_factory=dict)
+
+
 class TurnTrace(BaseModel):
     group_context: GroupContext | None = None
     audience_key: str = ""
     audience_cue: str = ""
     director_cue: str = ""
     search_status: str = "not_requested"
+    search_mode: str = ""
     search_query_sent: str = ""
     search_sources: list[SearchHit] = Field(default_factory=list)
     memory_journal: bool = False

@@ -115,6 +115,9 @@ class QQBotConfig(BaseModel):
     vision_model: str = "deepseek-flash"
     vision_max_images_per_turn: int = Field(default=3, ge=1, le=6)
     vision_timeout_seconds: float = Field(default=15.0, gt=2, le=60)
+    vision_web_research_enabled: bool = True
+    vision_total_timeout_seconds: float = Field(default=40.0, gt=5, le=120)
+    vision_web_research_timeout_seconds: float = Field(default=14.0, gt=2, le=60)
 
 
 def load_qq_bot_config() -> QQBotConfig:
@@ -190,5 +193,14 @@ def load_qq_bot_config() -> QQBotConfig:
         ),
         vision_timeout_seconds=float(
             os.environ.get("QQ_VISION_TIMEOUT_SECONDS", "15") or 15
+        ),
+        vision_web_research_enabled=_parse_bool(
+            os.environ.get("QQ_VISION_WEB_RESEARCH"), default=True
+        ),
+        vision_total_timeout_seconds=float(
+            os.environ.get("QQ_VISION_TOTAL_TIMEOUT", "40") or 40
+        ),
+        vision_web_research_timeout_seconds=float(
+            os.environ.get("QQ_VISION_WEB_RESEARCH_TIMEOUT", "14") or 14
         ),
     )

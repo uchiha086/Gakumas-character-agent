@@ -36,6 +36,16 @@ web_search:
   max_results: 3
   max_query_chars: 120
   max_snippet_chars: 240
+  # 知识缺口联网预研究（DeepSeek 原生 deepseek_web_search 服务端搜索/按图搜索；非 deep_tool function tools）
+  auto_knowledge_lookup: true        # 本地 lorebook/world_canon 未覆盖的信息型提问自动联网；寒暄/情绪互动不搜
+  research_model: "deepseek-flash"
+  research_timeout_seconds: 14       # 单次非思考联网研究预算（实测文本搜索约 2s、图片搜索约 4s）
+  research_max_tokens: 650
+  research_brief_max_chars: 420
+  research_context_max_chars: 240
+  research_cache_ttl_seconds: 600    # 同一问题 10 分钟内复用核查结果，防刷屏重复检索
+  kb_min_shared_bigrams: 2           # 本地知识库条目与问题共享内容二元组数达到该值才视为“已覆盖”
+  knowledge_research_preserve_voice_rewrite: true
 
 # 各槽位采样参数（防止复读机退化与 JSON 空白死循环）
 sampling:

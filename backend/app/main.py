@@ -52,6 +52,7 @@ from backend.engine.shared.models import (
 )
 from backend.engine.shared.protocols import (
     EmbeddingProviderProtocol,
+    ExternalResearchProtocol,
     LLMClientProtocol,
     WebSearchProtocol,
 )
@@ -197,6 +198,7 @@ def create_app(
     warmup_embeddings: bool | None = None,
     enable_style_rewrite: bool | None = None,
     web_search: WebSearchProtocol | None = None,
+    external_research: ExternalResearchProtocol | None = None,
     pipeline_overrides: dict[str, Any] | None = None,
 ) -> FastAPI:
     # Heavy SDK/network/tokenizer adapters imported lazily so bare module import stays <1s & side-effect free.
@@ -280,6 +282,27 @@ def create_app(
         else:
             resolved_web_search = PublicSearch(cfg.pipeline.web_search.timeout_seconds)
 
+    resolved_external_research = external_research
+    if (
+        resolved_external_research is None
+        and llm_client is None
+        and cfg.pipeline.web_search.auto_knowledge_lookup
+    ):
+        api_key = os.environ.get(cfg.pipeline.llm_provider.api_key_env, "").strip()
+        if api_key and not api_key.startswith("sk-replace"):
+            from backend.adapters.deepseek_research import DeepSeekResearchClient
+
+            ws = cfg.pipeline.web_search
+            resolved_external_research = DeepSeekResearchClient(
+                api_key=api_key,
+                base_url=os.environ.get("DEEPSEEK_BASE_URL") or cfg.pipeline.llm_provider.base_url,
+                model=ws.research_model,
+                timeout_seconds=ws.research_timeout_seconds,
+                max_tokens=ws.research_max_tokens,
+                brief_max_chars=ws.research_brief_max_chars,
+                cache_ttl_seconds=ws.research_cache_ttl_seconds,
+            )
+
     orchestrator = TurnOrchestrator(
         assets=assets,
         store=store,
@@ -291,6 +314,7 @@ def create_app(
         voice_store=voice_store,
         style_rewrite_override=rewrite_override,
         web_search=resolved_web_search,
+        external_research=resolved_external_research,
     )
 
     @asynccontextmanager
@@ -312,6 +336,12 @@ def create_app(
             await orchestrator.shutdown()
             if web_search is None and resolved_web_search is not None and hasattr(resolved_web_search, "aclose"):
                 await resolved_web_search.aclose()
+            if (
+                external_research is None
+                and resolved_external_research is not None
+                and hasattr(resolved_external_research, "aclose")
+            ):
+                await resolved_external_research.aclose()
             await store.close()
             if llm_client is None and isinstance(resolved_llm, DeepSeekLLMClient):
                 await resolved_llm.close()
