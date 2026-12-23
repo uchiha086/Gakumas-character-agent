@@ -115,27 +115,27 @@ def test_state_transition_gate_asymmetric_and_hysteresis() -> None:
     char_id = assets.get_character_card("fujita_kotone").id
 
     st = assets.get_initial_state(char_id, "s_gate")
-    st.affection = 40.0
-    st.relationship_stage = "friend"
-    st.turn_count = 20
+    st.affection = 12.0
+    st.relationship_stage = "close"
+    st.turn_count = 25
     st.affection_gate_meta.recent_gain_in_window = 0.0
     st.affection_gate_meta.last_affection_change_at = None
 
-    # Positive delta clamped to +3
-    out_pos = gate.evaluate_affection(state=st, proposed_delta=15)
-    assert out_pos.applied_affection_delta == 3.0
+    # Positive delta clamped to +1 Lv on Gakumas dearness scale
+    out_pos = gate.evaluate_affection(state=st, proposed_delta=5)
+    assert out_pos.applied_affection_delta == 1.0
     assert out_pos.clamped_reason == "positive_clamp"
 
-    # Severe negative offense bypasses hourly cap and stays at -8
-    st.affection_gate_meta.recent_gain_in_window = 6.0
-    out_neg = gate.evaluate_affection(state=st, proposed_delta=-8)
-    assert out_neg.applied_affection_delta == -8.0
+    # Negative offense bypasses hourly cap; 12 - 2 = 10 >= (11 - 1 hysteresis), close holds
+    st.affection_gate_meta.recent_gain_in_window = 2.0
+    out_neg = gate.evaluate_affection(state=st, proposed_delta=-2)
+    assert out_neg.applied_affection_delta == -2.0
     assert out_neg.exempt_hourly_cap is True
-    # 40 - 8 = 32 >= (40 - 8 hysteresis buffer), so friend stage holds!
-    assert out_neg.stage_after == "friend"
+    assert out_neg.stage_after == "close"
     assert out_neg.demoted is False
 
-    # Dropping below 32 (40 - 9 = 31) triggers demotion
-    out_drop = gate.evaluate_affection(state=st, proposed_delta=-9)
-    assert out_drop.stage_after == "acquaintance"
+    # 11 - 1.5 = 9.5 < 10 hysteresis floor -> demotes to friend
+    st.affection = 11.0
+    out_drop = gate.evaluate_affection(state=st, proposed_delta=-1.5)
+    assert out_drop.stage_after == "friend"
     assert out_drop.demoted is True

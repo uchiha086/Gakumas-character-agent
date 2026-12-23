@@ -5,8 +5,8 @@
   "active_window_start_turn": 0,
   "mood": "calm",
   "expression": "neutral",
-  "affection": 20,
-  "relationship_stage": "acquaintance",
+  "affection": 2,
+  "relationship_stage": "stranger",
   "scene": {
     "time_of_day": "afternoon"
   },

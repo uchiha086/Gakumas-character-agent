@@ -161,7 +161,7 @@ async def test_post_turn_analyzer_governance_dedup_flags_ttl_and_consolidation()
                 ],
                 state_proposal=StateProposal(
                     mood="happy",
-                    affection_delta=10.0,  # clamped to +3!
+                    affection_delta=10.0,  # clamped to +1.0 Lv!
                     flag_updates={"opened_up_about_family": True, "god_mode": True},
                 ),
                 ooc_review=OocReviewProposal(next_turn_anchor="下一轮多一点调皮吐槽。"),
@@ -170,7 +170,7 @@ async def test_post_turn_analyzer_governance_dedup_flags_ttl_and_consolidation()
         )
         assert len(res1["profile_updates"]) == 1
         assert len(res1["profile_rejected"]) == 1
-        assert res1["state_gate"]["applied_affection_delta"] == 3.0
+        assert res1["state_gate"]["applied_affection_delta"] == 1.0
         assert res1["flag_updates"] == {"opened_up_about_family": True}
         assert "god_mode" in res1["flag_rejected"]
 

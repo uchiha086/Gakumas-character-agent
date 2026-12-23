@@ -43,6 +43,18 @@ def _term_matches(needle: str, haystack: str, *, case_sensitive: bool = False) -
     return needle in haystack
 
 
+def _nonneg_contains(needle: str, text: str, *, case_sensitive: bool = False) -> bool:
+    """Substring match ignoring negated occurrences like 非同学 / 不同班."""
+    if not needle or not text:
+        return False
+    n = _normalize_text(needle, case_sensitive=case_sensitive)
+    t = _normalize_text(text, case_sensitive=case_sensitive)
+    for m in re.finditer(re.escape(n), t):
+        if m.start() == 0 or t[m.start() - 1] not in ("非", "不"):
+            return True
+    return False
+
+
 def _candidate_terms(entry: RelationshipEntry) -> list[str]:
     raw_terms = [entry.target_name, *entry.aliases, *entry.signature_phrases]
     terms: list[str] = []
@@ -190,6 +202,89 @@ class RelationshipRetriever:
 
         fuzzy.sort(key=lambda item: (-item[0], item[1]))
         return exact_hits, [item[2] for item in fuzzy[:remaining]]
+
+    def retrieve_supplements(
+        self,
+        *,
+        pack: RelationshipsPack,
+        state: CharacterState,
+        query: str,
+        context_text: str = "",
+        exclude_ids: set[str] | None = None,
+        max_supplements: int | None = None,
+    ) -> list[RelationshipEntry]:
+        """Collective/social-circle supplement cards (grounding stance material).
+
+        Only runs when the query itself raises a social-circle collective topic
+        (configured group_role_terms). Candidates come from non-negated role
+        matches in relation_type/affiliation plus entity bridging from already
+        retrieved trusted facts (lorebook / canon / world canon text).
+        """
+        cap = self._config.supplement_max_entries if max_supplements is None else max_supplements
+        if not self._config.enabled or not self._config.supplement_enabled or cap <= 0:
+            return []
+        if not pack.entries or not query.strip():
+            return []
+
+        cs = self._config.case_sensitive
+        q_norm = _normalize_text(query, case_sensitive=cs)
+        active_terms = [
+            t.strip()
+            for t in self._config.group_role_terms
+            if t and t.strip() and _nonneg_contains(t.strip(), q_norm, case_sensitive=cs)
+        ]
+        if not active_terms:
+            return []
+
+        ctx_norm = _normalize_text(context_text, case_sensitive=cs)
+        excluded = exclude_ids or set()
+        scored: list[tuple[float, int, str, RelationshipEntry]] = []
+        for entry in pack.entries:
+            if entry.id in excluded or not _is_eligible(
+                entry,
+                state,
+                self._config.respect_stage_gates and self._config.knowledge_stage_gate_enabled,
+                self._config.respect_flag_gates,
+            ):
+                continue
+            vibe = (entry.attitude_and_vibe or "").strip()
+            if len(vibe) < 25 or vibe.startswith("证据不足"):
+                continue
+            rel_type_norm = _normalize_text(entry.relation_type or "", case_sensitive=cs)
+            affil_norm = _normalize_text(entry.affiliation or "", case_sensitive=cs)
+
+            group_score = 0.0
+            for term in active_terms:
+                if _nonneg_contains(term, rel_type_norm, case_sensitive=cs) or (
+                    term != "大家" and _nonneg_contains(term, affil_norm, case_sensitive=cs)
+                ):
+                    group_score += 2.0 * len(term)
+
+            identity_terms = [
+                t.strip()
+                for t in [entry.target_name, *entry.aliases]
+                if t and len(t.strip()) >= (2 if t == entry.target_name else 3)
+            ]
+            bridge_hits = 0
+            seen_terms: set[str] = set()
+            for t in identity_terms:
+                tn = _normalize_text(t, case_sensitive=cs)
+                if tn and tn not in seen_terms:
+                    seen_terms.add(tn)
+                    if tn in ctx_norm:
+                        bridge_hits += 1
+            bridge_score = 10.0 * min(bridge_hits, 2)
+            total = (
+                group_score
+                + bridge_score
+                + (1.0 if len(vibe) >= 50 else 0.0)
+                + (-4.0 if "交集有限" in rel_type_norm else 0.0)
+            )
+            if total >= 5.0:
+                scored.append((total, entry.priority, entry.id, entry))
+
+        scored.sort(key=lambda item: (-item[0], -item[1], item[2]))
+        return [item[3] for item in scored[:cap]]
 
 
 def filter_canon_hits_for_relationship_query(

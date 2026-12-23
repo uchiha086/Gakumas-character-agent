@@ -48,6 +48,17 @@ from backend.engine.shared.text_utils import (
 _EMPTY_FACT_MISS_Q_RE = re.compile(
     r"以前|上次|答应|说过|许过|约定|让我等|等我|单曲|什么歌|哪些歌|代表曲|生日|身高|血型"
 )
+_GROUP_RESEARCH_NOTE_RE = re.compile(r"\s*\[联网检索参考\].*?(?:\[/联网检索参考\]|$)", re.DOTALL)
+_GROUP_FACE_TAG_RE = re.compile(r"<faceType=[^>]*>", re.IGNORECASE)
+_GROUP_AT_TAG_RE = re.compile(r"<@[^>\s]+>")
+
+
+def _clean_group_history_text(text: str) -> str:
+    """Strip stale web-research notes and QQ face/at tags from past group lines (non-mutating)."""
+    s = _GROUP_RESEARCH_NOTE_RE.sub("", text)
+    s = _GROUP_FACE_TAG_RE.sub("", s)
+    s = _GROUP_AT_TAG_RE.sub("", s)
+    return s.strip()
 _MOOD_LABELS_ZH: dict[str, str] = {
     "neutral": "平静自然",
     "calm": "平静放松",
@@ -251,7 +262,10 @@ class ContextOrchestrator:
                 role = "assistant"
             else:
                 who = (gm.speaker_name or "群友").strip() or "群友"
-                text = f"【{who}】：{raw}"
+                clean_raw = _clean_group_history_text(raw)
+                if not clean_raw:
+                    continue
+                text = f"【{who}】：{clean_raw}"
                 role = "user"
             if not text:
                 continue
@@ -289,6 +303,7 @@ class ContextOrchestrator:
         milestones: list[Milestone] | None = None,
         relationship_hits: list[RelationshipEntry] | None = None,
         fuzzy_relationship_hits: list[RelationshipEntry] | None = None,
+        supplement_relationship_hits: list[RelationshipEntry] | None = None,
         canon_hits: list[CanonEpisode] | None = None,
         style_hits: list[StyleExemplar] | None = None,
         voice_plan: VoiceGuidancePlan | None = None,
@@ -367,6 +382,19 @@ class ContextOrchestrator:
                 + "\n".join(flines)
                 + "\n\n"
             )
+        sup_rel_section = ""
+        if supplement_relationship_hits:
+            sup_lines = [
+                f"- 【{escape(r.target_name, quote=False)}】（{escape(r.relation_type, quote=False)}）："
+                f"{escape(r.attitude_and_vibe, quote=False)}"
+                for r in supplement_relationship_hits
+            ]
+            sup_rel_section = (
+                "[本轮话题相关的人物相处印象（你与这些人的真实相处态度素材，按问题挑最贴切的用，"
+                "不用逐个点名，也不用把整段照念出来）]\n"
+                + "\n".join(sup_lines)
+                + "\n\n"
+            )
         canon_section = ""
         if canon_hits:
             trait_line = (
@@ -420,7 +448,9 @@ class ContextOrchestrator:
                     if "T" in gm.timestamp:
                         ts_label = gm.timestamp.split("T", 1)[1][:5]
                     reply_tag = f"(回复{gm.reply_to_speaker})" if gm.reply_to_speaker else ""
-                    lines.append(f"- [{ts_label}] {gm.speaker_name}{reply_tag}: {gm.content}")
+                    lines.append(
+                        f"- [{ts_label}] {gm.speaker_name}{reply_tag}: {_clean_group_history_text(gm.content)}"
+                    )
                 grp_title = f"群名：{group_context.group_name} | " if group_context.group_name else ""
                 group_body = "\n".join(lines) if lines else "（暂无更早群消息）"
                 group_section = (
@@ -486,8 +516,8 @@ class ContextOrchestrator:
         note_lines: list[str] = []
         if is_group and group_context is not None:
             grp_base = group_register_note.strip() or (
-                "你在群里当普通群友：只接你最想接的那一个话头，说话短促自然，"
-                "不用把每个人的话都回一遍，也不用总结刚才聊了什么。"
+                "你在群里当普通群友：只接你最想接的那一个话头，语气松弛自然，"
+                "不用把每个人的话都回一遍，也不用总结刚才聊了什么；聊到具体看法时可以有内容地说。"
             )
             note_lines.append(escape(grp_base, quote=False))
             spk_esc = escape(group_context.speaker_name or "群友", quote=False)
@@ -515,6 +545,7 @@ class ContextOrchestrator:
             note_lines.append(f"开场变化：上一轮刚以「{streak_esc}」开头，这次换个开场（招牌口癖放到句中自然带即可）。")
         has_fact_context = bool(
             lorebook_hits or canon_hits or relationship_hits or fuzzy_relationship_hits
+            or supplement_relationship_hits
             or episodic_hits or (world_canon is not None and not world_canon.is_empty())
         )
         if (
@@ -569,7 +600,11 @@ class ContextOrchestrator:
                 "（使用规则：优先依据此处事实与关系，不要脑补未列出的制度/身世/亲属；"
                 "标为漫画线/四格线等非游戏本篇的内容不要当成当前游戏路线的亲历；"
                 "“官方档案数值”不要无故背诵；角色仅听说或不熟的对象不得装作私下熟识；"
-                "标为非角色亲历的剧情梗概不得说成“我当时在场”。）\n"
+                "标为非角色亲历的剧情梗概不得说成“我当时在场”。"
+                "特别注意：‘非游戏本篇’和‘无私交’标签只是禁止你编造游戏本篇现实里的私下交往，"
+                "绝不代表你没听过这个名字或不知道对方是谁——下方列出的人物公开简介就是回答‘认识吗/是谁’的依据，"
+                "被问到时请直接用你的口吻说出他的名字、身份和出处（可自然点明《GOLD RUSH》等作品名），"
+                "再带一句‘私下没怎么打交道’之类的分寸即可，绝不要答成‘没听过/想不起来’，也不要把写明的汉字改读成别的字。）\n"
                 + "\n".join(w_lines)
                 + "\n\n"
             )
@@ -579,6 +614,7 @@ class ContextOrchestrator:
             "<trusted_canon_context>\n"
             f"{rel_section}"
             f"{fuzzy_rel_section}"
+            f"{sup_rel_section}"
             f"{world_section}"
             f"[世界书条目]\n{lore_block}\n\n"
             f"{canon_section}"
@@ -608,6 +644,7 @@ class ContextOrchestrator:
         milestones: list[Milestone] | None = None,
         relationship_hits: list[RelationshipEntry] | None = None,
         fuzzy_relationship_hits: list[RelationshipEntry] | None = None,
+        supplement_relationship_hits: list[RelationshipEntry] | None = None,
         canon_hits: list[CanonEpisode] | None = None,
         style_hits: list[StyleExemplar] | None = None,
         voice_plan: VoiceGuidancePlan | None = None,
@@ -666,6 +703,7 @@ class ContextOrchestrator:
         cur_milestones = list(milestones or [])
         cur_rel = list(relationship_hits or [])
         cur_fuzzy_rel = list(fuzzy_relationship_hits or [])
+        cur_sup_rel = list(supplement_relationship_hits or [])
         cur_world = world_canon.model_copy(deep=True) if world_canon is not None else None
         window_limit = (
             max(1, group_history_max_messages)
@@ -721,6 +759,7 @@ class ContextOrchestrator:
                 milestones=cur_milestones,
                 relationship_hits=cur_rel,
                 fuzzy_relationship_hits=cur_fuzzy_rel,
+                supplement_relationship_hits=cur_sup_rel,
                 canon_hits=cur_canon,
                 style_hits=cur_style,
                 voice_plan=voice_plan,
@@ -741,7 +780,7 @@ class ContextOrchestrator:
             )
             return tail_str, fixed_tokens + self._estimate_tokens(tail_str) + per_msg
 
-        def _pop_category(cat: str) -> str | None:
+        def _pop_category(cat: str, *, respect_floors: bool = True) -> str | None:
             if cat == "tool_observation" and cur_tools:
                 cur_tools.pop()
                 return "tool_observation"
@@ -763,7 +802,15 @@ class ContextOrchestrator:
             if cat == "voice_anchor" and cur_anchors:
                 return f"voice_anchor:{cur_anchors.pop().id}"
             if cat == "lorebook_low_priority" and cur_lore:
+                floor = self._budget.protected_min_lore_entries if respect_floors else 0
+                if len(cur_lore) <= floor:
+                    return None
                 return f"lore:{cur_lore.pop().id}"
+            if cat == "supplement_relationship" and cur_sup_rel:
+                floor = self._budget.protected_min_supplement_rel_entries if respect_floors else 0
+                if len(cur_sup_rel) <= floor:
+                    return None
+                return f"sup_rel:{cur_sup_rel.pop().id}"
             if cat == "group_message" and cur_group is not None and cur_group.recent_messages:
                 cur_group.recent_messages.pop(0)
                 return "group_msg:oldest"
@@ -779,13 +826,24 @@ class ContextOrchestrator:
             return None
 
         tail, est_tokens = _build_and_count()
-        for cat in self._resolved_trim_order():
+        trim_cats = self._resolved_trim_order()
+        for cat in trim_cats:
             while est_tokens > max_tokens:
-                label = _pop_category(cat)
+                label = _pop_category(cat, respect_floors=True)
                 if label is None:
                     break
                 trimmed.append(label)
                 tail, est_tokens = _build_and_count()
+
+        # Safety pass: protected floors never cause an input_too_long floor failure.
+        if est_tokens > max_tokens:
+            for cat in trim_cats:
+                while est_tokens > max_tokens:
+                    label = _pop_category(cat, respect_floors=False)
+                    if label is None:
+                        break
+                    trimmed.append(label)
+                    tail, est_tokens = _build_and_count()
 
         # No character-level slicing of tail blocks: whole items above and whole history turns below
         # keep XML tags intact. Frozen Msg0/summary are never cut by routine truncation.
@@ -841,12 +899,13 @@ class ContextOrchestrator:
         """Resolve trim order from SSOT truncation_priority (unknown/legacy option strings ignored)."""
         default_order = [
             "tool_observation",
+            "voice_anchor",
+            "style_exemplar",
             "episodic_memory",
             "canon_story",
             "world_canon",
-            "style_exemplar",
-            "voice_anchor",
             "lorebook_low_priority",
+            "supplement_relationship",
             "group_message",
             "relationship",
             "milestone",

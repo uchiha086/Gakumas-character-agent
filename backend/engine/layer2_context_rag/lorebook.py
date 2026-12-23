@@ -17,7 +17,7 @@ _STAGE_RANK = {stage: idx for idx, stage in enumerate(STAGE_ORDER)}
 
 # Media-level continuity tags (character-agnostic; mirrors lorebook_entry.continuity enum).
 _CONTINUITY_ALIASES: dict[str, tuple[str, ...]] = {
-    "manga_gold_rush": ("gold rush", "ゴールドラッシュ", "漫画", "犬束静红", "花冈雅"),
+    "manga_gold_rush": ("gold rush", "ゴールドラッシュ", "漫画", "犬束静红", "犬束", "花冈雅"),
     "four_koma": ("四格", "4コマ", "4koma", "公式四格"),
     "collab": ("联动", "联名", "collab"),
     "spinoff": ("外传", "衍生", "spinoff"),

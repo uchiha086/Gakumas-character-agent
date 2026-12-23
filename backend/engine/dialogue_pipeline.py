@@ -22,6 +22,7 @@ from backend.engine.layer2_context_rag.lorebook import LorebookRetriever
 from backend.engine.layer3_agent_loop.dialogue_runner import DialogueRunner, until_disconnect
 from backend.engine.layer3_agent_loop.tool_planner import plan_tools
 from backend.engine.layer3_agent_loop.voice_rewriter import build_rewrite_messages
+from backend.engine.layer4_post_gate.filler_detector import detect_filler_reason
 from backend.engine.layer4_post_gate.streaming_gate import StreamingBufferGate
 from backend.engine.shared.config import RuntimeConfig
 from backend.engine.shared.errors import ContentModerationError
@@ -62,6 +63,7 @@ class DialogueStageOutcome:
     used_fallback: bool = False
     used_moderation_fallback: bool = False
     attempt: int = 0
+    filler_retries: int = 0
     cache_metrics: CacheMetrics = field(default_factory=CacheMetrics)
     violations: list[str] = field(default_factory=list)
     raw_ttft_ms: int = 0
@@ -100,10 +102,19 @@ async def run_dialogue_stage(
     group_context: GroupContext | None,
     rag_metrics: RagRetrievalMetrics,
     long_form: bool = False,
+    filler_retry_active: bool = False,
+    grounding_names: list[str] | None = None,
 ) -> AsyncIterator[StreamEvent]:
     # Layer 3 + Layer 4 streaming gate with retry / moderation / fallback / disconnect handling
     vg_cfg = cfg.pipeline.context_budget.voice_guidance
     max_retries = cfg.pipeline.post_gate.max_retries
+    filler_cfg = cfg.pipeline.post_gate.filler_retry
+    filler_max = (
+        filler_cfg.max_retries
+        if (filler_retry_active and filler_cfg.enabled and not do_two_stage)
+        else 0
+    )
+    filler_retries = 0
     attempt = 0
     retry_feedback = ""
     final_expr = "neutral"
@@ -152,7 +163,7 @@ async def run_dialogue_stage(
 
         stage1_clean_for_rewrite = False
 
-        while attempt <= max_retries:
+        while attempt <= max_retries + filler_max:
             if attempt > 0:
                 assembled = assemble_fn(retry_feedback)
 
@@ -279,7 +290,7 @@ async def run_dialogue_stage(
 
             if res.aborted_before_flush:
                 violations.extend(res.violations)
-                if attempt < max_retries:
+                if attempt - filler_retries < max_retries:
                     attempt += 1
                     retry_feedback = ("不要复述用户的话，换个日常话题，只说一句。"
                                       if route.intent == "meta_attack" else
@@ -300,6 +311,29 @@ async def run_dialogue_stage(
                 visible_ttft_ms = max(1, int((time.perf_counter() - t_start) * 1000))
                 yield StreamEvent(event="token", data={"delta": final_body})
                 break
+
+            if filler_retries < filler_max and not res.post_flush_violation:
+                cand_body = res.replaced_output if res.replaced_output is not None else res.flushed_body
+                filler_reason = detect_filler_reason(
+                    body=cand_body,
+                    gates=cfg.gates,
+                    min_body_chars=filler_cfg.min_body_chars,
+                    grounding_names=grounding_names,
+                )
+                if filler_reason:
+                    filler_retries += 1
+                    attempt += 1
+                    retry_feedback = (
+                        "上一稿太像通用场面话或汇报搜索过程，换成任何角色说都成立。"
+                        "请保留你的性格边界和真实不确定处，但从给定的关系卡/设定素材里挑一个具体的对象、"
+                        "细节或明确偏好带出来（可以不全照办，但要给出你愿意说的具体看法），"
+                        "用你自己的口吻直接说，别念出这些要求。"
+                    )
+                    yield StreamEvent(
+                        event="gate_retry",
+                        data={"attempt": attempt + 1, "reason": f"filler:{filler_reason}"},
+                    )
+                    continue
 
             if do_two_stage:
                 for fe in finish_events:
@@ -339,6 +373,12 @@ async def run_dialogue_stage(
                 violations.extend(res.violations)
             final_body = res.replaced_output if res.replaced_output is not None else res.flushed_body
             break
+
+        if filler_retries > 0 and not aborted and not used_fallback and final_body.strip():
+            yield StreamEvent(
+                event="message_replace",
+                data={"final_text": final_body, "reason": "filler_retry"},
+            )
 
         # Option B Stage 2: True-Streaming Pure-Acting Style Rewrite (zero lore legalism, lossless fallback to Stage 1)
         if do_two_stage and not aborted and not used_fallback and not used_moderation_fallback and final_body.strip():
@@ -520,6 +560,7 @@ async def run_dialogue_stage(
         outcome.used_fallback = used_fallback
         outcome.used_moderation_fallback = used_moderation_fallback
         outcome.attempt = attempt
+        outcome.filler_retries = filler_retries
         outcome.cache_metrics = cache_metrics
         outcome.violations = violations
         outcome.raw_ttft_ms = raw_ttft_ms

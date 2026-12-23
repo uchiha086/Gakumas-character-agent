@@ -157,6 +157,13 @@ class RelationshipsBudgetConfig(BaseModel):
     respect_stage_gates: bool = True
     knowledge_stage_gate_enabled: bool = False
     respect_flag_gates: bool = True
+    supplement_enabled: bool = True
+    supplement_max_entries: int = Field(default=4, ge=0, le=6)
+    group_role_terms: list[str] = Field(
+        default_factory=lambda: [
+            "同班同学", "同学", "同班", "队友", "室友", "朋友", "同事", "前辈", "后辈", "大家",
+        ]
+    )
 
 
 class UserProfileSlotsBudgetConfig(BaseModel):
@@ -357,17 +364,21 @@ class ContextBudgetConfig(BaseModel):
     truncation_priority: list[str] = Field(
         default_factory=lambda: [
             "tool_observation",
+            "voice_anchor",
+            "style_exemplar",
             "episodic_memory",
             "canon_story",
             "world_canon",
-            "style_exemplar",
             "lorebook_low_priority",
+            "supplement_relationship",
             "group_message",
             "relationship",
             "milestone",
             "user_profile",
         ]
     )
+    protected_min_lore_entries: int = Field(default=1, ge=0, le=5)
+    protected_min_supplement_rel_entries: int = Field(default=2, ge=0, le=5)
     short_term_window_high_watermark: int = 16
     evict_batch_turns: int = 8
     memory_scope_default: str = "session"
@@ -403,17 +414,19 @@ class StageThresholdConfig(BaseModel):
 
 
 class StateTransitionGateConfig(BaseModel):
-    affection_delta_clamp: list[float] = Field(default_factory=lambda: [-10.0, 3.0])
+    affection_min: float = 0.0
+    affection_max: float = 37.0
+    affection_delta_clamp: list[float] = Field(default_factory=lambda: [-3.0, 1.0])
     cooldown_seconds: float = 30.0
-    max_positive_gain_per_hour: float = 20.0
+    max_positive_gain_per_hour: float = 3.0
     negative_exempt_from_hourly_cap: bool = True
-    stage_demotion_hysteresis_buffer: float = 8.0
+    stage_demotion_hysteresis_buffer: float = 1.0
     stage_thresholds: dict[str, StageThresholdConfig] = Field(
         default_factory=lambda: {
-            "acquaintance": StageThresholdConfig(min_affection=15, min_turns=3),
-            "friend": StageThresholdConfig(min_affection=40, min_turns=15),
-            "close": StageThresholdConfig(min_affection=68, min_turns=40),
-            "intimate": StageThresholdConfig(min_affection=85, min_turns=80),
+            "acquaintance": StageThresholdConfig(min_affection=3, min_turns=3),
+            "friend": StageThresholdConfig(min_affection=7, min_turns=10),
+            "close": StageThresholdConfig(min_affection=11, min_turns=20),
+            "intimate": StageThresholdConfig(min_affection=21, min_turns=45),
         }
     )
 
@@ -429,12 +442,19 @@ class StreamingBufferGateConfig(BaseModel):
     enforce_action_narration_flag: bool = True
 
 
+class FillerRetryConfig(BaseModel):
+    enabled: bool = True
+    max_retries: int = Field(default=1, ge=0, le=2)
+    min_body_chars: int = Field(default=14, ge=4, le=80)
+
+
 class PostGateConfig(BaseModel):
     enable_deterministic_rules: bool = True
     enable_sync_critic: bool = False
     enable_async_ooc_review: bool = True
     max_retries: int = 1
     fallback_strategy: str = "clean_or_preset_line"
+    filler_retry: FillerRetryConfig = Field(default_factory=FillerRetryConfig)
     streaming_buffer_gate: StreamingBufferGateConfig = Field(
         default_factory=StreamingBufferGateConfig
     )
@@ -550,6 +570,9 @@ class GatesConfig(BaseModel):
     web_search_sensitive: str = r"\d{11}|://"
     web_question_intent: str = r"是什么|是啥|这啥|是谁|叫什么|什么意思|为什么|为啥|多少|几号|哪天|什么时候|在哪|哪个|哪些|区别|真的假的|价格|发售|上映|攻略"
     web_personal_skip: str = r"你想我|爱我|喜欢我|亲我|抱我|陪我|我难过|我累了|我饿了|早安|晚安"
+    filler_tool_narration: str = r"(?:我在网上刷到|网上刷到过|根据搜索|搜索结果显示|检索结果显示|检索到|联网查到)"
+    filler_empty_evade: str = r"(?:怎么能随便|哪能随便|不能随便|不太好(?:说|讲|排|评价)|不好(?:说|排|评价)(?:啊|嘛|吧|呢)?|没法(?:说|排|评价)|不好说|这哪能)"
+    filler_stance_marker: str = r"(?:最喜欢|最欣赏|最佩服|更(?:喜欢|佩服|欣赏|想)|第一是|排第一|我投|我选|偏向|偏爱|最讨厌|最烦|比.{1,6}更)"
     memory_question: str = r"[？?]|还记得"
     relationship_origin_question: str = (
         r"怎么认识|咋认识|如何认识|怎么熟|熟不熟|关系怎么样|关系好不好|怎么相处|初次见面|第一次见|印象怎么样|是什么关系|同班|同事|一起共事"

@@ -14,7 +14,10 @@ from backend.adapters.asset_loader import FileSystemAssetProvider
 from backend.adapters.jieba_tokenizer import PerCharacterJiebaTokenizer
 from backend.adapters.sqlite_store import SQLiteSessionStore
 from backend.adapters.voice_model_store import InMemoryVoiceModelStore
-from backend.engine.layer2_context_rag.context_orchestrator import ContextOrchestrator
+from backend.engine.layer2_context_rag.context_orchestrator import (
+    ContextOrchestrator,
+    estimate_tokens_cjk_v21,
+)
 from backend.engine.layer3_agent_loop.voice_rewriter import build_rewrite_messages
 from backend.engine.layer4_post_gate.session_queue import PerSessionAsyncQueue
 from backend.engine.layer4_post_gate.streaming_gate import StreamingBufferGate
@@ -127,9 +130,16 @@ def test_streaming_gate_preserves_ordinary_leading_brackets() -> None:
 def test_context_orchestrator_enforces_hard_budget_cap() -> None:
     assets = FileSystemAssetProvider(REPO_ROOT)
     cfg = assets.get_config()
-    budget = cfg.pipeline.context_budget.model_copy(update={"max_total_tokens": 3800})
     card = assets.get_character_card("fujita_kotone")
     state = assets.get_initial_state(card.id, "s_cap")
+    base_ctx = ContextOrchestrator(
+        budget_config=cfg.pipeline.context_budget,
+        dialogue_template=assets.get_prompt_template("dialogue_generator"),
+        eviction_template=assets.get_prompt_template("block_eviction_summarizer"),
+    )
+    static_sys, _ = base_ctx.build_static_system_prompt(card)
+    max_cap = estimate_tokens_cjk_v21(static_sys) + 700
+    budget = cfg.pipeline.context_budget.model_copy(update={"max_total_tokens": max_cap})
     ctx = ContextOrchestrator(
         budget_config=budget,
         dialogue_template=assets.get_prompt_template("dialogue_generator"),
@@ -181,7 +191,8 @@ def test_context_orchestrator_enforces_hard_budget_cap() -> None:
         relationship_hits=big_rels,
         group_context=big_group,
     )
-    assert assembled.estimated_tokens <= 3800
+    assert assembled.estimated_tokens <= max_cap
+    assert not assembled.exceeds_budget
     assert assembled.ephemeral_tail.count("<trusted_canon_context>") == assembled.ephemeral_tail.count(
         "</trusted_canon_context>"
     )

@@ -484,7 +484,8 @@ function splitCsv(s) {
 
 function memberCardHtml(m) {
   const name = m.member_alias || shortId(m.actor_openid || m.session_id);
-  const aff = Math.max(0, Math.min(100, Number(m.affection || 0)));
+  const aff = Math.max(0, Math.min(37, Number(m.affection || 0)));
+  const affPct = Math.max(0, Math.min(100, aff / 37 * 100));
   const sel = m.session_id === selectedSid ? 'sel' : '';
   const roleTitle = extra.owner_role_title || '制作人';
   const roleBadge = m.is_owner
@@ -495,12 +496,12 @@ function memberCardHtml(m) {
       <div class="row">
         <b style="color:var(--text)">${esc(name)}</b>
         ${roleBadge}
-        <span class="badge pink">好感 ${aff.toFixed(1)}</span>
+        <span class="badge pink">亲爱度 Lv.${aff.toFixed(1)}</span>
         <span class="badge info">${esc(m.relationship_stage)}</span>
       </div>
       <span class="badge ${m.in_flight?'warn':'ok'}">${m.in_flight?'思考中':'空闲'}${m.queue_depth?` · 队${m.queue_depth}`:''}</span>
     </div>
-    <div class="bar aff"><div style="width:${aff}%"></div></div>
+    <div class="bar aff"><div style="width:${affPct}%"></div></div>
     <div class="meta" style="margin-top:5px;">
       <span>${esc(m.character_name)} · mood:${esc(m.mood)} · expr:${esc(m.expression)}</span>
       <span>${m.turn_count} 轮 · ${m.total_tokens} tok</span>
@@ -578,7 +579,8 @@ function renderMemberDetail() {
   `;
 
   const st = d.state;
-  const aff = Math.max(0, Math.min(100, Number(st.affection || 0)));
+  const aff = Math.max(0, Math.min(37, Number(st.affection || 0)));
+  const affPct = Math.max(0, Math.min(100, aff / 37 * 100));
   const gateMeta = st.affection_gate_meta || {};
   const msgsHtml = (d.recent_messages || []).length
     ? d.recent_messages.map(m => `<div class="bubble ${esc(m.role)}"><b>${m.role==='user'?'Ta':esc(d.character.name)}：</b>${esc(m.content)}</div>`).join('')
@@ -586,16 +588,14 @@ function renderMemberDetail() {
 
   const identityBanner = isOwner
     ? `<div class="owner-banner">★ 已锁定为 <b>${esc(d.character.name)}</b> 的唯一${esc(roleTitle)}（Owner: <code>${esc(d.actor_openid)}</code>），可正常发展好感、关系阶段与里程碑。</div>`
-    : (locked
-      ? `<div class="lock-banner">🔒 非${esc(roleTitle)}已锁死为「纯聊天模式」：对话中严禁称呼 Ta 为「${esc(roleTitle)}」，代码层禁止提升好感、阶段、里程碑或建立新关系。</div>`
-      : '');
+    : `<div class="lock-banner">普通群友模式：好感按《学园偶像大师》亲爱度 Lv 1~37 成长，最高到 <b>close</b>（Lv.20 / N.I.A 顶点），可积累友情里程碑；严禁称呼 Ta 为「${esc(roleTitle)}」或确立恋爱/专属搭档关系。</div>`;
 
   bodyEl.innerHTML = `
     <div class="item">
       <div class="meta">
         <div class="row">
           ${isOwner ? `<span class="badge gold">★ 唯一${esc(roleTitle)}</span>` : (locked ? `<span class="badge warn">🔒 仅聊天</span>` : '')}
-          <span class="badge pink" style="font-size:12px;">好感度 ${aff.toFixed(1)} / 100</span>
+          <span class="badge pink" style="font-size:12px;">亲爱度 Lv.${aff.toFixed(1)} / 37</span>
           <span class="badge info">${esc(st.relationship_stage)}</span>
           <span class="badge">mood:${esc(st.mood)}</span>
           <span class="badge">expr:${esc(st.expression)}</span>
@@ -603,15 +603,15 @@ function renderMemberDetail() {
         </div>
         <span>本小时已涨 +${Number(gateMeta.recent_gain_in_window || 0).toFixed(1)}</span>
       </div>
-      <div class="bar aff" style="height:8px;margin-top:8px;"><div style="width:${aff}%"></div></div>
+      <div class="bar aff" style="height:8px;margin-top:8px;"><div style="width:${affPct}%"></div></div>
       ${identityBanner}
       <div class="edit-box">
         <div class="section-title" style="margin-top:0;">直接修改成员好感度与关系状态</div>
         <div class="form-grid">
-          <label>好感度 (0-100)
+          <label>亲爱度 Lv (0-37${!isOwner ? '，群友常规上限20' : ''})
             <div class="row" style="flex-wrap:nowrap;">
-              <input id="ovAffRange" type="range" min="0" max="100" step="1" value="${aff}" style="flex:1;padding:0;" oninput="document.getElementById('ovAff').value=this.value"/>
-              <input id="ovAff" type="number" min="0" max="100" step="1" value="${aff}" style="width:72px;" oninput="document.getElementById('ovAffRange').value=this.value"/>
+              <input id="ovAffRange" type="range" min="0" max="37" step="1" value="${aff}" style="flex:1;padding:0;" oninput="document.getElementById('ovAff').value=this.value"/>
+              <input id="ovAff" type="number" min="0" max="37" step="1" value="${aff}" style="width:72px;" oninput="document.getElementById('ovAffRange').value=this.value"/>
             </div>
           </label>
           <label>关系阶段<select id="ovStage">${['stranger','acquaintance','friend','close','intimate'].map(s=>`<option value="${s}" ${s===st.relationship_stage?'selected':''}>${s}</option>`).join('')}</select></label>
@@ -624,7 +624,7 @@ function renderMemberDetail() {
         </details>
         <div class="row" style="margin-top:8px;justify-content:space-between;">
           <label class="row" style="font-size:11px;color:var(--muted);cursor:pointer;">
-            ${locked ? `<input type="checkbox" id="ovForce"/> 强制覆写（忽略${esc(roleTitle)}锁定）` : ''}
+            ${!isOwner ? `<input type="checkbox" id="ovForce"/> 强制覆写（突破非制作人 close/Lv.20 上限）` : ''}
           </label>
           <div class="row">
             <span id="ovMsg" style="font-size:11px;color:var(--muted);"></span>
@@ -652,7 +652,7 @@ function renderKB() {
   const roleTitle = d.owner_role_title || extra.owner_role_title || '制作人';
   const locked = !!d.relationship_locked;
   document.getElementById('kbStageBadge').textContent =
-    `${d.character.name} · ${d.is_owner?'★ 唯一'+roleTitle:'🔒 仅聊天'} · 好感 ${Number(d.state.affection).toFixed(1)} · ${d.state.relationship_stage} · 世界书 ${d.lorebook.unlocked_count}/${d.lorebook.total_count}`;
+    `${d.character.name} · ${d.is_owner?'★ 唯一'+roleTitle:'群友(最高close)'} · 亲爱度 Lv.${Number(d.state.affection).toFixed(1)} · ${d.state.relationship_stage} · 世界书 ${d.lorebook.unlocked_count}/${d.lorebook.total_count}`;
 
   const slotsHtml = d.memories.profile_slots.length
     ? d.memories.profile_slots.map((s,i) => `<div class="item ok">

@@ -429,6 +429,9 @@
         "retries": {
           "type": "integer"
         },
+        "filler_retries": {
+          "type": "integer"
+        },
         "violations": {
           "type": "array",
           "items": {

@@ -73,7 +73,7 @@ _FAM_LABELS: dict[str, str] = {
     "familiar": "角色熟悉的人",
     "public_only": "角色仅公开层面了解",
     "heard_only": "角色仅听说·未深交",
-    "unfamiliar": "角色不熟·勿编造交集",
+    "unfamiliar": "非现实私交·勿编造深交",
 }
 _CONT_LABELS: dict[str, str] = {
     "game_main": "游戏本篇",
@@ -393,7 +393,7 @@ class WorldCanonRetriever:
                 label_parts.append(fam_label)
             elif fact.fact_layer == "profile_stat":
                 label_parts.append("本人官方档案")
-            if fact.time_scope and fact.time_scope != "通用":
+            if fact.time_scope and fact.time_scope != "通用" and fact.continuity == "game_main":
                 label_parts.append(fact.time_scope)
             label = "｜".join(label_parts)
             scored_facts.append((score, fact.priority, fact, label, specific_match))

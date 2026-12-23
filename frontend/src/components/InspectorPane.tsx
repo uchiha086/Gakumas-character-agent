@@ -443,11 +443,11 @@ export function InspectorPane({
                   />
                 </label>
                 <label className="space-y-1">
-                  <span className="text-slate-500">affection (0-100)</span>
+                  <span className="text-slate-500">affection (亲爱度 Lv 0-37)</span>
                   <input
                     type="number"
                     min={0}
-                    max={100}
+                    max={37}
                     value={affection}
                     onChange={(e) => setAffection(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2 py-1 dark:border-slate-700 dark:bg-slate-800"

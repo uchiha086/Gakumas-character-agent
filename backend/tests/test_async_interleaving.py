@@ -179,7 +179,7 @@ async def test_02_asyncio_event_out_of_order_analyzers_keep_turn2_state_and_turn
 
         st = await store.get_state("oo1")
         assert st.mood == "happy"  # turn 2 mood not rolled back to turn 1 'sad'
-        assert st.affection == round(base_aff + 2.0, 2)
+        assert st.affection == round(base_aff + 1.0, 2)
         assert st.state_source_turn == 2
         slots = {s.key: s.value for s in await store.list_profile_slots(cid, "oo1")}
         assert slots["user.city"] == "上海"  # older source_turn slot write cannot clobber newer value
@@ -490,7 +490,7 @@ async def test_12_knowledge_stage_gate_decoupled_from_flag_gate() -> None:
     priv2 = retriever.retrieve(lorebook=lore, state=unlocked, query="最近老是偷偷哭", exact=False)
     assert any(e.id == "lore_hidden_doubt" for e in priv2)
     assert cfg.pipeline.state_transition_gate.cooldown_seconds == 30.0
-    assert cfg.pipeline.state_transition_gate.max_positive_gain_per_hour == 20.0
+    assert cfg.pipeline.state_transition_gate.max_positive_gain_per_hour == 3.0
 
 
 @pytest.mark.asyncio

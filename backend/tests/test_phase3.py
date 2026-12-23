@@ -212,10 +212,10 @@ async def test_twenty_praises_and_severe_offense() -> None:
     cfg = assets.get_config()
     card = assets.list_characters()[0]
     state = assets.get_initial_state(card.id, "praise")
-    state.affection = 40
+    state.affection = 8.0
     state.affection_gate_meta.last_affection_change_at = None
     state.affection_gate_meta.window_started_at = None
-    state.turn_count = 20
+    state.turn_count = 12  # below close min_turns (20) so stage stays friend during cap test
     state.relationship_stage = "friend"
     store = SQLiteSessionStore(":memory:")
     await store.initialize()
@@ -230,12 +230,12 @@ async def test_twenty_praises_and_severe_offense() -> None:
                 session_id="praise", card=card, lorebook=assets.get_lorebook(card.id),
                 turn_index=i + 1, now=start + timedelta(minutes=i),
                 analysis=PostTurnAnalysisResult(state_proposal=StateProposal(
-                    affection_delta=9 if i < 20 else -20)),
+                    affection_delta=3 if i < 20 else -20)),
             )
             current = await store.get_state("praise")
-            assert current.affection <= 60 and current.relationship_stage == "friend"
+            assert current.affection <= 11.0 and current.relationship_stage == "friend"
             if i in (0, 1, 19, 20):
-                # 1-min spacing > 30s cooldown: hourly cap 20 reached after 6 praises (+3*5+2=60).
-                assert current.affection == {0: 43, 1: 46, 19: 60, 20: 50}[i]
+                # 1-min spacing > 30s cooldown: hourly cap 3 Lv reached in 3 steps (+1*3); -20 clamps to -3.
+                assert current.affection == {0: 9.0, 1: 10.0, 19: 11.0, 20: 8.0}[i]
     finally:
         await store.close()

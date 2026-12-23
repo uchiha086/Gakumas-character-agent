@@ -714,6 +714,7 @@ class StreamingGateMetrics(BaseModel):
 class PostGateMetrics(BaseModel):
     passed: bool = True
     retries: int = 0
+    filler_retries: int = 0
     violations: list[str] = Field(default_factory=list)
     used_fallback: bool = False
     used_moderation_fallback: bool = False

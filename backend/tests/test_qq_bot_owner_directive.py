@@ -45,7 +45,9 @@ async def test_non_owner_directive_distinguishes_identity_from_p_topic() -> None
     try:
         guest = bridge.build_speaker_policy("guest_openid_1")
         assert guest is not None and not guest.is_owner
-        assert guest.lock_relationship and guest.max_stage == "stranger"
+        assert not guest.lock_relationship and guest.max_stage == "close"
+        assert guest.max_affection == 20.0 and guest.allow_new_milestones
+        assert not guest.allow_flag_updates
         assert "【身份边界】" in guest.role_directive
         assert "【话题区分】" in guest.role_directive
         assert "Producer（制作人）这个角色概念" in guest.role_directive
@@ -53,5 +55,90 @@ async def test_non_owner_directive_distinguishes_identity_from_p_topic() -> None
 
         owner = bridge.build_speaker_policy("owner_openid_1")
         assert owner is not None and owner.is_owner and "【身份边界】" not in owner.role_directive
+    finally:
+        await store.close()
+
+
+@pytest.mark.asyncio
+async def test_non_owner_progresses_to_close_cap_with_milestones() -> None:
+    from datetime import timedelta
+
+    from backend.engine.layer4_post_gate.post_turn_analyzer import PostTurnAnalyzer
+    from backend.engine.shared.models import (
+        MilestoneProposal,
+        PostTurnAnalysisResult,
+        StateProposal,
+        utc_now,
+    )
+    from backend.tests.conftest import FakeEmbeddingProvider
+
+    bridge, store = await _make_bridge()
+    try:
+        assets = bridge.assets
+        cid = assets.get_character_card("fujita_kotone").id
+        sid = "s_guest_progression"
+        await store.create_session(assets.get_initial_state(cid, sid))
+        analyzer = PostTurnAnalyzer(
+            config=assets.get_config(),
+            prompt_template=assets.get_prompt_template("post_turn_analyzer"),
+            llm_client=ScriptedLLMClient(),
+            session_store=store,
+            memory_store=store,
+            embedding_provider=FakeEmbeddingProvider(),
+        )
+        policy = bridge.build_speaker_policy("guest_openid_1")
+        assert policy is not None
+        base = utc_now()
+        max_seen = 0.0
+        for i in range(1, 28):
+            await store.update_state_columns(
+                sid, {"turn_count": i * 3}, expected_min_source_turn=i - 1
+            )
+            await analyzer.apply_analysis(
+                session_id=sid,
+                card=assets.get_character_card(cid),
+                lorebook=assets.get_lorebook(cid),
+                turn_index=i,
+                analysis=PostTurnAnalysisResult(
+                    new_milestones=(
+                        [MilestoneProposal(title="一起加练", summary="群友陪琴音顺了一遍舞步")]
+                        if i == 1
+                        else []
+                    ),
+                    state_proposal=StateProposal(
+                        mood="happy",
+                        affection_delta=1.0,
+                        flag_updates={"guest_flag": True},
+                    ),
+                ),
+                now=base + timedelta(minutes=65 * i),
+                speaker_policy=policy,
+            )
+            st = await store.get_state(sid)
+            max_seen = max(max_seen, st.affection)
+            assert st.affection <= 20.0
+            assert st.relationship_stage != "intimate"
+
+        assert max_seen == 20.0
+        st = await store.get_state(sid)
+        assert st.relationship_stage == "close"
+        assert st.custom_flags.get("guest_flag") is None  # flags stay owner-gated
+        milestones = await store.list_milestones(cid, sid)
+        assert len(milestones) == 1 and milestones[0].title == "一起加练"
+
+        # Negative delta can still pull affection below cap
+        await analyzer.apply_analysis(
+            session_id=sid,
+            card=assets.get_character_card(cid),
+            lorebook=assets.get_lorebook(cid),
+            turn_index=28,
+            analysis=PostTurnAnalysisResult(
+                state_proposal=StateProposal(affection_delta=-2.0)
+            ),
+            now=base + timedelta(minutes=65 * 28),
+            speaker_policy=policy,
+        )
+        st_after = await store.get_state(sid)
+        assert st_after.affection == 18.0
     finally:
         await store.close()

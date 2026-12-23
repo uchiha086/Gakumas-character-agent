@@ -103,7 +103,10 @@ class StateTransitionGate:
         elif delta < 0 and self._config.negative_exempt_from_hourly_cap:
             exempt_hourly = True
 
-        new_affection = min(100.0, max(0.0, state.affection + delta))
+        new_affection = min(
+            float(self._config.affection_max),
+            max(float(self._config.affection_min), state.affection + delta),
+        )
         stage_before: RelationshipStage = state.relationship_stage
         stage_after = self.evaluate_stage(
             current_stage=stage_before,

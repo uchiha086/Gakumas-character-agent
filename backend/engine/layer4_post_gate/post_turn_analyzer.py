@@ -482,25 +482,31 @@ class PostTurnAnalyzer:
             proposed_delta=effective_delta,
             now=current,
         )
-        if rel_locked and speaker_policy is not None:
+        if speaker_policy is not None and (
+            rel_locked
+            or speaker_policy.max_affection is not None
+            or speaker_policy.max_stage is not None
+        ):
             clamped_aff = gate_outcome.affection_after
             clamped_stage = gate_outcome.stage_after
             reason = gate_outcome.clamped_reason
+            capped = False
             if speaker_policy.max_affection is not None and clamped_aff > speaker_policy.max_affection:
                 clamped_aff = speaker_policy.max_affection
+                capped = True
             if speaker_policy.max_stage is not None:
                 if STAGE_ORDER.index(clamped_stage) > STAGE_ORDER.index(speaker_policy.max_stage):
                     clamped_stage = speaker_policy.max_stage
-            if (
-                analysis.state_proposal.affection_delta != 0
-                or clamped_aff != gate_outcome.affection_after
-                or clamped_stage != gate_outcome.stage_after
-            ):
-                reason = "speaker_relationship_locked"
+                    capped = True
+            applied_delta = 0.0 if rel_locked else round(clamped_aff - float(state.affection), 2)
+            if capped or (rel_locked and analysis.state_proposal.affection_delta != 0):
+                reason = (
+                    "speaker_relationship_locked" if rel_locked else "speaker_relationship_capped"
+                )
             gate_outcome = gate_outcome.model_copy(
                 update={
                     "proposed_affection_delta": analysis.state_proposal.affection_delta,
-                    "applied_affection_delta": 0.0,
+                    "applied_affection_delta": applied_delta,
                     "affection_after": clamped_aff,
                     "stage_after": clamped_stage,
                     "clamped_reason": reason,

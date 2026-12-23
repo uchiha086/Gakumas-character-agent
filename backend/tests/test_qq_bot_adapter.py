@@ -447,15 +447,16 @@ def test_groups_member_detail_aliases_and_kb_unlock() -> None:
                     patch_resp = client.patch(
                         f"/api/qq/sessions/{cold_sid}/state",
                         json={
+                            "force": True,
                             "updates": {
                                 "affection": 90,
                                 "relationship_stage": "intimate",
                                 "custom_flags": all_flags,
-                            }
+                            },
                         },
                     )
                     assert patch_resp.status_code == 200
-                    assert patch_resp.json()["affection"] == 90.0
+                    assert patch_resp.json()["affection"] == 37.0
 
                     detail_after = client.get(f"/api/qq/sessions/{cold_sid}/detail").json()
                     assert detail_after["lorebook"]["unlocked_count"] > before_unlocked
@@ -635,30 +636,30 @@ def test_owner_lock_toggle_clamp_and_patch_guard(tmp_path: Path) -> None:
             assert bridge.is_owner_openid("env_owner_1") is True
             assert bridge.is_owner_openid("guest1") is False
 
-            # Non-owner patch escalation blocked unless force=True
+            # Non-owner patch above close/Lv.20 blocked unless force=True
             with pytest.raises(ValueError):
                 await bridge.patch_member_state(guest_sid, {"affection": 25})
             with pytest.raises(ValueError):
-                await bridge.patch_member_state(guest_sid, {"relationship_stage": "friend"})
+                await bridge.patch_member_state(guest_sid, {"relationship_stage": "intimate"})
 
             forced = await bridge.patch_member_state(guest_sid, {"affection": 25}, force=True)
             assert forced.affection == 25.0
 
-            # Grant owner -> allowed to patch freely
+            # Grant owner -> allowed to patch freely within 0-37 dearness bounds
             grant_res = await bridge.set_owner_openid("guest1", True, session_id=guest_sid)
             assert grant_res["is_owner"] is True
             st_owner = await bridge.patch_member_state(
-                guest_sid, {"affection": 60, "relationship_stage": "close"}
+                guest_sid, {"affection": 30, "relationship_stage": "close"}
             )
-            assert st_owner.affection == 60.0
+            assert st_owner.affection == 30.0
 
-            # Revoke owner -> clamps back to 0 / stranger
+            # Revoke owner -> clamps to non-owner cap (Lv.20 / close), never hard-resets to stranger
             rev_res = await bridge.set_owner_openid("guest1", False, session_id=guest_sid)
             assert rev_res["is_owner"] is False
             assert rev_res["clamped"] is True
             st_rev = await store.get_state(guest_sid)
-            assert st_rev.affection == 0.0
-            assert st_rev.relationship_stage == "stranger"
+            assert st_rev.affection == 20.0
+            assert st_rev.relationship_stage == "close"
 
             # Revoking env owner persists cleanly across reload
             await bridge.set_owner_openid("env_owner_1", False)

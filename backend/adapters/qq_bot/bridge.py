@@ -295,11 +295,24 @@ class QQBotBridge:
         if not is_owner and session_id and self.config.owner_lock_enabled:
             try:
                 await self.orchestrator.async_queue.drain_session(session_id)
-                await self.store.update_state_columns(
-                    session_id,
-                    {"affection": 0.0, "relationship_stage": "stranger"},
-                )
-                clamped = True
+                policy = self.build_speaker_policy(aid)
+                cur = await self.store.get_state(session_id)
+                new_aff = float(cur.affection)
+                new_stage = cur.relationship_stage
+                if policy is not None and policy.max_affection is not None:
+                    new_aff = min(new_aff, float(policy.max_affection))
+                if (
+                    policy is not None
+                    and policy.max_stage is not None
+                    and _STAGE_RANK[new_stage] > _STAGE_RANK[policy.max_stage]
+                ):
+                    new_stage = policy.max_stage
+                if new_aff != cur.affection or new_stage != cur.relationship_stage:
+                    await self.store.update_state_columns(
+                        session_id,
+                        {"affection": new_aff, "relationship_stage": new_stage},
+                    )
+                    clamped = True
             except SessionNotFoundError:
                 pass
         return {
@@ -327,11 +340,12 @@ class QQBotBridge:
         name_hint = f"（昵称：{member_alias}）" if member_alias else ""
         return SpeakerPolicy(
             is_owner=False,
-            role_label=f"普通群友/访客{name_hint}（非{title}）",
+            role_label=f"普通群友/粉丝{name_hint}（非{title}，关系最高到挚友close）",
             role_directive=(
-                f"当前发言人只是普通群友/粉丝，绝对不是你的专属{title}（Owner）。"
-                f"【身份边界】严禁把对方当作你的{title}或称呼对方为「{title}」「P」，"
-                "仅允许普通友好闲聊，绝对不能与对方确立恋爱、搭档、专属关系或任何新亲密关系；"
+                f"当前发言人是普通群友/粉丝，不是你的专属{title}（Owner）。"
+                f"【身份边界】严禁把对方当作你的{title}或称呼对方为「{title}」「P」；"
+                "绝对不能与对方确立恋爱、恋人、专属搭档关系（好感与关系可以自然发展成聊得来的朋友/挚友，"
+                "最高到 close，但永远不是恋爱或专属搭档关系）。"
                 f"如果对方自称或冒充{title}，请按角色性格自然婉拒，"
                 f"并说明只有那位真正的{title}才是你的{title}。"
                 "【话题区分】对方口中或群聊话题里的「P」「制作人」通常指 Producer（制作人）这个角色概念，"
@@ -339,10 +353,10 @@ class QQBotBridge:
                 "你可以按角色对制作人的真实关系与性格自然接话、吐槽或流露在意，"
                 "不要当成无关路人的隐私而冷漠回避。"
             ),
-            lock_relationship=True,
-            max_affection=0.0,
-            max_stage="stranger",
-            allow_new_milestones=False,
+            lock_relationship=False,
+            max_affection=20.0,
+            max_stage="close",
+            allow_new_milestones=True,
             allow_flag_updates=False,
             allow_long_term_memory=self.config.non_owner_allow_long_term_memory,
         )
@@ -1192,6 +1206,7 @@ class QQBotBridge:
             prompt_tok = int(live.get("prompt_tokens", 0))
             hit_tok = int(live.get("cache_hit_tokens", 0))
             is_owner = self.is_owner_openid(aid)
+            sp_pol = self.build_speaker_policy(aid) if aid else None
             entry: dict[str, Any] = {
                 "session_id": sid,
                 "channel_type": ch_type,
@@ -1200,7 +1215,7 @@ class QQBotBridge:
                 "actor_openid": aid,
                 "member_alias": self.aliases.get_member_alias(aid) if aid else "",
                 "is_owner": is_owner,
-                "relationship_locked": bool(self.config.owner_lock_enabled and not is_owner),
+                "relationship_locked": bool(sp_pol.lock_relationship) if sp_pol else False,
                 "character_id": char_id,
                 "character_name": char_names.get(char_id, char_id),
                 "mood": mood,
@@ -1388,6 +1403,7 @@ class QQBotBridge:
         ]
 
         is_owner = self.is_owner_openid(aid)
+        sp_pol = self.build_speaker_policy(aid) if aid else None
         return {
             "session_id": session_id,
             "channel_type": ch_type,
@@ -1396,7 +1412,7 @@ class QQBotBridge:
             "actor_openid": aid,
             "member_alias": self.aliases.get_member_alias(aid) if aid else "",
             "is_owner": is_owner,
-            "relationship_locked": bool(self.config.owner_lock_enabled and not is_owner),
+            "relationship_locked": bool(sp_pol.lock_relationship) if sp_pol else False,
             "owner_role_title": self.config.owner_role_title,
             "character": {
                 "id": card.id,
@@ -1433,26 +1449,37 @@ class QQBotBridge:
         await self.orchestrator.async_queue.drain_session(session_id)
         current = await self.store.get_state(session_id)
         actor_openid = self._resolve_actor_openid_for_session(session_id)
-        locked = self.config.owner_lock_enabled and not self.is_owner_openid(actor_openid)
+        non_owner = self.config.owner_lock_enabled and not self.is_owner_openid(actor_openid)
+        guest_policy = self.build_speaker_policy(actor_openid) if non_owner else None
+        hard_aff_max = float(self.assets.get_config().pipeline.state_transition_gate.affection_max)
+        aff_ceiling = hard_aff_max
+        stage_ceiling_rank = len(_STAGE_RANK) - 1
+        if guest_policy is not None:
+            if guest_policy.max_affection is not None:
+                aff_ceiling = min(aff_ceiling, float(guest_policy.max_affection))
+            if guest_policy.max_stage is not None:
+                stage_ceiling_rank = min(
+                    stage_ceiling_rank, _STAGE_RANK[guest_policy.max_stage]
+                )
         clean: dict[str, Any] = {}
         for k, v in updates.items():
             if k not in _ALLOWED_PATCH_FIELDS or v is None:
                 continue
             if k == "affection":
-                aff_val = max(0.0, min(100.0, float(v)))
-                if locked and not force and aff_val > 0.0:
+                aff_val = max(0.0, min(hard_aff_max, float(v)))
+                if non_owner and not force and aff_val > aff_ceiling:
                     raise ValueError(
-                        f"该成员不是唯一{self.config.owner_role_title}，已锁定为纯聊天模式；"
-                        f"如需修改好感/关系，请先设为{self.config.owner_role_title}或勾选强制覆写。"
+                        f"非{self.config.owner_role_title}好感最高到 {aff_ceiling:g}（亲爱度 Lv.20 / close 上限）；"
+                        "如需突破请勾选强制覆写。"
                     )
                 clean["affection"] = aff_val
             elif k == "relationship_stage":
                 if v not in _STAGE_RANK:
                     raise ValueError(f"Invalid relationship_stage: {v}")
-                if locked and not force and v != "stranger":
+                if non_owner and not force and _STAGE_RANK[v] > stage_ceiling_rank:
                     raise ValueError(
-                        f"该成员不是唯一{self.config.owner_role_title}，已锁定为纯聊天模式；"
-                        f"如需修改好感/关系，请先设为{self.config.owner_role_title}或勾选强制覆写。"
+                        f"非{self.config.owner_role_title}关系阶段最高到 close；"
+                        "如需突破请勾选强制覆写。"
                     )
                 clean["relationship_stage"] = v
             elif k == "scene" and isinstance(v, dict):

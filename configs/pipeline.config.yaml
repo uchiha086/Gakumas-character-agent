@@ -146,15 +146,19 @@ context_budget:
   token_estimator: "cjk_0.85_en_0.35"    # Phase 0A Spike 实测 actual/est = 0.903（约 10% 安全保守裕度）
   truncation_priority:                   # 常规裁剪顺序 SSOT（冻结 rolling_summary 永不裁剪；全部裁完仍超预算才裁最旧历史整轮）
     - "tool_observation"
+    - "voice_anchor"
+    - "style_exemplar"
     - "episodic_memory"
     - "canon_story"
     - "world_canon"
-    - "style_exemplar"
     - "lorebook_low_priority"
+    - "supplement_relationship"
     - "group_message"
     - "relationship"
     - "milestone"
     - "user_profile"
+  protected_min_lore_entries: 1          # 受保护设定底线：群闲聊历史先裁，保底至少留1条命中世界书（全部裁完仍超预算时的兜底二次裁剪除外）
+  protected_min_supplement_rel_entries: 2 # 受保护关系态度素材底线（同上）
   short_term_window_high_watermark: 16   # Block Eviction 高水位线（替代逐轮滑窗保缓存）
   evict_batch_turns: 8                   # 触发时一次批量压入滚动摘要的轮数
   memory_scope_default: "session"        # session | character_global
@@ -175,6 +179,9 @@ context_budget:
     respect_stage_gates: true
     knowledge_stage_gate_enabled: false
     respect_flag_gates: true
+    supplement_enabled: true              # 群体/社交圈话题（同学/队友/大家等）补充召回相关人物相处印象
+    supplement_max_entries: 4
+    group_role_terms: ["同班同学", "同学", "同班", "队友", "室友", "朋友", "同事", "前辈", "后辈", "大家"]
   user_profile_slots:
     max_slots: 32
     max_value_chars: 80                  # 防存储型 Prompt 注入（R3 50->80）
@@ -372,27 +379,30 @@ agent_loop:
 
 # Layer 4: 确定性非对称状态转移门禁
 state_transition_gate:
-  affection_delta_clamp: [-10, 3]        # 非对称限幅：正向防刷分，负向保留合理底线威慑
+  affection_min: 0.0
+  affection_max: 37.0                    # 参考《学园偶像大师》亲爱度 Lv 上限 37（H.I.F 本战通关/一番星）
+  affection_delta_clamp: [-3, 1]         # 按亲爱度 Lv 计：单轮日常正向最多 +1，冒犯负向最多 -3
   cooldown_seconds: 30
-  max_positive_gain_per_hour: 20
+  max_positive_gain_per_hour: 3          # 每小时正向最多 +3 Lv（防刷分，负向不受限）
   negative_exempt_from_hourly_cap: true
-  stage_demotion_hysteresis_buffer: 8    # 阶段降级滞回区间：好感跌破 min_affection - buffer 时才降级，防临界震荡
+  stage_demotion_hysteresis_buffer: 1    # 阶段降级滞回（Lv 级）：跌破 min_affection - buffer 才降级
+  # 阶段阈值参考原作亲爱度剧情节点：Lv3 初熟；Lv7 个人课题/True End 段；Lv11 N.I.A(STEP2)；Lv21 STEP3/H.I.F 深度线
   stage_thresholds:
     acquaintance:
-      min_affection: 15
+      min_affection: 3
       min_turns: 3
       required_flags: []
     friend:
-      min_affection: 40
-      min_turns: 15
+      min_affection: 7
+      min_turns: 10
       required_flags: []
     close:
-      min_affection: 68
-      min_turns: 40
+      min_affection: 11
+      min_turns: 20
       required_flags: []
     intimate:
-      min_affection: 85
-      min_turns: 80
+      min_affection: 21
+      min_turns: 45
       required_flags: []
 
 # Layer 4: 两阶段流式硬门禁 + 尾句兜底替换
@@ -402,6 +412,10 @@ post_gate:
   enable_async_ooc_review: true          # 已并入统一 post_turn_analyzer
   max_retries: 1
   fallback_strategy: "clean_or_preset_line"
+  filler_retry:
+    enabled: true                        # 非寒暄轮通用“纯套话回避/工具汇报腔”检测，最多重说一次
+    max_retries: 1                       # 已流出片段通过 message_replace 整体替换（保持流式断连取消可用）
+    min_body_chars: 14
   streaming_buffer_gate:
     enabled: true
     expr_lookahead_max_bytes: 24         # Stage 1 独立解析 [expr:...] 状态机

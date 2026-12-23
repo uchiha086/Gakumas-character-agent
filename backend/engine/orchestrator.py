@@ -1020,6 +1020,33 @@ class TurnOrchestrator:
         )
         do_two_stage = (voice_plan is not None and rewrite_enabled and not phatic
                         and allow_voice_with_search)
+        sup_rel_hits: list[RelationshipEntry] = []
+        rel_cfg = cfg.pipeline.context_budget.relationships
+        if (
+            rel_cfg.supplement_enabled
+            and not phatic
+            and not pre_res.deflect_in_character
+            and route.intent != "meta_attack"
+        ):
+            ctx_text_parts = [f"{e.title} {e.content}" for e in lore_hits]
+            ctx_text_parts.extend(f"{ep.title} {ep.summary}" for ep in canon_hits)
+            if world_selection is not None:
+                ctx_text_parts.extend(f.fact_text for f in world_selection.facts)
+                ctx_text_parts.extend(r.fact_text for r in world_selection.relations)
+                ctx_text_parts.extend(ev.summary for ev in world_selection.events)
+            sup_rel_hits = self._relationships.retrieve_supplements(
+                pack=relationships_pack,
+                state=working_state,
+                query=pre_res.sanitized_input,
+                context_text="\n".join(ctx_text_parts),
+                exclude_ids={r.id for r in (*rel_hits, *fuzzy_rel_hits)},
+            )
+            if sup_rel_hits:
+                known_names = set(rag_metrics.relationship_hits)
+                for r in sup_rel_hits:
+                    if r.target_name not in known_names:
+                        rag_metrics.relationship_hits.append(r.target_name)
+                        known_names.add(r.target_name)
         canon_lines: list[str] = []
         if self._style_store is not None:
             spack = self._style_store.get_pack(card.id)
@@ -1057,6 +1084,7 @@ class TurnOrchestrator:
                 lorebook_hits=lore_hits, episodic_hits=episodic_hits, canon_hits=canon_hits,
                 relationship_hits=rel_hits,
                 fuzzy_relationship_hits=fuzzy_rel_hits,
+                supplement_relationship_hits=sup_rel_hits,
                 style_hits=[] if do_two_stage else style_hits,
                 voice_plan=None if do_two_stage else voice_plan, group_context=group_context,
                 speaker_policy=speaker_policy,
@@ -1130,6 +1158,15 @@ class TurnOrchestrator:
             group_context=group_context,
             rag_metrics=rag_metrics,
             long_form=long_form,
+            filler_retry_active=(
+                not phatic
+                and not pre_res.deflect_in_character
+                and route.intent != "meta_attack"
+                and not long_form
+            ),
+            grounding_names=[
+                r.target_name for r in (*rel_hits, *sup_rel_hits, *fuzzy_rel_hits)
+            ],
         ):
             yield st_event
         if stage_outcome.discard_turn:
@@ -1234,6 +1271,7 @@ class TurnOrchestrator:
             post_gate=PostGateMetrics(
                 passed=not bool(violations) and not used_fallback and not used_moderation_fallback,
                 retries=attempt,
+                filler_retries=stage_outcome.filler_retries,
                 violations=violations,
                 used_fallback=used_fallback or last_gate_metrics.replaced_output is not None,
                 used_moderation_fallback=used_moderation_fallback,

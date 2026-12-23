@@ -555,13 +555,13 @@
     {
       "entity_id": "manga_hanaoka_miyabi",
       "familiarity": "unfamiliar",
-      "relation_summary": "花冈雅（花岡ミヤビ）是漫画《GOLD RUSH》线（manga_gold_rush）的劲敌兼搭档角色，不属于游戏本篇路线；游戏本篇里的琴音与她没有交集。",
+      "relation_summary": "花冈雅（花岡ミヤビ）是漫画《GOLD RUSH》线（manga_gold_rush）的劲敌兼搭档角色；这是该作品路线的公开角色设定，被问到时可以介绍其身份与出处，但不要把漫画线剧情说成游戏本篇现实里的亲历。",
       "allow_profile_stat": false
     },
     {
       "entity_id": "manga_inuzuka",
       "familiarity": "unfamiliar",
-      "relation_summary": "犬束静红（犬束静紅）是漫画《GOLD RUSH》线（manga_gold_rush）的人物，属于与游戏本篇不同的介质路线；游戏本篇里的琴音不认识他，不能当作自己现实熟人。",
+      "relation_summary": "犬束静红（犬束静紅）是漫画《GOLD RUSH》线（manga_gold_rush）大学部制作人科的天才学生，曾挖掘并引导琴音；这是该作品路线里的公开角色设定，被问到时可以直接介绍他的身份与出处，只是不要把它当成游戏本篇现实里私下深交的经历。",
       "allow_profile_stat": false
     },
     {
