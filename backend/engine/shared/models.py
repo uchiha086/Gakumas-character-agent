@@ -759,8 +759,13 @@ class TurnTrace(BaseModel):
     director_cue: str = ""
     search_status: str = "not_requested"
     search_mode: str = ""
+    search_reason: str = ""
     search_query_sent: str = ""
     search_sources: list[SearchHit] = Field(default_factory=list)
+    trimmed_items: list[str] = Field(default_factory=list)
+    injected_context_counts: dict[str, int] = Field(default_factory=dict)
+    injected_canon_ids: list[str] = Field(default_factory=list)
+    injected_world_fact_ids: list[str] = Field(default_factory=list)
     memory_journal: bool = False
     trace_id: str
     session_id: str

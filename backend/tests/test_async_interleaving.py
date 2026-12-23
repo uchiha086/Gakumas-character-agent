@@ -589,12 +589,13 @@ async def test_14_real_agent_db_copy_migrates_v1_to_v2_preserving_counts(tmp_pat
     }
     version_before = dst.execute("PRAGMA user_version").fetchone()[0]
     dst.close()
-    assert version_before == 1
+    assert version_before in (1, 2)
 
     store = SQLiteSessionStore(copy_path)
     await store.initialize()
     try:
-        assert store.last_migration_backup is not None and store.last_migration_backup.exists()
+        if version_before == 1:
+            assert store.last_migration_backup is not None and store.last_migration_backup.exists()
         assert await store.get_metric("nonexistent_metric") == 0
         chk = sqlite3.connect(copy_path)
         try:

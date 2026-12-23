@@ -35,6 +35,33 @@
     "search_mode": {
       "type": "string"
     },
+    "search_reason": {
+      "type": "string"
+    },
+    "trimmed_items": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "injected_context_counts": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer"
+      }
+    },
+    "injected_canon_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "injected_world_fact_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "search_query_sent": {
       "type": "string"
     },

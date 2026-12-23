@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 
 from backend.engine.shared.config import LorebookBudgetConfig
 from backend.engine.shared.models import (
@@ -17,7 +18,7 @@ _STAGE_RANK = {stage: idx for idx, stage in enumerate(STAGE_ORDER)}
 
 # Media-level continuity tags (character-agnostic; mirrors lorebook_entry.continuity enum).
 _CONTINUITY_ALIASES: dict[str, tuple[str, ...]] = {
-    "manga_gold_rush": ("gold rush", "ゴールドラッシュ", "漫画", "犬束静红", "花冈雅"),
+    "manga_gold_rush": ("gold rush", "ゴールドラッシュ", "漫画", "犬束静红", "犬束", "花冈雅"),
     "four_koma": ("四格", "4コマ", "4koma", "公式四格"),
     "collab": ("联动", "联名", "collab"),
     "spinoff": ("外传", "衍生", "spinoff"),
@@ -164,4 +165,20 @@ class LorebookRetriever:
                 hits.append((kw_matched, match_count, entry))
 
         hits.sort(key=lambda item: (not item[0], -item[2].priority, -item[1], item[2].id))
-        return [item[2] for item in hits[: self._config.max_entries]]
+        picked: list[LorebookEntry] = []
+        seen_titles: set[str] = set()
+        seen_contents: set[str] = set()
+        for _kw_matched, _cnt, entry in hits:
+            norm_title = re.sub(r"[\W_]+", "", entry.title.lower())
+            norm_content = re.sub(r"[\W_]+", "", entry.content.lower())[:120]
+            if norm_title and norm_title in seen_titles:
+                continue
+            if norm_content and norm_content in seen_contents:
+                continue
+            seen_titles.add(norm_title)
+            if norm_content:
+                seen_contents.add(norm_content)
+            picked.append(entry)
+            if len(picked) >= self._config.max_entries:
+                break
+        return picked

@@ -125,6 +125,10 @@ class AssembledPrompt:
     history_turns_dropped: int = 0
     exceeds_budget: bool = False
     prompt_token_breakdown: dict[str, int] = field(default_factory=dict)
+    used_canon_ids: list[str] = field(default_factory=list)
+    used_world_fact_ids: list[str] = field(default_factory=list)
+    used_world_relation_ids: list[str] = field(default_factory=list)
+    used_world_event_ids: list[str] = field(default_factory=list)
 
 
 class ContextOrchestrator:
@@ -328,7 +332,7 @@ class ContextOrchestrator:
                 addr_other = rel.address_forms.other_calls_self or "（未限定）"
                 bounds = "；".join(rel.explicit_boundaries) if rel.explicit_boundaries else "（无）"
                 moments = (
-                    f"\n  常见交集片段：{'；'.join(rel.key_shared_moments[:4])}"
+                    f"\n  常见交集片段：{'；'.join(rel.key_shared_moments[:2])}"
                     if rel.key_shared_moments
                     else ""
                 )
@@ -554,7 +558,11 @@ class ContextOrchestrator:
                 "（使用规则：优先依据此处事实与关系，不要脑补未列出的制度/身世/亲属；"
                 "标为漫画线/四格线等非游戏本篇的内容不要当成当前游戏路线的亲历；"
                 "“官方档案数值”不要无故背诵；角色仅听说或不熟的对象不得装作私下熟识；"
-                "标为非角色亲历的剧情梗概不得说成“我当时在场”。）\n"
+                "标为非角色亲历的剧情梗概不得说成“我当时在场”。"
+                "特别注意：‘非游戏本篇’和‘无私交’标签只是禁止你编造游戏本篇现实里的私下交往，"
+                "绝不代表你没听过这个名字或不知道对方是谁——下方列出的人物公开简介就是回答‘认识吗/是谁’的依据，"
+                "被问到时请直接用你的口吻说出他的名字、身份和出处（可自然点明《GOLD RUSH》等作品名），"
+                "再带一句‘私下没怎么打交道’之类的分寸即可，绝不要答成‘没听过/想不起来’，也不要把写明的汉字改读成别的字。）\n"
                 + "\n".join(w_lines)
                 + "\n\n"
             )
@@ -723,23 +731,30 @@ class ContextOrchestrator:
             )
             return tail_str, fixed_tokens + self._estimate_tokens(tail_str) + per_msg
 
-        def _pop_category(cat: str) -> str | None:
+        def _pop_category(cat: str, *, respect_floors: bool = True) -> str | None:
             if cat == "tool_observation" and cur_tools:
                 cur_tools.pop()
                 return "tool_observation"
             if cat == "episodic_memory" and cur_mem:
                 return f"episodic:{cur_mem.pop().memory_id}"
             if cat == "canon_story" and cur_canon:
+                if respect_floors and len(cur_canon) <= self._budget.protected_min_canon_hits:
+                    return None
                 return f"canon:{cur_canon.pop().id}"
             if cat == "world_canon" and cur_world is not None:
                 if cur_world.events:
                     return f"world_event:{cur_world.events.pop().id}"
                 if cur_world.relations:
                     return f"world_rel:{cur_world.relations.pop().id}"
-                if cur_world.facts:
-                    return f"world_fact:{cur_world.facts.pop().id}"
                 if cur_world.context_entities:
                     return f"world_ent:{cur_world.context_entities.pop().id}"
+                if cur_world.facts:
+                    if (
+                        respect_floors
+                        and len(cur_world.facts) <= self._budget.protected_min_world_facts
+                    ):
+                        return None
+                    return f"world_fact:{cur_world.facts.pop().id}"
             if cat == "style_exemplar" and cur_style:
                 return f"style:{cur_style.pop().id}"
             if cat == "voice_anchor" and cur_anchors:
@@ -763,11 +778,21 @@ class ContextOrchestrator:
         tail, est_tokens = _build_and_count()
         for cat in self._resolved_trim_order():
             while est_tokens > max_tokens:
-                label = _pop_category(cat)
+                label = _pop_category(cat, respect_floors=True)
                 if label is None:
                     break
                 trimmed.append(label)
                 tail, est_tokens = _build_and_count()
+
+        # Safety pass: floors yield only after all categories hit their floors and budget still exceeds.
+        if est_tokens > max_tokens:
+            for cat in self._resolved_trim_order():
+                while est_tokens > max_tokens:
+                    label = _pop_category(cat, respect_floors=False)
+                    if label is None:
+                        break
+                    trimmed.append(label)
+                    tail, est_tokens = _build_and_count()
 
         # No character-level slicing of tail blocks: whole items above and whole history turns below
         # keep XML tags intact. Frozen Msg0/summary are never cut by routine truncation.
@@ -817,20 +842,24 @@ class ContextOrchestrator:
             history_turns_dropped=sum(1 for item in trimmed if item.startswith("history_turn:")),
             exceeds_budget=exceeds_budget,
             prompt_token_breakdown=breakdown,
+            used_canon_ids=[e.id for e in cur_canon],
+            used_world_fact_ids=[f.id for f in cur_world.facts] if cur_world is not None else [],
+            used_world_relation_ids=[r.id for r in cur_world.relations] if cur_world is not None else [],
+            used_world_event_ids=[e.id for e in cur_world.events] if cur_world is not None else [],
         )
 
     def _resolved_trim_order(self) -> list[str]:
         """Resolve trim order from SSOT truncation_priority (unknown/legacy option strings ignored)."""
         default_order = [
             "tool_observation",
-            "episodic_memory",
-            "canon_story",
-            "world_canon",
             "style_exemplar",
             "voice_anchor",
-            "lorebook_low_priority",
+            "episodic_memory",
             "group_message",
             "relationship",
+            "canon_story",
+            "world_canon",
+            "lorebook_low_priority",
             "milestone",
             "user_profile",
         ]

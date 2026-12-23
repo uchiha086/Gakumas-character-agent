@@ -239,6 +239,9 @@ class WorldCanonRagConfig(BaseModel):
     max_context_entities: int = Field(default=4, ge=0, le=10)
     max_total_chars: int = Field(default=1800, ge=200, le=6000)
     respect_continuity: bool = True
+    vector_supplement_enabled: bool = True
+    vector_min_cosine: float = Field(default=0.58, ge=0.0, le=1.0)
+    vector_max_extra_facts: int = Field(default=2, ge=0, le=6)
     abbr_entity_map: dict[str, str] = Field(default_factory=dict)
     wh_question_pattern: str = (
         r"是什么|什么是|为什么|谁|哪位|哪个|哪班|几年级|什么关系|区别|规则|制度|多少|多高|多重|"
@@ -357,17 +360,20 @@ class ContextBudgetConfig(BaseModel):
     truncation_priority: list[str] = Field(
         default_factory=lambda: [
             "tool_observation",
-            "episodic_memory",
-            "canon_story",
-            "world_canon",
             "style_exemplar",
-            "lorebook_low_priority",
+            "voice_anchor",
+            "episodic_memory",
             "group_message",
             "relationship",
+            "canon_story",
+            "world_canon",
+            "lorebook_low_priority",
             "milestone",
             "user_profile",
         ]
     )
+    protected_min_world_facts: int = Field(default=2, ge=0, le=5)
+    protected_min_canon_hits: int = Field(default=1, ge=0, le=3)
     short_term_window_high_watermark: int = 16
     evict_batch_turns: int = 8
     memory_scope_default: str = "session"
@@ -479,6 +485,7 @@ class WebSearchConfig(BaseModel):
     research_context_max_chars: int = Field(default=240, ge=40, le=1000)
     research_cache_ttl_seconds: float = Field(default=600.0, ge=0, le=86400)
     kb_min_shared_bigrams: int = Field(default=2, ge=1, le=6)
+    min_salient_bigrams_for_lookup: int = Field(default=2, ge=1, le=5)
     knowledge_research_preserve_voice_rewrite: bool = True
 
 
@@ -550,6 +557,10 @@ class GatesConfig(BaseModel):
     web_search_sensitive: str = r"\d{11}|://"
     web_question_intent: str = r"是什么|是啥|这啥|是谁|叫什么|什么意思|为什么|为啥|多少|几号|哪天|什么时候|在哪|哪个|哪些|区别|真的假的|价格|发售|上映|攻略"
     web_personal_skip: str = r"你想我|爱我|喜欢我|亲我|抱我|陪我|我难过|我累了|我饿了|早安|晚安"
+    followup_context_trigger: str = (
+        r"这个|那个|这张|那张|那件事|那个人|刚才|上次|他|她|它|真的吗|是吗|真的假的|"
+        r"为什么|为啥|怎么了|后来呢|呢$|吗$"
+    )
     memory_question: str = r"[？?]|还记得"
     relationship_origin_question: str = (
         r"怎么认识|咋认识|如何认识|怎么熟|熟不熟|关系怎么样|关系好不好|怎么相处|初次见面|第一次见|印象怎么样|是什么关系|同班|同事|一起共事"

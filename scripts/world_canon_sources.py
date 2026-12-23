@@ -1181,6 +1181,24 @@ CURATED_FACT_SPECS: list[dict[str, Any]] = [
         "src": [("dear/amao/013.csv", [56, 57])],
         "kw": ["极月", "四音同伴", "大小姐", "蓝井抚子"],
     },
+    {
+        "subject": "idol_hski",
+        "predicate": "lifestyle",
+        "layer": "entity_bio",
+        "text": "咲季每天凌晨4点（早上4时）就起床晨跑；宿舍共同生活中她要求咲季、手毬、琴音全员每天早上4点起床（此时食堂尚未开门，早饭由她来做），因此晚饭时间大幅提前，并要求晚上8点前睡觉。",
+        "scope": "通用",
+        "src": [("unit/01-02/03.csv", [23, 24, 25, 68, 70]), ("unit/01-01/12.csv", [3, 4])],
+        "kw": ["凌晨四点", "四点起床", "四点", "晨跑", "跑步", "早起作息", "晚上八点", "8点睡觉"],
+    },
+    {
+        "subject": "idol_hski",
+        "predicate": "lifestyle",
+        "layer": "entity_bio",
+        "text": "咲季有早上4点起床跑步的习惯：曾在凌晨4点去叫手毬出门跑步（手毬被吵醒反问“你以为现在几点”），也在早上4点打电话给制作人确认对方按约定起床。",
+        "scope": "通用",
+        "src": [("unit/01-01/12.csv", [3, 4, 5]), ("startup/other-01/hski-01.csv", [0])],
+        "kw": ["凌晨四点", "四点起床", "晨跑", "跑步", "叫起床", "四点", "早上四点"],
+    },
 ]
 
 # Curated relations: (id_slug, subject, predicate, object, fact_text, time_scope,
@@ -1537,4 +1555,39 @@ CURATED_RELATION_SPECS: list[dict[str, Any]] = [
         "scope": "通用", "src": [("dear/jsna/004.csv", [4])],
         "urls": [], "lore_ref": "characters/fujita_kotone/lorebook.json#lore_class_1_1",
     },
+]
+
+
+# Hand-maintained canonical additions (preserved across --offline rebuilds).
+EXTRA_WORLD_ENTITIES: list[dict[str, Any]] = [
+    {
+        "id": "term_producer",
+        "entity_type": "term",
+        "name_ja": "プロデューサー",
+        "name_zh": "制作人",
+        "aliases": ["Producer", "プロデューサー", "制作人"],
+        "character_id": "",
+        "code": "",
+        "speaker_names": [],
+        "profile_url": "https://gakuen.idolmaster-official.jp/system/",
+        "summary_zh": "负责培养、支援偶像的制作人；粉丝讨论中常用首字母简称 P 指代。",
+    }
+]
+
+EXTRA_WORLD_FACTS: list[dict[str, Any]] = [
+    {
+        "id": "f_term_producer_p_alias",
+        "subject_entity_id": "term_producer",
+        "predicate": "definition",
+        "fact_text": "在偶像与粉丝语境中，“P”是 Producer（制作人）的常用英文首字母简称，指培养、支援偶像的制作人；大家聊“P”的八卦时通常是在聊制作人这个话题。",
+        "fact_layer": "world_rule",
+        "keywords": ["制作人", "Producer", "粉丝称呼", "制作人简称"],
+        "continuity": "game_main",
+        "time_scope": "通用",
+        "evidence_quote": "",
+        "source_refs": ["https://gakuen.idolmaster-official.jp/system/"],
+        "verification_status": "verified",
+        "priority": 90,
+        "enabled": True,
+    }
 ]

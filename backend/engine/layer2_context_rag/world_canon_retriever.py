@@ -73,7 +73,7 @@ _FAM_LABELS: dict[str, str] = {
     "familiar": "角色熟悉的人",
     "public_only": "角色仅公开层面了解",
     "heard_only": "角色仅听说·未深交",
-    "unfamiliar": "角色不熟·勿编造交集",
+    "unfamiliar": "非现实私交·勿编造深交",
 }
 _CONT_LABELS: dict[str, str] = {
     "game_main": "游戏本篇",
@@ -165,6 +165,7 @@ class WorldCanonRetriever:
         state: CharacterState,
         query: str,
         character_id: str,
+        vector_scores: dict[str, float] | None = None,
     ) -> WorldCanonSelection:
         empty = WorldCanonSelection()
         if not self._config.enabled or not pack.entities or not query.strip():
@@ -293,7 +294,7 @@ class WorldCanonRetriever:
             # never silently presented as game-main experience (labelled in prompt).
             return subj_id in explicit_person_cont_ok
 
-        scored_facts: list[tuple[float, int, WorldFact, str, bool]] = []
+        scored_facts: list[tuple[float, int, WorldFact, str, bool, bool]] = []
         for fact in pack.facts:
             if not fact.enabled or fact.subject_entity_id not in entities_by_id:
                 continue
@@ -353,15 +354,35 @@ class WorldCanonRetriever:
             ):
                 continue
 
+            # Vector-only semantic supplement: admitted ONLY after all continuity/privacy/
+            # profile-stat binding gates above passed. Never pulls an unrelated person's fact
+            # into a question explicitly about someone else, and only on question-like turns.
+            lexical_admit = not (
+                not subj_match and not self_bio_default and (
+                    len(kw_hits) < 2 and not (topic_pred_match and kw_hits)
+                )
+            )
+            vec_cos = vector_scores.get(fact.id, 0.0) if vector_scores else 0.0
+            is_q_like = wh_query or "吗" in query or "呢" in query or query.rstrip().endswith(("?", "？"))
+            vec_subject_ok = not other_mentioned_ids or subj_match or fact.fact_layer == "world_rule"
+            vec_admit = bool(
+                vector_scores is not None
+                and self._config.vector_supplement_enabled
+                and vec_cos >= self._config.vector_min_cosine
+                and is_q_like
+                and vec_subject_ok
+            )
+            vec_only = bool(vec_admit and not lexical_admit)
+
             # Topic cues ("是什么" / "规则") alone never pull all global definition/rule cards;
             # without a matched subject they require at least one non-generic keyword hit.
-            if not subj_match and not self_bio_default and (
-                len(kw_hits) < 2 and not (topic_pred_match and kw_hits)
-            ):
+            if not lexical_admit and not vec_admit:
                 continue
 
             base = 0.0
-            if subj_match:
+            if vec_only:
+                base = 45.0
+            elif subj_match:
                 base = 55.0 + min(20.0, mentioned[subj_id] * 1.5)
             elif self_bio_default:
                 base = 50.0
@@ -393,19 +414,27 @@ class WorldCanonRetriever:
                 label_parts.append(fam_label)
             elif fact.fact_layer == "profile_stat":
                 label_parts.append("本人官方档案")
-            if fact.time_scope and fact.time_scope != "通用":
+            if fact.time_scope and fact.time_scope != "通用" and fact.continuity == "game_main":
                 label_parts.append(fact.time_scope)
             label = "｜".join(label_parts)
-            scored_facts.append((score, fact.priority, fact, label, specific_match))
+            if vec_only:
+                score = base + min(18.0, max(0.0, (vec_cos - self._config.vector_min_cosine) * 200.0))
+                specific_match = True
+            scored_facts.append((score, fact.priority, fact, label, specific_match, vec_only))
 
         scored_facts.sort(key=lambda item: (-item[0], -item[1], item[2].id))
         picked_facts: list[WorldFact] = []
         fact_labels: dict[str, str] = {}
         generic_per_subject: dict[str, int] = {}
         per_pred_count: dict[tuple[str, str], int] = {}
-        for _score, _prio, fact, label, specific_match in scored_facts:
+        vec_only_picked = 0
+        for _score, _prio, fact, label, specific_match, is_vec_only in scored_facts:
             if len(picked_facts) >= self._config.max_facts:
                 break
+            if is_vec_only:
+                if vec_only_picked >= self._config.vector_max_extra_facts:
+                    continue
+                vec_only_picked += 1
             pred_key = (fact.subject_entity_id, fact.predicate)
             p_cnt = per_pred_count.get(pred_key, 0)
             if p_cnt >= (2 if specific_match else 1):

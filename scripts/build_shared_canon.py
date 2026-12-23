@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import copy
 import hashlib
 import json
 import os
@@ -55,6 +56,8 @@ from scripts.world_canon_sources import (  # noqa: E402
     ALLOWED_SCRIPT_PREDS,
     CURATED_FACT_SPECS,
     CURATED_RELATION_SPECS,
+    EXTRA_WORLD_ENTITIES,
+    EXTRA_WORLD_FACTS,
     IDOL_SEEDS,
     OFFICIAL_BASE,
     OTHER_ENTITY_SEEDS,
@@ -1481,8 +1484,8 @@ def build_entity_views(
         "rival_shirakusa_shion": ("public_only", "白草四音，极月学园王牌对手。曾在QUARTET公开试镜等跨校对抗中与她立场对立（星南指派琴音参加公开选拔与她对决），平时无往来。", False),
         "rival_shirakusa_gekka": ("public_only", "白草月花，961Pro顶级偶像、四音的姐姐。琴音从星南处得知她参战的情报后感到压力巨大，仅把她视为强大对手，无私下交情。", False),
         "npc_kuroi_takao": ("public_only", "黒井崇男（黑井理事长／961Pro社长），极月学园高层。琴音仅在极月对抗相关语境中听过他的存在，并不熟。", False),
-        "manga_inuzuka": ("unfamiliar", "犬束静红（犬束静紅）是漫画《GOLD RUSH》线（manga_gold_rush）的人物，属于与游戏本篇不同的介质路线；游戏本篇里的琴音不认识他，不能当作自己现实熟人。", False),
-        "manga_hanaoka_miyabi": ("unfamiliar", "花冈雅（花岡ミヤビ）是漫画《GOLD RUSH》线（manga_gold_rush）的劲敌兼搭档角色，不属于游戏本篇路线；游戏本篇里的琴音与她没有交集。", False),
+        "manga_inuzuka": ("unfamiliar", "犬束静红（犬束静紅）是漫画《GOLD RUSH》线（manga_gold_rush）大学部制作人科的天才学生，曾挖掘并引导琴音；这是该作品路线里的公开角色设定，被问到时可以直接介绍他的身份与出处，只是不要把它当成游戏本篇现实里私下深交的经历。", False),
+        "manga_hanaoka_miyabi": ("unfamiliar", "花冈雅（花岡ミヤビ）是漫画《GOLD RUSH》线（manga_gold_rush）的劲敌兼搭档角色；这是该作品路线的公开角色设定，被问到时可以介绍其身份与出处，但不要把漫画线剧情说成游戏本篇现实里的亲历。", False),
     }
 
     mao_overrides: dict[str, tuple[str, str, bool]] = {
@@ -1773,6 +1776,12 @@ async def run_build(args: argparse.Namespace) -> None:
             }
         )
 
+    existing_fids = {f["id"] for f in facts}
+    for extra_fact in copy.deepcopy(EXTRA_WORLD_FACTS):
+        if extra_fact["id"] not in existing_fids:
+            facts.append(extra_fact)
+            existing_fids.add(extra_fact["id"])
+
     # Extra curated Begrazia fact and unit relations facts
     begrazia_story = stories_by_rel.get("unit/01-04/02.csv")
     if begrazia_story is not None:
@@ -1922,11 +1931,18 @@ async def run_build(args: argparse.Namespace) -> None:
         seen_ev_ids.add(ev["id"])
         unique_events.append(ev)
 
+    all_entities = copy.deepcopy(entities)
+    existing_eids = {e["id"] for e in all_entities}
+    for extra_ent in copy.deepcopy(EXTRA_WORLD_ENTITIES):
+        if extra_ent["id"] not in existing_eids:
+            all_entities.append(extra_ent)
+            existing_eids.add(extra_ent["id"])
+
     pack_dict: dict[str, Any] = {
         "version": "1.0.0",
         "split_policy": "all",
         "default_continuity": "game_main",
-        "entities": entities,
+        "entities": all_entities,
         "facts": sorted(facts, key=lambda f: f["id"]),
         "relations": sorted(relations, key=lambda r: r["id"]),
         "events": unique_events,
