@@ -431,6 +431,8 @@ function renderFeed() {
       </div>
       <div class="txt"><b>入：</b>${esc(r.user_input)}</div>
       <div class="txt"><b>出：</b>${esc(r.reply_preview || r.error || '')}</div>
+      ${(r.injected_context_counts && Object.keys(r.injected_context_counts).length) ? `<div class="txt" style="color:#34d399;font-size:12px;"><b>实际注入：</b>世界书${r.injected_context_counts.lorebook||0} · 剧情${r.injected_context_counts.canon||0} · 世界事实${r.injected_context_counts.world_facts||0} · 关系${r.injected_context_counts.world_relations||0} · 记忆${r.injected_context_counts.episodic||0}${r.search_reason ? ' · 判定='+esc(r.search_reason) : ''}</div>` : ''}
+      ${(r.trimmed_items && r.trimmed_items.length) ? `<div class="txt" style="color:#f59e0b;font-size:12px;"><b>预算裁剪删掉：</b>${esc(r.trimmed_items.join(', '))}</div>` : ''}
       <details>
         <summary>详情（session / token / lorebook / msg_id）</summary>
         <pre>${esc(JSON.stringify({
@@ -438,7 +440,11 @@ function renderFeed() {
           msg_id: r.msg_id, character_id: r.character_id,
           tokens: {prompt: r.prompt_tokens, cache_hit: r.prompt_cache_hit_tokens, cache_miss: r.prompt_cache_miss_tokens, completion: r.completion_tokens},
           visible_ttft_ms: r.visible_ttft_ms, lorebook_hits: r.lorebook_hits,
-          search_status: r.search_status, search_sources: r.search_sources,
+          search_status: r.search_status, search_reason: r.search_reason, search_sources: r.search_sources,
+          injected_context_counts: r.injected_context_counts,
+          injected_canon_ids: r.injected_canon_ids,
+          injected_world_fact_ids: r.injected_world_fact_ids,
+          trimmed_items: r.trimmed_items,
           reply_segments_count: r.reply_segments_count,
           raw_content: r.raw_content, raw_mentions: r.raw_mentions,
           error: r.error

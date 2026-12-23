@@ -168,6 +168,9 @@ export interface RagRetrievalMetrics {
 
 export interface TurnTrace {
   search_status?: string;
+  search_reason?: string;
+  trimmed_items?: string[];
+  injected_context_counts?: Record<string, number>;
   search_sources?: { title: string; url: string; snippet: string }[];
   group_context?: GroupContext | null;
   trace_id: string;

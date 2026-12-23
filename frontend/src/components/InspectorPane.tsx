@@ -196,10 +196,25 @@ export function InspectorPane({
                     {activeTrace.search_status && activeTrace.search_status !== "not_requested" && (
                       <section className="space-y-1 rounded-xl border border-slate-300 p-3 dark:border-slate-700">
                         <b>联网核实 · {activeTrace.search_status}</b>
+                        {activeTrace.search_reason && <div className="text-xs opacity-80">原因：{activeTrace.search_reason}</div>}
                         {activeTrace.search_sources?.map((hit) => (
                           <a key={hit.url} className="block text-indigo-500 underline" target="_blank"
                              href={hit.url} rel="noopener noreferrer">{hit.title}</a>
                         ))}
+                      </section>
+                    )}
+                    {(activeTrace.injected_context_counts || activeTrace.trimmed_items?.length) && (
+                      <section className="space-y-1 rounded-xl border border-slate-300 p-3 text-xs dark:border-slate-700">
+                        {activeTrace.injected_context_counts && (
+                          <div className="text-emerald-600 dark:text-emerald-400">
+                            裁剪后实际注入：{JSON.stringify(activeTrace.injected_context_counts)}
+                          </div>
+                        )}
+                        {!!activeTrace.trimmed_items?.length && (
+                          <div className="text-rose-600 dark:text-rose-400">
+                            预算裁剪删掉的条目：{activeTrace.trimmed_items.join(", ")}
+                          </div>
+                        )}
                       </section>
                     )}
 

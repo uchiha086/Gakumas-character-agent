@@ -14,6 +14,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from backend.engine.dialogue_pipeline import DialogueStageOutcome, run_dialogue_stage
 from backend.engine.layer1_perception.lane_router import LaneRouter
 from backend.engine.layer1_perception.pre_gate import PreGate
@@ -83,6 +85,7 @@ from backend.engine.shared.models import (
     UserProfileSlot,
     VoiceAnchor,
     VoiceGuidancePlan,
+    WorldCanonPack,
     WorldCanonSelection,
     utc_now,
 )
@@ -235,6 +238,8 @@ class TurnOrchestrator:
         self._world_canon_retriever = WorldCanonRetriever(
             cfg.pipeline.context_budget.world_canon_rag
         )
+        self._world_fact_vec_cache: dict[str, list[float]] = {}
+        self._world_fact_vec_sig: Any = None
         self._relationships = RelationshipRetriever(cfg.pipeline.context_budget.relationships)
         self._canon_retriever: CanonStoryRetriever | None = (
             CanonStoryRetriever(
@@ -432,6 +437,78 @@ class TurnOrchestrator:
             ):
                 yield evt
 
+    async def _world_fact_vector_scores(
+        self, pack: WorldCanonPack, query_vector: list[float]
+    ) -> dict[str, float]:
+        """Cosine scores over cached fact embeddings (reuses precomputed query vector, 0 extra embed)."""
+        if self._embed is None or not query_vector or not pack.facts:
+            return {}
+        candidates = [f for f in pack.facts if f.enabled and f.fact_layer != "profile_stat"]
+        sig = hash(tuple((f.id, f.fact_text) for f in candidates))
+        if sig != self._world_fact_vec_sig:
+            self._world_fact_vec_cache = {}
+            self._world_fact_vec_sig = sig
+        missing = [f for f in candidates if f.id not in self._world_fact_vec_cache]
+        for start in range(0, len(missing), 64):
+            chunk = missing[start : start + 64]
+            vecs = await self._embed.embed_documents([f.fact_text for f in chunk])
+            for fact, vec in zip(chunk, vecs, strict=True):
+                self._world_fact_vec_cache[fact.id] = vec
+        q = np.asarray(query_vector, dtype=np.float32)
+        q_norm = float(np.linalg.norm(q))
+        if q_norm <= 0.0 or not candidates:
+            return {}
+        ids = [f.id for f in candidates if f.id in self._world_fact_vec_cache]
+        mat = np.asarray([self._world_fact_vec_cache[fid] for fid in ids], dtype=np.float32)
+        norms = np.linalg.norm(mat, axis=1)
+        norms[norms == 0.0] = 1.0
+        sims = (mat @ q) / (norms * q_norm)
+        return {fid: float(s) for fid, s in zip(ids, sims.tolist(), strict=True)}
+
+    @staticmethod
+    def _followup_retrieval_query(
+        current_input: str,
+        history: list[Any],
+        group_context: GroupContext | None,
+    ) -> str:
+        """Build retrieval-only query enriched with recent topic lines for short follow-up turns.
+
+        Never alters user_input shown to the model/history, and strips image/web-research blocks
+        so stale fumo/research descriptions do not hijack retrieval.
+        """
+        def _clean(raw: str) -> str:
+            s = re.sub(r"^\[expr:[a-z_]+\]\s*", "", raw or "")
+            s = s.split("[图片内容识别", 1)[0]
+            s = re.sub(r"\[联网检索参考\].*?(?:\[/联网检索参考\]|$)", "", s, flags=re.DOTALL)
+            s = re.sub(r"<(?:faceType|@)=[^>]*>", "", s)
+            s = re.sub(r"\s+", " ", s).strip()
+            return s
+
+        snippets: list[str] = []
+        if group_context is not None:
+            for gm in reversed(group_context.recent_messages):
+                txt = _clean(gm.content)
+                if not txt or txt == current_input:
+                    continue
+                if txt not in snippets:
+                    snippets.append(txt)
+                if len(snippets) >= 2:
+                    break
+            snippets.reverse()
+        else:
+            for msg in reversed(history):
+                if getattr(msg, "role", "") != "user":
+                    continue
+                txt = _clean(getattr(msg, "content", ""))
+                if not txt or txt == current_input:
+                    continue
+                snippets.append(txt)
+                if len(snippets) >= 2:
+                    break
+            snippets.reverse()
+        topic = " ".join(snippets)[-100:].strip()
+        return f"{topic} {current_input}".strip() if topic else current_input
+
     async def _run_turn_inner(
         self,
         *,
@@ -595,6 +672,16 @@ class TurnOrchestrator:
             route.execution_path = "fast_path"
             route.fallback_reason = "deep_tool_disabled"
         query = route.rag_query_rewrite or pre_res.sanitized_input
+        if (
+            not route.rag_query_rewrite
+            and not phatic
+            and len(query.strip()) <= 28
+            and re.search(cfg.gates.followup_context_trigger, query)
+        ):
+            enriched = self._followup_retrieval_query(query, history, group_context)
+            if enriched != query:
+                query = enriched
+                route.rag_query_rewrite = enriched
         if query != pre_res.sanitized_input:
             query_vector = vec_candidates = None
         dates = resolved_dates(query, current_time.date())
@@ -716,6 +803,41 @@ class TurnOrchestrator:
         )
         canon_trait_hint = ""
 
+        # World canon is pure in-memory deterministic retrieval; compute before canon task so
+        # mentioned non-self persons can guide canon story relevance ranking.
+        wc_cfg = cfg.pipeline.context_budget.world_canon_rag
+        world_vec_scores: dict[str, float] = {}
+        if pre_res.deflect_in_character or route.intent == "meta_attack" or phatic:
+            world_selection = WorldCanonSelection()
+        else:
+            world_pack = self._assets.get_world_canon()
+            if (
+                self._embed is not None
+                and wc_cfg.enabled
+                and wc_cfg.vector_supplement_enabled
+            ):
+                if query_vector is None:
+                    t_embed_w = time.perf_counter()
+                    query_vector = await self._embed.embed_query(query)
+                    embed_ms += int((time.perf_counter() - t_embed_w) * 1000)
+                world_vec_scores = await self._world_fact_vector_scores(world_pack, query_vector)
+            world_selection = self._world_canon_retriever.retrieve(
+                pack=world_pack,
+                view=self._assets.get_knowledge_view(state.character_id),
+                state=working_state,
+                query=query,
+                character_id=state.character_id,
+                vector_scores=world_vec_scores,
+            )
+        _role_names = {"制作人", "プロデューサー", "学园长", "学園長", "社长", "社長", "老师", "先生", "同学"}
+        self_eid = self._assets.get_knowledge_view(state.character_id).self_entity_id
+        focus_person_names: list[str] = []
+        for _ent in world_selection.context_entities:
+            if _ent.entity_type == "person" and _ent.id != self_eid:
+                for _nm in (_ent.name_zh, _ent.name_ja, *_ent.aliases):
+                    if _nm and _nm not in _role_names and _nm not in focus_person_names:
+                        focus_person_names.append(_nm)
+
         # Run independent Layer 2 retrievers concurrently once query_vector is ready
         async def _run_episodic() -> tuple[list[MemorySnippet], RagRetrievalMetrics | None]:
             if self._hybrid_rag is not None and route.need_episodic_rag:
@@ -741,6 +863,7 @@ class TurnOrchestrator:
                 state=working_state,
                 query=query,
                 precomputed_query_vector=query_vector,
+                focus_person_names=focus_person_names,
             )
             rel_origin_q = bool(
                 (rel_hits or fuzzy_rel_hits)
@@ -850,6 +973,7 @@ class TurnOrchestrator:
         research_summary = ""
         research_searched = False
         search_mode = ""
+        search_reason = ""
         search_query_used = ""
 
         async def _run_search() -> tuple[str, list[Any]]:
@@ -882,16 +1006,6 @@ class TurnOrchestrator:
             hybrid_metrics.relationship_hits = rag_metrics.relationship_hits
             rag_metrics = hybrid_metrics
         rag_metrics.canon_story_hits = canon_hit_traces
-        if pre_res.deflect_in_character or route.intent == "meta_attack":
-            world_selection = WorldCanonSelection()
-        else:
-            world_selection = self._world_canon_retriever.retrieve(
-                pack=self._assets.get_world_canon(),
-                view=self._assets.get_knowledge_view(state.character_id),
-                state=working_state,
-                query=pre_res.sanitized_input,
-                character_id=state.character_id,
-            )
         rag_metrics.world_canon_hits = world_selection.traces
         rag_metrics.style_exemplar_hits = style_hit_traces
         if voice_plan is not None:
@@ -916,6 +1030,7 @@ class TurnOrchestrator:
                 search_status, search_sources = await lookup_public(
                     main_q, cfg, self._web_search, current_time.date()
                 )
+                search_reason = "weather"
                 if search_status != "not_requested":
                     search_mode = "weather"
             elif has_explicit_trigger or ws_cfg.auto_knowledge_lookup:
@@ -925,10 +1040,12 @@ class TurnOrchestrator:
                 if has_explicit_trigger:
                     q = main_q[: ws_cfg.max_query_chars]
                     mode = "explicit_research"
+                    search_reason = "explicit_trigger"
                 else:
                     reason, q, q_ctx_out = should_auto_knowledge_lookup(
-                        pre_res.sanitized_input, cfg, lore_hits, world_selection
+                        pre_res.sanitized_input, cfg, lore_hits, world_selection, canon_hits=canon_hits
                     )
+                    search_reason = reason
                     if reason == "knowledge_gap":
                         mode = "knowledge_gap"
                 if q and mode:
@@ -958,6 +1075,16 @@ class TurnOrchestrator:
                         )
                         search_status = "unavailable"
             web_ms += int((time.perf_counter() - t_ext) * 1000)
+
+        if not search_reason:
+            if phatic:
+                search_reason = "phatic_skip"
+            elif pre_res.deflect_in_character or route.intent == "meta_attack":
+                search_reason = "meta_or_deflect_skip"
+            elif search_status != "not_requested":
+                search_reason = "public_search"
+            elif self._external_research is None:
+                search_reason = "no_research_client"
 
         # Consume-Once next_turn_anchor check (exact for_turn == next_turn_idx only)
         active_anchor = ""
@@ -1232,6 +1359,18 @@ class TurnOrchestrator:
             director_cue=voice_plan.director_cue if voice_plan else "",
             search_status=search_status,
             search_mode=search_mode,
+            search_reason=search_reason,
+            trimmed_items=list(assembled.trimmed_items),
+            injected_context_counts={
+                "lorebook": len(assembled.lorebook_titles_used),
+                "canon": len(assembled.used_canon_ids),
+                "world_facts": len(assembled.used_world_fact_ids),
+                "world_relations": len(assembled.used_world_relation_ids),
+                "world_events": len(assembled.used_world_event_ids),
+                "episodic": assembled.memories_used,
+            },
+            injected_canon_ids=list(assembled.used_canon_ids),
+            injected_world_fact_ids=list(assembled.used_world_fact_ids),
             search_query_sent=(
                 search_query_used
                 or build_search_query(pre_res.sanitized_input, cfg.pipeline.web_search, current_time.date())

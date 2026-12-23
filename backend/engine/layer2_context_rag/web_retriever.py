@@ -14,7 +14,12 @@ from datetime import date
 from backend.engine.shared.config import RuntimeConfig, WebSearchConfig
 from backend.engine.shared.dates import resolved_dates
 from backend.engine.shared.errors import SearchClientError
-from backend.engine.shared.models import LorebookEntry, SearchHit, WorldCanonSelection
+from backend.engine.shared.models import (
+    CanonEpisode,
+    LorebookEntry,
+    SearchHit,
+    WorldCanonSelection,
+)
 from backend.engine.shared.protocols import WebSearchProtocol
 
 _ADDRESS_PREFIX_RE = re.compile(
@@ -181,6 +186,7 @@ def is_kb_covered(
     lore_hits: list[LorebookEntry],
     world_selection: WorldCanonSelection | None,
     min_shared_bigrams: int = 2,
+    canon_hits: list[CanonEpisode] | None = None,
 ) -> bool:
     """Conservative KB coverage: entity/title hit AND content bigram overlap on asked detail."""
     q_bg = _salient_bigrams(question)
@@ -208,6 +214,10 @@ def is_kb_covered(
             f_bg = _salient_bigrams(f"{f.fact_text} {' '.join(f.keywords)}")
             if len(q_bg & f_bg) >= min_shared_bigrams:
                 return True
+    for ep in canon_hits or []:
+        ep_bg = _salient_bigrams(f"{ep.title} {ep.summary} {' '.join(ep.keywords)}")
+        if len(q_bg & ep_bg) >= min_shared_bigrams:
+            return True
     return False
 
 
@@ -225,6 +235,7 @@ def should_auto_knowledge_lookup(
     cfg: RuntimeConfig,
     lore_hits: list[LorebookEntry],
     world_selection: WorldCanonSelection | None,
+    canon_hits: list[CanonEpisode] | None = None,
 ) -> tuple[str, str, str]:
     """Decide whether an external knowledge-gap lookup is warranted; returns (reason, q, context)."""
     settings = cfg.pipeline.web_search
@@ -241,7 +252,9 @@ def should_auto_knowledge_lookup(
     has_intent = bool(re.search(gates.web_question_intent, main)) or main.rstrip().endswith(("?", "？"))
     if not has_intent:
         return "no_intent", "", ""
-    if is_kb_covered(main, lore_hits, world_selection, settings.kb_min_shared_bigrams):
+    if re.fullmatch(r"(?:真的|真的假的|是吗|对吧|对不对|为什么|为啥|然后呢|后来呢|那怎么办)[吗呢啊呀吧~～!！?？\s]*", main.strip()) or len(_salient_bigrams(main)) < settings.min_salient_bigrams_for_lookup:
+        return "too_vague", "", ""
+    if is_kb_covered(main, lore_hits, world_selection, settings.kb_min_shared_bigrams, canon_hits=canon_hits):
         return "kb_covered", "", ""
     return (
         "knowledge_gap",

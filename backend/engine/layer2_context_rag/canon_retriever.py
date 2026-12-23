@@ -245,6 +245,7 @@ class CanonStoryRetriever:
         state: CharacterState,
         query: str,
         precomputed_query_vector: list[float] | None = None,
+        focus_person_names: list[str] | None = None,
     ) -> tuple[list[CanonEpisode], list[CanonHitTrace], list[tuple[CanonEpisode, float]]]:
         """Return (locally admitted top-K, traces, vector pool with raw cosines for optional GS)."""
         if not self._config.enabled or not query.strip():
@@ -281,12 +282,18 @@ class CanonStoryRetriever:
             if passes_canon_gates(self._config, ep, state)
         ]
 
+        q_comp = _compact(query)
+        focus_names_c = [_compact(n) for n in (focus_person_names or []) if len(_compact(n)) >= 2]
         ranked: list[tuple[float, int, CanonEpisode, CanonHitTrace]] = []
         for ep, raw_cos in eligible:
             lex_rank = lex_rank_map.get(ep.id)
             score = _admission_and_score(self._config, ep, raw_cos, lex_rank, query)
             if score is None:
                 continue
+            if (focus_names_c and ep.episode_kind != "macro" and not _matched_terms(ep, q_comp)):
+                ep_text_c = _compact(" ".join([ep.title, ep.summary, *ep.participants, *ep.entities]))
+                if not any(n in ep_text_c for n in focus_names_c):
+                    score -= 0.08
             trace = CanonHitTrace(
                 episode_id=ep.id,
                 story_id=ep.story_id,

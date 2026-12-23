@@ -45,6 +45,7 @@ web_search:
   research_context_max_chars: 240
   research_cache_ttl_seconds: 600    # 同一问题 10 分钟内复用核查结果，防刷屏重复检索
   kb_min_shared_bigrams: 2           # 本地知识库条目与问题共享内容二元组数达到该值才视为“已覆盖”
+  min_salient_bigrams_for_lookup: 2  # 自动联网提问至少含 2 个有效信息二元组（防“真的吗”空转联网）
   knowledge_research_preserve_voice_rewrite: true
 
 # 各槽位采样参数（防止复读机退化与 JSON 空白死循环）
@@ -144,21 +145,23 @@ context_budget:
   per_message_overhead_tokens: 4    # 每条 chat message framing 固定开销估算
   dialogue_few_shot_limit: 6        # 静态卡 few-shot 最大条数（防静态前缀膨胀）
   token_estimator: "cjk_0.85_en_0.35"    # Phase 0A Spike 实测 actual/est = 0.903（约 10% 安全保守裕度）
-  truncation_priority:                   # 常规裁剪顺序 SSOT（冻结 rolling_summary 永不裁剪；全部裁完仍超预算才裁最旧历史整轮）
+  truncation_priority:                   # 常规裁剪顺序 SSOT（冻结 rolling_summary 永不裁剪；受保护知识底线优先于群消息与长关系卡保留）
     - "tool_observation"
-    - "voice_anchor"
     - "style_exemplar"
+    - "voice_anchor"
     - "episodic_memory"
+    - "group_message"
+    - "relationship"
+    - "supplement_relationship"
     - "canon_story"
     - "world_canon"
     - "lorebook_low_priority"
-    - "supplement_relationship"
-    - "group_message"
-    - "relationship"
     - "milestone"
     - "user_profile"
   protected_min_lore_entries: 1          # 受保护设定底线：群闲聊历史先裁，保底至少留1条命中世界书（全部裁完仍超预算时的兜底二次裁剪除外）
   protected_min_supplement_rel_entries: 2 # 受保护关系态度素材底线（同上）
+  protected_min_world_facts: 2          # 受保护世界事实底线（保底阶段不砍光原子事实，避免假命中）
+  protected_min_canon_hits: 1           # 受保护剧情 RAG 底线（同上）
   short_term_window_high_watermark: 16   # Block Eviction 高水位线（替代逐轮滑窗保缓存）
   evict_batch_turns: 8                   # 触发时一次批量压入滚动摘要的轮数
   memory_scope_default: "session"        # session | character_global
@@ -277,6 +280,9 @@ context_budget:
     max_context_entities: 4              # 本轮提及人物的角色视角定位卡上限
     max_total_chars: 1800                # 世界设定块整体字符预算硬顶
     respect_continuity: true             # 非 game_main 连续性默认隔离（query/flags 显式指向才解锁）
+    vector_supplement_enabled: true       # BGE 向量补充召回（只过 continuity/隐私门禁后的非 profile_stat 事实）
+    vector_min_cosine: 0.58               # BGE 实测阈值：低于此余弦不做语义补充，防误拉无关实体事实
+    vector_max_extra_facts: 2             # 每轮向量额外补充事实上限（排在精确词面命中之后）
     abbr_entity_map: {"P": "term_producer"}  # 粉丝单字母缩写→世界观概念实体（词边界匹配，不写进实体 aliases 以守 >=2 字规则）
     wh_question_pattern: '是什么|什么是|为什么|谁|哪位|哪个|哪班|几年级|什么关系|区别|规则|制度|多少|多高|多重|生日|血型|身高|体重|三围|出身|兴趣|爱好|特技|特长|声优|CV|介绍|知道吗|认识|了解|熟吗|在哪|属于'
   style_exemplar_rag:

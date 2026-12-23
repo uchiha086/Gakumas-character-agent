@@ -16882,6 +16882,71 @@
       "verification_status": "verified",
       "priority": 90,
       "enabled": true
+    },
+    {
+      "id": "f_cur_lifestyle_046",
+      "subject_entity_id": "idol_hski",
+      "predicate": "lifestyle",
+      "fact_text": "咲季每天凌晨4点（早上4时）就起床晨跑；宿舍共同生活中她要求咲季、手毬、琴音全员每天早上4点起床（此时食堂尚未开门，早饭由她来做），因此晚饭时间大幅提前，并要求晚上8点前睡觉。",
+      "fact_layer": "entity_bio",
+      "keywords": [
+        "凌晨四点",
+        "四点起床",
+        "四点",
+        "晨跑",
+        "跑步",
+        "早起作息",
+        "晚上八点",
+        "8点睡觉",
+        "简介",
+        "设定"
+      ],
+      "continuity": "game_main",
+      "time_scope": "通用",
+      "evidence_quote": "わたしたちは全員、毎朝4時に起きるじゃない？ / 食堂がやってないわ。",
+      "source_refs": [
+        "data/raw_sources/gakuen-adapted-stories/data/adv/unit/01-02/03.csv#L25",
+        "data/raw_sources/gakuen-adapted-stories/data/adv/unit/01-02/03.csv#L26",
+        "data/raw_sources/gakuen-adapted-stories/data/adv/unit/01-02/03.csv#L27",
+        "data/raw_sources/gakuen-adapted-stories/data/adv/unit/01-02/03.csv#L70",
+        "data/raw_sources/gakuen-adapted-stories/data/adv/unit/01-02/03.csv#L72",
+        "data/raw_sources/gakuen-adapted-stories/data/adv/unit/01-01/12.csv#L5",
+        "data/raw_sources/gakuen-adapted-stories/data/adv/unit/01-01/12.csv#L6"
+      ],
+      "verification_status": "derived_from_canon",
+      "priority": 86,
+      "enabled": true
+    },
+    {
+      "id": "f_cur_lifestyle_047",
+      "subject_entity_id": "idol_hski",
+      "predicate": "lifestyle",
+      "fact_text": "咲季有早上4点起床跑步的习惯：曾在凌晨4点去叫手毬出门跑步（手毬被吵醒反问“你以为现在几点”），也在早上4点打电话给制作人确认对方按约定起床。",
+      "fact_layer": "entity_bio",
+      "keywords": [
+        "凌晨四点",
+        "四点起床",
+        "晨跑",
+        "跑步",
+        "叫起床",
+        "四点",
+        "早上四点",
+        "简介",
+        "设定",
+        "背景"
+      ],
+      "continuity": "game_main",
+      "time_scope": "通用",
+      "evidence_quote": "いま何時だと思ってるの？ / 朝の4時よ！ これから走りに出るんでしょ？",
+      "source_refs": [
+        "data/raw_sources/gakuen-adapted-stories/data/adv/unit/01-01/12.csv#L5",
+        "data/raw_sources/gakuen-adapted-stories/data/adv/unit/01-01/12.csv#L6",
+        "data/raw_sources/gakuen-adapted-stories/data/adv/unit/01-01/12.csv#L7",
+        "data/raw_sources/gakuen-adapted-stories/data/adv/startup/other-01/hski-01.csv#L2"
+      ],
+      "verification_status": "derived_from_canon",
+      "priority": 86,
+      "enabled": true
     }
   ],
   "relations": [

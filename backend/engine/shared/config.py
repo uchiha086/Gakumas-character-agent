@@ -246,6 +246,9 @@ class WorldCanonRagConfig(BaseModel):
     max_context_entities: int = Field(default=4, ge=0, le=10)
     max_total_chars: int = Field(default=1800, ge=200, le=6000)
     respect_continuity: bool = True
+    vector_supplement_enabled: bool = True
+    vector_min_cosine: float = Field(default=0.58, ge=0.0, le=1.0)
+    vector_max_extra_facts: int = Field(default=2, ge=0, le=6)
     abbr_entity_map: dict[str, str] = Field(default_factory=dict)
     wh_question_pattern: str = (
         r"是什么|什么是|为什么|谁|哪位|哪个|哪班|几年级|什么关系|区别|规则|制度|多少|多高|多重|"
@@ -364,21 +367,23 @@ class ContextBudgetConfig(BaseModel):
     truncation_priority: list[str] = Field(
         default_factory=lambda: [
             "tool_observation",
-            "voice_anchor",
-            "style_exemplar",
-            "episodic_memory",
-            "canon_story",
-            "world_canon",
-            "lorebook_low_priority",
-            "supplement_relationship",
-            "group_message",
-            "relationship",
-            "milestone",
-            "user_profile",
-        ]
-    )
+                "style_exemplar",
+                "voice_anchor",
+                "episodic_memory",
+                "group_message",
+                "relationship",
+                "supplement_relationship",
+                "canon_story",
+                "world_canon",
+                "lorebook_low_priority",
+                "milestone",
+                "user_profile",
+            ]
+        )
     protected_min_lore_entries: int = Field(default=1, ge=0, le=5)
     protected_min_supplement_rel_entries: int = Field(default=2, ge=0, le=5)
+    protected_min_world_facts: int = Field(default=2, ge=0, le=5)
+    protected_min_canon_hits: int = Field(default=1, ge=0, le=3)
     short_term_window_high_watermark: int = 16
     evict_batch_turns: int = 8
     memory_scope_default: str = "session"
@@ -499,6 +504,7 @@ class WebSearchConfig(BaseModel):
     research_context_max_chars: int = Field(default=240, ge=40, le=1000)
     research_cache_ttl_seconds: float = Field(default=600.0, ge=0, le=86400)
     kb_min_shared_bigrams: int = Field(default=2, ge=1, le=6)
+    min_salient_bigrams_for_lookup: int = Field(default=2, ge=1, le=5)
     knowledge_research_preserve_voice_rewrite: bool = True
 
 
@@ -568,8 +574,15 @@ class GatesConfig(BaseModel):
     web_search_trigger: str = r"联网查|搜一下|最新消息"
     web_search_exclude: str = r"不要联网|别搜"
     web_search_sensitive: str = r"\d{11}|://"
-    web_question_intent: str = r"是什么|是啥|这啥|是谁|叫什么|什么意思|为什么|为啥|多少|几号|哪天|什么时候|在哪|哪个|哪些|区别|真的假的|价格|发售|上映|攻略"
+    web_question_intent: str = (
+        r"是什么|是啥|这啥|是谁|叫什么|什么意思|为什么|为啥|怎么[样办回搞用]|多少|几号|哪天|什么时候|在哪|哪个|哪些|区别|"
+        r"真的假的|真假|真的.{0,20}吗|是不是|有没有|价格|多少钱|发售|上映|卡池|攻略|最新消息"
+    )
     web_personal_skip: str = r"你想我|爱我|喜欢我|亲我|抱我|陪我|我难过|我累了|我饿了|早安|晚安"
+    followup_context_trigger: str = (
+        r"这个|那个|这张|那张|那件事|那个人|刚才|上次|他|她|它|真的吗|是吗|真的假的|"
+        r"为什么|为啥|怎么了|后来呢|呢$|吗$"
+    )
     filler_tool_narration: str = r"(?:我在网上刷到|网上刷到过|根据搜索|搜索结果显示|检索结果显示|检索到|联网查到)"
     filler_empty_evade: str = r"(?:怎么能随便|哪能随便|不能随便|不太好(?:说|讲|排|评价)|不好(?:说|排|评价)(?:啊|嘛|吧|呢)?|没法(?:说|排|评价)|不好说|这哪能)"
     filler_stance_marker: str = r"(?:最喜欢|最欣赏|最佩服|更(?:喜欢|佩服|欣赏|想)|第一是|排第一|我投|我选|偏向|偏爱|最讨厌|最烦|比.{1,6}更)"

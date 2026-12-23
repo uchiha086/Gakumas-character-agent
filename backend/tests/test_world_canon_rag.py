@@ -366,3 +366,36 @@ def test_real_world_canon_eval_67_and_mao_privacy() -> None:
     ]
     assert hkne_stats == []
     assert "idol_hkne" in {e.id for e in sel.context_entities}
+
+
+def test_saki_4am_colloquial_question_local_and_web_fallback() -> None:
+    from backend.engine.layer2_context_rag.web_retriever import should_auto_knowledge_lookup
+    from backend.engine.shared.models import WorldCanonSelection
+
+    assets = FileSystemAssetProvider(REPO_ROOT)
+    cfg = assets.get_config()
+    q = "saki真的凌晨四点起床跑步吗"
+    # 1) Bare "吗" without question mark now recognized as factual yes/no intent when pattern matches.
+    reason, _, _ = should_auto_knowledge_lookup(q, cfg, [], WorldCanonSelection())
+    assert reason == "knowledge_gap"
+    # Casual personal "吗" questions must NOT trigger web research.
+    for casual in ("你睡了吗", "琴音吃饭了吗", "你今天累不累"):
+        r_cas, _, _ = should_auto_knowledge_lookup(casual, cfg, [], WorldCanonSelection())
+        assert r_cas != "knowledge_gap", (casual, r_cas)
+
+    # 2) Local shared pack directly answers with canon evidence (no web needed).
+    r = WorldCanonRetriever(cfg.pipeline.context_budget.world_canon_rag)
+    st = assets.get_initial_state("fujita_kotone", "s_saki4")
+    sel = r.retrieve(
+        pack=assets.get_world_canon(),
+        view=assets.get_knowledge_view("fujita_kotone"),
+        state=st,
+        query=q,
+        character_id="fujita_kotone",
+    )
+    saki_facts = [f for f in sel.facts if f.subject_entity_id == "idol_hski"]
+    assert saki_facts, "expected idol_hski facts for saki 4AM query"
+    assert any("凌晨4点" in f.fact_text or "凌晨四点" in f.fact_text for f in saki_facts), [
+        f.fact_text for f in saki_facts
+    ]
+    assert all(f.source_refs and f.evidence_quote for f in saki_facts)

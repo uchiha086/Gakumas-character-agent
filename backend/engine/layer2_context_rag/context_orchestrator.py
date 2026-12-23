@@ -137,6 +137,10 @@ class AssembledPrompt:
     history_turns_dropped: int = 0
     exceeds_budget: bool = False
     prompt_token_breakdown: dict[str, int] = field(default_factory=dict)
+    used_canon_ids: list[str] = field(default_factory=list)
+    used_world_fact_ids: list[str] = field(default_factory=list)
+    used_world_relation_ids: list[str] = field(default_factory=list)
+    used_world_event_ids: list[str] = field(default_factory=list)
 
 
 class ContextOrchestrator:
@@ -345,7 +349,7 @@ class ContextOrchestrator:
                 addr_other = rel.address_forms.other_calls_self or "（未限定）"
                 bounds = "；".join(rel.explicit_boundaries) if rel.explicit_boundaries else "（无）"
                 moments = (
-                    f"\n  常见交集片段：{'；'.join(rel.key_shared_moments[:4])}"
+                    f"\n  常见交集片段：{'；'.join(rel.key_shared_moments[:2])}"
                     if rel.key_shared_moments
                     else ""
                 )
@@ -787,16 +791,22 @@ class ContextOrchestrator:
             if cat == "episodic_memory" and cur_mem:
                 return f"episodic:{cur_mem.pop().memory_id}"
             if cat == "canon_story" and cur_canon:
+                floor = self._budget.protected_min_canon_hits if respect_floors else 0
+                if len(cur_canon) <= floor:
+                    return None
                 return f"canon:{cur_canon.pop().id}"
             if cat == "world_canon" and cur_world is not None:
                 if cur_world.events:
                     return f"world_event:{cur_world.events.pop().id}"
                 if cur_world.relations:
                     return f"world_rel:{cur_world.relations.pop().id}"
-                if cur_world.facts:
-                    return f"world_fact:{cur_world.facts.pop().id}"
                 if cur_world.context_entities:
                     return f"world_ent:{cur_world.context_entities.pop().id}"
+                if cur_world.facts:
+                    floor = self._budget.protected_min_world_facts if respect_floors else 0
+                    if len(cur_world.facts) <= floor:
+                        return None
+                    return f"world_fact:{cur_world.facts.pop().id}"
             if cat == "style_exemplar" and cur_style:
                 return f"style:{cur_style.pop().id}"
             if cat == "voice_anchor" and cur_anchors:
@@ -827,6 +837,7 @@ class ContextOrchestrator:
 
         tail, est_tokens = _build_and_count()
         trim_cats = self._resolved_trim_order()
+        # Pass 1: trim lowest-priority categories down to their protected floors.
         for cat in trim_cats:
             while est_tokens > max_tokens:
                 label = _pop_category(cat, respect_floors=True)
@@ -834,6 +845,13 @@ class ContextOrchestrator:
                     break
                 trimmed.append(label)
                 tail, est_tokens = _build_and_count()
+
+        # Drop oldest whole history turns BEFORE cutting into protected knowledge floors.
+        while est_tokens > max_tokens and history_groups:
+            dropped_turn, _ = history_groups.pop(0)
+            trimmed.append(f"history_turn:{dropped_turn}")
+            history_msgs, turn_ids, fixed_tokens = _prefix_and_history_tokens()
+            tail, est_tokens = _build_and_count()
 
         # Safety pass: protected floors never cause an input_too_long floor failure.
         if est_tokens > max_tokens:
@@ -844,14 +862,6 @@ class ContextOrchestrator:
                         break
                     trimmed.append(label)
                     tail, est_tokens = _build_and_count()
-
-        # No character-level slicing of tail blocks: whole items above and whole history turns below
-        # keep XML tags intact. Frozen Msg0/summary are never cut by routine truncation.
-        while est_tokens > max_tokens and history_groups:
-            dropped_turn, _ = history_groups.pop(0)
-            trimmed.append(f"history_turn:{dropped_turn}")
-            history_msgs, turn_ids, fixed_tokens = _prefix_and_history_tokens()
-            tail, est_tokens = _build_and_count()
 
         exceeds_budget = est_tokens > max_tokens
         if exceeds_budget:
@@ -893,21 +903,25 @@ class ContextOrchestrator:
             history_turns_dropped=sum(1 for item in trimmed if item.startswith("history_turn:")),
             exceeds_budget=exceeds_budget,
             prompt_token_breakdown=breakdown,
+            used_canon_ids=[ep.id for ep in cur_canon],
+            used_world_fact_ids=[f.id for f in cur_world.facts] if cur_world is not None else [],
+            used_world_relation_ids=[r.id for r in cur_world.relations] if cur_world is not None else [],
+            used_world_event_ids=[ev.id for ev in cur_world.events] if cur_world is not None else [],
         )
 
     def _resolved_trim_order(self) -> list[str]:
         """Resolve trim order from SSOT truncation_priority (unknown/legacy option strings ignored)."""
         default_order = [
             "tool_observation",
-            "voice_anchor",
             "style_exemplar",
+            "voice_anchor",
             "episodic_memory",
+            "group_message",
+            "relationship",
+            "supplement_relationship",
             "canon_story",
             "world_canon",
             "lorebook_low_priority",
-            "supplement_relationship",
-            "group_message",
-            "relationship",
             "milestone",
             "user_profile",
         ]

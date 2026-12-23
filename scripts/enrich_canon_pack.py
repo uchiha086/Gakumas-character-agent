@@ -366,6 +366,22 @@ def enrich_lorebook(
                     used_targets.add(e["id"])
                     break
 
+        if target is None:
+            # Normalized-title dedup: merge fact row into an existing pre-fact entry (e.g. spacing
+            # differences like "1st 个人曲" vs "1st个人曲") instead of appending a duplicate card.
+            want_key = re.sub(r"[\W_]+", "", str(row.get("title", "")).lower())
+            if want_key:
+                for e in entries:
+                    if (
+                        not e["id"].startswith("lore_cfact_")
+                        and e["id"] not in used_targets
+                        and not e.get("required_flags")
+                        and re.sub(r"[\W_]+", "", str(e.get("title", "")).lower()) == want_key
+                    ):
+                        target = e
+                        used_targets.add(e["id"])
+                        break
+
         if target is not None:
             target["content"] = new_content
             target["triggers"] = list(dict.fromkeys([*new_triggers, *target["triggers"]]))[:20]
@@ -462,11 +478,22 @@ def enrich_lorebook(
         if other_solo:
             others = "".join(f"《{name}》" for name in other_solo[:8])
             parts.append(f"其他已确认个人曲：{others}")
+        existing_ov = by_id.get(SOLO_OVERVIEW_ID)
+        extra_trigs: list[str] = []
+        custom_suffix = ""
+        if existing_ov is not None:
+            extra_trigs = [
+                t for t in (existing_ov.get("triggers") or []) if t not in overview_trigs
+            ]
+            prev_c = str(existing_ov.get("content", ""))
+            if "。" in prev_c:
+                custom_suffix = prev_c.split("。", 1)[1].strip()
+        overview_content = "；".join(parts) + "。" + custom_suffix
         overview_entry = {
             "id": SOLO_OVERVIEW_ID,
             "title": "个人单曲顺序与个人曲清单",
-            "triggers": overview_trigs,
-            "content": "；".join(parts) + "。",
+            "triggers": list(dict.fromkeys([*overview_trigs, *extra_trigs]))[:32],
+            "content": overview_content,
             "priority": 86,
             "min_relationship_stage": "stranger",
             "required_flags": [],
@@ -476,7 +503,6 @@ def enrich_lorebook(
             "exclude_triggers": [],
             "secondary_triggers": [],
         }
-        existing_ov = by_id.get(SOLO_OVERVIEW_ID)
         if existing_ov is not None:
             existing_ov.clear()
             existing_ov.update(overview_entry)

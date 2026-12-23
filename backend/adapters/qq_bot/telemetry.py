@@ -50,6 +50,11 @@ class QQInvocationRecord(BaseModel):
     raw_mentions: list[dict[str, Any]] = Field(default_factory=list)
     search_status: str = ""
     search_sources: list[dict[str, Any]] = Field(default_factory=list)
+    search_reason: str = ""
+    trimmed_items: list[str] = Field(default_factory=list)
+    injected_context_counts: dict[str, int] = Field(default_factory=dict)
+    injected_canon_ids: list[str] = Field(default_factory=list)
+    injected_world_fact_ids: list[str] = Field(default_factory=list)
     error: str | None = None
 
 

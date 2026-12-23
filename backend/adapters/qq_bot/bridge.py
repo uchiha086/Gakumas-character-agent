@@ -998,6 +998,17 @@ class QQBotBridge:
                     raw_content=msg.content,
                     raw_mentions=msg.raw_mentions,
                     search_status=trace_obj.search_status if trace_obj else "",
+                    search_reason=trace_obj.search_reason if trace_obj else "",
+                    trimmed_items=list(trace_obj.trimmed_items) if trace_obj else [],
+                    injected_context_counts=(
+                        dict(trace_obj.injected_context_counts) if trace_obj else {}
+                    ),
+                    injected_canon_ids=(
+                        list(trace_obj.injected_canon_ids) if trace_obj else []
+                    ),
+                    injected_world_fact_ids=(
+                        list(trace_obj.injected_world_fact_ids) if trace_obj else []
+                    ),
                     search_sources=(
                         [s.model_dump(mode="json") for s in trace_obj.search_sources]
                         if trace_obj

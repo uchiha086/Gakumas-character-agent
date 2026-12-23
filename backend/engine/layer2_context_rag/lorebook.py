@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 
 from backend.engine.shared.config import LorebookBudgetConfig
 from backend.engine.shared.models import (
@@ -164,4 +165,19 @@ class LorebookRetriever:
                 hits.append((kw_matched, match_count, entry))
 
         hits.sort(key=lambda item: (not item[0], -item[2].priority, -item[1], item[2].id))
-        return [item[2] for item in hits[: self._config.max_entries]]
+        out: list[LorebookEntry] = []
+        seen_titles: set[str] = set()
+        seen_bodies: set[str] = set()
+        for _kw, _cnt, entry in hits:
+            norm_title = re.sub(r"[\W_]+", "", entry.title.lower())
+            norm_content = re.sub(r"[\W_]+", "", entry.content.lower())[:120]
+            if (norm_title and norm_title in seen_titles) or (norm_content and norm_content in seen_bodies):
+                continue
+            if norm_title:
+                seen_titles.add(norm_title)
+            if norm_content:
+                seen_bodies.add(norm_content)
+            out.append(entry)
+            if len(out) >= self._config.max_entries:
+                break
+        return out
