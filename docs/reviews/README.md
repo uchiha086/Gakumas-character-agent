@@ -11,6 +11,7 @@
 
 **说明**
 
-- 本包为只读评审产物，**未修改任何运行时代码**；相关 issue 见 GitHub Issue #1 的后续完整版（评审提交后补充链接）。
+- 本包为只读评审产物，**未修改任何运行时代码**；完整评审摘要与讨论见 [Issue #2](https://github.com/uchiha086/Gakumas-character-agent/issues/2)（对 [Issue #1](https://github.com/uchiha086/Gakumas-character-agent/issues/1) 的复核与更正也记录在其中及架构报告内）。
+- 报告文件托管在分支 `docs/review-2026-12-24`；修正后的可点击文件链接见 Issue #2。
 - 涉及模型人设/回复质量的分数来自源码与已有报告审阅，未重新执行真实 LLM 在线评测；所有数字的原始证据位置已在两份报告内标注。
 - 验证记录：2026-12-24 本机 `python scripts/gate.py --no-rag` 六项检查全部通过；引用的评测报告自带数字除外。
