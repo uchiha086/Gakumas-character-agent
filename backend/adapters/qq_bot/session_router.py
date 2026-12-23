@@ -35,6 +35,12 @@ class QQIncomingMessage(BaseModel):
     mentioned: bool = True
     mentions: list[QQMention] = Field(default_factory=list)
     raw_mentions: list[dict[str, Any]] = Field(default_factory=list)
+    attachments: list[dict[str, Any]] = Field(default_factory=list)
+    msg_elements: list[dict[str, Any]] = Field(default_factory=list)
+    message_type: int = 0
+    ark_data: dict[str, Any] = Field(default_factory=dict)
+    ref_msg_idx: str = ""
+    sender_name: str = ""
 
     @property
     def actor_openid(self) -> str:

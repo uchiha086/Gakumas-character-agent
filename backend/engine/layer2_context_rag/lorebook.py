@@ -11,6 +11,7 @@ from backend.engine.shared.models import (
     Lorebook,
     LorebookEntry,
 )
+from backend.engine.shared.text_utils import find_nonself_possessive_owners
 
 _STAGE_RANK = {stage: idx for idx, stage in enumerate(STAGE_ORDER)}
 
@@ -76,6 +77,7 @@ class LorebookRetriever:
         exact: bool = False,
         context_texts: list[str] | None = None,
         vector_scores: dict[str, float] | None = None,
+        self_terms: list[str] | None = None,
     ) -> list[LorebookEntry]:
         if not query.strip():
             return []
@@ -104,6 +106,10 @@ class LorebookRetriever:
             ):
                 continue
             if not self._continuity_allowed(entry, state, query):
+                continue
+            if entry.self_profile_only and find_nonself_possessive_owners(
+                query, self_terms or ()
+            ):
                 continue
 
             # Negative keys apply to the current user turn only.

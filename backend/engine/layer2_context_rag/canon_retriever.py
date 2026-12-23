@@ -17,6 +17,7 @@ from backend.engine.shared.models import (
     CanonEpisode,
     CanonHitTrace,
     CharacterState,
+    LorebookEntry,
 )
 from backend.engine.shared.protocols import CanonStoreProtocol, EmbeddingProviderProtocol
 
@@ -84,6 +85,59 @@ def _matched_terms(ep: CanonEpisode, q_comp: str) -> list[str]:
         if len(ct) >= 2 and ct in q_comp and ct not in seen:
             seen.add(ct)
             out.append(t)
+    return out
+
+
+_STORY_REF_TOKEN_RE = re.compile(r"(?:adv|ep)_[A-Za-z0-9_-]+")
+
+
+def resolve_lore_linked_episodes(
+    *,
+    lore_hits: list[LorebookEntry],
+    episodes: list[CanonEpisode],
+    config: CanonStoryRagConfig,
+    state: CharacterState,
+) -> list[CanonEpisode]:
+    """Deterministically resolve high-confidence lorebook hits to their source canon episodes.
+
+    Uses explicit `story_refs` plus exact `adv_...`/`ep_...` tokens cited in lore content, then
+    falls back to tiny episode families (<= 4) only. Stage/flag/enabled gates still apply.
+    """
+    if not config.lore_story_link_enabled or config.lore_story_link_max <= 0 or not lore_hits:
+        return []
+    by_id = {ep.id: ep for ep in episodes}
+    by_sid: dict[str, CanonEpisode] = {}
+    for ep in episodes:
+        by_sid.setdefault(ep.story_id, ep)
+
+    def _resolve_ref(ref: str) -> list[CanonEpisode]:
+        ref = ref.strip().strip("。，、；：`'\"")
+        if not ref:
+            return []
+        exact = by_id.get(ref) or by_sid.get(ref)
+        if exact is not None:
+            return [exact]
+        fam = [
+            ep for ep in episodes
+            if ep.story_id.startswith(ref + "_") or ep.story_id.startswith(ref + "-")
+        ]
+        if 1 <= len(fam) <= 4:
+            return sorted(fam, key=lambda e: e.story_id)
+        return []
+
+    out: list[CanonEpisode] = []
+    seen: set[str] = set()
+    for entry in lore_hits:
+        refs = list(entry.story_refs or [])
+        refs.extend(_STORY_REF_TOKEN_RE.findall(entry.content or ""))
+        for ref in refs:
+            for ep in _resolve_ref(ref):
+                if ep.id in seen or not passes_canon_gates(config, ep, state):
+                    continue
+                seen.add(ep.id)
+                out.append(ep)
+                if len(out) >= config.lore_story_link_max:
+                    return out
     return out
 
 

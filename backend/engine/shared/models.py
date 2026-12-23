@@ -128,6 +128,8 @@ class LorebookEntry(BaseModel):
     exclude_triggers: list[str] = Field(default_factory=list)
     scan_depth: int = Field(default=0, ge=0, le=8)
     vectorized: bool = False
+    story_refs: list[str] = Field(default_factory=list)
+    self_profile_only: bool = False
 
 
 class Lorebook(BaseModel):

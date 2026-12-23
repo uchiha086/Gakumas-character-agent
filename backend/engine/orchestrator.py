@@ -22,6 +22,7 @@ from backend.engine.layer2_context_rag.canon_retriever import (
     CanonStoryRetriever,
     build_guided_selection_messages,
     parse_guided_selection,
+    resolve_lore_linked_episodes,
     should_retrieve_canon,
 )
 from backend.engine.layer2_context_rag.context_orchestrator import (
@@ -507,7 +508,8 @@ class TurnOrchestrator:
         quick_rel = None
         if group_context is not None and group_context.mode == "group":
             quick_lore = self._lorebook.retrieve(
-                lorebook=lorebook, state=working_state, query=pre_res.sanitized_input
+                lorebook=lorebook, state=working_state, query=pre_res.sanitized_input,
+                self_terms=[card.name],
             )
             quick_rel = self._relationships.retrieve_with_hints(
                 pack=relationships_pack, state=working_state, query=pre_res.sanitized_input
@@ -695,6 +697,7 @@ class TurnOrchestrator:
                     query=query,
                     context_texts=lore_ctx_texts,
                     vector_scores=lore_vec_scores,
+                    self_terms=[card.name],
                 )
             )
         lore_titles = [e.title for e in lore_hits]
@@ -782,6 +785,35 @@ class TurnOrchestrator:
                 except Exception:
                     # Guided selection is strictly best-effort: fall back to local retrieval.
                     pass
+            if lore_hits and canon_cfg.lore_story_link_enabled:
+                linked = resolve_lore_linked_episodes(
+                    lore_hits=lore_hits,
+                    episodes=self._assets.get_canon_episodes(card.id).episodes,
+                    config=canon_cfg,
+                    state=working_state,
+                )
+                if linked:
+                    linked_ids = {ep.id for ep in linked}
+                    chits = (linked + [ep for ep in chits if ep.id not in linked_ids])[
+                        : max(canon_cfg.top_k, len(linked))
+                    ]
+                    trace_map = {tr.episode_id: tr for tr in ctraces}
+                    l_traces = [
+                        trace_map.get(ep.id)
+                        or CanonHitTrace(
+                            episode_id=ep.id,
+                            story_id=ep.story_id,
+                            title=ep.title,
+                            raw_cosine=0.0,
+                            lexical_rank=None,
+                            score=round(canon_cfg.min_semantic_similarity + 0.1, 4),
+                        )
+                        for ep in linked
+                    ]
+                    kept_ids = {ep.id for ep in chits}
+                    ctraces = l_traces + [
+                        tr for tr in ctraces if tr.episode_id in kept_ids and tr.episode_id not in linked_ids
+                    ]
             return chits, ctraces
 
         async def _run_style() -> tuple[list[StyleExemplar], list[StyleHitTrace]]:

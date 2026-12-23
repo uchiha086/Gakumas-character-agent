@@ -23,7 +23,11 @@ from backend.engine.shared.models import (
     WorldFact,
     WorldFactTrace,
 )
-from backend.engine.shared.text_utils import detect_allowed_continuities
+from backend.engine.shared.text_utils import (
+    detect_allowed_continuities,
+    find_nonself_possessive_owners,
+    normalize_cjk_glyphs,
+)
 
 _WS_RE = re.compile(r"\s+")
 _ASCII_BOUNDARY_FMT = r"(?<![a-z0-9]){}(?![a-z0-9])"
@@ -53,6 +57,8 @@ _WH_HINT = re.compile(r"谁|什么|哪|几|多少|吗|怎么|为什么|认识|�
 _GENERIC_KW = frozenset(
     {"是什么", "什么是", "什么意思", "是啥", "是谁", "为什么", "怎么样", "如何", "多少", "哪些"}
 )
+
+_ROLE_NAME_SUFFIXES = ("前辈", "学园长", "社长", "会长", "理事长", "老师", "经理")
 
 _RULE_PREDICATES = frozenset(
     {"rule", "definition", "format", "curriculum", "mechanics", "term", "exam_rule"}
@@ -85,7 +91,7 @@ _LAYER_LABELS: dict[str, str] = {
 
 
 def _norm(text: str) -> str:
-    return unicodedata.normalize("NFKC", text).casefold()
+    return unicodedata.normalize("NFKC", normalize_cjk_glyphs(text)).casefold()
 
 
 def _compact(text: str) -> str:
@@ -106,7 +112,11 @@ def _alias_matches(alias: str, query_norm: str, query_compact: str) -> bool:
     if not a_comp:
         return False
     if len(a_comp) < 2:
-        return query_compact == a_comp
+        if not (a_comp.isascii() and a_comp.isalnum()):
+            return query_compact == a_comp
+        # Single-letter ASCII code (e.g. "P" for Producer): token boundary, not inside Python/API.
+        pattern = _ASCII_BOUNDARY_FMT.format(re.escape(_norm(alias).strip()))
+        return re.search(pattern, query_norm, flags=re.IGNORECASE) is not None
     if _has_cjk(alias):
         return a_comp in query_compact
     # ASCII / numeric / dotted codes (e.g. N.I.A, HIF, SSR, hkne): word-ish boundaries.
@@ -184,6 +194,34 @@ class WorldCanonRetriever:
             if best_len > 0:
                 mentioned[ent.id] = best_len
 
+        # Configured short acronym mappings (e.g. P -> term_producer) on token boundaries only.
+        for abbr, target_eid in self._config.abbr_entity_map.items():
+            a_norm = _norm(abbr).strip()
+            if not a_norm or target_eid not in entities_by_id:
+                continue
+            pat = _ASCII_BOUNDARY_FMT.format(re.escape(a_norm))
+            if re.search(pat, query_norm, flags=re.IGNORECASE):
+                mentioned[target_eid] = max(mentioned.get(target_eid, 0), max(1, len(a_norm)))
+
+        # Pack-unique 2-char person surnames (e.g. 黑井 -> 黑井崇男); ambiguous surnames like 十王 never derive.
+        surname_counts: dict[str, int] = {}
+        for ent in pack.entities:
+            if ent.entity_type != "person":
+                continue
+            zh_c = _compact(ent.name_zh)
+            if 3 <= len(zh_c) <= 4 and _has_cjk(zh_c) and not zh_c.endswith(_ROLE_NAME_SUFFIXES):
+                surname_counts[zh_c[:2]] = surname_counts.get(zh_c[:2], 0) + 1
+        derived_surnames: dict[str, str] = {}
+        for ent in pack.entities:
+            if ent.entity_type != "person":
+                continue
+            zh_c = _compact(ent.name_zh)
+            if 3 <= len(zh_c) <= 4 and _has_cjk(zh_c) and not zh_c.endswith(_ROLE_NAME_SUFFIXES):
+                sur = zh_c[:2]
+                if surname_counts.get(sur) == 1 and sur in q_comp:
+                    derived_surnames[sur] = ent.id
+                    mentioned[ent.id] = max(mentioned.get(ent.id, 0), len(sur))
+
         mentioned_ids = set(mentioned)
         other_mentioned_ids = mentioned_ids - ({self_id} if self_id else set())
         # Alias start/end positions in compact query for binding attribute words to the
@@ -193,7 +231,9 @@ class WorldCanonRetriever:
             if ent.id not in mentioned_ids:
                 continue
             spans: list[tuple[int, int]] = []
-            for term in (ent.name_ja, ent.name_zh, *ent.aliases):
+            terms: list[str] = [ent.name_ja, ent.name_zh, *ent.aliases]
+            terms.extend(s for s, eid in derived_surnames.items() if eid == ent.id)
+            for term in terms:
                 t_comp = _compact(term)
                 if len(t_comp) < 2 or (not _has_cjk(term)):
                     continue
@@ -202,6 +242,12 @@ class WorldCanonRetriever:
                     spans.append((start, start + len(t_comp)))
                     start = q_comp.find(t_comp, start + 1)
             mention_spans[ent.id] = spans
+
+        self_ent = entities_by_id.get(self_id) if self_id else None
+        self_terms: list[str] = ["你", "你自己"]
+        if self_ent is not None:
+            self_terms.extend([self_ent.name_ja, self_ent.name_zh, *self_ent.aliases])
+        nonself_owners = find_nonself_possessive_owners(query, self_terms)
 
         def attr_belongs_to_subj(subj_id: str, pred: str) -> bool:
             if not other_mentioned_ids:
@@ -287,7 +333,10 @@ class WorldCanonRetriever:
 
             subj_match = subj_id in mentioned_ids
             self_bio_default = (
-                is_self_subj and not other_mentioned_ids and (pred_hit or self_intro)
+                is_self_subj
+                and not other_mentioned_ids
+                and not nonself_owners
+                and (pred_hit or self_intro)
             )
             topic_pred_match = (
                 (rule_topic and fact.predicate in _RULE_PREDICATES)
@@ -295,6 +344,8 @@ class WorldCanonRetriever:
             )
             specific_match = bool(pred_hit or kw_hits or topic_pred_match or self_intro)
 
+            if fact.fact_layer == "profile_stat" and is_self_subj and nonself_owners and not self_intro:
+                continue
             if fact.fact_layer == "profile_stat" and not (
                 (pred_hit and attr_belongs_to_subj(subj_id, fact.predicate))
                 or (is_self_subj and self_intro)

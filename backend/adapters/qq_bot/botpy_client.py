@@ -38,6 +38,57 @@ def _extract_raw_mentions(raw_payload: dict[str, Any] | None) -> list[dict[str, 
     return [dict(item) for item in raw_list if isinstance(item, dict)]
 
 
+def _raw_dict_list(raw_payload: dict[str, Any] | None, key: str) -> list[dict[str, Any]]:
+    if not isinstance(raw_payload, dict):
+        return []
+    raw_list = raw_payload.get(key)
+    if not isinstance(raw_list, list):
+        return []
+    return [dict(item) for item in raw_list if isinstance(item, dict)]
+
+
+def _raw_dict(raw_payload: dict[str, Any] | None, key: str) -> dict[str, Any]:
+    if not isinstance(raw_payload, dict):
+        return {}
+    val = raw_payload.get(key)
+    return dict(val) if isinstance(val, dict) else {}
+
+
+def _raw_ref_msg_idx(raw_payload: dict[str, Any] | None) -> str:
+    if not isinstance(raw_payload, dict):
+        return ""
+    scene = raw_payload.get("message_scene")
+    if not isinstance(scene, dict):
+        return ""
+    for item in scene.get("ext") or []:
+        if isinstance(item, str) and item.startswith("ref_msg_idx="):
+            return item.split("=", 1)[1].strip()
+    return ""
+
+
+def _raw_sender_name(raw_payload: dict[str, Any] | None) -> str:
+    author = _raw_dict(raw_payload, "author")
+    return str(
+        author.get("member_nickname") or author.get("username") or author.get("nickname") or ""
+    ).strip()
+
+
+def _obj_attachments_fallback(message: Any) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for att in getattr(message, "attachments", None) or []:
+        if isinstance(att, dict):
+            out.append(dict(att))
+        else:
+            d = {
+                k: getattr(att, k)
+                for k in ("content_type", "filename", "width", "height", "size", "url")
+                if getattr(att, k, None) is not None
+            }
+            if d:
+                out.append(d)
+    return out
+
+
 def extract_botpy_mentions(
     message: Any, raw_payload: dict[str, Any] | None = None
 ) -> list[QQMention]:
@@ -193,6 +244,17 @@ def create_botpy_client(config: QQBotConfig, bridge: QQBotBridge) -> Any:
         _parse_group_at_message_create
     )
 
+    def _parse_c2c_message_create(self: Any, payload: dict) -> None:
+        _cache_raw_group_payload(payload)
+        _message = _botpy_connection.C2CMessage(
+            self.api, payload.get("id", None), payload.get("d", {})
+        )
+        self._dispatch("c2c_message_create", _message)
+
+    _botpy_connection.ConnectionState.parse_c2c_message_create = (  # type: ignore[attr-defined]
+        _parse_c2c_message_create
+    )
+
     class AnimeCharacterQQClient(botpy.Client):  # type: ignore[misc]
         def __init__(self) -> None:
             super().__init__(intents=intents, is_sandbox=config.sandbox)
@@ -239,6 +301,12 @@ def create_botpy_client(config: QQBotConfig, bridge: QQBotBridge) -> Any:
                 mentioned=mentioned,
                 mentions=extract_botpy_mentions(message, raw_payload=raw_d),
                 raw_mentions=_extract_raw_mentions(raw_d),
+                attachments=_raw_dict_list(raw_d, "attachments") or _obj_attachments_fallback(message),
+                msg_elements=_raw_dict_list(raw_d, "msg_elements"),
+                message_type=int(raw_d.get("message_type") or 0) if isinstance(raw_d, dict) else 0,
+                ark_data=_raw_dict(raw_d, "ark_data"),
+                ref_msg_idx=_raw_ref_msg_idx(raw_d),
+                sender_name=_raw_sender_name(raw_d),
             )
             # Fire-and-forget task so WebSocket heartbeat is never blocked
             asyncio.create_task(bridge.handle_incoming(incoming))
@@ -261,11 +329,19 @@ def create_botpy_client(config: QQBotConfig, bridge: QQBotBridge) -> Any:
 
         async def on_c2c_message_create(self, message: Any) -> None:
             author = getattr(message, "author", None)
+            msg_id = str(getattr(message, "id", ""))
+            raw_d = _RAW_GROUP_PAYLOADS.get(msg_id)
             incoming = QQIncomingMessage(
                 channel_type="c2c",
-                msg_id=str(getattr(message, "id", "")),
+                msg_id=msg_id,
                 content=str(getattr(message, "content", "")),
                 user_openid=str(getattr(author, "user_openid", "") or ""),
+                attachments=_raw_dict_list(raw_d, "attachments") or _obj_attachments_fallback(message),
+                msg_elements=_raw_dict_list(raw_d, "msg_elements"),
+                message_type=int(raw_d.get("message_type") or 0) if isinstance(raw_d, dict) else 0,
+                ark_data=_raw_dict(raw_d, "ark_data"),
+                ref_msg_idx=_raw_ref_msg_idx(raw_d),
+                sender_name=_raw_sender_name(raw_d),
             )
             # Fire-and-forget task so WebSocket heartbeat is never blocked
             asyncio.create_task(bridge.handle_incoming(incoming))

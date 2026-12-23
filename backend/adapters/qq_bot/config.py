@@ -111,6 +111,10 @@ class QQBotConfig(BaseModel):
     non_owner_allow_long_term_memory: bool = True
     busy_reply_text: str = "等一下嘛，上一句我还在组织语言呢，马上回你~"
     queue_full_reply_text: str = "慢点发啦，我这边还在同时想前面好几句呢，稍等几秒再来~"
+    vision_enabled: bool = True
+    vision_model: str = "deepseek-flash"
+    vision_max_images_per_turn: int = Field(default=3, ge=1, le=6)
+    vision_timeout_seconds: float = Field(default=15.0, gt=2, le=60)
 
 
 def load_qq_bot_config() -> QQBotConfig:
@@ -178,5 +182,13 @@ def load_qq_bot_config() -> QQBotConfig:
         owner_role_title=os.environ.get("QQ_OWNER_ROLE_TITLE", "制作人").strip() or "制作人",
         non_owner_allow_long_term_memory=_parse_bool(
             os.environ.get("QQ_NON_OWNER_LONG_TERM_MEMORY"), default=True
+        ),
+        vision_enabled=_parse_bool(os.environ.get("QQ_VISION_ENABLED"), default=True),
+        vision_model=os.environ.get("QQ_VISION_MODEL", "deepseek-flash").strip() or "deepseek-flash",
+        vision_max_images_per_turn=max(
+            1, min(6, int(os.environ.get("QQ_VISION_MAX_IMAGES", "3") or 3))
+        ),
+        vision_timeout_seconds=float(
+            os.environ.get("QQ_VISION_TIMEOUT_SECONDS", "15") or 15
         ),
     )

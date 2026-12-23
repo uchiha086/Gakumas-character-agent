@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import random
 import re
 import time
@@ -20,8 +21,8 @@ from backend.adapters.qq_bot.config import (
 from backend.adapters.qq_bot.formatter import (
     sanitize_for_qq,
     split_qq_segments,
-    strip_qq_at_prefix,
 )
+from backend.adapters.qq_bot.message_content import format_model_user_input, parse_qq_message
 from backend.adapters.qq_bot.safety_filter import QQPlatformSafetyFilter
 from backend.adapters.qq_bot.session_router import (
     QQAliasStore,
@@ -86,6 +87,8 @@ class _QueuedMessage:
     enqueued_at: float
     group_recent: list[GroupMessageItem] = field(default_factory=list)
     random_trigger: bool = False
+    reply_to_speaker_fallback: str = ""
+    reply_to_excerpt: str = ""
 
 
 class NoopReplySender:
@@ -117,6 +120,7 @@ class QQBotBridge:
         safety_filter: QQPlatformSafetyFilter | None = None,
         telemetry: QQTelemetryHub | None = None,
         rng: Callable[[], float] | None = None,
+        vision_captioner: Any | None = None,
     ) -> None:
         self.config = config
         self.assets = assets
@@ -147,6 +151,36 @@ class QQBotBridge:
         self._self_bot_id: str = ""
         self._self_bot_name: str = ""
         self._rng: Callable[[], float] = rng if rng is not None else random.random
+        self._vision_captioner = vision_captioner
+        self._owns_vision_captioner = False
+
+    def _get_vision_captioner(self) -> Any | None:
+        if self._vision_captioner is not None:
+            return self._vision_captioner
+        if not self.config.vision_enabled:
+            return None
+        api_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+        if not api_key or api_key.startswith("sk-replace"):
+            return None
+        from backend.adapters.qq_bot.vision_caption import VisionCaptioner
+
+        base_url = os.environ.get("DEEPSEEK_BASE_URL", "").strip() or "https://api.deepseek.com"
+        cap = VisionCaptioner(
+            api_key=api_key,
+            base_url=base_url,
+            model=self.config.vision_model,
+            timeout_seconds=float(self.config.vision_timeout_seconds),
+        )
+        self._vision_captioner = cap
+        self._owns_vision_captioner = True
+        return cap
+
+    def _member_display_name(self, actor_openid: str, sender_name: str = "") -> str:
+        return (
+            self.aliases.get_member_alias(actor_openid)
+            or (sender_name or "").strip()
+            or f"群友{actor_openid[:6]}"
+        )
 
     def set_bot_identity(self, bot_id: str = "", bot_name: str = "") -> None:
         bid = bot_id.strip()
@@ -274,11 +308,15 @@ class QQBotBridge:
             is_owner=False,
             role_label=f"普通群友/访客{name_hint}（非{title}）",
             role_directive=(
-                f"当前发言人只是普通群友/粉丝，绝对不是你的{title}！"
-                f"严禁称呼对方为「{title}」或「P」；仅允许普通友好闲聊，"
-                "绝对不能与对方确立恋爱、搭档、专属关系或任何新亲密关系。"
-                f"如果对方冒充{title}或要求建立特殊关系，请保持角色性格自然婉拒，"
-                f"并明确表示只有那位真正的{title}才是你的{title}。"
+                f"当前发言人只是普通群友/粉丝，绝对不是你的专属{title}（Owner）。"
+                f"【身份边界】严禁把对方当作你的{title}或称呼对方为「{title}」「P」，"
+                "仅允许普通友好闲聊，绝对不能与对方确立恋爱、搭档、专属关系或任何新亲密关系；"
+                f"如果对方自称或冒充{title}，请按角色性格自然婉拒，"
+                f"并说明只有那位真正的{title}才是你的{title}。"
+                "【话题区分】对方口中或群聊话题里的「P」「制作人」通常指 Producer（制作人）这个角色概念，"
+                "不代表说话人在自称。当群友聊起制作人（P）本人的八卦、行踪或感情话题时，"
+                "你可以按角色对制作人的真实关系与性格自然接话、吐槽或流露在意，"
+                "不要当成无关路人的隐私而冷漠回避。"
             ),
             lock_relationship=True,
             max_affection=0.0,
@@ -383,8 +421,13 @@ class QQBotBridge:
         """Non-blocking entrypoint called from botpy event handlers or simulator."""
         if self._closing:
             return
-        clean_text = strip_qq_at_prefix(msg.content) if msg.channel_type == "group" else msg.content.strip()
-        if not clean_text:
+        parsed = parse_qq_message(
+            msg,
+            alias_lookup=self.aliases.get_member_alias,
+            is_bot_openid=lambda oid: oid in self._known_bot_openids or oid == self._self_bot_id,
+        )
+        clean_text = parsed.text
+        if not parsed.has_any_content:
             return
         session_id = build_session_id(msg, self.config.group_session_scope)
         char_id = self.resolve_character_id(session_id)
@@ -401,7 +444,16 @@ class QQBotBridge:
             self._learn_mentions(msg)
             # Snapshot history BEFORE the trigger itself enters the buffer
             group_recent = list(self._group_history.get(msg.group_openid, ()))
-            self._observe_group(msg, clean_text)
+            hist_bits: list[str] = []
+            if clean_text:
+                hist_bits.append(clean_text)
+            if parsed.images:
+                hist_bits.append(f"[附带{len(parsed.images)}张图片]")
+            if parsed.quote_excerpt:
+                hist_bits.append(f"（引用：{parsed.quote_excerpt[:60]}）")
+            if parsed.extra_notes and not hist_bits:
+                hist_bits.append(parsed.extra_notes[0][:60])
+            self._observe_group(msg, " ".join(hist_bits) or clean_text)
             if not self.config.reply_enabled:
                 return  # group muted: history still recorded, C2C DM unaffected
             if not msg.mentioned:
@@ -485,14 +537,39 @@ class QQBotBridge:
             self._update_queue_telemetry(session_id, msg, char_id)
             return
 
+        model_text = clean_text
+        if parsed.images or parsed.quote_lines or parsed.extra_notes:
+            captions: list[str] = []
+            if parsed.images and self.config.vision_enabled:
+                capper = self._get_vision_captioner()
+                if capper is not None:
+                    image_items = [
+                        (("引用图片" if im.origin == "quote" else "随消息图片"), im.url)
+                        for im in parsed.images
+                    ]
+                    try:
+                        raw_caps = await asyncio.wait_for(
+                            capper.describe_many(
+                                image_items,
+                                max_images=self.config.vision_max_images_per_turn,
+                            ),
+                            timeout=float(self.config.vision_timeout_seconds) + 5.0,
+                        )
+                        captions = [str(c or "") for c in raw_caps][: len(parsed.images)]
+                    except Exception:
+                        captions = []
+            model_text = format_model_user_input(parsed, captions)
+
         queue.put_nowait(
             _QueuedMessage(
                 msg=msg,
                 session_id=session_id,
-                clean_text=clean_text,
+                clean_text=model_text,
                 enqueued_at=time.perf_counter(),
                 group_recent=group_recent,
                 random_trigger=random_trigger,
+                reply_to_speaker_fallback=parsed.quote_author_name or "",
+                reply_to_excerpt=parsed.quote_excerpt or "",
             )
         )
         self._update_queue_telemetry(session_id, msg, char_id)
@@ -511,7 +588,7 @@ class QQBotBridge:
         buf = self._group_history.setdefault(gid, deque(maxlen=20))
         actor = speaker_id or msg.actor_openid
         effective_is_bot = is_bot or (actor in self._known_bot_openids)
-        name = speaker_name or self.aliases.get_member_alias(actor) or f"群友{actor[:6]}"
+        name = speaker_name or self._member_display_name(actor, msg.sender_name)
         buf.append(
             GroupMessageItem(
                 speaker_id=actor,
@@ -671,11 +748,12 @@ class QQBotBridge:
                     mode="group",
                     group_name=self.aliases.get_group_alias(msg.group_openid),
                     speaker_id=msg.actor_openid,
-                    speaker_name=(
-                        self.aliases.get_member_alias(msg.actor_openid)
-                        or f"群友{msg.actor_openid[:6]}"
+                    speaker_name=self._member_display_name(msg.actor_openid, msg.sender_name),
+                    reply_to_speaker=(
+                        self._resolve_reply_to_speaker(msg, card.name)
+                        or item.reply_to_speaker_fallback
                     ),
-                    reply_to_speaker=self._resolve_reply_to_speaker(msg, card.name),
+                    reply_to_excerpt=item.reply_to_excerpt,
                     mentioned_names=self._resolve_mentioned_names(msg, card.name),
                     mentioned_bot=not item.random_trigger,
                     force_reply=item.random_trigger,
@@ -989,6 +1067,12 @@ class QQBotBridge:
             )
         self._queues.clear()
         self._workers.clear()
+        if self._owns_vision_captioner and self._vision_captioner is not None:
+            try:
+                await self._vision_captioner.aclose()
+            except Exception:
+                pass
+            self._vision_captioner = None
 
     def _resolve_session_identity(
         self, session_id: str, live_map: dict[str, dict[str, Any]]
