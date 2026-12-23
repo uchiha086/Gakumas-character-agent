@@ -83,10 +83,13 @@ class DialogueRunner:
         disconnected: asyncio.Event | None = None,
         long_form: bool = False,
         is_group: bool = False,
+        temperature_override: float | None = None,
     ) -> AsyncIterator[LlmChunk]:
         sampling = self.build_sampling_params(
             pipeline=pipeline, card=card, long_form=long_form, is_group=is_group
         )
+        if temperature_override is not None:
+            sampling["temperature"] = float(temperature_override)
         model = pipeline.models.dialogue_generator
         timeout = pipeline.llm_provider.request_timeout_seconds
         stream = self._llm.stream_chat(

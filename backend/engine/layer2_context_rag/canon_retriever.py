@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+from typing import Any
 
 from backend.engine.shared.config import CanonStoryRagConfig
 from backend.engine.shared.models import (
@@ -246,6 +247,7 @@ class CanonStoryRetriever:
         query: str,
         precomputed_query_vector: list[float] | None = None,
         focus_person_names: list[str] | None = None,
+        pool_diag: list[dict[str, Any]] | None = None,
     ) -> tuple[list[CanonEpisode], list[CanonHitTrace], list[tuple[CanonEpisode, float]]]:
         """Return (locally admitted top-K, traces, vector pool with raw cosines for optional GS)."""
         if not self._config.enabled or not query.strip():
@@ -340,6 +342,45 @@ class CanonStoryRetriever:
             for ep, raw_cos in eligible
             if raw_cos >= self._config.guided_selection_pool_min_cosine
         ][: self._config.guided_selection_pool_size]
+        if pool_diag is not None:
+            picked_rank = {ep.id: idx + 1 for idx, ep in enumerate(picked)}
+            score_by_id = {item[2].id: item[3].score for item in ranked}
+            intent_hit = bool(
+                re.search(self._config.canon_query_intent, query)
+                or re.search(self._config.character_question_intent, query)
+            )
+            floor_hint = (
+                f"基础 {self._config.min_semantic_similarity:.2f}"
+                + (f" / 意图 {self._config.intent_semantic_floor:.2f}" if intent_hit else "")
+            )
+            top_by_cos = sorted(vec_candidates, key=lambda x: x[1], reverse=True)[:8]
+            for ep, raw_cos in top_by_cos:
+                gate_ok = passes_canon_gates(self._config, ep, state)
+                sc = (
+                    _admission_and_score(
+                        self._config, ep, raw_cos, lex_rank_map.get(ep.id), query
+                    )
+                    if gate_ok
+                    else None
+                )
+                if not ep.enabled:
+                    reason = "enabled=false"
+                elif not gate_ok:
+                    reason = "relationship_stage/flag 门槛未满足"
+                elif sc is None:
+                    reason = f"向量/词法准入未达标（需过 {floor_hint} 或词面救援）"
+                else:
+                    reason = "本地准入通过" + ("" if ep.id in picked_rank else "（超出 top_k 截断）")
+                pool_diag.append({
+                    "episode_id": ep.id,
+                    "title": ep.title,
+                    "raw_cosine": round(float(raw_cos), 4),
+                    "score": score_by_id.get(ep.id, round(float(sc), 4) if sc is not None else None),
+                    "lexical_rank": lex_rank_map.get(ep.id),
+                    "admitted_local": sc is not None,
+                    "in_top_k": ep.id in picked_rank,
+                    "reason": reason,
+                })
         return picked, traces, gs_pool
 
 
@@ -397,3 +438,11 @@ def parse_guided_selection(
     hint_raw = obj.get("attribute_hint", "")
     hint = re.sub(r"[\r\n\[\]<>]+", "", str(hint_raw)).strip()[:60] if hint_raw else ""
     return picked, hint
+
+
+def is_producer_episode(ep: CanonEpisode, producer_terms: list[str]) -> bool:
+    """Return True when a canon episode involves the producer (or {user}) as participant."""
+    parts = " ".join([ep.summary, *ep.participants, *ep.entities])
+    if "{user}" in parts:
+        return True
+    return any(term.strip() and term.strip() in parts for term in producer_terms)

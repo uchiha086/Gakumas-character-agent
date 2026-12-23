@@ -45,6 +45,7 @@ from backend.engine.shared.models import (
     GroupMessageItem,
     Lorebook,
     LorebookEntry,
+    MemoryScope,
     Milestone,
     RelationshipEntry,
     RelationshipsPack,
@@ -70,6 +71,7 @@ _ALLOWED_PATCH_FIELDS = frozenset(
         "relationship_stage",
         "scene",
         "next_turn_anchor",
+        "next_turn_anchor_for_turn",
         "custom_flags",
     }
 )
@@ -154,6 +156,15 @@ class QQBotBridge:
         self._vision_captioner = vision_captioner
         self._owns_vision_captioner = False
         self._known_entity_terms_cache: set[str] | None = None
+        self._ops: Any = None
+
+    @property
+    def ops(self) -> Any:
+        if self._ops is None:
+            from backend.adapters.qq_bot.console_ops import ConsoleOps
+
+            self._ops = ConsoleOps(self)
+        return self._ops
 
     def _known_world_entity_terms(self) -> set[str]:
         if self._known_entity_terms_cache is not None:
@@ -332,6 +343,7 @@ class QQBotBridge:
             return SpeakerPolicy(
                 is_owner=True,
                 role_label=f"唯一{title}（Owner）",
+                role_title=title,
                 role_directive=(
                     f"当前发言人是你唯一认定的专属{title}，可按角色设定自然称呼并正常发展羁绊与关系。"
                 ),
@@ -341,6 +353,7 @@ class QQBotBridge:
         return SpeakerPolicy(
             is_owner=False,
             role_label=f"普通群友/粉丝{name_hint}（非{title}，关系最高到挚友close）",
+            role_title=title,
             role_directive=(
                 f"当前发言人是普通群友/粉丝，不是你的专属{title}（Owner）。"
                 f"【身份边界】严禁把对方当作你的{title}或称呼对方为「{title}」「P」；"
@@ -740,6 +753,8 @@ class QQBotBridge:
             try:
                 if item is None:
                     return
+                if self.ops.consume_cancelled(item.msg.msg_id):
+                    continue
                 await self._process_item(item)
             except Exception as exc:
                 # Last-resort guard: one failed turn must never kill the session worker
@@ -784,6 +799,7 @@ class QQBotBridge:
             return
 
         self._in_flight.add(session_id)
+        abort_event = self.ops.begin_flight(session_id, msg.msg_id)
         self._update_queue_telemetry(session_id, msg, char_id)
         try:
             await self._ensure_session_exists(session_id, char_id)
@@ -818,11 +834,15 @@ class QQBotBridge:
                     force_reply=item.random_trigger,
                     recent_messages=item.group_recent,
                 )
+            policy = self.ops.effective_speaker_policy(session_id, policy)
+            turn_overrides = self.ops.turn_overrides_for_session(session_id)
             async for evt in self.orchestrator.run_turn_stream(
                 session_id=session_id,
                 user_input=item.clean_text,
                 speaker_policy=policy,
                 group_context=group_context,
+                disconnected=abort_event,
+                overrides=turn_overrides,
             ):
                 if evt.event == "token":
                     token_parts.append(str(evt.data.get("delta", "")))
@@ -1014,6 +1034,10 @@ class QQBotBridge:
                         if trace_obj
                         else []
                     ),
+                    trace_id=trace_obj.trace_id if trace_obj else "",
+                    trace_turn_index=trace_obj.turn_index if trace_obj else 0,
+                    is_owner=bool(policy and policy.is_owner),
+                    speaker_role_label=(policy.role_label if policy else ""),
                     error="passive_reply_ttl_expired_mid_send" if mid_send_expired else "",
                 ),
                 turn_count=turn_count,
@@ -1038,6 +1062,7 @@ class QQBotBridge:
                 await self._safe_send(msg, self.config.busy_reply_text, 1)
         finally:
             self._in_flight.discard(session_id)
+            self.ops.end_flight(session_id, msg.msg_id)
             self._update_queue_telemetry(session_id, msg, char_id)
 
     async def _send_bubbles_individually(
@@ -1517,6 +1542,7 @@ class QQBotBridge:
         key: str,
         value: str,
         confidence: float = 1.0,
+        pinned: bool = False,
     ) -> UserProfileSlot:
         mem = self._require_mem()
         await self.orchestrator.async_queue.drain_session(session_id)
@@ -1535,6 +1561,7 @@ class QQBotBridge:
                 confidence=min(1.0, max(0.0, float(confidence))),
                 source_turn=state.turn_count,
                 updated_at=utc_now(),
+                pinned=bool(pinned),
             )
         )
         return cast(UserProfileSlot, res)
@@ -1602,6 +1629,9 @@ class QQBotBridge:
         event_date: str | None = None,
         importance: float = 0.7,
         entities: list[str] | None = None,
+        ttl_days: int | None = None,
+        speaker_id: str = "default",
+        scope: str = "session",
     ) -> EpisodicMemory:
         mem = self._require_mem()
         await self.orchestrator.async_queue.drain_session(session_id)
@@ -1623,11 +1653,12 @@ class QQBotBridge:
         src: EpisodicSource = "mutual_promise" if cat == "promise" else "user_fact"
         vec = await self._embed_single(clean_content)
         now = utc_now()
+        scope_raw = scope if scope in {"session", "character_global"} else "session"
         entry = EpisodicMemory(
             id=f"mem_{uuid.uuid4().hex[:10]}",
             character_id=state.character_id,
             session_id=session_id,
-            scope="session",
+            scope=cast(MemoryScope, scope_raw),
             content=clean_content,
             category=cat,
             source=src,
@@ -1636,6 +1667,8 @@ class QQBotBridge:
             entities=[e.strip() for e in (entities or []) if e.strip()],
             created_at=now,
             last_accessed_at=now,
+            ttl_days=(int(ttl_days) if ttl_days and int(ttl_days) > 0 else None),
+            speaker_id=(speaker_id.strip() or "default"),
         )
         res = await mem.add_episodic_memory(entry, vec)
         return cast(EpisodicMemory, res)

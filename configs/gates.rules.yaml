@@ -121,6 +121,8 @@ fast_path_escalation_triggers:
     - "(?:他|她|它|那个|那里|那边)(?:呢|怎么样了|后来|叫什么|还在吗)"
   memory_recall_patterns:
     - "还记得"
+    - "你忘了"
+    - "忘了.{0,8}吗"
     - "上次"
     - "之前"
     - "昨天"

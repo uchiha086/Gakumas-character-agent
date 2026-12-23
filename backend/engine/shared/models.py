@@ -452,6 +452,7 @@ class SpeakerPolicy(BaseModel):
 
     is_owner: bool = True
     role_label: str = ""
+    role_title: str = "制作人"
     role_directive: str = ""
     lock_relationship: bool = False
     max_affection: float | None = None
@@ -614,6 +615,27 @@ class RagRetrievalMetrics(BaseModel):
     voice_policy_id: str = ""
     style_rewritten: bool = False
     style_rewrite_error: str = ""
+    canon_top_candidates: list[dict[str, Any]] = Field(default_factory=list)
+    retrieval_status: dict[str, Any] = Field(default_factory=dict)
+
+
+class TurnDebugOverrides(BaseModel):
+    """Optional per-turn debug overrides. Defaults preserve normal production behavior."""
+
+    read_episodic: bool = True
+    read_profile: bool = True
+    read_milestones: bool = True
+    read_lorebook: bool = True
+    read_canon: bool = True
+    read_world: bool = True
+    force_canon_ids: list[str] = Field(default_factory=list)
+    exclude_canon_ids: list[str] = Field(default_factory=list)
+    force_lore_ids: list[str] = Field(default_factory=list)
+    exclude_memory_ids: list[str] = Field(default_factory=list)
+    exclude_lore_ids: list[str] = Field(default_factory=list)
+    dry_run_only: bool = False
+    max_total_tokens_override: int | None = None
+    temperature_override: float | None = None
 
 
 class ProfileSlotUpdateProposal(BaseModel):
@@ -770,6 +792,8 @@ class ResearchBrief(BaseModel):
 
 class TurnTrace(BaseModel):
     group_context: GroupContext | None = None
+    speaker_policy: SpeakerPolicy | None = None
+    dry_run: bool = False
     audience_key: str = ""
     audience_cue: str = ""
     director_cue: str = ""

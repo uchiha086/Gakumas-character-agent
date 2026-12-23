@@ -40,19 +40,27 @@
     },
     "trimmed_items": {
       "type": "array",
-      "items": { "type": "string" }
+      "items": {
+        "type": "string"
+      }
     },
     "injected_context_counts": {
       "type": "object",
-      "additionalProperties": { "type": "integer" }
+      "additionalProperties": {
+        "type": "integer"
+      }
     },
     "injected_canon_ids": {
       "type": "array",
-      "items": { "type": "string" }
+      "items": {
+        "type": "string"
+      }
     },
     "injected_world_fact_ids": {
       "type": "array",
-      "items": { "type": "string" }
+      "items": {
+        "type": "string"
+      }
     },
     "search_query_sent": {
       "type": "string"
@@ -372,6 +380,17 @@
               }
             }
           }
+        },
+        "canon_top_candidates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "retrieval_status": {
+          "type": "object",
+          "additionalProperties": true
         }
       }
     },
@@ -470,7 +489,10 @@
       }
     },
     "state_gate": {
-      "type": ["object", "null"],
+      "type": [
+        "object",
+        "null"
+      ],
       "properties": {
         "proposed_affection_delta": {
           "type": "number"
@@ -590,6 +612,22 @@
           "type": "integer"
         }
       }
+    },
+    "speaker_policy": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": true
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Speaker identity/lock policy snapshot at generation time"
+    },
+    "dry_run": {
+      "type": "boolean",
+      "default": false
     }
   }
 }

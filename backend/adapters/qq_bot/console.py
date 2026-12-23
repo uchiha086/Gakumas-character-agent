@@ -21,6 +21,14 @@ from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from backend.adapters.qq_bot.bridge import QQBotBridge
+from backend.adapters.qq_bot.console_debug_ui import (
+    DEBUG_CSS,
+    DEBUG_JS,
+    DEBUG_MODAL_HTML,
+    DEBUG_NAV_BUTTONS,
+    DEBUG_TABS_HTML,
+)
+from backend.adapters.qq_bot.console_routes import register_debug_routes
 from backend.adapters.qq_bot.session_router import QQIncomingMessage
 from backend.adapters.qq_bot.telemetry import QQTelemetryHub
 from backend.engine.shared.errors import SessionNotFoundError
@@ -31,6 +39,7 @@ class SimulateRequest(BaseModel):
     content: str = Field(min_length=1)
     group_openid: str = "grp_demo_001"
     actor_openid: str = "usr_demo_001"
+    sender_name: str = ""
     burst: int = Field(default=1, ge=1, le=6)
 
 
@@ -189,6 +198,7 @@ _CONSOLE_HTML = r"""<!doctype html>
     <button class="tab-btn active" id="tab-btn-live" onclick="switchTab('live')">实时调用与损耗</button>
     <button class="tab-btn" id="tab-btn-groups" onclick="switchTab('groups')">群聊与成员状态</button>
     <button class="tab-btn" id="tab-btn-kb" onclick="switchTab('kb')">知识库与记忆</button>
+    __DEBUG_NAV__
   </div>
   <div class="row">
     <span id="ownerLockBadge" class="badge gold">制作人锁: -</span>
@@ -352,10 +362,12 @@ function shortId(id) {
 
 function switchTab(t) {
   activeTab = t;
-  ['live','groups','kb'].forEach(k => {
+  ['live','groups','kb','lab','ops'].forEach(k => {
     document.getElementById('tab-' + k).classList.toggle('hidden', k !== t);
     document.getElementById('tab-btn-' + k).classList.toggle('active', k === t);
   });
+  if (t === 'lab') initLabTab();
+  if (t === 'ops') initOpsTab();
   if (t === 'groups' || t === 'kb') {
     loadGroups().then(() => {
       if (selectedSid) loadMemberDetail(selectedSid);
@@ -423,6 +435,8 @@ function renderFeed() {
       r.post_flush_replaced ? `<span class="badge warn">Stage3替换</span>` : '',
       r.qq_safety_blocked ? `<span class="badge danger">QQ风控:${esc(r.qq_safety_rule)}</span>` : '',
       r.reply_segments_count > 1 ? `<span class="badge info">分段x${r.reply_segments_count}</span>` : '',
+      r.is_owner ? '<span class="badge gold">制作人</span>' : '',
+      r.speaker_role_label && !r.is_owner ? `<span class="badge">${esc(r.speaker_role_label)}</span>` : '',
     ].join(' ');
     return `<div class="item ${cls}">
       <div class="meta">
@@ -431,8 +445,9 @@ function renderFeed() {
       </div>
       <div class="txt"><b>入：</b>${esc(r.user_input)}</div>
       <div class="txt"><b>出：</b>${esc(r.reply_preview || r.error || '')}</div>
-      ${(r.injected_context_counts && Object.keys(r.injected_context_counts).length) ? `<div class="txt" style="color:#34d399;font-size:12px;"><b>实际注入：</b>世界书${r.injected_context_counts.lorebook||0} · 剧情${r.injected_context_counts.canon||0} · 世界事实${r.injected_context_counts.world_facts||0} · 关系${r.injected_context_counts.world_relations||0} · 记忆${r.injected_context_counts.episodic||0}${r.search_reason ? ' · 判定='+esc(r.search_reason) : ''}</div>` : ''}
+      ${(r.injected_context_counts && Object.keys(r.injected_context_counts).length) ? `<div class="txt" style="color:#34d399;font-size:12px;"><b>实际注入：</b>世界书${r.injected_context_counts.lorebook||0} · 剧情${r.injected_context_counts.canon||0} · 世界事实${r.injected_context_counts.world_facts||0} · 关系${r.injected_context_counts.world_relations||0} · 记忆${r.injected_context_counts.episodic||0}${r.search_reason ? ' · 联网判定='+esc(r.search_reason) : ''}</div>` : ''}
       ${(r.trimmed_items && r.trimmed_items.length) ? `<div class="txt" style="color:#f59e0b;font-size:12px;"><b>预算裁剪删掉：</b>${esc(r.trimmed_items.join(', '))}</div>` : ''}
+      <div class="row" style="margin-top:4px;"><button class="sm" onclick="openTraceModal('${esc(r.session_id)}','${esc(r.trace_id||'')}')">TurnTrace / 组装与缓存对比</button></div>
       <details>
         <summary>详情（session / token / lorebook / msg_id）</summary>
         <pre>${esc(JSON.stringify({
@@ -663,8 +678,9 @@ function renderKB() {
   const slotsHtml = d.memories.profile_slots.length
     ? d.memories.profile_slots.map((s,i) => `<div class="item ok">
         <div class="meta">
-          <span><b>${esc(s.key)}</b>：${esc(s.value)} <span class="badge">conf ${s.confidence}</span></span>
+          <span>${s.pinned ? '<span class="badge gold">置顶</span> ' : ''}<b>${esc(s.key)}</b>：${esc(s.value)} <span class="badge">conf ${s.confidence}</span></span>
           <div class="row">
+            <button class="sm" onclick="opsMemoryPin('profile','${esc(s.key)}', ${s.pinned ? 'false' : 'true'})">${s.pinned ? '取消置顶' : '置顶'}</button>
             <button class="sm" onclick="prefillProfile(${i})">编辑</button>
             <button class="danger sm" onclick="delProfile('${esc(s.key)}')">删</button>
           </div>
@@ -674,16 +690,17 @@ function renderKB() {
 
   const msHtml = d.memories.milestones.length
     ? d.memories.milestones.map(m => `<div class="item ok">
-        <div class="meta"><b>${esc(m.title)}</b><button class="danger sm" onclick="delMilestone('${esc(m.id)}')">删</button></div>
+        <div class="meta"><b>${m.pinned ? '📌 ' : ''}${esc(m.title)}</b><div class="row"><button class="sm" onclick="opsMemoryPin('milestone','${esc(m.id)}', ${m.pinned ? 'false' : 'true'})">${m.pinned ? '取消置顶' : '置顶'}</button><button class="danger sm" onclick="delMilestone('${esc(m.id)}')">删</button></div></div>
         <div class="txt">${esc(m.summary)}</div>
       </div>`).join('')
     : '<div style="color:var(--muted);font-size:12px;">暂无羁绊里程碑</div>';
 
   const epHtml = d.memories.episodic_memories.length
-    ? d.memories.episodic_memories.map((e,i) => `<div class="item">
+    ? d.memories.episodic_memories.map((e,i) => `<div class="item ${e.status==='active' ? '' : 'locked'}">
         <div class="meta">
-          <div class="row"><span class="badge">${esc(e.category)}</span><span>${esc(e.event_date||'-')} · imp ${e.importance} · ${esc(e.status)}</span></div>
+          <div class="row"><span class="badge">${esc(e.category)}</span><span>${esc(e.event_date||'-')} · imp ${e.importance} · ${esc(e.status)}${e.speaker_id && e.speaker_id!=='default' ? ' · 归属 '+esc(shortId(e.speaker_id)) : ''}</span></div>
           <div class="row">
+            <button class="sm" onclick="opsMemoryEnable('${esc(e.id)}', ${e.status==='active' ? 'false' : 'true'})">${e.status==='active' ? '停用召回' : '恢复召回'}</button>
             <button class="sm" onclick="prefillEpisodic(${i})">编辑</button>
             <button class="danger sm" onclick="delEpisodic('${esc(e.id)}')">删</button>
           </div>
@@ -1285,11 +1302,21 @@ def create_qq_console_app(
     telemetry: QQTelemetryHub,
     mode_label: str = "mock",
 ) -> FastAPI:
-    app = FastAPI(title="anime-character-agent QQ Bot Console", version="2.2.0")
+    app = FastAPI(title="anime-character-agent QQ Bot Console", version="2.3.0")
+    ops = bridge.ops
+    register_debug_routes(app, bridge, ops)
+    app.router.on_shutdown.append(ops.close_sandbox)
 
     @app.get("/", response_class=HTMLResponse)
     async def index() -> str:
-        return _CONSOLE_HTML.replace("__MODE__", mode_label)
+        html = (
+            _CONSOLE_HTML.replace("__MODE__", mode_label)
+            .replace("__DEBUG_NAV__", DEBUG_NAV_BUTTONS)
+            .replace("</style>", DEBUG_CSS + "\n</style>")
+            .replace("</main>", DEBUG_TABS_HTML + "\n" + DEBUG_MODAL_HTML + "\n</main>")
+            .replace("</script>", DEBUG_JS + "\n</script>")
+        )
+        return html
 
     @app.get("/api/qq/snapshot")
     async def snapshot() -> dict[str, Any]:
@@ -1498,6 +1525,7 @@ def create_qq_console_app(
                 user_openid=req.actor_openid if req.channel_type == "c2c" else "",
                 group_openid=req.group_openid if req.channel_type == "group" else "",
                 member_openid=req.actor_openid if req.channel_type == "group" else "",
+                sender_name=req.sender_name,
                 simulated=True,
             )
             await bridge.handle_incoming(incoming)

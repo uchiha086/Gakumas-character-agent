@@ -104,6 +104,7 @@ async def run_dialogue_stage(
     long_form: bool = False,
     filler_retry_active: bool = False,
     grounding_names: list[str] | None = None,
+    temperature_override: float | None = None,
 ) -> AsyncIterator[StreamEvent]:
     # Layer 3 + Layer 4 streaming gate with retry / moderation / fallback / disconnect handling
     vg_cfg = cfg.pipeline.context_budget.voice_guidance
@@ -178,6 +179,7 @@ async def run_dialogue_stage(
                     pipeline=cfg.pipeline, card=card, messages=assembled.messages,
                     disconnected=disconnected, long_form=long_form,
                     is_group=(group_context is not None and group_context.mode == "group"),
+                    temperature_override=temperature_override,
                 ):
                     if is_disconnected is not None and await is_disconnected():
                         aborted = True

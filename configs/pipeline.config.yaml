@@ -257,6 +257,9 @@ context_budget:
     summary_overlap_score_weight: 0.22    # 摘要内容词重合度在综合排序分中的权重
     lore_story_link_enabled: true         # lorebook 命中梗时确定性联动其出处原作剧情集数（仍受 stage/flag/enabled 门约束）
     lore_story_link_max: 2                # 每轮最多前置锚定的 lore 联动剧情集数，避免挤爆原作剧情块
+    producer_episode_terms: ["制作人", "プロデューサー"]  # 判定 canon 条目是否属于角色与制作人共同经历
+    shared_experience_intent: '你忘了|忘了.{0,8}(?:吗|呢)|约会|和我.{0,10}一起|咱们'  # Owner 共同经历追问意图
+    producer_query_template: "{producer}和你的共同回忆 {query}"  # Owner 共同经历问题的 canon 检索扩写模板（不改用户原话）
     macro_query_bonus: 0.05
     rrf_k: 60
     respect_stage_gates: true

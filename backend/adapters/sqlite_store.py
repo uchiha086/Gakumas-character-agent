@@ -1918,3 +1918,112 @@ class SQLiteSessionStore:
         if deleted:
             self._invalidate_vec_cache(None, session_id)
         return deleted
+
+    async def get_trace_by_id(self, trace_id: str) -> TurnTrace | None:
+        if not trace_id:
+            return None
+        conn = self._require_read_conn()
+        async with conn.execute(
+            "SELECT trace_json FROM turn_traces WHERE trace_id = ? LIMIT 1", (trace_id,)
+        ) as cur:
+            row = await cur.fetchone()
+        return TurnTrace.model_validate_json(row["trace_json"]) if row is not None else None
+
+    async def set_milestone_pinned(
+        self, session_id: str, milestone_id: str, pinned: bool
+    ) -> bool:
+        conn = self._require_conn()
+        async with self._lock_for(session_id):
+            cur = await conn.execute(
+                "UPDATE milestones SET pinned = ? WHERE session_id = ? AND id = ?",
+                (1 if pinned else 0, session_id, milestone_id),
+            )
+            await self._maybe_commit(session_id)
+            return cur.rowcount > 0
+
+    async def selective_clear_session(
+        self, session_id: str, scopes: set[str]
+    ) -> None:
+        """Selectively clear session data scopes under one session lock (no DDL)."""
+        allowed = {"history", "episodic", "milestones", "profile", "flags"}
+        bad = scopes - allowed
+        if bad:
+            raise ValueError(f"不支持的清理范围: {', '.join(sorted(bad))}")
+        if not scopes:
+            return
+        conn = self._require_conn()
+        async with self._lock_for(session_id):
+            if "episodic" in scopes:
+                await conn.execute(
+                    "DELETE FROM episodic_memories WHERE session_id = ?", (session_id,)
+                )
+                await conn.execute(
+                    "DELETE FROM episodic_fts WHERE session_id = ?", (session_id,)
+                )
+            if "milestones" in scopes:
+                await conn.execute(
+                    "DELETE FROM milestones WHERE session_id = ?", (session_id,)
+                )
+            if "profile" in scopes:
+                await conn.execute(
+                    "DELETE FROM user_profile_slots WHERE session_id = ? AND scope = 'session'",
+                    (session_id,),
+                )
+            if "history" in scopes:
+                await conn.execute(
+                    "DELETE FROM messages WHERE session_id = ?", (session_id,)
+                )
+                await conn.execute(
+                    "DELETE FROM turn_traces WHERE session_id = ?", (session_id,)
+                )
+                await conn.execute(
+                    "DELETE FROM state_checkpoints WHERE session_id = ?", (session_id,)
+                )
+                await conn.execute(
+                    "DELETE FROM memory_undo WHERE session_id = ?", (session_id,)
+                )
+            state_fields: dict[str, Any] = {}
+            if "history" in scopes:
+                state_fields.update({
+                    "turn_count": 0,
+                    "active_window_start_turn": 0,
+                    "rolling_summary": "",
+                    "next_turn_anchor": "",
+                    "next_turn_anchor_for_turn": None,
+                    "state_source_turn": 0,
+                })
+            if "flags" in scopes:
+                state_fields["custom_flags"] = {}
+            if state_fields:
+                await self._write_state(session_id, state_fields)
+            await self._maybe_commit(session_id)
+        if "history" in scopes or "episodic" in scopes:
+            self._invalidate_vec_cache(None, session_id)
+
+    async def create_online_backup(self, label: str = "manual") -> Path:
+        db_path = self.db_file_path
+        if db_path is None:
+            raise ValueError("内存数据库不支持整库文件备份，请使用会话导出")
+        import re as _re
+
+        safe_label = _re.sub(r"[^A-Za-z0-9_-]+", "_", label.strip() or "manual")[:32] or "manual"
+        backup_dir = db_path.parent / "backups"
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        ts = utc_now().strftime("%Y%m%d_%H%M%S")
+        target = backup_dir / f"{db_path.stem}_{safe_label}_{ts}.db"
+        seq = 1
+        while target.exists():
+            target = backup_dir / f"{db_path.stem}_{safe_label}_{ts}_{seq}.db"
+            seq += 1
+
+        def _run() -> None:
+            src = sqlite3.connect(str(db_path))
+            dst = sqlite3.connect(str(target))
+            try:
+                src.backup(dst)
+            finally:
+                dst.close()
+                src.close()
+
+        await asyncio.to_thread(_run)
+        return target

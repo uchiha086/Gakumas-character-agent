@@ -24,6 +24,7 @@ from backend.engine.layer1_perception.time_delta import TimeDeltaHook
 from backend.engine.layer2_context_rag.canon_retriever import (
     CanonStoryRetriever,
     build_guided_selection_messages,
+    is_producer_episode,
     parse_guided_selection,
     resolve_lore_linked_episodes,
     should_retrieve_canon,
@@ -81,6 +82,7 @@ from backend.engine.shared.models import (
     StreamEvent,
     StyleExemplar,
     StyleHitTrace,
+    TurnDebugOverrides,
     TurnTrace,
     UserProfileSlot,
     VoiceAnchor,
@@ -409,6 +411,7 @@ class TurnOrchestrator:
         group_context: GroupContext | None = None,
         speaker_policy: SpeakerPolicy | None = None,
         pre_reserved: bool = False,
+        overrides: TurnDebugOverrides | None = None,
     ) -> AsyncIterator[StreamEvent]:
         if pre_reserved:
             try:
@@ -420,6 +423,7 @@ class TurnOrchestrator:
                     disconnected=disconnected,
                     group_context=group_context,
                     speaker_policy=speaker_policy,
+                    overrides=overrides,
                 ):
                     yield evt
             finally:
@@ -434,6 +438,7 @@ class TurnOrchestrator:
                 disconnected=disconnected,
                 group_context=group_context,
                 speaker_policy=speaker_policy,
+                overrides=overrides,
             ):
                 yield evt
 
@@ -519,12 +524,13 @@ class TurnOrchestrator:
         disconnected: asyncio.Event | None,
         group_context: GroupContext | None = None,
         speaker_policy: SpeakerPolicy | None = None,
+        overrides: TurnDebugOverrides | None = None,
     ) -> AsyncIterator[StreamEvent]:
         bubbles = BubbleStream(self._assets.get_config().pipeline.output_bubbles)
         async for event in self._generate(
             session_id=session_id, user_input=user_input, is_disconnected=is_disconnected,
             now=now, disconnected=disconnected, group_context=group_context, bubbles=bubbles,
-            speaker_policy=speaker_policy,
+            speaker_policy=speaker_policy, overrides=overrides,
         ):
             if event.event == "token":
                 for part in bubbles.feed(str(event.data["delta"])):
@@ -538,7 +544,9 @@ class TurnOrchestrator:
         is_disconnected: Callable[[], Awaitable[bool]] | None, now: datetime | None,
         disconnected: asyncio.Event | None, group_context: GroupContext | None, bubbles: BubbleStream,
         speaker_policy: SpeakerPolicy | None = None,
+        overrides: TurnDebugOverrides | None = None,
     ) -> AsyncIterator[StreamEvent]:
+        ov = overrides or TurnDebugOverrides()
         t_start = time.perf_counter()
         current_time = self._time_delta.local_time(now or utc_now())
         cfg = self._assets.get_config()
@@ -655,7 +663,11 @@ class TurnOrchestrator:
             prior_speaker_turns = sum(
                 1 for m in history if m.role == "user" and m.speaker_id == owner
             )
-            if prior_speaker_turns == 0:
+            if speaker_policy is not None and speaker_policy.is_owner:
+                speaker_familiarity_note = (
+                    f"对方就是你的专属{speaker_policy.role_title or '制作人'}，你们平时一起工作、很熟悉"
+                )
+            elif prior_speaker_turns == 0:
                 speaker_familiarity_note = "这是你第一次在这群里跟她搭话"
             elif prior_speaker_turns <= 5:
                 speaker_familiarity_note = "你们刚认识不久，还不太熟"
@@ -719,14 +731,34 @@ class TurnOrchestrator:
                 self._relationships.retrieve_with_hints(pack=relationships_pack, state=working_state, query=query))
         profile_slots: list[UserProfileSlot] = []
         milestones: list[Milestone] = []
-        if self._mem is not None:
-            profile_slots = await self._mem.list_profile_slots(card.id, session_id, speaker_id=owner)
-            milestones = [m for m in await self._mem.list_milestones(card.id, session_id, speaker_id=owner)
-                          if m.pinned][:cfg.pipeline.context_budget.milestones.max_pinned]
+        if self._mem is not None and (ov.read_profile or ov.read_milestones):
+            if ov.read_profile:
+                profile_slots = await self._mem.list_profile_slots(card.id, session_id, speaker_id=owner)
+            if ov.read_milestones:
+                milestones = [m for m in await self._mem.list_milestones(card.id, session_id, speaker_id=owner)
+                              if m.pinned][:cfg.pipeline.context_budget.milestones.max_pinned]
 
         episodic_hits: list[MemorySnippet] = []
         canon_cfg = cfg.pipeline.context_budget.canon_story_rag
-        want_canon = should_retrieve_canon(
+        is_owner_speaker = bool(speaker_policy is not None and speaker_policy.is_owner)
+        producer_role_title = (
+            (speaker_policy.role_title.strip() or "制作人")
+            if speaker_policy is not None
+            else "制作人"
+        )
+        owner_shared_exp_q = bool(
+            is_owner_speaker
+            and not pre_res.deflect_in_character
+            and re.search(canon_cfg.shared_experience_intent, pre_res.sanitized_input)
+        )
+        canon_query = (
+            canon_cfg.producer_query_template.replace(
+                "{producer}", producer_role_title
+            ).replace("{query}", query)
+            if owner_shared_exp_q
+            else query
+        )
+        want_canon = ov.read_canon and should_retrieve_canon(
             config=canon_cfg,
             has_retriever=self._canon_retriever is not None,
             deflect_in_character=pre_res.deflect_in_character,
@@ -749,7 +781,9 @@ class TurnOrchestrator:
         )
         lore_cfg = cfg.pipeline.context_budget.lorebook
         vec_lore_entries = [e for e in lorebook.entries if e.enabled and e.vectorized]
-        want_lore_vec = bool(route.need_lorebook and self._embed is not None and vec_lore_entries)
+        want_lore_vec = bool(
+            route.need_lorebook and ov.read_lorebook and self._embed is not None and vec_lore_entries
+        )
         embed_ms = 0
         if (
             query_vector is None
@@ -782,7 +816,7 @@ class TurnOrchestrator:
             if lore_depth > 0
             else None
         )
-        if route.need_lorebook:
+        if route.need_lorebook and ov.read_lorebook:
             lore_hits = (
                 quick_lore
                 if same_query and quick_lore is not None and not lore_vec_scores and not lore_ctx_texts
@@ -795,6 +829,18 @@ class TurnOrchestrator:
                     self_terms=[card.name],
                 )
             )
+        if ov.exclude_lore_ids and lore_hits:
+            blocked_lore = set(ov.exclude_lore_ids)
+            lore_hits = [e for e in lore_hits if e.id not in blocked_lore]
+        if ov.force_lore_ids:
+            have_lore = {e.id for e in lore_hits}
+            by_lore_id = {e.id: e for e in lorebook.entries if e.enabled}
+            forced_lore = [
+                by_lore_id[lid] for lid in ov.force_lore_ids
+                if lid in by_lore_id and lid not in have_lore
+            ]
+            if forced_lore:
+                lore_hits = forced_lore + lore_hits
         lore_titles = [e.title for e in lore_hits]
         rag_metrics = RagRetrievalMetrics(
             lorebook_hits=lore_titles,
@@ -802,12 +848,13 @@ class TurnOrchestrator:
             embedding_top1_cosine=round(top1_cosine or 0.0, 4),
         )
         canon_trait_hint = ""
+        canon_pool_diag: list[dict[str, Any]] = []
 
         # World canon is pure in-memory deterministic retrieval; compute before canon task so
         # mentioned non-self persons can guide canon story relevance ranking.
         wc_cfg = cfg.pipeline.context_budget.world_canon_rag
         world_vec_scores: dict[str, float] = {}
-        if pre_res.deflect_in_character or route.intent == "meta_attack" or phatic:
+        if pre_res.deflect_in_character or route.intent == "meta_attack" or phatic or not ov.read_world:
             world_selection = WorldCanonSelection()
         else:
             world_pack = self._assets.get_world_canon()
@@ -840,7 +887,7 @@ class TurnOrchestrator:
 
         # Run independent Layer 2 retrievers concurrently once query_vector is ready
         async def _run_episodic() -> tuple[list[MemorySnippet], RagRetrievalMetrics | None]:
-            if self._hybrid_rag is not None and route.need_episodic_rag:
+            if self._hybrid_rag is not None and route.need_episodic_rag and ov.read_episodic:
                 return await self._hybrid_rag.retrieve_with_metrics(
                     character_id=card.id,
                     session_id=session_id,
@@ -861,9 +908,10 @@ class TurnOrchestrator:
             chits, ctraces, gs_pool_pairs = await self._canon_retriever.retrieve_with_pool(
                 character_id=card.id,
                 state=working_state,
-                query=query,
-                precomputed_query_vector=query_vector,
+                query=canon_query,
+                precomputed_query_vector=None if canon_query != query else query_vector,
                 focus_person_names=focus_person_names,
+                pool_diag=canon_pool_diag,
             )
             rel_origin_q = bool(
                 (rel_hits or fuzzy_rel_hits)
@@ -945,6 +993,13 @@ class TurnOrchestrator:
                     ctraces = l_traces + [
                         tr for tr in ctraces if tr.episode_id in kept_ids and tr.episode_id not in linked_ids
                     ]
+            if owner_shared_exp_q:
+                chits = [
+                    ep for ep in chits
+                    if is_producer_episode(ep, canon_cfg.producer_episode_terms)
+                ]
+                kept_ids = {ep.id for ep in chits}
+                ctraces = [tr for tr in ctraces if tr.episode_id in kept_ids]
             return chits, ctraces
 
         async def _run_style() -> tuple[list[StyleExemplar], list[StyleHitTrace]]:
@@ -1002,10 +1057,94 @@ class TurnOrchestrator:
             _run_voice(),
             _run_search(),
         )
+        if ov.exclude_memory_ids and episodic_hits:
+            blocked_mem = set(ov.exclude_memory_ids)
+            episodic_hits = [m for m in episodic_hits if m.memory_id not in blocked_mem]
+        if ov.exclude_canon_ids and canon_hits:
+            blocked_canon = set(ov.exclude_canon_ids)
+            canon_hits = [ep for ep in canon_hits if ep.id not in blocked_canon]
+            kept_cids = {ep.id for ep in canon_hits}
+            canon_hit_traces = [tr for tr in canon_hit_traces if tr.episode_id in kept_cids]
+        if ov.force_canon_ids:
+            have_cids = {ep.id for ep in canon_hits}
+            all_eps = {ep.id: ep for ep in self._assets.get_canon_episodes(card.id).episodes if ep.enabled}
+            forced_eps = [
+                all_eps[cid] for cid in ov.force_canon_ids
+                if cid in all_eps and cid not in have_cids
+            ]
+            if forced_eps:
+                canon_hits = (forced_eps + canon_hits)[: max(canon_cfg.top_k, len(forced_eps))]
+                kept_cids = {ep.id for ep in canon_hits}
+                canon_hit_traces = [
+                    tr for tr in canon_hit_traces if tr.episode_id in kept_cids
+                ] + [
+                    CanonHitTrace(
+                        episode_id=ep.id,
+                        story_id=ep.story_id,
+                        title=ep.title,
+                        raw_cosine=0.0,
+                        lexical_rank=None,
+                        score=0.0,
+                    )
+                    for ep in forced_eps
+                    if all(tr.episode_id != ep.id for tr in canon_hit_traces)
+                ]
+                canon_hit_traces = [
+                    tr for tr in canon_hit_traces
+                    if tr.episode_id in {ep.id for ep in canon_hits}
+                ]
         if hybrid_metrics is not None:
             hybrid_metrics.relationship_hits = rag_metrics.relationship_hits
             rag_metrics = hybrid_metrics
+            if ov.exclude_memory_ids:
+                kept_mids = {m.memory_id for m in episodic_hits}
+                rag_metrics.episodic_hits = [
+                    t for t in rag_metrics.episodic_hits if t.memory_id in kept_mids
+                ]
         rag_metrics.canon_story_hits = canon_hit_traces
+        final_cids = {ep.id for ep in canon_hits}
+        for row in canon_pool_diag:
+            row["injected_final"] = row["episode_id"] in final_cids
+        rag_metrics.canon_top_candidates = canon_pool_diag
+        rag_metrics.retrieval_status = {
+            "canon": {
+                "searched": bool(want_canon),
+                "reason": (
+                    "已关闭剧情读取开关" if not ov.read_canon
+                    else "跳过（寒暄/偏转/攻击或未启用）" if not want_canon
+                    else f"已检索，最终注入 {len(canon_hits)} 条"
+                ),
+            },
+            "episodic": {
+                "searched": bool(
+                    self._hybrid_rag is not None and route.need_episodic_rag and ov.read_episodic
+                ),
+                "reason": (
+                    "已关闭情景记忆读取开关" if not ov.read_episodic
+                    else "未运行" if not (route.need_episodic_rag or self._hybrid_rag is None)
+                    else f"已检索，注入 {len(episodic_hits)} 条"
+                ),
+            },
+            "lorebook": {
+                "searched": bool(route.need_lorebook and ov.read_lorebook),
+                "reason": "已关闭世界书读取开关" if not ov.read_lorebook else f"命中 {len(lore_hits)} 条",
+            },
+            "world": {
+                "searched": not (
+                    pre_res.deflect_in_character
+                    or route.intent == "meta_attack"
+                    or phatic
+                    or not ov.read_world
+                ),
+                "reason": (
+                    "已关闭世界设定读取开关" if not ov.read_world
+                    else "跳过（寒暄/偏转）" if (phatic or pre_res.deflect_in_character)
+                    else "已检索"
+                ),
+            },
+            "forced_canon_ids": list(ov.force_canon_ids),
+            "forced_lore_ids": list(ov.force_lore_ids),
+        }
         rag_metrics.world_canon_hits = world_selection.traces
         rag_metrics.style_exemplar_hits = style_hit_traces
         if voice_plan is not None:
@@ -1227,9 +1366,71 @@ class TurnOrchestrator:
                 group_history_max_messages=cfg.pipeline.group_chat.native_history_max_messages,
                 canon_trait_hint=canon_trait_hint,
                 world_canon=world_selection,
+                max_total_tokens_override=ov.max_total_tokens_override,
             )
 
         assembled = assemble()
+        if ov.dry_run_only:
+            l2_ms = int((time.perf_counter() - t_l2) * 1000)
+            yield StreamEvent(
+                event="stage_update",
+                data={
+                    "layer": "layer2_context_rag",
+                    "status": "done",
+                    "elapsed_ms": l2_ms,
+                    "execution_path": route.execution_path,
+                    "dry_run": True,
+                },
+            )
+            preview = TurnTrace(
+                group_context=group_context,
+                speaker_policy=speaker_policy,
+                dry_run=True,
+                search_status=search_status,
+                search_mode=search_mode,
+                search_reason=search_reason,
+                trimmed_items=list(assembled.trimmed_items),
+                injected_context_counts={
+                    "lorebook": len(assembled.lorebook_titles_used),
+                    "canon": len(assembled.used_canon_ids),
+                    "world_facts": len(assembled.used_world_fact_ids),
+                    "world_relations": len(assembled.used_world_relation_ids),
+                    "world_events": len(assembled.used_world_event_ids),
+                    "episodic": assembled.memories_used,
+                },
+                injected_canon_ids=list(assembled.used_canon_ids),
+                injected_world_fact_ids=list(assembled.used_world_fact_ids),
+                trace_id=f"dry_{uuid.uuid4().hex[:10]}",
+                session_id=session_id,
+                character_id=card.id,
+                turn_index=working_state.turn_count + 1,
+                timestamp=current_time,
+                user_input=pre_res.sanitized_input,
+                execution_path=route.execution_path,
+                state_snapshot=pre_turn_snapshot,
+                system_prompt_hash=assembled.system_prompt_hash,
+                history_turn_ids=assembled.history_turn_ids,
+                history_turns_dropped=assembled.history_turns_dropped,
+                ephemeral_tail=assembled.ephemeral_tail,
+                pre_gate={"passed": pre_res.passed, "deflect_in_character": pre_res.deflect_in_character},
+                router_decision=route.model_dump(mode="json"),
+                lorebook_hits=assembled.lorebook_titles_used,
+                rag_retrieval=rag_metrics,
+                final_output="",
+                group_willingness=willingness_payload,
+                latency_ms=LatencyMetrics(
+                    total=int((time.perf_counter() - t_start) * 1000),
+                    layer1=l1_ms,
+                    layer2=l2_ms,
+                    ttft_breakdown={
+                        "embed_ms": embed_ms,
+                        "retrieval_ms": max(0, l2_ms - embed_ms),
+                    },
+                    prompt_token_breakdown=assembled.prompt_token_breakdown,
+                ),
+            )
+            yield StreamEvent(event="trace_complete", data=preview.model_dump(mode="json"))
+            return
         if assembled.exceeds_budget:
             yield StreamEvent(
                 event="error",
@@ -1294,6 +1495,7 @@ class TurnOrchestrator:
             grounding_names=[
                 r.target_name for r in (*rel_hits, *sup_rel_hits, *fuzzy_rel_hits)
             ],
+            temperature_override=ov.temperature_override,
         ):
             yield st_event
         if stage_outcome.discard_turn:
@@ -1351,9 +1553,12 @@ class TurnOrchestrator:
         sampling = self._dialogue.build_sampling_params(
             pipeline=cfg.pipeline, card=card, long_form=long_form, is_group=is_group
         )
+        if ov.temperature_override is not None:
+            sampling["temperature"] = float(ov.temperature_override)
         model = cfg.pipeline.models.dialogue_generator
         trace = TurnTrace(
             group_context=group_context,
+            speaker_policy=speaker_policy,
             audience_key=voice_plan.audience_key if voice_plan else "",
             audience_cue=voice_plan.audience_cue if voice_plan else "",
             director_cue=voice_plan.director_cue if voice_plan else "",

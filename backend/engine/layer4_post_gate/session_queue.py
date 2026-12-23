@@ -42,6 +42,10 @@ class PerSessionAsyncQueue:
         self._subscribers: dict[str, list[asyncio.Queue[SessionAsyncEvent]]] = {}
         self._max_events = max_events_per_session
         self._closing = False
+        self._event_listeners: list[Callable[[SessionAsyncEvent], None]] = []
+
+    def add_event_listener(self, listener: Callable[[SessionAsyncEvent], None]) -> None:
+        self._event_listeners.append(listener)
 
     def set_failure_hook(self, hook: FailureHook | None) -> None:
         self._on_failure = hook
@@ -111,6 +115,11 @@ class PerSessionAsyncQueue:
             try:
                 sub.put_nowait(evt)
             except asyncio.QueueFull:
+                pass
+        for listener in list(self._event_listeners):
+            try:
+                listener(evt)
+            except Exception:
                 pass
         return evt
 

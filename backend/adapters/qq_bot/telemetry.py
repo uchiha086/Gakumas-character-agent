@@ -55,6 +55,10 @@ class QQInvocationRecord(BaseModel):
     injected_context_counts: dict[str, int] = Field(default_factory=dict)
     injected_canon_ids: list[str] = Field(default_factory=list)
     injected_world_fact_ids: list[str] = Field(default_factory=list)
+    trace_id: str = ""
+    trace_turn_index: int = 0
+    is_owner: bool = False
+    speaker_role_label: str = ""
     error: str | None = None
 
 

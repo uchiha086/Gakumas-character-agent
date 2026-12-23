@@ -46,7 +46,8 @@ from backend.engine.shared.text_utils import (
 )
 
 _EMPTY_FACT_MISS_Q_RE = re.compile(
-    r"以前|上次|答应|说过|许过|约定|让我等|等我|单曲|什么歌|哪些歌|代表曲|生日|身高|血型"
+    r"以前|上次|答应|说过|许过|约定|让我等|等我|单曲|什么歌|哪些歌|代表曲|生日|身高|血型|"
+    r"忘了|约会|你和我|咱们"
 )
 _GROUP_RESEARCH_NOTE_RE = re.compile(r"\s*\[联网检索参考\].*?(?:\[/联网检索参考\]|$)", re.DOTALL)
 _GROUP_FACE_TAG_RE = re.compile(r"<faceType=[^>]*>", re.IGNORECASE)
@@ -293,6 +294,7 @@ class ContextOrchestrator:
         return f"- [{date_tag}] {m.content}"
 
     def build_ephemeral_tail(
+
         self,
         *,
         user_input: str,
@@ -328,6 +330,12 @@ class ContextOrchestrator:
     ) -> str:
         current = now or utc_now()
         mood_zh = _MOOD_LABELS_ZH.get(state.mood, state.mood)
+        is_owner_sp = bool(speaker_policy is not None and speaker_policy.is_owner)
+        p_title = (
+            (speaker_policy.role_title.strip() or "制作人")
+            if speaker_policy is not None
+            else "制作人"
+        )
         profile_block = (
             "\n".join(f"- {s.key}: {s.value}" for s in (profile_slots or []))
             if profile_slots
@@ -408,14 +416,21 @@ class ContextOrchestrator:
             )
             canon_lines_text = "\n".join(
                 f"- [{ep.arc_path + '｜' if ep.arc_path and ep.arc_path not in ep.title else ''}"
-                f"{ep.title}] {ep.summary}"
+                f"{ep.title}] {ep.summary.replace('{user}', p_title)}"
                 for ep in canon_hits
             )
             canon_section = (
                 "[原作过往剧情]\n"
                 "（以下是你亲身经历的事实记录：相关时直接以第一人称“我”回忆讲述，"
-                "不要照念第三人称简介，也不要说成别人的故事）\n"
-                f"{canon_lines_text}{trait_line}\n\n"
+                "不要照念第三人称简介，也不要说成别人的故事；"
+                "若对方提到的约会/往事与其中某段相近但细节不完全一致，先说出你记得的相关片段并自然核对，"
+                "不要一口咬死“从来没发生过”。"
+                + (
+                    f"当前发言人是你的专属{p_title}，其中「制作人」的戏份就是当前这位{p_title}与你一起经历的。"
+                    if is_owner_sp
+                    else ""
+                )
+                + f"）\n{canon_lines_text}{trait_line}\n\n"
             )
         max_ex_chars = self._budget.style_exemplar_rag.max_exemplar_chars
         style_section = (
@@ -457,11 +472,16 @@ class ContextOrchestrator:
                     )
                 grp_title = f"群名：{group_context.group_name} | " if group_context.group_name else ""
                 group_body = "\n".join(lines) if lines else "（暂无更早群消息）"
+                posture = (
+                    "当前发言人就是你的专属制作人：像平时和制作人相处那样自然亲近、有默契，不用按普通群友的生分口吻。\n"
+                    if is_owner_sp
+                    else "除非当前发言人明确是角色的专属搭档或亲密对象，否则按普通群友自然互动。\n"
+                )
                 group_section = (
                     f"[群聊模式与最近对话流（{grp_title}严禁混淆不同发言人）]\n"
                     "群聊社交姿态：在群聊中与多人自然互动，保持角色平时的亲和力与活泼接话感，"
                     "不要套用私聊初见的警惕防备或审问口吻（勿连环反问「你问这个干嘛/是不是听到了什么」）；"
-                    "除非当前发言人明确是角色的专属搭档或亲密对象，否则按普通群友自然互动。\n"
+                    f"{posture}"
                     f"{group_body}\n\n"
                 )
             spk = group_context.speaker_name or "群友"
@@ -481,10 +501,17 @@ class ContextOrchestrator:
         role_section = ""
         if speaker_policy is not None and speaker_policy.role_directive.strip():
             role_label = speaker_policy.role_label or ("Owner" if speaker_policy.is_owner else "访客")
+            shared_rule = (
+                f"- 共享记忆说明：原作剧情里「制作人」与「{p_title}」指代的共同经历，就是你和当前这位{role_label}的共同经历；"
+                "即使对方本轮没口头说“我是制作人”，也不能因此否认这些共同经历或把对方当外人。\n"
+                if is_owner_sp
+                else ""
+            )
             role_section = (
                 "[当前对话者身份与关系边界（最高优先级，仅作用于本轮）]\n"
                 f"- 说话人身份：{role_label}\n"
-                f"- 强制执行规则：{speaker_policy.role_directive.strip()}\n\n"
+                f"- 强制执行规则：{speaker_policy.role_directive.strip()}\n"
+                f"{shared_rule}\n"
             )
         untrusted = escape(
             f"[重要羁绊里程碑]\n{milestone_block}\n\n"
@@ -519,10 +546,17 @@ class ContextOrchestrator:
         # Natural-language Author's Note: only non-empty, non-false items, escaped.
         note_lines: list[str] = []
         if is_group and group_context is not None:
-            grp_base = group_register_note.strip() or (
-                "你在群里当普通群友：只接你最想接的那一个话头，语气松弛自然，"
-                "不用把每个人的话都回一遍，也不用总结刚才聊了什么；聊到具体看法时可以有内容地说。"
-            )
+            if is_owner_sp:
+                grp_base = (
+                    f"你在群里和大家自然相处，但当前发言人是你唯一的专属{p_title}："
+                    "语气放松、有默契，可以自然带对制作人熟悉的亲昵感，不用套用普通群友的生分姿态；"
+                    "一次只接你最想回的那一句，口语化短句。"
+                )
+            else:
+                grp_base = group_register_note.strip() or (
+                    "你在群里当普通群友：只接你最想接的那一个话头，语气松弛自然，"
+                    "不用把每个人的话都回一遍，也不用总结刚才聊了什么；聊到具体看法时可以有内容地说。"
+                )
             note_lines.append(escape(grp_base, quote=False))
             spk_esc = escape(group_context.speaker_name or "群友", quote=False)
             fam = (
@@ -531,6 +565,11 @@ class ContextOrchestrator:
                 else ""
             )
             note_lines.append(f"当前在跟你说话的是「{spk_esc}」{fam}。优先回应这个人的意思，别把别人的话安到他头上。")
+            if is_owner_sp:
+                note_lines.append(
+                    f"身份确认：「{spk_esc}」就是你的专属{p_title}本人（尽管群昵称叫「{spk_esc}」，"
+                    f"账号身份已锁定为你的{p_title}，不是普通群友）。"
+                )
             note_lines.append(f"你现在心情{mood_zh}，像平时在群里随口接话那样自然回，别客套过头。")
             note_lines.append("这是公开群聊：只聊大家都能听的话题，不把任何人私下告诉你的秘密或私事当众抖出来。")
         else:
@@ -667,6 +706,7 @@ class ContextOrchestrator:
         group_history_max_messages: int = 24,
         canon_trait_hint: str = "",
         world_canon: WorldCanonSelection | None = None,
+        max_total_tokens_override: int | None = None,
     ) -> AssembledPrompt:
         static_sys, prompt_hash = self.build_static_system_prompt(card)
         if deflect_in_character:
@@ -722,7 +762,11 @@ class ContextOrchestrator:
             else None
         )
         trimmed: list[str] = []
-        max_tokens = self._budget.max_total_tokens
+        max_tokens = (
+            int(max_total_tokens_override)
+            if max_total_tokens_override and max_total_tokens_override > 0
+            else self._budget.max_total_tokens
+        )
 
         def _flat_history() -> list[dict[str, str]]:
             return [m for _, msgs in history_groups for m in msgs]

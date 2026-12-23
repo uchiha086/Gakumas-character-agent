@@ -236,6 +236,11 @@ class CanonStoryRagConfig(BaseModel):
     summary_overlap_score_weight: float = Field(default=0.22, ge=0.0, le=1.0)
     lore_story_link_enabled: bool = True
     lore_story_link_max: int = Field(default=2, ge=0, le=6)
+    producer_episode_terms: list[str] = Field(default_factory=lambda: ["制作人", "プロデューサー"])
+    shared_experience_intent: str = (
+        r"你忘了|忘了.{0,8}(?:吗|呢)|约会|和我.{0,10}一起|咱们"
+    )
+    producer_query_template: str = "{producer}和你的共同回忆 {query}"
 
 
 class WorldCanonRagConfig(BaseModel):
