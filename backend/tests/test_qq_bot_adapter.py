@@ -1145,6 +1145,86 @@ async def test_group_context_history_and_bot_chain_cap() -> None:
 
 
 @pytest.mark.asyncio
+async def test_group_member_names_and_interaction_target_at() -> None:
+    """Persisted nicknames replace '群友+ID' and a chat-with-X request really @s the target."""
+    assets = FileSystemAssetProvider(REPO_ROOT)
+    store = SQLiteSessionStore(":memory:")
+    await store.initialize()
+    try:
+        char_id = assets.list_characters()[0].id
+        orch = TurnOrchestrator(assets=assets, store=store, llm_client=ScriptedLLMClient())
+        captured: list[Any] = []
+        orig_stream = orch.run_turn_stream
+
+        def spy(**kw: Any) -> Any:
+            captured.append(kw.get("group_context"))
+            return orig_stream(**kw)
+
+        orch.run_turn_stream = spy  # type: ignore[method-assign]
+        sender = NoopReplySender()
+        aliases = QQAliasStore(aliases_file=None)
+        cfg = QQBotConfig(default_character_id=char_id, bindings_file="", aliases_file="")
+        bridge = QQBotBridge(
+            config=cfg,
+            assets=assets,
+            store=store,
+            orchestrator=orch,
+            sender=sender,
+            bindings=QQBindingStore(default_character_id=char_id, bindings_file=None),
+            aliases=aliases,
+        )
+        gid = "g_interaction"
+
+        def gmsg(
+            mid: str,
+            content: str,
+            actor: str,
+            *,
+            sender_name: str = "",
+            mentioned: bool = True,
+        ) -> QQIncomingMessage:
+            return QQIncomingMessage(
+                channel_type="group",
+                msg_id=mid,
+                content=content,
+                group_openid=gid,
+                member_openid=actor,
+                sender_name=sender_name,
+                mentioned=mentioned,
+            )
+
+        # Plain chatter records Bob's nickname and public message into the group view.
+        await bridge.handle_incoming(
+            gmsg("p1", "我周末去大阪", "m_bob", sender_name="鲍勃", mentioned=False)
+        )
+        await bridge.drain_all()
+        assert aliases.get_member_name("m_bob") == "鲍勃"
+
+        # "你和鲍勃聊两句" must set the target, quote Bob's public line, and emit a real @.
+        await bridge.handle_incoming(
+            gmsg("i1", "<@!bot> 你和鲍勃聊两句", "m_owner", sender_name="制作人")
+        )
+        await bridge.drain_all()
+        gc = captured[-1]
+        assert gc.reply_to_speaker == "鲍勃"
+        assert "鲍勃" in gc.mentioned_names
+        assert gc.reply_to_excerpt == "我周末去大阪"
+        interactions = [text for mid, _, text in sender.sent if mid == "i1"]
+        assert interactions and interactions[0].startswith("<@!m_bob> ")
+
+        # Bob's next message without a fresh nickname still uses the persisted name.
+        await bridge.handle_incoming(gmsg("b1", "<@!bot> 我回来啦", "m_bob", sender_name=""))
+        await bridge.drain_all()
+        assert captured[-1].speaker_name == "鲍勃"
+        bob_replies = [text for mid, _, text in sender.sent if mid == "b1"]
+        assert bob_replies and not bob_replies[0].startswith("<@!")
+        await bridge.shutdown()
+        await orch.shutdown()
+    finally:
+        await store.close()
+
+
+@pytest.mark.asyncio
 async def test_botpy_registers_parser_for_non_at_group_events(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1547,6 +1627,9 @@ async def test_mentions_extraction_bot_learning_and_annotation() -> None:
 @pytest.mark.asyncio
 async def test_group_mute_and_random_reply_probability() -> None:
     assets = FileSystemAssetProvider(REPO_ROOT)
+    # Ambient/随机插话 probability now lives in the understanding probability table
+    # (single source of truth); the legacy runtime slider is kept in sync by the console.
+    assets.get_config().pipeline.understanding.probabilities["ambient"] = 0.1
     store = SQLiteSessionStore(":memory:")
     await store.initialize()
     try:
@@ -1630,7 +1713,7 @@ async def test_group_mute_and_random_reply_probability() -> None:
         assert len(captured) == 2
         gctx = captured[1]["group_context"]
         assert gctx.mentioned_bot is False
-        assert gctx.force_reply is True
+        assert not gctx.force_reply and gctx.sampled
         assert any(m.content == "随便聊聊" for m in gctx.recent_messages)
 
         await bridge.shutdown()

@@ -16,6 +16,7 @@ from typing import Any
 
 import httpx
 
+from backend.adapters.usage_meter import record_usage
 from backend.engine.shared.errors import SearchClientError
 from backend.engine.shared.models import ResearchBrief, SearchHit
 
@@ -138,6 +139,8 @@ class DeepSeekResearchClient:
             if resp.status_code != 200:
                 raise SearchClientError(f"deepseek_research_http_{resp.status_code}")
             data = resp.json()
+            if isinstance(data, dict):
+                record_usage("research", data.get("usage"), self._model)
         except SearchClientError:
             raise
         except (httpx.HTTPError, TimeoutError, ValueError) as exc:
@@ -230,7 +233,7 @@ class DeepSeekResearchClient:
         cache_key = hashlib.sha256(key_src.encode("utf-8")).hexdigest()
         cached = self._get_from_text_cache(cache_key)
         if cached is not None:
-            return cached
+            return cached.model_copy(update={"cache_hit": True})
 
         user_text = f"{ctx}\n\n请核查的问题：{q}" if ctx else f"请核查的问题：{q}"
         messages: list[dict[str, Any]] = [

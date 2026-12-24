@@ -64,6 +64,20 @@ class StateTransitionGate:
     def __init__(self, config: RuntimeConfig) -> None:
         self._config = config.pipeline.state_transition_gate
 
+    def settle_affection(
+        self, *, state: CharacterState, proposed_delta: float, now: datetime | None = None,
+    ) -> StateGateOutcome:
+        """Account for the level bounds after the existing asymmetric clamp."""
+        outcome = self.evaluate_affection(state=state, proposed_delta=proposed_delta, now=now)
+        actual = round(outcome.affection_after - state.affection, 2)
+        return outcome.model_copy(update={
+            "limited_delta": outcome.applied_affection_delta,
+            "applied_affection_delta": actual,
+            "clamped_reason": (
+                "level_limit" if outcome.applied_affection_delta != actual else outcome.clamped_reason
+            ),
+        })
+
     def evaluate_affection(
         self,
         *,

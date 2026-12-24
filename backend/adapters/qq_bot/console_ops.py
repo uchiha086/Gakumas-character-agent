@@ -25,7 +25,7 @@ from backend.adapters.sqlite_store import SQLiteSessionStore
 from backend.engine.layer2_context_rag.canon_retriever import is_producer_episode
 from backend.engine.layer4_post_gate.state_transition_gate import StateTransitionGate
 from backend.engine.orchestrator import TurnOrchestrator
-from backend.engine.shared.config import GroupChatConfig
+from backend.engine.shared.config import GroupChatConfig, UnderstandingConfig
 from backend.engine.shared.errors import (
     ContentModerationError,
     SessionConflictError,
@@ -251,6 +251,7 @@ class ConsoleOps:
         self.fault_mode = ""
         self._sandbox_assets: FileSystemAssetProvider | None = None
         self._group_overrides: dict[str, Any] = {}
+        self._understanding_overrides: dict[str, Any] = {}
         self._test_cases: list[dict[str, Any]] = []
 
         self.bridge.orchestrator.async_queue.add_event_listener(self._on_async_event)
@@ -259,6 +260,13 @@ class ConsoleOps:
         if self._group_overrides:
             try:
                 self._apply_group_overrides_live(self._group_overrides, persist=False)
+            except Exception:
+                pass
+        if self._understanding_overrides:
+            try:
+                self._apply_understanding_overrides_live(
+                    self._understanding_overrides, persist=False
+                )
             except Exception:
                 pass
 
@@ -286,6 +294,9 @@ class ConsoleOps:
                 gc = raw.get("group_chat_overrides")
                 if isinstance(gc, dict):
                     self._group_overrides = dict(gc)
+                uc = raw.get("understanding_overrides")
+                if isinstance(uc, dict):
+                    self._understanding_overrides = dict(uc)
                 tc = raw.get("test_cases")
                 if isinstance(tc, list):
                     self._test_cases = [dict(x) for x in tc if isinstance(x, dict)]
@@ -298,6 +309,7 @@ class ConsoleOps:
             return
         payload: dict[str, Any] = {
             "group_chat_overrides": self._group_overrides,
+            "understanding_overrides": self._understanding_overrides,
             "test_cases": getattr(self, "_test_cases", []),
             "updated_at": utc_now().isoformat(),
         }
@@ -459,6 +471,23 @@ class ConsoleOps:
             cur[1].set()
         self.audit("queue.abort_in_flight", target=session_id, after={"found": found})
         return {"session_id": session_id, "abort_signaled": found}
+
+    def abort_msg(self, msg_id: str) -> bool:
+        """Signal cancellation for the in-flight turn identified by msg_id.
+
+        If the message is still queued (not yet in flight), mark it cancelled so
+        the worker skips it when it reaches the head of the queue.
+        """
+        found = False
+        for _sid, (mid, evt) in self._flight_events.items():
+            if mid == msg_id:
+                evt.set()
+                found = True
+                break
+        if not found:
+            self._cancelled_msg_ids.add(msg_id)
+        self.audit("queue.abort_msg", target=msg_id, after={"found": found})
+        return found
 
     # ------------------------------------------------------------------
     # Read/write switches + force/block overrides (#2, #7)
@@ -703,6 +732,7 @@ class ConsoleOps:
         item_id: str,
         pinned: bool | None = None,
         enabled: bool | None = None,
+        scope: str = "session",
     ) -> dict[str, Any]:
         store_any: Any = self.bridge.store
         state = await self.bridge.store.get_state(session_id)
@@ -724,8 +754,9 @@ class ConsoleOps:
             if enabled is None:
                 raise ValueError("情景记忆使用 enabled 开关控制召回启停")
             new_status = "active" if enabled else "forgotten"
+            target_sid = "" if scope == "character_global" else session_id
             mem = await store_any.update_episodic_memory(
-                session_id, item_id, content=(await self._episodic_content(session_id, item_id)),
+                target_sid, item_id, content=(await self._episodic_content(session_id, item_id)),
                 status=new_status,
             )
             if mem is None:
@@ -1171,6 +1202,7 @@ class ConsoleOps:
                 return GroupContext(
                     mode="group",
                     group_name="控制台测试群",
+                    group_scope=gid or session_id,
                     speaker_id=aid or "console_tester",
                     speaker_name="测试群友",
                     mentioned_bot=True,
@@ -1500,6 +1532,7 @@ class ConsoleOps:
         gctx = GroupContext(
             mode="group" if is_group else "dm",
             group_name="沙盒群聊",
+            group_scope=(gid or session_id or "") if is_group else "",
             speaker_id=actor,
             speaker_name=speaker_name or ("制作人" if (policy and policy.is_owner) else "沙盒群友"),
             mentioned_bot=True,
@@ -1632,7 +1665,7 @@ class ConsoleOps:
         state = await self.bridge.store.get_state(session_id)
         cfg = self.bridge.assets.get_config()
         gate = StateTransitionGate(cfg)
-        outcome = gate.evaluate_affection(
+        outcome = gate.settle_affection(
             state=state, proposed_delta=float(proposed_delta), now=utc_now()
         )
         policy = self._default_policy_for_session(session_id)
@@ -1673,6 +1706,8 @@ class ConsoleOps:
             cache.clear()
         if self._group_overrides:
             self._apply_group_overrides_live(self._group_overrides, persist=False)
+        if self._understanding_overrides:
+            self._apply_understanding_overrides_live(self._understanding_overrides, persist=False)
         self.audit("recovery.hot_reload", after={"group_overrides_reapplied": list(self._group_overrides)})
         return {"ok": True, "tier": "hot_reload", "group_overrides_kept": sorted(self._group_overrides)}
 
@@ -1744,6 +1779,10 @@ class ConsoleOps:
         cfg = self.bridge.assets.get_config()
         return {
             "group_chat": cfg.pipeline.group_chat.model_dump(mode="json"),
+            "understanding": {
+                f: getattr(cfg.pipeline.understanding, f) for f in self._PROACTIVE_FIELDS
+            },
+            "understanding_overrides": dict(self._understanding_overrides),
             "runtime_settings": self.bridge.get_runtime_settings(),
             "persisted_overrides": dict(self._group_overrides),
         }
@@ -1775,6 +1814,36 @@ class ConsoleOps:
         )
         return self.get_group_params()
 
+    _PROACTIVE_FIELDS = (
+        "probabilities", "cooldown_seconds", "quota_window", "quota_limit", "passive_baseline",
+    )
+
+    def _apply_understanding_overrides_live(
+        self, updates: dict[str, Any], *, persist: bool
+    ) -> dict[str, Any]:
+        cfg = self.bridge.assets.get_config()
+        uc = cfg.pipeline.understanding
+        merged = {**uc.model_dump(), **updates}
+        probs = merged.get("probabilities")
+        if isinstance(probs, dict):
+            merged["probabilities"] = {
+                str(k): max(0.0, min(1.0, float(v))) for k, v in probs.items()
+            }
+        validated = UnderstandingConfig.model_validate(merged)
+        before = {f: getattr(uc, f) for f in self._PROACTIVE_FIELDS}
+        for field in self._PROACTIVE_FIELDS:
+            setattr(uc, field, getattr(validated, field))
+        if persist:
+            self._understanding_overrides = {**self._understanding_overrides, **updates}
+            self._save_persisted_state()
+        self.audit(
+            "understanding.update_proactive",
+            before=before,
+            after={f: getattr(uc, f) for f in self._PROACTIVE_FIELDS},
+            note=f"persist={persist}",
+        )
+        return self.get_group_params()
+
     def update_group_params(self, body: dict[str, Any]) -> dict[str, Any]:
         gc_updates = body.get("group_chat") if isinstance(body.get("group_chat"), dict) else body
         allowed = set(GroupChatConfig.model_fields)
@@ -1782,17 +1851,461 @@ class ConsoleOps:
         rt = body.get("runtime_settings")
         if isinstance(rt, dict) and rt:
             self.bridge.update_runtime_settings(rt)
+        ud = body.get("understanding")
+        if isinstance(ud, dict) and ud:
+            clean_u = {k: v for k, v in ud.items() if k in self._PROACTIVE_FIELDS}
+            if clean_u:
+                self._apply_understanding_overrides_live(clean_u, persist=True)
         if not clean:
             return self.get_group_params()
         return self._apply_group_overrides_live(clean, persist=True)
 
     def clear_group_overrides(self) -> dict[str, Any]:
         self._group_overrides = {}
+        self._understanding_overrides = {}
         self._save_persisted_state()
         if hasattr(self.bridge.assets, "reload"):
             self.bridge.orchestrator.reload_config()
         self.audit("group.clear_overrides")
         return self.get_group_params()
+
+    # ------------------------------------------------------------------
+    # Group-level memory management (whole-group overview & batch ops)
+    # ------------------------------------------------------------------
+    async def _group_member_rows(self, group_openid: str) -> list[dict[str, Any]]:
+        gid = group_openid.strip()
+        if not gid:
+            raise ValueError("group_openid 不能为空")
+        grouped = await self.bridge.list_grouped_sessions()
+        members: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for g in grouped.get("groups", []):
+            if g.get("group_openid") != gid:
+                continue
+            for m in g.get("members", []):
+                sid = str(m.get("session_id") or "")
+                if sid and sid not in seen:
+                    seen.add(sid)
+                    members.append(m)
+        return members
+
+    async def group_memory_overview(
+        self,
+        group_openid: str,
+        *,
+        query: str = "",
+        speaker_openid: str = "",
+        kind: str = "all",
+    ) -> dict[str, Any]:
+        members_raw = await self._group_member_rows(group_openid)
+        store_any: Any = self.bridge.store
+        q = query.strip().lower()
+        spk_filter = speaker_openid.strip()
+        members: list[dict[str, Any]] = []
+        items: list[dict[str, Any]] = []
+        cids: set[str] = set()
+
+        for m in members_raw:
+            sid = str(m["session_id"])
+            actor = str(m.get("actor_openid") or "")
+            cid = str(m.get("character_id") or "")
+            cids.add(cid)
+            label = (
+                str(m.get("member_alias") or "")
+                or str(m.get("sender_name") or "")
+                or f"群友{actor[-4:] if actor else sid[-4:]}"
+            )
+            slots: list[UserProfileSlot] = await store_any.list_profile_slots(cid, sid)
+            ms_list: list[Milestone] = await store_any.list_milestones(cid, sid)
+            eps: list[EpisodicMemory] = await store_any.list_episodic_memories(
+                cid, sid, include_inactive=True
+            )
+            priv_slots = [s for s in slots if s.scope != "character_global"]
+            priv_ms = [x for x in ms_list if x.scope != "character_global"]
+            priv_eps = [e for e in eps if e.scope != "character_global"]
+            counts = {
+                "profile": len(priv_slots),
+                "milestones": len(priv_ms),
+                "episodic": len(priv_eps),
+            }
+            members.append(
+                {
+                    "session_id": sid,
+                    "actor_openid": actor,
+                    "member_alias": m.get("member_alias") or "",
+                    "sender_name": m.get("sender_name") or "",
+                    "label": label,
+                    "is_owner": bool(m.get("is_owner")),
+                    "character_id": cid,
+                    "character_name": m.get("character_name") or cid,
+                    "turn_count": m.get("turn_count") or 0,
+                    "affection": m.get("affection") or 0,
+                    "relationship_stage": m.get("relationship_stage") or "",
+                    "counts": counts,
+                }
+            )
+            if spk_filter and actor != spk_filter:
+                continue
+
+            def _want(kind_name: str) -> bool:
+                return kind in ("all", kind_name)
+
+            for s in priv_slots:
+                text = f"{s.key} {s.value}"
+                if _want("profile") and (not q or q in text.lower()):
+                    items.append(
+                        {
+                            "kind": "profile",
+                            "item_id": s.key,
+                            "session_id": sid,
+                            "actor_openid": actor,
+                            "member_label": label,
+                            "character_id": cid,
+                            "title": s.key,
+                            "content": s.value,
+                            "speaker_id": s.speaker_id,
+                            "scope": s.scope,
+                            "pinned": s.pinned,
+                            "status": "active",
+                        }
+                    )
+            for x in priv_ms:
+                text = f"{x.title} {x.summary}"
+                if _want("milestone") and (not q or q in text.lower()):
+                    items.append(
+                        {
+                            "kind": "milestone",
+                            "item_id": x.id,
+                            "session_id": sid,
+                            "actor_openid": actor,
+                            "member_label": label,
+                            "character_id": cid,
+                            "title": x.title,
+                            "content": x.summary,
+                            "speaker_id": x.speaker_id,
+                            "scope": x.scope,
+                            "pinned": x.pinned,
+                            "status": "active",
+                        }
+                    )
+            for e in priv_eps:
+                text = f"{e.content} {' '.join(e.entities)} {e.event_date or ''}"
+                if _want("episodic") and (not q or q in text.lower()):
+                    items.append(
+                        {
+                            "kind": "episodic",
+                            "item_id": e.id,
+                            "session_id": sid,
+                            "actor_openid": actor,
+                            "member_label": label,
+                            "character_id": cid,
+                            "title": f"{e.category} · {e.event_date or '无日期'}",
+                            "content": e.content,
+                            "speaker_id": e.speaker_id,
+                            "scope": e.scope,
+                            "pinned": False,
+                            "status": e.status,
+                        }
+                    )
+
+        # Character-global shared memories (visible to ALL sessions of that character)
+        global_items: list[dict[str, Any]] = []
+        seen_global: set[str] = set()
+        for cid in sorted(cids):
+            geps: list[EpisodicMemory] = await store_any.list_episodic_memories(
+                cid, "", include_inactive=True
+            )
+            for e in geps:
+                if e.scope != "character_global" or e.id in seen_global:
+                    continue
+                seen_global.add(e.id)
+                if q and q not in e.content.lower():
+                    continue
+                global_items.append(
+                    {
+                        "kind": "episodic",
+                        "item_id": e.id,
+                        "session_id": str(members_raw[0]["session_id"]) if members_raw else "",
+                        "actor_openid": e.speaker_id,
+                        "member_label": "角色全局共享",
+                        "character_id": cid,
+                        "title": f"{e.category} · scope=character_global",
+                        "content": e.content,
+                        "speaker_id": e.speaker_id,
+                        "scope": e.scope,
+                        "pinned": False,
+                        "status": e.status,
+                    }
+                )
+
+        return {
+            "group_openid": group_openid,
+            "group_alias": self.bridge.aliases.get_group_alias(group_openid),
+            "group_session_scope": self.bridge.config.group_session_scope,
+            "member_count": len(members),
+            "members": members,
+            "items": items[:1000],
+            "total_matched": len(items),
+            "global_shared": global_items,
+            "note": "成员私有记忆按会话隔离；scope=character_global 为角色全局共享（该角色所有会话可见）。",
+        }
+
+    async def _group_character_pairs(
+        self, group_openid: str, character_id: str = ""
+    ) -> dict[str, str]:
+        target = character_id.strip()
+        if target:
+            return {target: target}
+        members_raw = await self._group_member_rows(group_openid)
+        pairs: dict[str, str] = {}
+        for m in members_raw:
+            cid = str(m.get("character_id") or "").strip()
+            if cid:
+                pairs.setdefault(cid, str(m.get("character_name") or cid))
+        return pairs
+
+    async def group_public_memory_overview(
+        self,
+        group_openid: str,
+        *,
+        character_id: str = "",
+        query: str = "",
+        include_expired: bool = False,
+    ) -> dict[str, Any]:
+        gid = group_openid.strip()
+        if not gid:
+            raise ValueError("group_openid 不能为空")
+        pairs = await self._group_character_pairs(gid, character_id)
+        store_any: Any = self.bridge.store
+        q = query.strip().lower()
+        items: list[dict[str, Any]] = []
+        scopes: list[dict[str, str]] = []
+        for cid, cname in pairs.items():
+            rows = await store_any.list_group_public_memories(
+                cid,
+                gid,
+                include_inactive=True,
+                include_expired=True,
+            )
+            scopes.append({"character_id": cid, "character_name": cname})
+            for item in rows:
+                if not include_expired and item.is_expired():
+                    continue
+                text = f"{item.content} {' '.join(item.keywords)}"
+                if q and q not in text.lower():
+                    continue
+                items.append(
+                    {
+                        "memory_id": item.id,
+                        "character_id": item.character_id,
+                        "character_name": cname,
+                        "group_scope": item.group_scope,
+                        "content": item.content,
+                        "category": item.category,
+                        "confidence": item.confidence,
+                        "effective_confidence": round(item.effective_confidence(), 3),
+                        "keywords": item.keywords,
+                        "source_message_ids": item.source_message_ids,
+                        "source_speaker_ids": item.source_speaker_ids,
+                        "mention_count": item.mention_count,
+                        "active": item.active,
+                        "expired": item.is_expired(),
+                        "created_at": item.created_at.isoformat(),
+                        "updated_at": item.updated_at.isoformat(),
+                        "expires_at": item.expires_at.isoformat() if item.expires_at else None,
+                    }
+                )
+        items.sort(key=lambda row: (row["effective_confidence"], row["updated_at"]), reverse=True)
+        return {
+            "group_openid": gid,
+            "group_alias": self.bridge.aliases.get_group_alias(gid),
+            "characters": scopes,
+            "items": items,
+            "total_matched": len(items),
+            "note": "群公共记忆按角色×群隔离，来自公开群聊；不含私聊、画像槽位或关系推断。",
+        }
+
+    async def delete_group_public_memory(
+        self,
+        group_openid: str,
+        memory_id: str,
+        *,
+        character_id: str = "",
+    ) -> dict[str, Any]:
+        gid = group_openid.strip()
+        mid = memory_id.strip()
+        if not gid or not mid:
+            raise ValueError("group_openid 与 memory_id 不能为空")
+        pairs = await self._group_character_pairs(gid, character_id)
+        store_any: Any = self.bridge.store
+        for cid in pairs:
+            if await store_any.delete_group_public_memory(cid, gid, mid):
+                self.audit(
+                    "group.delete_public_memory",
+                    target=mid,
+                    after={"deleted": True, "character_id": cid, "group_openid": gid},
+                )
+                return {"deleted": True, "memory_id": mid, "character_id": cid}
+        return {"deleted": False, "memory_id": mid, "character_id": character_id.strip()}
+
+    async def clear_group_public_memory(
+        self,
+        group_openid: str,
+        *,
+        character_id: str = "",
+    ) -> dict[str, Any]:
+        gid = group_openid.strip()
+        if not gid:
+            raise ValueError("group_openid 不能为空")
+        pairs = await self._group_character_pairs(gid, character_id)
+        store_any: Any = self.bridge.store
+        removed = 0
+        per_character: list[dict[str, Any]] = []
+        for cid in pairs:
+            count = await store_any.clear_group_public_memories(cid, gid)
+            removed += int(count or 0)
+            per_character.append({"character_id": cid, "deleted": int(count or 0)})
+        self.audit(
+            "group.clear_public_memory",
+            target=gid,
+            after={"deleted": removed, "characters": per_character},
+        )
+        return {"group_openid": gid, "deleted": removed, "characters": per_character}
+
+    async def group_batch_reset(
+        self,
+        group_openid: str,
+        scopes: list[str],
+        *,
+        session_ids: list[str] | None = None,
+        include_owner: bool = False,
+        backup_first: bool = True,
+    ) -> dict[str, Any]:
+        members = await self._group_member_rows(group_openid)
+        valid_sids = {str(m["session_id"]): m for m in members}
+        if session_ids:
+            unknown = [s for s in session_ids if s not in valid_sids]
+            if unknown:
+                raise ValueError(f"所选会话不属于该群或已不存在: {unknown[:3]}")
+            targets = [valid_sids[s] for s in session_ids]
+        else:
+            targets = members
+        # Destructive default: never touch Owner's session unless explicitly opted in.
+        selected: list[dict[str, Any]] = []
+        skipped_owner: list[str] = []
+        for m in targets:
+            if m.get("is_owner") and not include_owner:
+                skipped_owner.append(str(m["session_id"]))
+                continue
+            selected.append(m)
+        if not selected:
+            raise ValueError("没有可重置的目标会话（若仅选制作人需勾选 include_owner）")
+
+        backup_info: dict[str, Any] | None = None
+        if backup_first:
+            backup_info = await self.create_backup(label="before_group_reset")
+        results: list[dict[str, Any]] = []
+        for m in selected:
+            sid = str(m["session_id"])
+            try:
+                r = await self.selective_reset(sid, scopes, backup_first=False)
+                results.append({"session_id": sid, "ok": True, "turn_count": r["state"]["turn_count"]})
+            except Exception as exc:
+                results.append({"session_id": sid, "ok": False, "error": str(exc)})
+        ok_n = sum(1 for r in results if r["ok"])
+        self.audit(
+            "group.batch_reset",
+            target=group_openid,
+            after={"scopes": scopes, "ok": ok_n, "total": len(results), "skipped_owner": skipped_owner},
+        )
+        return {
+            "group_openid": group_openid,
+            "scopes": scopes,
+            "ok_count": ok_n,
+            "total": len(results),
+            "skipped_owner_sessions": skipped_owner,
+            "backup": backup_info,
+            "results": results,
+        }
+
+    async def group_broadcast_memory(
+        self,
+        group_openid: str,
+        *,
+        content: str,
+        category: str = "shared_event",
+        importance: float = 0.8,
+        event_date: str | None = None,
+        session_ids: list[str] | None = None,
+        scope_mode: str = "member_copy",
+        include_owner: bool = True,
+    ) -> dict[str, Any]:
+        clean = content.strip()
+        if not clean:
+            raise ValueError("共享记忆内容不能为空")
+        members = await self._group_member_rows(group_openid)
+        valid_sids = {str(m["session_id"]): m for m in members}
+        if session_ids:
+            unknown = [s for s in session_ids if s not in valid_sids]
+            if unknown:
+                raise ValueError(f"所选会话不属于该群或已不存在: {unknown[:3]}")
+            targets = [valid_sids[s] for s in session_ids]
+        else:
+            targets = members
+        targets = [m for m in targets if include_owner or not m.get("is_owner")]
+        if not targets:
+            raise ValueError("没有目标成员会话")
+
+        written: list[dict[str, Any]] = []
+        if scope_mode == "character_global":
+            first_sid = str(targets[0]["session_id"])
+            mem = await self.bridge.add_member_episodic_memory(
+                first_sid,
+                content=clean,
+                category=category,
+                importance=importance,
+                event_date=event_date,
+                speaker_id="*",
+                scope="character_global",
+            )
+            written.append({"session_id": first_sid, "memory_id": mem.id, "speaker_id": "*"})
+        elif scope_mode == "member_copy":
+            shared_sid = f"qq_grp_{group_openid}"
+            for m in targets:
+                sid = str(m["session_id"])
+                actor = str(m.get("actor_openid") or "")
+                # Shared-group session uses "*" so every speaker in the room can recall;
+                # per-user session binds to that member's speaker_id for isolation.
+                spk = "*" if (sid == shared_sid or not actor) else actor
+                mem = await self.bridge.add_member_episodic_memory(
+                    sid,
+                    content=clean,
+                    category=category,
+                    importance=importance,
+                    event_date=event_date,
+                    speaker_id=spk,
+                    scope="session",
+                )
+                written.append({"session_id": sid, "memory_id": mem.id, "speaker_id": spk})
+        else:
+            raise ValueError("scope_mode 仅支持 member_copy 或 character_global")
+
+        self.audit(
+            "group.broadcast_memory",
+            target=group_openid,
+            after={"mode": scope_mode, "written": len(written), "content": clean[:60]},
+        )
+        return {
+            "group_openid": group_openid,
+            "scope_mode": scope_mode,
+            "written_count": len(written),
+            "rows": written,
+            "note": (
+                "已写入 1 条角色全局共享记忆（该角色所有会话可见）。"
+                if scope_mode == "character_global"
+                else "已按说话人边界写入各成员会话（各自归属其 speaker_id，不串他人记忆）。"
+            ),
+        }
 
     # ------------------------------------------------------------------
     # Online backup & backup list (#20)

@@ -212,6 +212,10 @@ _CONSOLE_HTML = r"""<!doctype html>
   <!-- TAB 1: LIVE CALLS -->
   <div id="tab-live" style="display:flex;flex-direction:column;gap:14px;">
     <section class="kpis" id="kpiGrid"></section>
+    <details class="card" id="v60Stats" hidden>
+      <summary class="card-head" id="v60Headline">主动接话与用量</summary>
+      <div class="card-body" id="v60Report"></div>
+    </details>
     <div class="grid">
       <section class="card">
         <div class="card-head">
@@ -250,7 +254,7 @@ _CONSOLE_HTML = r"""<!doctype html>
             </div>
             <div style="display:flex;flex-direction:column;gap:4px;font-size:12px;">
               <div class="row" style="justify-content:space-between;">
-                <span>随机回复概率（仅群闲聊）</span>
+                <span>ambient 普通无关闲聊 / 随机插话（原随机回复概率）</span>
                 <div class="row" style="gap:4px;flex-wrap:nowrap;">
                   <input id="randomProbInput" type="number" min="0" max="100" step="1" value="10" style="width:68px;padding:3px 6px;"
                     oninput="syncRandomProbSlider(this.value)"
@@ -264,6 +268,90 @@ _CONSOLE_HTML = r"""<!doctype html>
                 oninput="syncRandomProbInput(this.value)"
                 onchange="saveRandomProb(this.value)"/>
             </div>
+            <div class="section-title" style="margin-top:4px;font-size:12px;">主动接话候选概率与防刷屏（滑条+输入·应用后即时生效）</div>
+            <div style="display:flex;flex-direction:column;gap:2px;font-size:12px;">
+              <div class="row" style="justify-content:space-between;">
+                <span>direct 明确叫琴音</span>
+                <div class="row" style="gap:4px;flex-wrap:nowrap;">
+                  <input id="ppDirectInput" type="number" min="0" max="100" step="1" style="width:64px;padding:3px 6px;" oninput="syncPp('Direct',this.value)"/>
+                  <span style="font-size:11px;color:var(--muted);">%</span>
+                </div>
+              </div>
+              <input id="ppDirectSlider" type="range" min="0" max="100" step="1" style="width:100%;padding:0;" oninput="syncPp('Direct',this.value)"/>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:2px;font-size:12px;">
+              <div class="row" style="justify-content:space-between;">
+                <span>continuation 延续刚参与话题</span>
+                <div class="row" style="gap:4px;flex-wrap:nowrap;">
+                  <input id="ppContInput" type="number" min="0" max="100" step="1" style="width:64px;padding:3px 6px;" oninput="syncPp('Cont',this.value)"/>
+                  <span style="font-size:11px;color:var(--muted);">%</span>
+                </div>
+              </div>
+              <input id="ppContSlider" type="range" min="0" max="100" step="1" style="width:100%;padding:0;" oninput="syncPp('Cont',this.value)"/>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:2px;font-size:12px;">
+              <div class="row" style="justify-content:space-between;">
+                <span>personal 角色相关重要事件</span>
+                <div class="row" style="gap:4px;flex-wrap:nowrap;">
+                  <input id="ppPersonalInput" type="number" min="0" max="100" step="1" style="width:64px;padding:3px 6px;" oninput="syncPp('Personal',this.value)"/>
+                  <span style="font-size:11px;color:var(--muted);">%</span>
+                </div>
+              </div>
+              <input id="ppPersonalSlider" type="range" min="0" max="100" step="1" style="width:100%;padding:0;" oninput="syncPp('Personal',this.value)"/>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:2px;font-size:12px;">
+              <div class="row" style="justify-content:space-between;">
+                <span>familiar 熟悉人物相关</span>
+                <div class="row" style="gap:4px;flex-wrap:nowrap;">
+                  <input id="ppFamiliarInput" type="number" min="0" max="100" step="1" style="width:64px;padding:3px 6px;" oninput="syncPp('Familiar',this.value)"/>
+                  <span style="font-size:11px;color:var(--muted);">%</span>
+                </div>
+              </div>
+              <input id="ppFamiliarSlider" type="range" min="0" max="100" step="1" style="width:100%;padding:0;" oninput="syncPp('Familiar',this.value)"/>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:2px;font-size:12px;">
+              <div class="row" style="justify-content:space-between;">
+                <span>meme 群聊玩梗</span>
+                <div class="row" style="gap:4px;flex-wrap:nowrap;">
+                  <input id="ppMemeInput" type="number" min="0" max="100" step="1" style="width:64px;padding:3px 6px;" oninput="syncPp('Meme',this.value)"/>
+                  <span style="font-size:11px;color:var(--muted);">%</span>
+                </div>
+              </div>
+              <input id="ppMemeSlider" type="range" min="0" max="100" step="1" style="width:100%;padding:0;" oninput="syncPp('Meme',this.value)"/>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:2px;font-size:12px;">
+              <div class="row" style="justify-content:space-between;">
+                <span>open 开放式聊天</span>
+                <div class="row" style="gap:4px;flex-wrap:nowrap;">
+                  <input id="ppOpenInput" type="number" min="0" max="100" step="1" style="width:64px;padding:3px 6px;" oninput="syncPp('Open',this.value)"/>
+                  <span style="font-size:11px;color:var(--muted);">%</span>
+                </div>
+              </div>
+              <input id="ppOpenSlider" type="range" min="0" max="100" step="1" style="width:100%;padding:0;" oninput="syncPp('Open',this.value)"/>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:2px;font-size:12px;">
+              <div class="row" style="justify-content:space-between;">
+                <span>passive_baseline 被动基线</span>
+                <div class="row" style="gap:4px;flex-wrap:nowrap;">
+                  <input id="ppBaselineInput" type="number" min="0" max="100" step="1" style="width:64px;padding:3px 6px;" oninput="syncPp('Baseline',this.value)"/>
+                  <span style="font-size:11px;color:var(--muted);">%</span>
+                </div>
+              </div>
+              <input id="ppBaselineSlider" type="range" min="0" max="100" step="1" style="width:100%;padding:0;" oninput="syncPp('Baseline',this.value)"/>
+            </div>
+            <div class="row" style="justify-content:space-between;font-size:12px;">
+              <span>cooldown_seconds 主动间隔秒</span>
+              <input id="ppCooldown" type="number" min="1" step="1" style="width:72px;padding:3px 6px;"/>
+            </div>
+            <div class="row" style="justify-content:space-between;font-size:12px;">
+              <span>quota_limit 每窗口最多次数</span>
+              <input id="ppQuota" type="number" min="1" step="1" style="width:72px;padding:3px 6px;"/>
+            </div>
+            <div class="row" style="justify-content:space-between;font-size:12px;">
+              <span>quota_window 配额窗口秒</span>
+              <input id="ppWindow" type="number" min="1" step="1" style="width:72px;padding:3px 6px;"/>
+            </div>
+            <div class="row"><button class="primary sm" onclick="saveProactiveParams()">应用主动接话参数</button></div>
           </div>
         </section>
         <section class="card">
@@ -362,10 +450,11 @@ function shortId(id) {
 
 function switchTab(t) {
   activeTab = t;
-  ['live','groups','kb','lab','ops'].forEach(k => {
+  ['live','groups','kb','gmem','lab','ops'].forEach(k => {
     document.getElementById('tab-' + k).classList.toggle('hidden', k !== t);
     document.getElementById('tab-btn-' + k).classList.toggle('active', k === t);
   });
+  if (t === 'gmem') initGroupMemTab();
   if (t === 'lab') initLabTab();
   if (t === 'ops') initOpsTab();
   if (t === 'groups' || t === 'kb') {
@@ -504,7 +593,7 @@ function splitCsv(s) {
 }
 
 function memberCardHtml(m) {
-  const name = m.member_alias || shortId(m.actor_openid || m.session_id);
+  const name = m.member_alias || m.sender_name || (m.actor_openid ? '群友' + m.actor_openid.slice(-4) : shortId(m.session_id));
   const aff = Math.max(0, Math.min(37, Number(m.affection || 0)));
   const affPct = Math.max(0, Math.min(100, aff / 37 * 100));
   const sel = m.session_id === selectedSid ? 'sel' : '';
@@ -527,6 +616,7 @@ function memberCardHtml(m) {
       <span>${esc(m.character_name)} · mood:${esc(m.mood)} · expr:${esc(m.expression)}</span>
       <span>${m.turn_count} 轮 · ${m.total_tokens} tok</span>
     </div>
+    <div style="font-size:10px;color:var(--muted);margin-top:4px;word-break:break-all;">openid: <span style="user-select:all;">${esc(m.actor_openid || '-')}</span> · session: <span style="user-select:all;">${esc(m.session_id)}</span></div>
   </div>`;
 }
 
@@ -536,7 +626,7 @@ function renderGroupsTree() {
   let html = '';
   for (const g of (groupsData.groups || [])) {
     const gTitle = g.group_alias || shortId(g.group_openid);
-    g.members.forEach(m => allEntries.push({sid: m.session_id, label: `[群:${gTitle}] ${m.member_alias || shortId(m.actor_openid)} (${m.affection})`}));
+    g.members.forEach(m => allEntries.push({sid: m.session_id, label: `[群:${gTitle}] ${m.member_alias || m.sender_name || '群友'} ｜ openid:${m.actor_openid || '-'} (${m.affection})`}));
     html += `<div class="grp-box">
       <div class="grp-head">
         <div>
@@ -578,8 +668,8 @@ function renderMemberDetail() {
   const bodyEl = document.getElementById('memberDetailBody');
   if (!d) return;
 
-  const mName = d.member_alias || shortId(d.actor_openid || d.session_id);
-  const gName = d.group_openid ? (d.group_alias || shortId(d.group_openid)) : '私聊';
+  const mName = d.member_alias || d.sender_name || (d.actor_openid ? '群友' + d.actor_openid.slice(-4) : shortId(d.session_id));
+  const gName = d.group_openid ? (d.group_alias || '群' + d.group_openid.slice(-4)) : '私聊';
   const roleTitle = d.owner_role_title || extra.owner_role_title || '制作人';
   const isOwner = !!d.is_owner;
   const locked = !!d.relationship_locked;
@@ -596,6 +686,7 @@ function renderMemberDetail() {
     <select onchange="switchChar('${esc(d.session_id)}', this.value)">${charOpts}</select>
     <button class="sm" onclick="editAlias('member','${esc(d.actor_openid)}','${esc(d.member_alias)}')">备注成员</button>
     <button class="sm" onclick="switchTab('kb')">编辑知识库/记忆</button>
+    <button class="sm" onclick="copyText('${esc(d.actor_openid || '')}')">复制 openid</button>
     <button class="sm" onclick="resetSess('${esc(d.session_id)}')">重置</button>
   `;
 
@@ -603,6 +694,24 @@ function renderMemberDetail() {
   const aff = Math.max(0, Math.min(37, Number(st.affection || 0)));
   const affPct = Math.max(0, Math.min(100, aff / 37 * 100));
   const gateMeta = st.affection_gate_meta || {};
+  const socialLabels = {casual:'闲聊', gift_claim:'口头赠礼', praise:'夸奖', understanding:'理解',
+    support:'支持', respect:'尊重边界', milestone:'里程碑', deception:'欺骗', legacy:'未分类'};
+  const gateReasons = {level_limit:'等级边界',repeat:'重复互动',interaction_cap:'互动限额',
+    cooldown:'冷却中',hourly_positive_cap:'小时上限',low_info:'低信息跳过',
+    analysis_unavailable:'未分析',speaker_relationship_capped:'身份上限',speaker_relationship_locked:'关系锁定'};
+  const historyRows = (d.relationship_history || []).map(row => {
+    const g = row.gate || {};
+    const fmt = n => n == null ? '—' : Number(n).toFixed(1);
+    const reason = g.status === 'cas_skipped' ? '状态已更新，跳过写入' :
+      (gateReasons[g.clamped_reason] || g.clamped_reason || '');
+    const img = row.images ? '本轮图 ×'+row.images : (row.linked ? '关联旧图 ×'+row.linked : '—');
+    return `<tr><td>#${Number(row.turn)} ${esc(row.speaker||'')}</td>
+      <td>${esc(socialLabels[g.interaction] || (row.gate ? '—':'待分析或旧记录'))}</td>
+      <td>${fmt(g.proposed_affection_delta)} → <b>${fmt(g.applied_affection_delta)}</b></td>
+      <td>${fmt(g.trust_before)} → ${fmt(g.trust_after)}</td>
+      <td>${esc(g.mood_after||'—')}</td><td>${esc(img)}${row.research?' · 已研究':''}</td>
+      <td>${esc([reason, g.trust_rule ? '信任 '+(gateReasons[g.trust_rule]||g.trust_rule) : '',g.reason].filter(Boolean).join(' · '))}</td></tr>`;
+  }).join('');
   const msgsHtml = (d.recent_messages || []).length
     ? d.recent_messages.map(m => `<div class="bubble ${esc(m.role)}"><b>${m.role==='user'?'Ta':esc(d.character.name)}：</b>${esc(m.content)}</div>`).join('')
     : '<div style="color:var(--muted);font-size:12px;">暂无聊天记录</div>';
@@ -626,6 +735,10 @@ function renderMemberDetail() {
       </div>
       <div class="bar aff" style="height:8px;margin-top:8px;"><div style="width:${affPct}%"></div></div>
       ${identityBanner}
+      <div class="section-title">最近五轮 · 关系与图片</div>
+      <div style="overflow:auto"><table style="width:100%;font-size:12px;text-align:left">
+      <thead><tr><th>轮次</th><th>互动</th><th>好感提议 → 实际</th><th>信任</th><th>心情</th><th>图片</th><th>依据与限制</th></tr></thead>
+      <tbody>${historyRows}</tbody></table></div>
       <div class="edit-box">
         <div class="section-title" style="margin-top:0;">直接修改成员好感度与关系状态</div>
         <div class="form-grid">
@@ -855,6 +968,29 @@ function renderKB() {
   `;
 }
 
+function renderV60(v) {
+  const panel = document.getElementById('v60Stats');
+  if (!panel || !v) return;
+  panel.hidden = false;
+  const a = v.social || {}, u = v.usage || {};
+  document.getElementById('v60Headline').textContent =
+    'V6.0 · 本次启动　观察 ' + (a.observed||0) + '　候选 ' + (a.candidates||0) +
+    '　理解成功 ' + (a.analyzed||0) + '　主动回复 ' + (a.sent||0) +
+    '　今日已记录用量折算 ¥' + (u.low??'—') + ' ～ ' + (u.high??'—');
+  const kinds = {understanding:'前置理解',dialogue:'角色生成',research:'联网研究',
+                 vision:'图像识别',analysis_json:'异步及结构化分析',text:'其他文本'};
+  const rows = Object.entries(u.stages || {}).map(([key,c])=>{
+    const [stage,model] = key.split('/');
+    return '<tr>'+[kinds[stage]||stage,model,c.calls,c.prompt_tokens,c.prompt_cache_hit_tokens,c.completion_tokens]
+      .map(x=>'<td>'+esc(x)+'</td>').join('')+'</tr>';
+  }).join('');
+  document.getElementById('v60Report').innerHTML =
+    '<div>冷却 '+esc(v.cooldown)+' 秒 · 每个窗口最多 '+esc(v.limit)+' 次主动参与 · 冷却拦截 '+
+    esc(a.cooldown||0)+' · 配额或并发拦截 '+esc(a.quota||0)+'</div>'+
+    '<table><thead><tr><th>模块</th><th>模型</th><th>调用</th><th>输入</th><th>命中缓存</th><th>输出</th></tr></thead><tbody>'+
+    rows+'</tbody></table><small>仅本进程今日收到的 usage，统一按 Flash 费率区间折算。重启后重新计数，实际费用以账单为准。</small>'+
+    '<details><summary>抽样与沉默原因</summary><pre>'+esc(JSON.stringify(a,null,2))+'</pre></details>';
+}
 async function loadSnapshot() {
   const data = await (await fetch('/api/qq/snapshot')).json();
   stats = data.stats || {};
@@ -862,6 +998,7 @@ async function loadSnapshot() {
   liveSessions = {};
   (data.sessions || []).forEach(s => liveSessions[s.session_id] = s);
   extra = data.extra || extra;
+  renderV60(extra.v60);
   const ownerBadge = document.getElementById('ownerLockBadge');
   if (ownerBadge) {
     const cnt = (extra.owner_openids || []).length;
@@ -1198,6 +1335,7 @@ function connectSSE() {
   };
 }
 
+let proactiveParams = null;
 let runtimeSettings = {
   send_bubbles_separately: true,
   reply_enabled: true,
@@ -1233,7 +1371,9 @@ function renderRuntimeSettings() {
     bRand.textContent = on ? '已开启' : '已关闭';
     bRand.className = on ? 'primary sm' : 'sm';
   }
-  const pct = Math.round(Number(runtimeSettings.random_reply_probability ?? 0.1) * 1000) / 10;
+  const amb = (proactiveParams && proactiveParams.probabilities && proactiveParams.probabilities.ambient != null)
+    ? proactiveParams.probabilities.ambient : (runtimeSettings.random_reply_probability ?? 0.1);
+  const pct = Math.round(Number(amb) * 1000) / 10;
   if (slider) slider.value = String(Math.round(pct));
   if (numInput) numInput.value = String(pct);
 }
@@ -1277,6 +1417,56 @@ function syncRandomProbSlider(val) {
   if (slider) slider.value = String(Math.round(clamped));
 }
 
+function syncPp(key, val) {
+  const parsed = Number(val);
+  if (!Number.isFinite(parsed)) return;
+  const clamped = Math.max(0, Math.min(100, parsed));
+  const sl = document.getElementById('pp' + key + 'Slider');
+  const nu = document.getElementById('pp' + key + 'Input');
+  if (sl) sl.value = String(Math.round(clamped));
+  if (nu) nu.value = String(Math.round(clamped));
+}
+function ppVal(key) {
+  const el = document.getElementById('pp' + key + 'Input');
+  const v = el ? Number(el.value) : 0;
+  return Math.max(0, Math.min(100, Number.isFinite(v) ? v : 0)) / 100;
+}
+async function loadProactiveParams() {
+  const r = await fetch('/api/qq/ops/group-params');
+  if (!r.ok) return;
+  const data = await r.json();
+  proactiveParams = data.understanding || null;
+  if (!proactiveParams) return;
+  const pb = proactiveParams.probabilities || {};
+  const map = {Direct: pb.direct, Cont: pb.continuation, Personal: pb.personal, Familiar: pb.familiar, Meme: pb.meme, Open: pb.open, Baseline: proactiveParams.passive_baseline};
+  for (const [k, v] of Object.entries(map)) syncPp(k, Math.round(Number(v ?? 0) * 100));
+  const amb = Math.round(Number(pb.ambient ?? 0.01) * 100);
+  syncRandomProbInput(amb); syncRandomProbSlider(amb);
+  const cd = document.getElementById('ppCooldown'); if (cd) cd.value = proactiveParams.cooldown_seconds ?? 45;
+  const ql = document.getElementById('ppQuota'); if (ql) ql.value = proactiveParams.quota_limit ?? 3;
+  const qw = document.getElementById('ppWindow'); if (qw) qw.value = proactiveParams.quota_window ?? 600;
+  renderRuntimeSettings();
+}
+async function saveProactiveParams() {
+  const ambient = Number(document.getElementById('randomProbInput').value) / 100;
+  const probabilities = {
+    direct: ppVal('Direct'), continuation: ppVal('Cont'), personal: ppVal('Personal'),
+    familiar: ppVal('Familiar'), meme: ppVal('Meme'), open: ppVal('Open'),
+    ambient: Math.max(0, Math.min(1, Number.isFinite(ambient) ? ambient : 0.01)),
+  };
+  const body = {understanding: {
+    probabilities,
+    passive_baseline: ppVal('Baseline'),
+    cooldown_seconds: parseInt(document.getElementById('ppCooldown').value, 10) || 45,
+    quota_limit: parseInt(document.getElementById('ppQuota').value, 10) || 3,
+    quota_window: parseInt(document.getElementById('ppWindow').value, 10) || 600,
+  }};
+  const r = await fetch('/api/qq/ops/group-params', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({data: body})});
+  if (!r.ok) { toast('主动接话参数保存失败', true); return; }
+  await patchSettings({random_reply_probability: probabilities.ambient});
+  await loadProactiveParams();
+  toast('主动接话参数已即时生效并落盘保留');
+}
 async function saveRandomProb(pctVal) {
   const parsed = Number(pctVal);
   if (!Number.isFinite(parsed)) {
@@ -1288,9 +1478,19 @@ async function saveRandomProb(pctVal) {
   syncRandomProbInput(clamped);
   syncRandomProbSlider(clamped);
   await patchSettings({random_reply_probability: clamped / 100});
+  const probs = Object.assign({}, (proactiveParams && proactiveParams.probabilities) || {}, {ambient: clamped / 100});
+  await fetch('/api/qq/ops/group-params', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({data: {understanding: {probabilities: probs}}})});
+  await loadProactiveParams();
 }
 
-loadSnapshot().then(() => { loadSettings(); loadGroups(); connectSSE(); });
+loadSnapshot().then(() => { loadSettings(); loadProactiveParams(); loadGroups(); connectSSE(); });
+setInterval(async () => {
+  if (document.hidden || document.getElementById('tab-live')?.style.display === 'none') return;
+  try {
+    const s=await (await fetch('/api/qq/snapshot?limit=1')).json();
+    renderV60((s.extra||{}).v60);
+  } catch { /* retain the last counters while reconnecting */ }
+},15000);
 </script>
 </body>
 </html>"""
@@ -1319,8 +1519,8 @@ def create_qq_console_app(
         return html
 
     @app.get("/api/qq/snapshot")
-    async def snapshot() -> dict[str, Any]:
-        snap = telemetry.get_snapshot(limit=200)
+    async def snapshot(limit: int = 200) -> dict[str, Any]:
+        snap = telemetry.get_snapshot(limit=max(1, min(200, limit)))
         snap["mode"] = mode_label
         snap["extra"] = bridge.get_extra_info()
         return snap

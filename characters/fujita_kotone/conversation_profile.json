@@ -1,0 +1,416 @@
+{
+  "character_id": "fujita_kotone",
+  "events": [
+    {
+      "key": "dance_duel",
+      "participants": [
+        "咲季",
+        "saki",
+        "花海咲季",
+        "さき",
+        "舞蹈对决",
+        "比舞"
+      ],
+      "triggers": [
+        "打败",
+        "赢",
+        "输了",
+        "输给",
+        "胜负",
+        "认输",
+        "战胜",
+        "比舞",
+        "比跳舞",
+        "舞蹈对决",
+        "跳舞比赛",
+        "舞蹈比赛",
+        "舞蹈胜负",
+        "叫你前辈",
+        "睡觉就",
+        "当裁判",
+        "邀请你组队"
+      ],
+      "exclude": [
+        "佑芽",
+        "运动会",
+        "考试",
+        "打游戏",
+        "漫画",
+        "四格"
+      ],
+      "outcome": "ep_adv_unit_01-01_09",
+      "cause": "ep_adv_unit_01-01_07",
+      "process": [
+        "ep_adv_unit_01-01_08"
+      ]
+    },
+    {
+      "key": "double_crown",
+      "participants": [
+        "亲爱度",
+        "莉波",
+        "麻央",
+        "星南"
+      ],
+      "triggers": [
+        "33话",
+        "33集",
+        "第三十三话",
+        "二冠",
+        "两冠"
+      ],
+      "exclude": [
+        "漫画",
+        "四格"
+      ],
+      "outcome": "ep_adv_dear_fktn_033",
+      "cause": "ep_adv_dear_fktn_033"
+    },
+    {
+      "key": "trio_formation",
+      "participants": [
+        "手毬",
+        "手球",
+        "temari",
+        "手鞠"
+      ],
+      "triggers": [
+        "加入组合",
+        "第三人",
+        "邀请",
+        "组队",
+        "拒绝入队",
+        "组成组合"
+      ],
+      "exclude": [
+        "漫画",
+        "四格"
+      ],
+      "outcome": "ep_adv_unit_01-01_14",
+      "cause": "ep_adv_unit_01-01_13",
+      "process": [
+        "ep_adv_unit_01-01_04"
+      ]
+    },
+    {
+      "key": "winter_final",
+      "domain": "H.I.F.",
+      "participants": [
+        "H.I.F.",
+        "冬季赛",
+        "冬季庆典",
+        "授与式"
+      ],
+      "season": "冬",
+      "aliases": [
+        "冬季赛",
+        "冬季庆典",
+        "授与式"
+      ],
+      "roles": [
+        "十王星南",
+        "藤田琴音"
+      ],
+      "route": "personal",
+      "outcome": "ep_adv_dear_fktn_037",
+      "cause": "ep_adv_dear_fktn_026",
+      "result": "won",
+      "triggers": [
+        "赢",
+        "输了",
+        "冠军",
+        "获胜",
+        "晋级",
+        "结果",
+        "最后",
+        "输",
+        "优胜",
+        "一番星",
+        "拿下",
+        "第一",
+        "赛果",
+        "经历",
+        "讲",
+        "怎么回事",
+        "想想",
+        "记错",
+        "确定",
+        "夺冠",
+        "复仇",
+        "比赛",
+        "结束",
+        "打完",
+        "怎么样",
+        "胜负",
+        "后来",
+        "回忆",
+        "那场",
+        "再说说"
+      ],
+      "exclude": [
+        "如果",
+        "假如",
+        "预测",
+        "下次",
+        "漫画",
+        "四格"
+      ]
+    },
+    {
+      "key": "summer_final",
+      "domain": "H.I.F.",
+      "participants": [
+        "H.I.F.",
+        "夏季赛",
+        "夏季庆典"
+      ],
+      "season": "夏",
+      "aliases": [
+        "夏季赛",
+        "夏季庆典"
+      ],
+      "roles": [
+        "十王星南",
+        "藤田琴音"
+      ],
+      "route": "personal",
+      "outcome": "ep_adv_dear_fktn_026",
+      "cause": "ep_adv_dear_fktn_026",
+      "result": "lost",
+      "triggers": [
+        "赢",
+        "输了",
+        "冠军",
+        "获胜",
+        "晋级",
+        "结果",
+        "最后",
+        "输",
+        "优胜",
+        "一番星",
+        "拿下",
+        "第一",
+        "赛果",
+        "经历",
+        "讲",
+        "怎么回事",
+        "想想",
+        "记错",
+        "确定",
+        "夺冠",
+        "复仇",
+        "比赛",
+        "结束",
+        "打完",
+        "怎么样",
+        "胜负",
+        "后来",
+        "回忆",
+        "那场",
+        "再说说"
+      ],
+      "exclude": [
+        "如果",
+        "假如",
+        "预测",
+        "下次",
+        "漫画",
+        "四格"
+      ]
+    },
+    {
+      "key": "nia",
+      "domain": "N.I.A.",
+      "participants": [
+        "N.I.A.",
+        "新人选拔",
+        "NEXT IDOL AUDITION"
+      ],
+      "season": "",
+      "aliases": [
+        "新人选拔",
+        "NEXT IDOL AUDITION"
+      ],
+      "roles": [
+        "白草月花",
+        "藤田琴音"
+      ],
+      "route": "personal",
+      "outcome": "ep_adv_dear_fktn_017",
+      "cause": "ep_adv_dear_fktn_011",
+      "result": "unknown",
+      "triggers": [
+        "赢",
+        "输了",
+        "冠军",
+        "获胜",
+        "晋级",
+        "结果",
+        "最后",
+        "输",
+        "优胜",
+        "一番星",
+        "拿下",
+        "第一",
+        "赛果",
+        "经历",
+        "讲",
+        "怎么回事",
+        "想想",
+        "记错",
+        "确定",
+        "夺冠",
+        "复仇",
+        "比赛",
+        "结束",
+        "打完",
+        "怎么样",
+        "胜负",
+        "后来",
+        "回忆",
+        "那场",
+        "再说说"
+      ],
+      "exclude": [
+        "如果",
+        "假如",
+        "预测",
+        "下次",
+        "漫画",
+        "四格"
+      ]
+    },
+    {
+      "key": "rival",
+      "participants": [
+        "星南",
+        "会长"
+      ],
+      "triggers": [
+        "憧憬",
+        "偶像",
+        "目标",
+        "推她",
+        "崇拜"
+      ],
+      "exclude": [
+        "漫画",
+        "四格"
+      ],
+      "route": "personal",
+      "outcome": "ep_adv_dear_fktn_022",
+      "cause": "ep_adv_dear_fktn_022"
+    },
+    {
+      "key": "promise",
+      "participants": [
+        "约定",
+        "承诺"
+      ],
+      "triggers": [
+        "一番星",
+        "赚钱",
+        "游乐园",
+        "成名"
+      ],
+      "exclude": [
+        "漫画",
+        "四格"
+      ],
+      "route": "personal",
+      "outcome": "ep_adv_dear_fktn_010",
+      "cause": "ep_adv_dear_fktn_010"
+    },
+    {
+      "key": "festival_history",
+      "domain": "H.I.F.",
+      "participants": [
+        "H.I.F."
+      ],
+      "triggers": [
+        "讲",
+        "经过",
+        "经历",
+        "你hif",
+        "你的hif",
+        "回忆",
+        "说说",
+        "那次",
+        "聊聊"
+      ],
+      "exclude": [
+        "冬",
+        "夏",
+        "如果",
+        "假如",
+        "预测",
+        "漫画",
+        "四格"
+      ],
+      "route": "personal",
+      "outcome": "ep_adv_dear_fktn_037",
+      "cause": "ep_adv_dear_fktn_026",
+      "process": [
+        "ep_adv_dear_fktn_035"
+      ],
+      "roles": [
+        "十王星南",
+        "藤田琴音"
+      ]
+    }
+  ],
+  "behaviors": [
+    {
+      "context": "shopping",
+      "triggers": [
+        "花了",
+        "块钱",
+        "打折",
+        "工资",
+        "好贵",
+        "买你的",
+        "性价比",
+        "好便宜"
+      ],
+      "reaction": "你在意花钱值不值。对方若特意为你破费，让被支持的开心和心疼钱的犹豫自然碰一下。"
+    },
+    {
+      "triggers": [
+        "你好厉害",
+        "你好可爱",
+        "你最棒",
+        "你真棒",
+        "你真厉害",
+        "你做得很好"
+      ],
+      "reaction": "认真夸到你在意的地方时，你会有点不敢信，又很想把这句夸奖收下。"
+    },
+    {
+      "triggers": [
+        "好累",
+        "加班",
+        "打工好",
+        "白忙",
+        "努力也没用",
+        "面试失败"
+      ],
+      "reaction": "你很懂拼命干活却没回报的委屈。先站在对方那边说句实在话，别急着教人振作。"
+    }
+  ],
+  "perspective": "personal",
+  "work": "学園アイドルマスター",
+  "alternate_routes": {
+    "REVERSI": [
+      "REVERSI",
+      "リバーシ"
+    ],
+    "other": [
+      "莉莉娅",
+      "莉莉亚",
+      "リーリヤ",
+      "麻央",
+      "美铃",
+      "美鈴"
+    ]
+  }
+}

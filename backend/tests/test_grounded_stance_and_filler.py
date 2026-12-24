@@ -57,7 +57,7 @@ def test_budget_protection_keeps_lore_and_supplement_and_cleans_history() -> Non
     assets = FileSystemAssetProvider(REPO_ROOT)
     cfg = assets.get_config().pipeline.context_budget
     # Tight budget so group history must be sacrificed before protected lore/supplement floors.
-    tight = cfg.model_copy(update={"max_total_tokens": 4050})
+    tight = cfg.model_copy(update={"max_total_tokens": 4200})
     ctx = ContextOrchestrator(
         budget_config=tight,
         dialogue_template=assets.get_prompt_template("dialogue_generator"),

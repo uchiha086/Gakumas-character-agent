@@ -9,7 +9,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import http.client
+import json
 import os
+import signal
+import socket
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -26,7 +31,7 @@ from backend.adapters.embedding_provider import FastEmbedProvider
 from backend.adapters.jieba_tokenizer import PerCharacterJiebaTokenizer
 from backend.adapters.qq_bot.botpy_client import run_botpy_client
 from backend.adapters.qq_bot.bridge import NoopReplySender, QQBotBridge
-from backend.adapters.qq_bot.config import load_qq_bot_config
+from backend.adapters.qq_bot.config import QQBotConfig, load_qq_bot_config
 from backend.adapters.qq_bot.console import create_qq_console_app
 from backend.adapters.sqlite_store import SQLiteSessionStore
 from backend.adapters.style_store import InMemoryStyleStore
@@ -89,6 +94,141 @@ async def _open_browser_when_ready(url: str, *, timeout_seconds: float = 15.0) -
         await asyncio.sleep(0.3)
 
 
+def _existing_console_mode(host: str, port: int) -> str | None:
+    # Only inspect the configured endpoint. Do not follow redirects or use HTTP proxies.
+    conn = http.client.HTTPConnection(host, port, timeout=1.5)
+    try:
+        conn.request("GET", "/api/qq/snapshot?limit=1")
+        response = conn.getresponse()
+        if response.status != 200:
+            return None
+        data = json.loads(response.read(1024 * 1024))
+        if not isinstance(data, dict):
+            return None
+        stats, extra, mode = data.get("stats"), data.get("extra"), data.get("mode")
+        if (mode in ("live", "mock") and isinstance(stats, dict) and "total_calls" in stats
+                and isinstance(extra, dict) and "group_session_scope" in extra and "reply_enabled" in extra):
+            return str(mode)
+    except (OSError, http.client.HTTPException, ValueError):
+        pass
+    finally:
+        conn.close()
+    return None
+
+
+def _console_url(host: str, port: int) -> str:
+    return f"http://[{host}]:{port}" if ":" in host else f"http://{host}:{port}"
+
+
+def _port_listener_pids(port: int) -> set[int]:
+    """PIDs of processes currently listening on TCP ``port`` (excluding this process)."""
+    pids: set[int] = set()
+    try:
+        if os.name == "nt":
+            out = subprocess.run(
+                ["netstat", "-ano", "-p", "TCP"],
+                capture_output=True,
+                timeout=10,
+                check=False,
+            ).stdout.decode("utf-8", errors="ignore")
+            for line in out.splitlines():
+                parts = line.split()
+                if (
+                    len(parts) >= 5
+                    and parts[0].upper() == "TCP"
+                    and parts[3].upper() == "LISTENING"
+                    and parts[1].rsplit(":", 1)[-1] == str(port)
+                ):
+                    try:
+                        pids.add(int(parts[4]))
+                    except ValueError:
+                        pass
+        else:
+            out = subprocess.run(
+                ["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-t"],
+                capture_output=True,
+                timeout=10,
+                check=False,
+            ).stdout.decode("utf-8", errors="ignore")
+            for token in out.split():
+                try:
+                    pids.add(int(token))
+                except ValueError:
+                    pass
+    except (OSError, subprocess.SubprocessError):
+        pass
+    pids.discard(os.getpid())
+    return pids
+
+
+def _terminate_pids(pids: set[int]) -> None:
+    """Terminate given process trees so they release the console port."""
+    for pid in sorted(pids):
+        if pid <= 0 or pid == os.getpid():
+            continue
+        try:
+            if os.name == "nt":
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(pid)],
+                    capture_output=True,
+                    timeout=15,
+                    check=False,
+                )
+            else:
+                os.kill(pid, signal.SIGTERM)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
+def _bind_console_listener(host: str, port: int) -> socket.socket:
+    return socket.create_server(
+        (host, port), family=socket.AF_INET6 if ":" in host else socket.AF_INET
+    )
+
+
+async def _claim_console_listener(
+    host: str, port: int, local_host: str
+) -> socket.socket | None:
+    """Bind the console port; if occupied, stop existing listener process(es) and rebind."""
+    url = _console_url(local_host, port)
+    try:
+        return _bind_console_listener(host, port)
+    except OSError as exc:
+        mode = await asyncio.to_thread(_existing_console_mode, local_host, port)
+        pids = await asyncio.to_thread(_port_listener_pids, port)
+        owner_label = f"QQ 机器人旧实例（{mode} 模式）" if mode else "其他进程"
+        if not pids:
+            print(
+                f"[QQConsole] 无法监听 {url}（{exc}）。检测到被占用但未能找到可关闭的监听 PID，"
+                "请检查占用程序或更换 --console-port。",
+                file=sys.stderr,
+            )
+            return None
+        print(
+            f"[QQConsole] {url} 被{owner_label}占用（PID={sorted(pids)}），"
+            "正在关闭旧进程并重启机器人..."
+        )
+        await asyncio.to_thread(_terminate_pids, pids)
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + 20.0
+    while True:
+        await asyncio.sleep(0.3)
+        try:
+            listener = _bind_console_listener(host, port)
+            print(f"[QQConsole] 旧进程已关闭，{url} 端口已释放。")
+            return listener
+        except OSError:
+            if loop.time() >= deadline:
+                remaining = await asyncio.to_thread(_port_listener_pids, port)
+                print(
+                    f"[QQConsole] 等待 20s 后仍无法监听 {url}（剩余占用 PID={sorted(remaining)}）。"
+                    "请手动结束该进程后再启动。",
+                    file=sys.stderr,
+                )
+                return None
+
+
 async def _main_async(args: argparse.Namespace) -> int:
     load_dotenv_file(REPO_ROOT)
     qq_cfg = load_qq_bot_config()
@@ -101,6 +241,23 @@ async def _main_async(args: argparse.Namespace) -> int:
     if args.console_port:
         qq_cfg.console_port = args.console_port
 
+    if args.no_console:
+        return await _run_bot(args, qq_cfg, None, "")
+
+    host, port = qq_cfg.console_host, qq_cfg.console_port
+    local_host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(host, host)
+    url = _console_url(local_host, port)
+    # Keep ownership through warmup and pass this exact socket to Uvicorn.
+    listener = await _claim_console_listener(host, port, local_host)
+    if listener is None:
+        return 1
+    with listener:
+        return await _run_bot(args, qq_cfg, listener, url)
+
+
+async def _run_bot(
+    args: argparse.Namespace, qq_cfg: QQBotConfig, listener: socket.socket | None, console_url: str,
+) -> int:
     assets = FileSystemAssetProvider(REPO_ROOT)
     pipe_cfg = assets.get_config().pipeline
     tokenizer = PerCharacterJiebaTokenizer()
@@ -184,9 +341,10 @@ async def _main_async(args: argparse.Namespace) -> int:
 
     tasks: list[asyncio.Task[Any]] = []
     uvicorn_server: uvicorn.Server | None = None
+    server_task: asyncio.Task[None] | None = None
+    browser_task: asyncio.Task[None] | None = None
     try:
-        if not args.no_console:
-            console_url = f"http://{qq_cfg.console_host}:{qq_cfg.console_port}"
+        if listener is not None:
             console_app = create_qq_console_app(
                 bridge=bridge, telemetry=bridge.telemetry, mode_label=mode_label
             )
@@ -202,9 +360,10 @@ async def _main_async(args: argparse.Namespace) -> int:
                 f"(mode={mode_label}, scope={qq_cfg.group_session_scope}, "
                 f"max_queue={qq_cfg.max_queue_depth}, sandbox={qq_cfg.sandbox})"
             )
-            tasks.append(asyncio.create_task(uvicorn_server.serve()))
+            server_task = asyncio.create_task(uvicorn_server.serve(sockets=[listener]))
+            tasks.append(server_task)
             if args.open_browser:
-                tasks.append(asyncio.create_task(_open_browser_when_ready(console_url)))
+                browser_task = asyncio.create_task(_open_browser_when_ready(console_url))
 
         if not args.mock:
             tasks.append(asyncio.create_task(run_botpy_client(qq_cfg, bridge)))
@@ -212,12 +371,21 @@ async def _main_async(args: argparse.Namespace) -> int:
             print("[QQBot] Running in --mock mode (use the console simulator to send test messages).")
 
         if tasks:
-            await asyncio.gather(*tasks)
+            # Let Uvicorn close its listener and lifespan before releasing the socket.
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                task.result()
     except (KeyboardInterrupt, asyncio.CancelledError):
         pass
     finally:
         if uvicorn_server is not None:
             uvicorn_server.should_exit = True
+        if browser_task is not None:
+            tasks.append(browser_task)
+        for task in tasks:
+            if task is not server_task:
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         await bridge.shutdown()
         await orchestrator.shutdown()
         if research_client is not None and hasattr(research_client, "aclose"):

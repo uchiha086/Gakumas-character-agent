@@ -34,6 +34,9 @@ PROMPT_REQUIRED_MARKERS: dict[str, tuple[str, ...]] = {
     "router.md": ("fast_path", "deep_inline", "deep_tool"),
     "critic_gate.md": ("persona_voice", "anti_ai_cliche", "memory_consistency", "boundary_safety"),
     "voice_rewriter.md": ("{{CHARACTER_NAME}}", "{{BRAIN_DRAFT}}", "{{DIRECTOR_CUE}}"),
+    "group_memory_extractor.md": (
+        "{{CURRENT_MESSAGE}}", "{{RECENT_GROUP_MESSAGES}}", "source_message_ids",
+    ),
 }
 
 
@@ -133,6 +136,7 @@ def validate_templates_and_characters(
     char_packs = 0
     if CHARACTERS_DIR.exists():
         canon_val = validators.get("canon_episode.schema.json")
+        scene_val = validators.get("canon_scene.schema.json")
         rel_val = validators.get("relationships.schema.json")
         style_val = validators.get("style_exemplars.schema.json")
         voice_val = validators.get("voice_model.schema.json")
@@ -161,6 +165,14 @@ def validate_templates_and_characters(
                         f"characters/{entry.name}/canon_episodes.json",
                         errors,
                     )
+                scenes_path = entry / "canon_scenes.json"
+                if scene_val and scenes_path.exists():
+                    _validate_instance(
+                        _load_json(scenes_path),
+                        scene_val,
+                        f"characters/{entry.name}/canon_scenes.json",
+                        errors,
+                    )
                 style_path = entry / "style_exemplars.json"
                 if style_val and style_path.exists():
                     _validate_instance(
@@ -186,6 +198,22 @@ def validate_templates_and_characters(
                         f"characters/{entry.name}/knowledge_view.json",
                         errors,
                     )
+                profile_path = entry / "conversation_profile.json"
+                if profile_path.exists():
+                    profile = _load_json(profile_path)
+                    _validate_instance(
+                        profile, validators["conversation_profile.schema.json"],
+                        f"characters/{entry.name}/conversation_profile.json", errors,
+                    )
+                    train_ids = {
+                        ep["id"] for ep in _load_json(canon_path)["episodes"] if ep.get("split") == "train"
+                    } if canon_path.exists() else set()
+                    if profile.get("character_id") != entry.name:
+                        errors.append(f"{profile_path}: character_id mismatch")
+                    for event in profile.get("events", []):
+                        for ref in (event.get("outcome"), event.get("cause"), *event.get("process", [])):
+                            if ref not in train_ids:
+                                errors.append(f"{profile_path}: missing or non-train source {ref}")
                 va_path = entry / "voice_anchors.json"
                 va_val = validators.get("voice_anchors.schema.json")
                 if va_val and va_path.exists():
@@ -434,6 +462,7 @@ def validate_corpora(
                         char_dir / "lorebook.json",
                         char_dir / "relationships.json",
                         char_dir / "canon_episodes.json",
+                        char_dir / "canon_scenes.json",
                         char_dir / "style_exemplars.json",
                         char_dir / "voice_model.json",
                         char_dir / "voice_anchors.json",
@@ -490,6 +519,13 @@ def validate_world_canon(
                     errors.append(f"world_canon duplicate id in {coll_name}: {iid}")
                 seen_ids.add(iid)
         entity_ids = {e.get("id", "") for e in ents}
+        members = set(wc_doc.get("work_members", []))
+        people = {e["id"] for e in ents if e.get("entity_type") == "person"}
+        if members - people:
+            errors.append(f"world_canon invalid work members: {sorted(members - people)}")
+        titles = set(wc_doc.get("work_aliases", []))
+        if (members and not titles) or titles.intersection(wc_doc.get("other_works", [])):
+            errors.append("world_canon missing or contradictory work aliases")
 
         person_alias_owner: dict[str, str] = {}
         for ent in ents:

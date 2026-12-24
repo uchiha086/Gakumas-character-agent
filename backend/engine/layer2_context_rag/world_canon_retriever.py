@@ -166,6 +166,7 @@ class WorldCanonRetriever:
         query: str,
         character_id: str,
         vector_scores: dict[str, float] | None = None,
+        identity_only: bool = False,
     ) -> WorldCanonSelection:
         empty = WorldCanonSelection()
         if not self._config.enabled or not pack.entities or not query.strip():
@@ -223,6 +224,18 @@ class WorldCanonRetriever:
                     derived_surnames[sur] = ent.id
                     mentioned[ent.id] = max(mentioned.get(ent.id, 0), len(sur))
 
+        if identity_only:
+            # Only public names and pack affiliation. No stats, implied familiarity or events.
+            identity = WorldCanonSelection()
+            for eid in sorted(mentioned, key=lambda key: (-mentioned[key], key)):
+                ent = entities_by_id[eid]
+                if ent.entity_type != "person" or eid not in pack.work_members or not pack.work_aliases:
+                    continue
+                if len(identity.context_entities) >= self._config.max_context_entities:
+                    break
+                identity.context_entities.append(ent)
+                identity.entity_labels[eid] = f"原作《{pack.work_aliases[0]}》，不构成图片身份证明"
+            return identity
         mentioned_ids = set(mentioned)
         other_mentioned_ids = mentioned_ids - ({self_id} if self_id else set())
         # Alias start/end positions in compact query for binding attribute words to the
@@ -539,13 +552,16 @@ class WorldCanonRetriever:
                 eid in (r.subject_entity_id, r.object_entity_id) for r in picked_rels
             )
             note = ent_view.relation_summary.strip() if ent_view is not None else ""
-            informative = has_picked or bool(note) or (wh_query and (fam != "public_only" or ent.summary_zh))
+            work = pack.work_aliases[0] if pack.work_aliases and eid in pack.work_members else ""
+            informative = bool(work) or has_picked or bool(note) or (wh_query and (fam != "public_only" or ent.summary_zh))
             if not informative or ent.entity_type not in ("person", "unit", "organization", "school"):
                 continue
             parts = [f"角色认知：{_FAM_LABELS.get(fam, fam)}"]
+            if work:
+                parts.append(f"原作《{work}》")
             if note:
                 parts.append(note)
-            if not has_picked and ent.summary_zh and not note:
+            if not has_picked and ent.summary_zh and not note and (not work or wh_query):
                 parts.append(f"公开简介：{ent.summary_zh}")
             ctx_entities.append(ent)
             entity_labels[eid] = "；".join(parts)

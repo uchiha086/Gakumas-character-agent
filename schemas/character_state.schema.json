@@ -72,6 +72,17 @@
       "type": "object",
       "description": "Deterministic anti-farming metadata enforced by the asymmetric State Transition Gate.",
       "properties": {
+        "by_speaker": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "trust": { "type": "number", "minimum": 0, "default": 0 },
+              "last_trust_change_at": { "type": ["string", "null"], "format": "date-time" },
+              "rewarded_turns": { "type": "object", "additionalProperties": { "type": "integer" } }
+            }
+          }
+        },
         "recent_gain_in_window": { "type": "number", "default": 0 },
         "window_started_at": { "type": "string", "format": "date-time" },
         "last_affection_change_at": { "type": "string", "format": "date-time" },

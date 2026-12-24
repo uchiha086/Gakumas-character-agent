@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-InvocationKind = Literal["reply", "command", "overflow", "expired", "error"]
+InvocationKind = Literal["reply", "command", "overflow", "expired", "error", "cancelled"]
 
 
 def _utc_now() -> datetime:
@@ -26,6 +26,9 @@ class QQInvocationRecord(BaseModel):
     msg_id: str
     character_id: str = ""
     kind: InvocationKind = "reply"
+    reply_sent: bool = False
+    cancelled: bool = False
+    preempted: bool = False
     user_input: str = ""
     execution_path: str = ""
     queue_wait_ms: float = 0.0

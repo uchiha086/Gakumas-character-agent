@@ -70,6 +70,7 @@
     "stories_full_total_lines=18346",
     "length_stats={\"total_lines\": 6667, \"p25_chars\": 15, \"median_chars\": 21, \"p75_chars\": 27, \"p90_chars\": 31, \"max_chars\": 54}",
     "All story-level splits are deterministic SHA-256 hashes of story_id (60% train / 20% dev / 20% blind).",
-    "Japanese `text` column is strictly preserved as canon; `trans` column is stored only in `zh_ref`."
+    "Japanese `text` column is strictly preserved as canon; `trans` column is stored only in `zh_ref`.",
+    "Chinese translation coverage: 18346/18346 lines (5800 upstream `trans` + 12546 DeepSeek-filled in upstream style); upstream translation repo commit a4af9e468526e9f0d3cd74941e02da70a0ad42f6; cache at data/translations/fujita_kotone_zh.jsonl."
   ]
 }

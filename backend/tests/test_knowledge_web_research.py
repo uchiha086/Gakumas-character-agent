@@ -93,10 +93,15 @@ def test_split_question_and_kb_coverage_pure_logic() -> None:
     assert should_auto_knowledge_lookup("别搜，巧克力蛋糕怎么做", cfg, [], None)[0] == "excluded"
     assert should_auto_knowledge_lookup("今天有点累", cfg, [], None)[0] == "no_intent"
     assert should_auto_knowledge_lookup("密码是什么123456", cfg, [], None)[0] == "sensitive"
-    # Image turn already researched in adapter -> engine gap gate never double-searches.
+    # Image caption is stripped from the typed question, so a vague question is too vague.
     assert should_auto_knowledge_lookup(
         "这个是什么\n\n[图片内容识别]\n- 图：玩偶", cfg, [], None
-    )[0] == "length_or_empty"
+    )[0] == "too_vague"
+    # A concrete question alongside an image caption can still trigger a search.
+    reason, q, _ = should_auto_knowledge_lookup(
+        "星露谷物语最新版本更新了什么？\n\n[图片内容识别]\n- 图：玩偶", cfg, [], None
+    )
+    assert reason == "knowledge_gap" and q.startswith("星露谷物语")
 
     # KB-covered case: matching lore entity + shared bigram detail -> covered, no search.
     entry = LorebookEntry(

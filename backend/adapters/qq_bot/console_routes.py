@@ -38,6 +38,7 @@ class MemoryControlBody(BaseModel):
     item_id: str
     pinned: bool | None = None
     enabled: bool | None = None
+    scope: str = "session"
 
 
 class CopyMemoryBody(BaseModel):
@@ -129,6 +130,36 @@ class BackupBody(BaseModel):
     label: str = "manual"
 
 
+class GroupBatchResetBody(BaseModel):
+    group_openid: str = Field(min_length=1)
+    scopes: list[str] = Field(default_factory=list)
+    session_ids: list[str] = Field(default_factory=list)
+    include_owner: bool = False
+    backup_first: bool = True
+
+
+class GroupBroadcastBody(BaseModel):
+    group_openid: str = Field(min_length=1)
+    content: str = Field(min_length=1)
+    category: str = "shared_event"
+    importance: float = Field(default=0.8, ge=0.0, le=1.0)
+    event_date: str | None = None
+    session_ids: list[str] = Field(default_factory=list)
+    scope_mode: str = "member_copy"
+    include_owner: bool = True
+
+
+class GroupPublicMemoryDeleteBody(BaseModel):
+    group_openid: str = Field(min_length=1)
+    memory_id: str = Field(min_length=1)
+    character_id: str = ""
+
+
+class GroupPublicMemoryClearBody(BaseModel):
+    group_openid: str = Field(min_length=1)
+    character_id: str = ""
+
+
 def _err(exc: Exception) -> HTTPException:
     if isinstance(exc, SessionNotFoundError):
         return HTTPException(status_code=404, detail=str(exc))
@@ -185,6 +216,7 @@ def register_debug_routes(app: FastAPI, bridge: QQBotBridge, ops: ConsoleOps) ->
                 item_id=body.item_id,
                 pinned=body.pinned,
                 enabled=body.enabled,
+                scope=body.scope,
             )
         except Exception as exc:
             raise _err(exc) from exc
@@ -444,6 +476,100 @@ def register_debug_routes(app: FastAPI, bridge: QQBotBridge, ops: ConsoleOps) ->
     async def clear_group_overrides() -> dict[str, Any]:
         try:
             return ops.clear_group_overrides()
+        except Exception as exc:
+            raise _err(exc) from exc
+
+    @app.get("/api/qq/ops/group-memory")
+    async def group_memory_overview(
+        group_openid: str = "",
+        query: str = "",
+        speaker_openid: str = "",
+        kind: str = "all",
+    ) -> dict[str, Any]:
+        try:
+            return await ops.group_memory_overview(
+                group_openid,
+                query=query,
+                speaker_openid=speaker_openid,
+                kind=kind,
+            )
+        except Exception as exc:
+            raise _err(exc) from exc
+
+    @app.post("/api/qq/ops/group-memory/delete-global")
+    async def group_delete_global_memory(body: DictBody) -> dict[str, Any]:
+        mid = str(body.data.get("memory_id") or "").strip()
+        if not mid:
+            raise HTTPException(status_code=422, detail="memory_id 不能为空")
+        store_any: Any = bridge.store
+        ok = bool(await store_any.delete_episodic_memory("", mid))
+        ops.audit("group.delete_global_memory", target=mid, after={"deleted": ok})
+        return {"deleted": ok, "memory_id": mid}
+
+    @app.get("/api/qq/ops/group-public-memory")
+    async def group_public_memory_overview(
+        group_openid: str = "",
+        character_id: str = "",
+        query: str = "",
+        include_expired: bool = False,
+    ) -> dict[str, Any]:
+        try:
+            return await ops.group_public_memory_overview(
+                group_openid,
+                character_id=character_id,
+                query=query,
+                include_expired=include_expired,
+            )
+        except Exception as exc:
+            raise _err(exc) from exc
+
+    @app.post("/api/qq/ops/group-public-memory/delete")
+    async def group_public_memory_delete(body: GroupPublicMemoryDeleteBody) -> dict[str, Any]:
+        try:
+            return await ops.delete_group_public_memory(
+                body.group_openid,
+                body.memory_id,
+                character_id=body.character_id,
+            )
+        except Exception as exc:
+            raise _err(exc) from exc
+
+    @app.post("/api/qq/ops/group-public-memory/clear")
+    async def group_public_memory_clear(body: GroupPublicMemoryClearBody) -> dict[str, Any]:
+        try:
+            return await ops.clear_group_public_memory(
+                body.group_openid,
+                character_id=body.character_id,
+            )
+        except Exception as exc:
+            raise _err(exc) from exc
+
+    @app.post("/api/qq/ops/group-memory/batch-reset")
+    async def group_batch_reset(body: GroupBatchResetBody) -> dict[str, Any]:
+        try:
+            return await ops.group_batch_reset(
+                body.group_openid,
+                body.scopes,
+                session_ids=body.session_ids or None,
+                include_owner=body.include_owner,
+                backup_first=body.backup_first,
+            )
+        except Exception as exc:
+            raise _err(exc) from exc
+
+    @app.post("/api/qq/ops/group-memory/broadcast")
+    async def group_broadcast_memory(body: GroupBroadcastBody) -> dict[str, Any]:
+        try:
+            return await ops.group_broadcast_memory(
+                body.group_openid,
+                content=body.content,
+                category=body.category,
+                importance=body.importance,
+                event_date=body.event_date,
+                session_ids=body.session_ids or None,
+                scope_mode=body.scope_mode,
+                include_owner=body.include_owner,
+            )
         except Exception as exc:
             raise _err(exc) from exc
 

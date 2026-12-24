@@ -82,6 +82,10 @@ class ScriptedLLMClient:
         max_tokens: int,
         timeout_seconds: float,
     ) -> str:
+        # The best-effort retrieval query-expansion round must not consume the scripted
+        # response queue (it would shift dialogue/analyzer call ordering in legacy tests).
+        if messages and "检索查询改写器" in str(messages[0].get("content", "")):
+            return "{}"
         self.complete_json_calls += 1
         self.recorded_json_messages.append([dict(m) for m in messages])
         if self.json_responses:

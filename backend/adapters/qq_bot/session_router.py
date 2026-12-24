@@ -39,6 +39,7 @@ class QQIncomingMessage(BaseModel):
     msg_elements: list[dict[str, Any]] = Field(default_factory=list)
     message_type: int = 0
     ark_data: dict[str, Any] = Field(default_factory=dict)
+    msg_idx: str = ""
     ref_msg_idx: str = ""
     sender_name: str = ""
 
@@ -83,6 +84,7 @@ class QQAliasStore:
         self._path = Path(aliases_file) if aliases_file else None
         self._groups: dict[str, str] = {}
         self._members: dict[str, str] = {}
+        self._member_names: dict[str, str] = {}
         self._session_meta: dict[str, dict[str, str]] = {}
         self._owner_openids: set[str] = set()
         self._revoked_env_owners: set[str] = set()
@@ -98,6 +100,12 @@ class QQAliasStore:
                     self._groups = {str(k): str(v) for k, v in raw["groups"].items()}
                 if isinstance(raw.get("members"), dict):
                     self._members = {str(k): str(v) for k, v in raw["members"].items()}
+                if isinstance(raw.get("member_names"), dict):
+                    self._member_names = {
+                        str(k): str(v).strip()
+                        for k, v in raw["member_names"].items()
+                        if str(v).strip()
+                    }
                 if isinstance(raw.get("session_meta"), dict):
                     self._session_meta = {
                         str(k): {str(sk): str(sv) for sk, sv in v.items()}
@@ -122,6 +130,7 @@ class QQAliasStore:
         payload = {
             "groups": self._groups,
             "members": self._members,
+            "member_names": self._member_names,
             "session_meta": self._session_meta,
             "owner_openids": sorted(self._owner_openids),
             "revoked_env_owners": sorted(self._revoked_env_owners),
@@ -173,6 +182,39 @@ class QQAliasStore:
     def get_member_alias(self, actor_openid: str) -> str:
         return self._members.get(actor_openid, "")
 
+    def record_member_name(self, actor_openid: str, name: str) -> None:
+        """Remember the latest non-empty platform nickname for an actor.
+
+        Manual member aliases stay separate and always win at display time.
+        """
+        aid = (actor_openid or "").strip()
+        clean = (name or "").strip()
+        if not aid or not clean or self._member_names.get(aid) == clean:
+            return
+        self._member_names[aid] = clean
+        self._save()
+
+    def get_member_name(self, actor_openid: str) -> str:
+        return self._members.get(actor_openid, "") or self._member_names.get(actor_openid, "")
+
+    def find_member_openids_by_name(self, name: str) -> list[str]:
+        """Resolve a display name to member openids using manual aliases, nicknames, and session meta."""
+        wanted = (name or "").strip()
+        if not wanted:
+            return []
+        found: set[str] = set()
+        for openid, alias in self._members.items():
+            if alias.strip() == wanted:
+                found.add(openid)
+        for openid, nickname in self._member_names.items():
+            if nickname.strip() == wanted:
+                found.add(openid)
+        for meta in self._session_meta.values():
+            actor = str(meta.get("actor_openid") or "").strip()
+            if actor and str(meta.get("sender_name") or "").strip() == wanted:
+                found.add(actor)
+        return sorted(found)
+
     def record_session_meta(
         self,
         session_id: str,
@@ -180,11 +222,15 @@ class QQAliasStore:
         channel_type: Literal["c2c", "group"],
         group_openid: str,
         actor_openid: str,
+        sender_name: str = "",
     ) -> None:
+        prev = self._session_meta.get(session_id, {})
+        clean_name = sender_name.strip() or str(prev.get("sender_name") or "").strip()
         meta = {
             "channel_type": channel_type,
             "group_openid": group_openid,
             "actor_openid": actor_openid,
+            "sender_name": clean_name,
         }
         if self._session_meta.get(session_id) != meta:
             self._session_meta[session_id] = meta

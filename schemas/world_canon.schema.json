@@ -9,6 +9,9 @@
   "properties": {
     "version": { "type": "string", "minLength": 1 },
     "split_policy": { "type": "string", "enum": ["train_only", "train_dev", "all"] },
+    "work_aliases": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+    "work_members": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+    "other_works": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
     "default_continuity": { "$ref": "#/$defs/continuity" },
     "entities": {
       "type": "array",

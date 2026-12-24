@@ -29,14 +29,10 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from fastapi import FastAPI, Header, HTTPException, Query
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
+from starlette.responses import StreamingResponse
 from starlette.types import Receive, Scope, Send
 
-from backend.engine.orchestrator import TurnOrchestrator
 from backend.engine.replay import ReplayMismatch, ReplayRequest, ReplayUnavailable
 from backend.engine.shared.errors import (
     CharacterNotFoundError,
@@ -58,6 +54,8 @@ from backend.engine.shared.protocols import (
 )
 
 if TYPE_CHECKING:
+    from fastapi import FastAPI
+
     from backend.adapters.asset_loader import FileSystemAssetProvider
     from backend.adapters.jieba_tokenizer import PerCharacterJiebaTokenizer
 
@@ -201,7 +199,11 @@ def create_app(
     external_research: ExternalResearchProtocol | None = None,
     pipeline_overrides: dict[str, Any] | None = None,
 ) -> FastAPI:
-    # Heavy SDK/network/tokenizer adapters imported lazily so bare module import stays <1s & side-effect free.
+    # Load the HTTP framework and runtime only when the factory is called.
+    from fastapi import FastAPI, Header, HTTPException, Query
+    from fastapi.middleware.cors import CORSMiddleware
+    from fastapi.staticfiles import StaticFiles
+
     from backend.adapters.asset_loader import FileSystemAssetProvider, load_dotenv_file
     from backend.adapters.canon_store import InMemoryCanonStore
     from backend.adapters.deepseek_client import DeepSeekLLMClient
@@ -210,6 +212,7 @@ def create_app(
     from backend.adapters.sqlite_store import SQLiteSessionStore
     from backend.adapters.style_store import InMemoryStyleStore
     from backend.adapters.voice_model_store import InMemoryVoiceModelStore
+    from backend.engine.orchestrator import TurnOrchestrator
 
     load_dotenv_file(root)
     normalize_no_proxy_env()

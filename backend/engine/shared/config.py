@@ -198,9 +198,49 @@ class EpisodicRagConfig(BaseModel):
     scoring_weights: EpisodicRagScoringWeights = Field(default_factory=EpisodicRagScoringWeights)
 
 
+class CanonSceneRagConfig(BaseModel):
+    """Level 2/3 canon retrieval: bilingual scene excerpts and raw-line lookup (no extra embeddings)."""
+
+    enabled: bool = True
+    top_k: int = Field(default=4, ge=1, le=4)
+    max_turns: int = Field(default=10, ge=1, le=30)
+    max_chars_per_scene: int = Field(default=1100, ge=120, le=4000)
+    picked_episode_bonus: float = Field(default=0.20, ge=0.0, le=1.0)
+    min_score: float = Field(default=0.18, ge=0.0, le=1.0)
+    line_lookup_enabled: bool = True
+    max_line_hits: int = Field(default=3, ge=1, le=6)
+    line_min_trigram_overlap: int = Field(default=3, ge=2, le=12)
+    line_min_bigram_overlap: int = Field(default=2, ge=2, le=8)
+    zh_line_min_coverage: float = Field(default=0.45, ge=0.0, le=1.0)
+    zh_line_min_line_coverage: float = Field(default=0.25, ge=0.0, le=1.0)
+    bilingual_enabled: bool = True
+    chinese_weight: float = Field(default=0.55, ge=0.0, le=1.0)
+    japanese_weight: float = Field(default=0.45, ge=0.0, le=1.0)
+    rrf_k: int = Field(default=20, ge=1)
+    bilingual_fusion_bonus: float = Field(default=0.05, ge=0.0, le=0.2)
+    alias_expansion_enabled: bool = True
+    max_japanese_query_variants: int = Field(default=4, ge=1, le=10)
+    display_mode: Literal["zh_primary", "bilingual"] = "bilingual"
+
+
 class CanonStoryRagConfig(BaseModel):
     enabled: bool = True
-    top_k: int = Field(default=3, ge=1, le=6)
+    top_k: int = Field(default=4, ge=1, le=6)
+    query_synonym_map: dict[str, str] = Field(
+        default_factory=lambda: {
+            "刚开始见面": "初遇",
+            "第一次见面": "初遇",
+            "比跳舞": "舞蹈对决",
+            "跳舞比赛": "舞蹈对决",
+            "比舞": "舞蹈对决",
+            "跳舞": "舞蹈",
+            "见面": "初遇",
+            "谁赢了": "胜负",
+            "谁输了": "胜负",
+            "谁赢": "胜负",
+            "谁输": "胜负",
+        }
+    )
     min_semantic_similarity: float = Field(default=0.56, ge=0.0, le=1.0)
     intent_semantic_floor: float = Field(default=0.50, ge=0.0, le=1.0)
     lexical_min_cosine_floor: float = Field(default=0.52, ge=0.0, le=1.0)
@@ -319,6 +359,26 @@ class GroupChatConfig(BaseModel):
     sampling: GroupChatSamplingConfig = Field(default_factory=GroupChatSamplingConfig)
 
 
+class GroupMemoryConfig(BaseModel):
+    """Lightweight, character x group isolated public chat memory (P2)."""
+
+    enabled: bool = True
+    extraction_enabled: bool = True
+    max_items_per_group: int = Field(default=60, ge=1, le=500)
+    max_injected: int = Field(default=6, ge=0, le=20)
+    min_confidence: float = Field(default=0.35, ge=0.0, le=1.0)
+    min_inject_confidence: float = Field(default=0.25, ge=0.0, le=1.0)
+    confidence_decay_per_day: float = Field(default=0.015, ge=0.0, le=0.5)
+    ttl_days: int = Field(default=45, ge=1, le=365)
+    extraction_max_tokens: int = Field(default=450, ge=80, le=1000)
+    extraction_max_candidates: int = Field(default=3, ge=0, le=10)
+    extraction_recent_messages: int = Field(default=10, ge=1, le=30)
+    max_content_chars: int = Field(default=120, ge=20, le=300)
+    ambient_limit: int = Field(default=2, ge=0, le=6)
+    min_keyword_chars: int = Field(default=2, ge=1, le=8)
+    injection_max_chars: int = Field(default=700, ge=100, le=2000)
+
+
 class OutputBubblesConfig(BaseModel):
     enabled: bool = True
     max_bubbles: int = Field(default=3, ge=1, le=5)
@@ -365,6 +425,7 @@ class VoiceAnchorRagConfig(BaseModel):
 
 
 class ContextBudgetConfig(BaseModel):
+    protected_recent_messages: int = Field(default=4, ge=1, le=24)
     max_total_tokens: int = 6000
     per_message_overhead_tokens: int = Field(default=4, ge=0)
     dialogue_few_shot_limit: int = Field(default=6, ge=1, le=10)
@@ -375,7 +436,9 @@ class ContextBudgetConfig(BaseModel):
                 "style_exemplar",
                 "voice_anchor",
                 "episodic_memory",
+                "group_public_memory",
                 "group_message",
+                "canon_scene",
                 "relationship",
                 "supplement_relationship",
                 "canon_story",
@@ -388,7 +451,8 @@ class ContextBudgetConfig(BaseModel):
     protected_min_lore_entries: int = Field(default=1, ge=0, le=5)
     protected_min_supplement_rel_entries: int = Field(default=2, ge=0, le=5)
     protected_min_world_facts: int = Field(default=2, ge=0, le=5)
-    protected_min_canon_hits: int = Field(default=1, ge=0, le=3)
+    protected_min_canon_hits: int = Field(default=2, ge=0, le=4)
+    protected_min_canon_scenes: int = Field(default=1, ge=0, le=4)
     short_term_window_high_watermark: int = 16
     evict_batch_turns: int = 8
     memory_scope_default: str = "session"
@@ -400,6 +464,7 @@ class ContextBudgetConfig(BaseModel):
     milestones: MilestonesBudgetConfig = Field(default_factory=MilestonesBudgetConfig)
     episodic_rag: EpisodicRagConfig = Field(default_factory=EpisodicRagConfig)
     canon_story_rag: CanonStoryRagConfig = Field(default_factory=CanonStoryRagConfig)
+    canon_scene_rag: CanonSceneRagConfig = Field(default_factory=CanonSceneRagConfig)
     world_canon_rag: WorldCanonRagConfig = Field(default_factory=WorldCanonRagConfig)
     style_exemplar_rag: StyleExemplarRagConfig = Field(default_factory=StyleExemplarRagConfig)
     voice_guidance: VoiceGuidanceConfig = Field(default_factory=VoiceGuidanceConfig)
@@ -484,6 +549,10 @@ class AsyncPostProcessingConfig(BaseModel):
 
 
 class WebSearchConfig(BaseModel):
+    research_max_rounds: int = Field(default=2, ge=1, le=2)
+    research_min_retry_seconds: float = Field(default=2.0, ge=0)
+    trusted_domains: list[str] = Field(default_factory=list)
+    topic_terms: dict[str, list[str]] = Field(default_factory=dict)
     enabled: bool = True
     provider: str = "public"  # "public" | "bing_rss" (keyless) or "api" (HTTPS JSON API)
     endpoint: str = ""
@@ -513,13 +582,95 @@ class WebSearchConfig(BaseModel):
     knowledge_research_preserve_voice_rewrite: bool = True
 
 
+class LlmQueryExpansionConfig(BaseModel):
+    """One best-effort LLM query-understanding/expansion round before canon/scene retrieval."""
+
+    enabled: bool = True
+    model: str = ""  # empty -> reuse models.canon_selector
+    timeout_seconds: float = Field(default=3.0, gt=0.0, le=10.0)
+    max_queries: int = Field(default=2, ge=1, le=3)
+    max_tokens: int = Field(default=200, ge=50, le=500)
+    trigger: str = (
+        r"吗|呢|[?？]|什么|怎么|谁|哪|多少|是不是|真的|记得|忘了|认识|组成|打败|输|赢"
+    )
+
+
+class VisualMatchConfig(BaseModel):
+    enabled: bool = False
+    min_similarity: float = Field(default=0.72, ge=0, le=1)
+    min_margin: float = Field(default=0.04, ge=0, le=1)
+
+
+class RelationshipGrowthConfig(BaseModel):
+    enabled: bool = False
+    trust_max: float = Field(default=10, gt=0)
+    trust_cooldown_seconds: int = Field(default=300, ge=0)
+    repeat_window_turns: int = Field(default=6, ge=0)
+    trust_deltas: dict[str, float] = Field(default_factory=dict)
+    affection_caps: dict[str, float] = Field(default_factory=dict)
+
+
+class ConversationConfig(BaseModel):
+    semantic_examples: dict[str, list[str]] = Field(default_factory=dict)
+    semantic_min: float = Field(default=0.78, ge=0, le=1)
+    semantic_margin: float = Field(default=0.04, ge=0, le=1)
+    enabled: bool = False
+    event_recall: bool = True
+    followups: bool = True
+    behavior: bool = True
+    rhythm: bool = True
+    history_turns: int = Field(default=4, ge=1, le=12)
+    repeat_count: int = Field(default=2, ge=1)
+    short_chars: int = Field(default=18, ge=1)
+    topic_chars: int = Field(default=100, ge=1)
+
+
+class UnderstandingConfig(BaseModel):
+    reject_topics: dict[str, list[str]] = Field(default_factory=dict)
+    enabled: bool = True
+    model: str = 'deepseek-flash'
+    timeout_seconds: float = Field(default=2.0, gt=0, le=2.0)
+    max_tokens: int = Field(default=256, ge=1, le=256)
+    topics_enabled: bool = True
+    event_routes: bool = True
+    web_planning: bool = True
+    social_enabled: bool = True
+    consistency: bool = True
+    visual_guard: bool = True
+    expression: bool = True
+    telemetry: bool = True
+    history_size: int = Field(default=60, ge=1)
+    history_for_llm: int = Field(default=10, ge=1)
+    max_topics: int = Field(default=5, ge=1)
+    topic_ttl: int = Field(default=600, ge=1)
+    topic_messages: int = Field(default=12, ge=1)
+    cooldown_seconds: int = Field(default=45, ge=1)
+    quota_window: int = Field(default=600, ge=1)
+    quota_limit: int = Field(default=3, ge=1)
+    passive_baseline: float = Field(default=0.02, ge=0, le=1)
+    probabilities: dict[str, float] = Field(default_factory=dict)
+    flash_rates: tuple[float, float, float] = (1.0, 0.02, 4.0)
+    peak_multiplier: float = 2.0
+    domains: dict[str, list[str]] = Field(default_factory=dict)
+    related_terms: dict[str, list[str]] = Field(default_factory=dict)
+    search_aliases: dict[str, list[str]] = Field(default_factory=dict)
+    local_domains: list[str] = Field(default_factory=list)
+
+
 class PipelineConfig(BaseModel):
+    understanding: UnderstandingConfig = Field(default_factory=UnderstandingConfig)
+    visual_match: VisualMatchConfig = Field(default_factory=VisualMatchConfig)
+    relationship_growth: RelationshipGrowthConfig = Field(default_factory=RelationshipGrowthConfig)
+    conversation: ConversationConfig = Field(default_factory=ConversationConfig)
     web_search: WebSearchConfig = Field(default_factory=WebSearchConfig)
     pipeline: PipelineTargetsConfig = Field(default_factory=PipelineTargetsConfig)
     llm_provider: LLMProviderConfig = Field(default_factory=LLMProviderConfig)
     sampling: SamplingConfig = Field(default_factory=SamplingConfig)
     models: ModelsConfig = Field(default_factory=ModelsConfig)
     embeddings: EmbeddingsConfig = Field(default_factory=EmbeddingsConfig)
+    llm_query_expansion: LlmQueryExpansionConfig = Field(
+        default_factory=LlmQueryExpansionConfig
+    )
     storage: StorageConfig = Field(default_factory=StorageConfig)
     routing: RoutingConfig = Field(default_factory=RoutingConfig)
     temporal_hook: TemporalHookConfig = Field(default_factory=TemporalHookConfig)
@@ -533,6 +684,7 @@ class PipelineConfig(BaseModel):
         default_factory=AsyncPostProcessingConfig
     )
     group_chat: GroupChatConfig = Field(default_factory=GroupChatConfig)
+    group_memory: GroupMemoryConfig = Field(default_factory=GroupMemoryConfig)
     output_bubbles: OutputBubblesConfig = Field(default_factory=OutputBubblesConfig)
 
     @classmethod
@@ -575,6 +727,44 @@ class FastPathEscalationTriggersConfig(BaseModel):
 
 
 class GatesConfig(BaseModel):
+    v6_winner_question: str = "(?!)"
+    v6_answer_result: str = "(?!)"
+    v6_address: str = "(?!)"
+    v6_follow: str = "(?!)"
+    v6_result: str = "(?!)"
+    v6_fact: str = "(?!)"
+    v6_context: str = "(?!)"
+    v6_won: str = "(?!)"
+    v6_lost: str = "(?!)"
+    v6_deny: str = "(?!)"
+    v6_sensitive: str = "(?!)"
+    v6_noise: str = "(?!)"
+    v6_opening: str = "(?!)"
+    v6_marker: str = "(?!)"
+    v6_identity_assert: str = "(?!)"
+    v6_date: str = "(?!)"
+    v6_foreign_claim: str = "(?!)"
+    web_current_intent: str = "(?!)"
+    web_subjective: str = "(?!)"
+    web_weak_answer: str = "(?!)"
+    web_image_verify: str = "(?!)"
+    conversation_reference: str = "(?!)"
+    conversation_invite: str = "(?!)"
+    conversation_reset: str = "(?!)"
+    conversation_hedge: str = "(?!)"
+    conversation_origin_claim: str = "(?!)"
+    conversation_certainty: str = "(?!)"
+    conversation_private_detail: str = "(?!)"
+    conversation_work_claim: str = "(?!)"
+    conversation_followup: str = "(?!)"
+    conversation_correction: str = "(?!)"
+    multi_bubble_request: str = "(?!)"
+    story_request: str = "(?!)"
+    money_offer: str = "(?!)"
+    price_context: str = "(?!)"
+    conversation_supplement: str = "(?!)"
+    conversation_bridge: str = "(?!)"
+    conversation_detail: str = "(?!)"
     shared_event: str = r"^(?:群公告|全群共享|群共享事件)[:：]"
     web_search_trigger: str = r"联网查|搜一下|最新消息"
     web_search_exclude: str = r"不要联网|别搜"

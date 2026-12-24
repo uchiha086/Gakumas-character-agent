@@ -2,6 +2,38 @@
   "version": "1.0.0",
   "split_policy": "all",
   "default_continuity": "game_main",
+  "work_aliases": [
+    "学园偶像大师",
+    "学園アイドルマスター",
+    "Gakuen Idolmaster",
+    "学マス"
+  ],
+  "work_members": [
+    "idol_amao",
+    "idol_atbm",
+    "idol_fktn",
+    "idol_hmsz",
+    "idol_hrnm",
+    "idol_hski",
+    "idol_hume",
+    "idol_jsna",
+    "idol_kcna",
+    "idol_kllj",
+    "idol_shro",
+    "idol_ssmk",
+    "idol_ttmr",
+    "idol_hkne",
+    "npc_juo_kunio",
+    "npc_neo_asari"
+  ],
+  "other_works": [
+    "闪耀色彩",
+    "闪耀色彩偶像大师",
+    "Shiny Colors",
+    "シャイニーカラーズ",
+    "灰姑娘女孩",
+    "百万现场"
+  ],
   "entities": [
     {
       "id": "idol_amao",

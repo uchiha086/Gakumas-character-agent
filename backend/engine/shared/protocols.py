@@ -11,10 +11,13 @@ from backend.engine.shared.config import RuntimeConfig
 from backend.engine.shared.models import (
     CanonEpisode,
     CanonEpisodesPack,
+    CanonScenesPack,
     CharacterCard,
     CharacterKnowledgeView,
     CharacterState,
+    ConversationProfile,
     EpisodicMemory,
+    GroupPublicMemory,
     Lorebook,
     MemorySnippet,
     Milestone,
@@ -195,6 +198,37 @@ class MemoryStoreProtocol(Protocol):
         self, character_id: str, session_id: str, query_text: str, *, speaker_id: str = "default"
     ) -> int: ...
 
+    async def upsert_group_public_memory(
+        self, memory: GroupPublicMemory
+    ) -> GroupPublicMemory: ...
+
+    async def list_group_public_memories(
+        self,
+        character_id: str,
+        group_scope: str,
+        *,
+        now: datetime | None = None,
+        include_inactive: bool = False,
+        include_expired: bool = False,
+    ) -> list[GroupPublicMemory]: ...
+
+    async def delete_group_public_memory(
+        self, character_id: str, group_scope: str, memory_id: str
+    ) -> bool: ...
+
+    async def clear_group_public_memories(
+        self, character_id: str, group_scope: str
+    ) -> int: ...
+
+    async def prune_group_public_memories(
+        self,
+        character_id: str,
+        group_scope: str,
+        *,
+        max_items: int,
+        now: datetime | None = None,
+    ) -> int: ...
+
 
 class CanonStoreProtocol(Protocol):
     async def ensure_indexed(self, character_id: str) -> None: ...
@@ -283,6 +317,8 @@ class AssetProviderProtocol(Protocol):
 
     def get_canon_episodes(self, character_id: str) -> CanonEpisodesPack: ...
 
+    def get_canon_scenes(self, character_id: str) -> CanonScenesPack: ...
+
     def get_world_canon(self) -> WorldCanonPack: ...
 
     def get_knowledge_view(self, character_id: str) -> CharacterKnowledgeView: ...
@@ -290,6 +326,8 @@ class AssetProviderProtocol(Protocol):
     def get_style_exemplars(self, character_id: str) -> StyleExemplarsPack: ...
 
     def get_voice_model(self, character_id: str) -> VoiceModelPack: ...
+
+    def get_conversation_profile(self, character_id: str) -> ConversationProfile: ...
 
     def get_voice_anchors(self, character_id: str) -> VoiceAnchorsPack: ...
 
@@ -327,6 +365,8 @@ class SessionStoreProtocol(Protocol):
         *,
         expected_min_source_turn: int | None = None,
     ) -> CharacterState: ...
+
+    async def record_gate(self, session_id: str, turn_index: int, gate: dict[str, Any]) -> None: ...
 
     async def save_state_checkpoint(self, session_id: str, turn_index: int) -> None: ...
 

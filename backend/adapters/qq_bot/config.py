@@ -91,6 +91,13 @@ class QQBotConfig(BaseModel):
     sandbox: bool = False
     default_character_id: str = "fujita_kotone"
     group_session_scope: GroupSessionScope = "per_user"
+    group_rhythm_enabled: bool = False
+    group_rhythm_canary_groups: list[str] = Field(default_factory=list)
+    group_observation_window_seconds: float = Field(default=2.5, ge=0.0, le=8.0)
+    group_in_flight_max_age_seconds: float = Field(default=4.0, ge=0.5, le=30.0)
+    recent_image_index_enabled: bool = True
+    recent_image_ttl_seconds: float = Field(default=1800.0, ge=30.0, le=7200.0)
+    recent_image_max_per_group: int = Field(default=8, ge=1, le=30)
     max_queue_depth: int = Field(default=2, ge=1, le=20)
     passive_reply_ttl_seconds: float = Field(default=270.0, gt=0.0)
     max_segment_chars: int = Field(default=300, ge=40, le=1800)
@@ -137,6 +144,39 @@ def load_qq_bot_config() -> QQBotConfig:
         default_character_id=os.environ.get("QQ_BOT_DEFAULT_CHARACTER", "fujita_kotone").strip()
         or "fujita_kotone",
         group_session_scope=group_scope,
+        group_rhythm_enabled=_parse_bool(
+            os.environ.get("QQ_GROUP_RHYTHM_ENABLED"), default=False
+        ),
+        group_rhythm_canary_groups=_parse_csv(
+            os.environ.get("QQ_GROUP_RHYTHM_CANARY_GROUPS")
+        ),
+        group_observation_window_seconds=max(
+            0.0,
+            min(
+                8.0,
+                float(os.environ.get("QQ_GROUP_OBSERVATION_WINDOW_SECONDS", "2.5") or 2.5),
+            ),
+        ),
+        group_in_flight_max_age_seconds=max(
+            0.5,
+            min(
+                30.0,
+                float(os.environ.get("QQ_GROUP_IN_FLIGHT_MAX_AGE_SECONDS", "4") or 4),
+            ),
+        ),
+        recent_image_index_enabled=_parse_bool(
+            os.environ.get("QQ_RECENT_IMAGE_INDEX_ENABLED"), default=True
+        ),
+        recent_image_ttl_seconds=max(
+            30.0,
+            min(
+                7200.0,
+                float(os.environ.get("QQ_RECENT_IMAGE_TTL_SECONDS", "1800") or 1800),
+            ),
+        ),
+        recent_image_max_per_group=max(
+            1, min(30, int(os.environ.get("QQ_RECENT_IMAGE_MAX_PER_GROUP", "8") or 8))
+        ),
         max_queue_depth=max(1, int(os.environ.get("QQ_SESSION_MAX_QUEUE_DEPTH", "2") or 2)),
         passive_reply_ttl_seconds=float(
             os.environ.get("QQ_PASSIVE_REPLY_TTL_SECONDS", "270") or 270

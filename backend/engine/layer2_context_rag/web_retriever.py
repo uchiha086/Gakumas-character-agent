@@ -63,6 +63,11 @@ def search_observation_line(status: str) -> str:
         return ""
     if status == "needs_detail":
         return "联网查询还缺明确的城市或关键词：先用自然口吻问一句要查哪个地方/什么内容，不要编造结果。"
+    if status == "needs_entity":
+        return (
+            "对方用了“这个/那个/刚才那张”等指代，但本轮没有可定位的图片、引用或最近对象："
+            "不要自行搜索或替换成别的实体，先用自然口吻问一句“你说的是哪个/刚才那个吗”。"
+        )
     if status in ("timeout", "unavailable", "client_error"):
         return (
             "本轮联网只是临时查询失败（稍后可重试）：自然口语说“刚才没查出来/网不太好没查到”，"
@@ -147,11 +152,27 @@ def strip_web_research_notes(text: str) -> str:
     return _RESEARCH_NOTE_RE.sub(" ", text or "").strip()
 
 
-def split_user_question_and_quote(text: str) -> tuple[str, str]:
-    """Return (clean_user_question, public_quote_context); image-caption turns return ('', '')."""
+def without_image_research(text: str) -> str:
+    """Keep the visual description, excluding external hints from user history and RAG."""
+    if "[图片内容识别" not in text or "[联网检索参考]" not in text:
+        return text
     clean = strip_web_research_notes(text)
-    if "[图片内容识别" in clean:
-        return "", ""
+    return re.sub(r"(?m)^- (?:对方随消息附带的图片|被引用消息里的图片)\d+（图片检索线索[^\n]*$", "", clean)
+
+
+def split_user_question_and_quote(text: str) -> tuple[str, str]:
+    """Return (typed question, quote/image context text).
+
+    Image captions are also split off the typed question and returned as context so a
+    caption attached to a question does not silently disable that question.
+    """
+    clean = strip_web_research_notes(text)
+    clean = re.sub(
+        r"\[图片内容识别[^\]]*\].*?(?=\n{2,}\[|\Z)", " ", clean, flags=re.DOTALL
+    )
+    clean = re.sub(
+        r"\[本轮证据摘要（系统事实）\].*?(?=\n{2,}\[|\Z)", " ", clean, flags=re.DOTALL
+    )
     clean = _QQ_FACE_RE.sub(" ", clean)
     clean = _QQ_AT_TAG_RE.sub(" ", clean)
     paras = clean.split("\n\n")
@@ -236,28 +257,32 @@ def should_auto_knowledge_lookup(
     lore_hits: list[LorebookEntry],
     world_selection: WorldCanonSelection | None,
     canon_hits: list[CanonEpisode] | None = None,
+    *, semantic: str = "",
 ) -> tuple[str, str, str]:
     """Decide whether an external knowledge-gap lookup is warranted; returns (reason, q, context)."""
     settings = cfg.pipeline.web_search
     gates = cfg.gates
     if not settings.enabled or not settings.auto_knowledge_lookup:
         return "disabled", "", ""
-    main, qctx = split_user_question_and_quote(text)
+    main, _ = split_user_question_and_quote(text)
     if not main or len(main) < 3 or len(main) > settings.max_query_chars:
         return "length_or_empty", "", ""
-    if re.search(gates.web_search_exclude, main) or re.search(gates.web_personal_skip, main):
+    if (re.search(gates.web_search_exclude, main) or re.search(gates.web_personal_skip, main)
+            or re.search(gates.web_subjective, main)):
         return "excluded", "", ""
     if re.search(gates.web_search_sensitive, main):
         return "sensitive", "", ""
-    has_intent = bool(re.search(gates.web_question_intent, main)) or main.rstrip().endswith(("?", "？"))
+    current = bool(re.search(gates.web_current_intent, main)) or semantic == "current_info"
+    has_intent = (current or semantic == "public_info" or bool(re.search(gates.web_question_intent, main))
+                  or main.rstrip().endswith(("?", "？")))
     if not has_intent:
         return "no_intent", "", ""
     if re.fullmatch(r"(?:真的|真的假的|是吗|对吧|对不对|为什么|为啥|然后呢|后来呢|那怎么办)[吗呢啊呀吧~～!！?？\s]*", main.strip()) or len(_salient_bigrams(main)) < settings.min_salient_bigrams_for_lookup:
         return "too_vague", "", ""
-    if is_kb_covered(main, lore_hits, world_selection, settings.kb_min_shared_bigrams, canon_hits=canon_hits):
+    if not current and is_kb_covered(main, lore_hits, world_selection, settings.kb_min_shared_bigrams, canon_hits=canon_hits):
         return "kb_covered", "", ""
     return (
         "knowledge_gap",
         main[: settings.max_query_chars],
-        qctx[: settings.research_context_max_chars],
+        "",  # Raw quotes and neighbouring group chatter are never outbound context.
     )

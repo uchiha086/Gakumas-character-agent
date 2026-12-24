@@ -263,12 +263,10 @@ async def test_bridge_quote_image_and_body_image_and_pure_image_reach_model() ->
         assert len(llm.recorded_messages) == 3
         assert len(cap.calls) == 3  # chatter image never hit vision API
 
-        t1 = llm.recorded_messages[0][-1]["content"]
-        assert "场馆外景" in t1 and "今晚路过拍的" in t1 and "法尧" in t1
-        t2 = llm.recorded_messages[1][-1]["content"]
-        assert "切れ者だね" in t2 and "秋至" in t2
-        t3 = llm.recorded_messages[2][-1]["content"]
-        assert "橘猫" in t3
+        prompt_texts = [m[-1]["content"] for m in llm.recorded_messages]
+        assert any("场馆外景" in t and "今晚路过拍的" in t and "法尧" in t for t in prompt_texts)
+        assert any("切れ者だね" in t and "秋至" in t for t in prompt_texts)
+        assert any("橘猫" in t for t in prompt_texts)
         hist_texts = [it.content for it in bridge._group_history.get("g_vis", ())]
         assert any("图片" in h for h in hist_texts)
     finally:

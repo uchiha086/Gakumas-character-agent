@@ -56,6 +56,18 @@
         "type": "string"
       }
     },
+    "injected_canon_scene_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "injected_canon_line_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "injected_world_fact_ids": {
       "type": "array",
       "items": {
@@ -326,6 +338,82 @@
             }
           }
         },
+        "canon_scene_hits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "scene_id": {
+                "type": "string"
+              },
+              "episode_id": {
+                "type": "string"
+              },
+              "story_id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "start_line": {
+                "type": "integer"
+              },
+              "end_line": {
+                "type": "integer"
+              },
+              "topics": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "score": {
+                "type": "number"
+              }
+            }
+          }
+        },
+        "canon_line_hits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "line_id": {
+                "type": "string"
+              },
+              "scene_id": {
+                "type": "string"
+              },
+              "episode_id": {
+                "type": "string"
+              },
+              "story_id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "speaker": {
+                "type": "string"
+              },
+              "jp_text": {
+                "type": "string"
+              },
+              "zh_ref": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "line_index": {
+                "type": "integer"
+              },
+              "score": {
+                "type": "number"
+              }
+            }
+          }
+        },
         "style_exemplar_hits": {
           "type": "array",
           "items": {
@@ -494,6 +582,11 @@
         "null"
       ],
       "properties": {
+        "limited_delta": { "type": ["number", "null"] },
+        "interaction": { "type": "string" },
+        "reason": { "type": "string" },
+        "trust_before": { "type": "number" },
+        "trust_after": { "type": "number" },
         "proposed_affection_delta": {
           "type": "number"
         },

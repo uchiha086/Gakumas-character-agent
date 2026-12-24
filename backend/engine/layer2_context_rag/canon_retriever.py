@@ -10,13 +10,20 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
+from functools import lru_cache
 from typing import Any
 
-from backend.engine.shared.config import CanonStoryRagConfig
+from backend.engine.shared.config import CanonSceneRagConfig, CanonStoryRagConfig
 from backend.engine.shared.models import (
     STAGE_ORDER,
+    CanonDialogueTurn,
     CanonEpisode,
     CanonHitTrace,
+    CanonLineHit,
+    CanonScene,
+    CanonSceneHit,
+    CanonScenesPack,
     CharacterState,
     LorebookEntry,
 )
@@ -33,10 +40,24 @@ _STOP_QUESTION_RE = re.compile(
 )
 
 
+def _apply_query_synonyms(query: str, mapping: dict[str, str]) -> str:
+    """Normalize colloquial query spans to canon书面 terms (longest-first), retrieval-only."""
+    if not mapping:
+        return query
+    out = query
+    for src in sorted(mapping, key=len, reverse=True):
+        dst = mapping[src]
+        if src and dst and src in out:
+            out = out.replace(src, dst)
+    return out
+
+
 def _compact(text: str) -> str:
     return _COMPACT_RE.sub("", text.lower())
 
 
+# Cached character n-gram sets are strictly read-only for callers.
+@lru_cache(maxsize=32768)
 def _content_bigrams(text: str) -> set[str]:
     cleaned = _STOP_QUESTION_RE.sub("", _compact(text))
     return {cleaned[i : i + 2] for i in range(max(0, len(cleaned) - 1))}
@@ -208,6 +229,160 @@ def _admission_and_score(
     return score
 
 
+# Cached character n-gram sets are strictly read-only for callers.
+@lru_cache(maxsize=32768)
+def _char_trigrams(text: str) -> set[str]:
+    compact = _compact(text)
+    return {compact[i : i + 3] for i in range(max(0, len(compact) - 2))}
+
+
+_KANA_RE = re.compile(r"[\u3040-\u30ff]")
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+_ASCII_WORD_RE = re.compile(r"[A-Za-z0-9]")
+_KANA_OR_ASCII_RE = re.compile(r"[A-Za-z0-9\u3040-\u30ff]")
+_JP_PAREN_RE = re.compile(r"[（(]([^（）()]{1,40})[）)]")
+
+
+def _is_japanese_like(text: str) -> bool:
+    if _KANA_RE.search(text):
+        return True
+    return bool(_ASCII_WORD_RE.search(text) and not _CJK_RE.search(text))
+
+
+def _scene_zh_meta(scene: CanonScene) -> str:
+    return " ".join(
+        [
+            scene.title,
+            *scene.topic_labels,
+            *scene.context_keywords,
+            *scene.co_speakers,
+        ]
+    )
+
+
+def _scene_japanese_terms(scene: CanonScene) -> list[str]:
+    """Extract Japanese/ASCII metadata surface forms from bilingual `context_keywords`."""
+    out: list[str] = []
+    seen: set[str] = set()
+
+    def add(raw: str, *, allow_kanji_prefix: bool = False) -> None:
+        raw = raw.strip()
+        if not raw or len(_compact(raw)) < 2:
+            return
+        if not allow_kanji_prefix and not _is_japanese_like(raw):
+            return
+        compact = _compact(raw)
+        if compact in seen:
+            return
+        seen.add(compact)
+        out.append(raw)
+
+    for raw in (*scene.context_keywords, *scene.co_speakers):
+        add(raw)
+        for match in _JP_PAREN_RE.finditer(raw):
+            add(match.group(1))
+            prefix = raw[: match.start()].strip()
+            add(prefix, allow_kanji_prefix=True)
+    return out
+
+
+def _japanese_query_variants(
+    query: str,
+    alias_terms: list[tuple[str, str]] | None,
+    *,
+    max_variants: int,
+) -> list[str]:
+    """Generate Japanese query variants from Chinese world-canon names/aliases."""
+    variants: list[str] = [query]
+    seen = {_compact(query)}
+    if not alias_terms:
+        return variants
+    matched_japanese: list[str] = []
+    for raw_zh, raw_ja in alias_terms:
+        zh = raw_zh.strip()
+        ja = raw_ja.strip()
+        if not zh or not ja or zh == ja or zh not in query:
+            continue
+        matched_japanese.append(ja)
+        replaced = query.replace(zh, ja)
+        compact = _compact(replaced)
+        if compact not in seen:
+            seen.add(compact)
+            variants.append(replaced)
+        if len(variants) >= max_variants:
+            return variants
+    if matched_japanese and len(variants) < max_variants:
+        appended = query + " " + " ".join(dict.fromkeys(matched_japanese))
+        compact = _compact(appended)
+        if compact not in seen:
+            seen.add(compact)
+            variants.append(appended)
+    return variants[:max_variants]
+
+
+def _trim_scene_turns(
+    scene: CanonScene,
+    turns: list[CanonDialogueTurn],
+    *,
+    max_turns: int,
+    max_chars: int,
+    q_bg: set[str],
+) -> list[CanonDialogueTurn]:
+    if not turns:
+        return []
+    chosen = turns
+    if max_turns > 0 and len(chosen) > max_turns:
+        best_idx = 0
+        best_overlap = -1
+        for idx, turn in enumerate(chosen):
+            overlap = len(
+                q_bg & _content_bigrams(turn.speaker + turn.jp_text + (turn.zh_ref or ""))
+            )
+            if overlap > best_overlap:
+                best_overlap = overlap
+                best_idx = idx
+        start = max(0, min(best_idx - max_turns // 2, len(chosen) - max_turns))
+        chosen = chosen[start : start + max_turns]
+
+    def _cost(items: list[CanonDialogueTurn]) -> int:
+        return sum(
+            len(t.speaker) + len(t.jp_text) + len(t.zh_ref or "") + 8 for t in items
+        )
+
+    trimmed = list(chosen)
+    while len(trimmed) > 1 and _cost(trimmed) > max_chars:
+        trimmed.pop()
+    if trimmed and _cost(trimmed) > max_chars:
+        first = trimmed[0]
+        zh = first.zh_ref or ""
+        remaining = max(24, max_chars - len(first.speaker) - 8)
+        jp_keep = max(12, remaining // 2 if zh else remaining)
+        zh_keep = max(12, remaining - jp_keep) if zh else 0
+        updates: dict[str, Any] = {}
+        if len(first.jp_text) > jp_keep:
+            updates["jp_text"] = first.jp_text[:jp_keep] + "…"
+        if zh and len(zh) > zh_keep:
+            updates["zh_ref"] = zh[:zh_keep] + "…"
+        if updates:
+            trimmed[0] = first.model_copy(update=updates)
+    return trimmed
+
+
+def _scene_direct_terms(scene: CanonScene) -> list[str]:
+    terms: list[str] = [scene.title]
+    terms.extend(scene.topic_labels)
+    terms.extend(scene.context_keywords)
+    terms.extend(scene.co_speakers)
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in terms:
+        compact = _compact(raw)
+        if len(compact) >= 2 and compact not in seen:
+            seen.add(compact)
+            out.append(raw)
+    return out
+
+
 class CanonStoryRetriever:
     def __init__(
         self,
@@ -215,13 +390,244 @@ class CanonStoryRetriever:
         config: CanonStoryRagConfig,
         canon_store: CanonStoreProtocol,
         embedding_provider: EmbeddingProviderProtocol | None = None,
+        scene_pack_loader: Callable[[str], CanonScenesPack] | None = None,
     ) -> None:
         self._config = config
         self._store = canon_store
         self._embed = embedding_provider
+        self._scene_loader = scene_pack_loader
 
     def update_config(self, config: CanonStoryRagConfig) -> None:
         self._config = config
+
+    def retrieve_scene_evidence(
+        self,
+        *,
+        character_id: str,
+        state: CharacterState,
+        query: str,
+        config: CanonSceneRagConfig,
+        picked_episode_ids: list[str] | None = None,
+        alias_terms: list[tuple[str, str]] | None = None,
+    ) -> tuple[list[CanonSceneHit], list[CanonLineHit]]:
+        """Bilingual Level-2 scene windows + Level-3 line quote lookup (no embedding call)."""
+        if not config.enabled or not query.strip() or self._scene_loader is None:
+            return [], []
+        query = _apply_query_synonyms(query, self._config.query_synonym_map)
+        try:
+            pack = self._scene_loader(character_id)
+        except Exception:
+            return [], []
+        if not pack.scenes:
+            return [], []
+
+        picked_ids = set(picked_episode_ids or [])
+        q_comp = _compact(query)
+        q_bg = _content_bigrams(query)
+        bilingual = config.bilingual_enabled
+        jp_queries = (
+            _japanese_query_variants(
+                query,
+                alias_terms if config.alias_expansion_enabled else None,
+                max_variants=config.max_japanese_query_variants,
+            )
+            if bilingual
+            else []
+        )
+        q_jp_comp = "|".join(_compact(v) for v in jp_queries)
+        q_tri: set[str] = set()
+        for variant in jp_queries:
+            q_tri |= _char_trigrams(variant)
+
+        gated_scenes = [
+            scene
+            for scene in pack.scenes
+            if scene.enabled and passes_canon_gates(self._config, scene, state)  # type: ignore[arg-type]
+        ]
+        if not gated_scenes:
+            return [], []
+
+        # Channel 1: Chinese translations + Chinese metadata.
+        zh_ranked: list[tuple[float, int, CanonScene]] = []
+        # Channel 2: Japanese original metadata + Japanese/ASCII surface forms.
+        jp_ranked: list[tuple[float, int, CanonScene]] = []
+        for scene in gated_scenes:
+            direct_zh = [
+                term
+                for term in _scene_direct_terms(scene)
+                if _compact(term) in q_comp
+            ]
+            zh_meta_bg = _content_bigrams(_scene_zh_meta(scene))
+            zh_overlap = q_bg & zh_meta_bg
+            zh_ratio = len(zh_overlap) / len(q_bg) if q_bg else 0.0
+            zh_line_score = 0.0
+            if q_bg:
+                for turn in scene.turns:
+                    if not turn.zh_ref:
+                        continue
+                    line_bg = _content_bigrams(turn.zh_ref)
+                    shared = q_bg & line_bg
+                    if len(shared) < config.line_min_bigram_overlap:
+                        continue
+                    coverage = len(shared) / len(q_bg)
+                    line_coverage = len(shared) / len(line_bg) if line_bg else 0.0
+                    if (
+                        coverage >= config.zh_line_min_coverage
+                        and line_coverage >= config.zh_line_min_line_coverage
+                    ):
+                        zh_line_score = max(zh_line_score, min(0.55, 0.62 * coverage))
+            zh_meta_ok = len(zh_overlap) >= 2 and zh_ratio >= 0.25
+            if direct_zh or zh_meta_ok or zh_line_score > 0.0:
+                score = min(
+                    1.0,
+                    min(0.36, 0.20 * len(direct_zh))
+                    + (
+                        min(0.22, 0.10 * len(zh_overlap) + 0.14 * zh_ratio)
+                        if zh_overlap
+                        else 0.0
+                    )
+                    + zh_line_score,
+                )
+                if score >= config.min_score:
+                    zh_ranked.append((score, scene.priority, scene))
+
+            if bilingual and jp_queries:
+                jp_terms = _scene_japanese_terms(scene)
+                direct_jp = [
+                    term for term in jp_terms if _compact(term) in q_jp_comp
+                ]
+                jp_meta_bg = _char_trigrams(" ".join(jp_terms))
+                jp_overlap = q_tri & jp_meta_bg
+                jp_ratio = len(jp_overlap) / len(q_tri) if q_tri else 0.0
+                jp_meta_ok = len(jp_overlap) >= 2 and jp_ratio >= 0.25
+                if direct_jp or jp_meta_ok:
+                    score = min(
+                        1.0,
+                        min(0.36, 0.20 * len(direct_jp))
+                        + (
+                            min(0.22, 0.10 * len(jp_overlap) + 0.14 * jp_ratio)
+                            if jp_overlap
+                            else 0.0
+                        ),
+                    )
+                    if score >= config.min_score:
+                        jp_ranked.append((score, scene.priority, scene))
+
+        zh_ranked.sort(key=lambda item: (-item[0], -item[1], item[2].id))
+        jp_ranked.sort(key=lambda item: (-item[0], -item[1], item[2].id))
+        zh_ranks = {scene.id: idx + 1 for idx, (_s, _p, scene) in enumerate(zh_ranked)}
+        jp_ranks = {scene.id: idx + 1 for idx, (_s, _p, scene) in enumerate(jp_ranked)}
+        rrf_norm = config.rrf_k + 1
+        ranked: list[tuple[float, int, CanonScene]] = []
+        for scene in gated_scenes:
+            picked = scene.episode_id in picked_ids
+            zh_rank = zh_ranks.get(scene.id)
+            jp_rank = jp_ranks.get(scene.id)
+            if not picked and zh_rank is None and jp_rank is None:
+                continue
+            lexical_score = 0.0
+            if zh_rank is not None:
+                lexical_score += (
+                    config.chinese_weight * rrf_norm / (config.rrf_k + zh_rank)
+                )
+            if jp_rank is not None:
+                lexical_score += (
+                    config.japanese_weight * rrf_norm / (config.rrf_k + jp_rank)
+                )
+            if zh_rank is not None and jp_rank is not None:
+                lexical_score += config.bilingual_fusion_bonus
+            total_score = lexical_score + (
+                config.picked_episode_bonus if picked else 0.0
+            )
+            ranked.append((total_score, scene.priority, scene))
+
+        ranked.sort(key=lambda item: (-item[0], -item[1], item[2].id))
+        scene_hits: list[CanonSceneHit] = []
+        selected_ids: set[str] = set()
+        for score, _priority, scene in ranked[: config.top_k]:
+            selected_ids.add(scene.id)
+            turns = _trim_scene_turns(
+                scene,
+                scene.turns,
+                max_turns=config.max_turns,
+                max_chars=config.max_chars_per_scene,
+                q_bg=q_bg,
+            )
+            scene_hits.append(
+                CanonSceneHit(
+                    scene_id=scene.id,
+                    episode_id=scene.episode_id,
+                    story_id=scene.story_id,
+                    title=scene.title,
+                    start_line=scene.start_line,
+                    end_line=scene.end_line,
+                    topics=list(scene.topics),
+                    turns=turns,
+                    score=round(score, 4),
+                )
+            )
+
+        line_hits: list[CanonLineHit] = []
+        if config.line_lookup_enabled:
+            line_ranked: dict[tuple[str, int], tuple[float, CanonScene, CanonDialogueTurn]] = {}
+
+            def _record(
+                scene: CanonScene, turn: CanonDialogueTurn, score: float
+            ) -> None:
+                key = (scene.id, turn.line_index)
+                existing = line_ranked.get(key)
+                if existing is None:
+                    line_ranked[key] = (score, scene, turn)
+                else:
+                    combined = min(1.0, max(existing[0], score) + 0.10)
+                    if combined > existing[0]:
+                        line_ranked[key] = (combined, scene, turn)
+
+            for scene in gated_scenes:
+                if scene.id in selected_ids:
+                    continue
+                for turn in scene.turns:
+                    if q_tri:
+                        line_tri = _char_trigrams(turn.jp_text)
+                        if line_tri:
+                            shared_jp = len(q_tri & line_tri)
+                            coverage_jp = shared_jp / len(line_tri)
+                            if (
+                                shared_jp >= config.line_min_trigram_overlap
+                                and coverage_jp >= 0.25
+                            ):
+                                _record(scene, turn, coverage_jp)
+                    if q_bg and turn.zh_ref:
+                        line_bg = _content_bigrams(turn.zh_ref)
+                        shared_zh = len(q_bg & line_bg)
+                        if shared_zh >= config.line_min_bigram_overlap:
+                            coverage_zh = shared_zh / len(q_bg)
+                            line_coverage_zh = shared_zh / len(line_bg) if line_bg else 0.0
+                            if (
+                                coverage_zh >= config.zh_line_min_coverage
+                                and line_coverage_zh >= config.zh_line_min_line_coverage
+                            ):
+                                _record(scene, turn, coverage_zh)
+            ordered_lines = sorted(
+                line_ranked.values(),
+                key=lambda item: (-item[0], -item[1].priority, item[1].id, item[2].line_index),
+            )
+            for score, scene, turn in ordered_lines[: config.max_line_hits]:
+                line_hits.append(
+                    CanonLineHit(
+                        line_id=f"{scene.id}:{turn.line_index}",
+                        scene_id=scene.id,
+                        episode_id=scene.episode_id,
+                        story_id=scene.story_id,
+                        title=scene.title,
+                        speaker=turn.speaker,
+                        jp_text=turn.jp_text,
+                        zh_ref=turn.zh_ref,
+                        line_index=turn.line_index,
+                        score=round(score, 4),
+                    )
+                )
+        return scene_hits, line_hits
 
     async def retrieve_with_metrics(
         self,
@@ -252,6 +658,7 @@ class CanonStoryRetriever:
         """Return (locally admitted top-K, traces, vector pool with raw cosines for optional GS)."""
         if not self._config.enabled or not query.strip():
             return [], [], []
+        query = _apply_query_synonyms(query, self._config.query_synonym_map)
 
         q_vec = precomputed_query_vector
         if q_vec is None and self._embed is not None:

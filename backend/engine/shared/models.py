@@ -190,11 +190,200 @@ class CanonEpisode(BaseModel):
     recall_hint: str = ""
 
 
+class TopicContext(BaseModel):
+    topic: str = ""
+    domain: str = ""
+    inherited: bool = False
+    preferred: list[int] = Field(default_factory=list)
+    history: list[str] = Field(default_factory=list)
+    prior_claim: str = ""
+    active: int = 0
+
+
+class RetrievalPlan(BaseModel, extra="forbid"):
+    intent: Literal["chat", "public", "canon", "correction", "followup", "image", "clarify", "memory"]
+    topic: str = Field(default="", max_length=48)
+    query: str = Field(default="", max_length=96)
+    terms: list[str] = Field(default_factory=list, max_length=6)
+    participation: Literal["silent", "react", "engage"] = "silent"
+    confidence: Literal["high", "medium", "low"] = "low"
+    links: list[int] = Field(default_factory=list, max_length=6)
+
+
+class ConversationUnderstanding(BaseModel):
+    status: str = "skipped"
+    elapsed_ms: int = 0
+    topic: str = ""
+    plan: RetrievalPlan | None = None
+    usage: dict[str, int] = Field(default_factory=dict)
+
+
+class EvidenceAssessment(BaseModel):
+    coverage: str = "unknown"
+    source: str = ""
+    conflict: bool = False
+    expected: Literal["won", "lost", ""] = ""
+
+
+class EventIndexEntry(BaseModel, extra="forbid"):
+    route: str = ""
+    result: Literal["won", "lost", "unknown", ""] = ""
+    domain: str = ""
+    season: str = ""
+    roles: list[str] = Field(default_factory=list)
+    aliases: list[str] = Field(default_factory=list)
+    key: str = Field(min_length=1)
+    participants: list[str] = Field(min_length=1)
+    triggers: list[str] = Field(min_length=1)
+    exclude: list[str] = Field(default_factory=list)
+    # Source IDs only. Never store a second version of the plot here.
+    outcome: str
+    cause: str
+    process: list[str] = Field(default_factory=list)
+
+
+class BehaviorRule(BaseModel, extra="forbid"):
+    context: Literal["", "shopping"] = ""
+    triggers: list[str] = Field(min_length=1)
+    reaction: str = Field(min_length=1, max_length=120)
+
+
+class ConversationProfile(BaseModel, extra="forbid"):
+    perspective: str = ""
+    work: str = ""
+    alternate_routes: dict[str, list[str]] = Field(default_factory=dict)
+    character_id: str
+    events: list[EventIndexEntry] = Field(default_factory=list)
+    behaviors: list[BehaviorRule] = Field(default_factory=list)
+
+
+class ImageEvidence(BaseModel):
+    """One adapter attachment or a scoped reference, never a signed URL."""
+
+    origin: Literal["current", "quote", "recent"] = "current"
+    visual: str = ""
+    research: str = ""
+    comparison: str = ""
+    reference_id: str = ""
+
+
+class FactDecision(BaseModel):
+    focus: list[str] = Field(default_factory=list)
+    candidates: list[str] = Field(default_factory=list)
+    conflicts: list[str] = Field(default_factory=list)
+    sources: dict[str, list[str]] = Field(default_factory=dict)
+    identity: Literal["none", "unresolved", "tentative", "disputed"] = "none"
+    work_aliases: list[str] = Field(default_factory=list)
+    member_aliases: list[str] = Field(default_factory=list)
+    other_works: list[str] = Field(default_factory=list)
+
+
+class ConversationState(BaseModel):
+    intent: str = "ordinary"
+    semantic_score: float = 0
+    referential: bool = False
+    ambiguous: bool = False
+    pending: bool = False
+    repeated_hedge: bool = False
+    focus: list[str] = Field(default_factory=list)
+    supplement: bool = False
+    shopping: bool = False
+    topic: str = ""
+    followup: bool = False
+    correction: bool = False
+    repeated: list[str] = Field(default_factory=list)
+    repeated_question: bool = False
+    repeated_multiline: bool = False
+
+
+class EventEvidence(BaseModel):
+    route: str = ""
+    result: str = ""
+    key: str
+    required_ids: list[str]
+    episodes: list[CanonEpisode]
+
+
+class ReplyPlan(BaseModel):
+    interpretation: str = ""
+    preferred_history: list[int] = Field(default_factory=list)
+    expected_result: str = ""
+    mode: Literal["ordinary", "recheck", "recall", "brief", "continue"] = "ordinary"
+    cues: list[str] = Field(default_factory=list)
+    required_ids: list[str] = Field(default_factory=list)
+
+
 class CanonEpisodesPack(BaseModel):
     version: str = "1.0.0"
     character_id: str = ""
     split_policy: Literal["train_only", "train_dev", "all"] = "train_only"
     episodes: list[CanonEpisode] = Field(default_factory=list)
+
+
+class CanonDialogueTurn(BaseModel):
+    line_index: int = Field(ge=1)
+    speaker: str
+    jp_text: str
+    zh_ref: str | None = None
+
+
+class CanonScene(BaseModel):
+    """A contiguous multi-turn scene excerpt linked to one canon episode."""
+
+    id: str
+    story_id: str
+    episode_id: str
+    story_category: str = ""
+    title: str = ""
+    topics: list[str] = Field(default_factory=list)
+    topic_labels: list[str] = Field(default_factory=list)
+    context_keywords: list[str] = Field(default_factory=list)
+    co_speakers: list[str] = Field(default_factory=list)
+    start_line: int = Field(ge=1)
+    end_line: int = Field(ge=1)
+    turns: list[CanonDialogueTurn] = Field(default_factory=list)
+    source_ref: str = ""
+    min_relationship_stage: RelationshipStage = "stranger"
+    required_flags: list[str] = Field(default_factory=list)
+    priority: int = 50
+    split: Literal["train", "dev", "blind"] = "train"
+    enabled: bool = True
+
+
+class CanonScenesPack(BaseModel):
+    version: str = "1.0.0"
+    character_id: str = ""
+    split_policy: Literal["train_only", "train_dev", "all"] = "train_only"
+    scenes: list[CanonScene] = Field(default_factory=list)
+
+
+class CanonSceneHit(BaseModel):
+    """A retrieved scene excerpt with its injected (possibly trimmed) turns."""
+
+    scene_id: str
+    episode_id: str
+    story_id: str
+    title: str = ""
+    start_line: int = 0
+    end_line: int = 0
+    topics: list[str] = Field(default_factory=list)
+    turns: list[CanonDialogueTurn] = Field(default_factory=list)
+    score: float = 0.0
+
+
+class CanonLineHit(BaseModel):
+    """A concise raw-line quote match shown when no full scene was injected."""
+
+    line_id: str
+    scene_id: str
+    episode_id: str
+    story_id: str
+    title: str = ""
+    speaker: str
+    jp_text: str
+    zh_ref: str | None = None
+    line_index: int
+    score: float = 0.0
 
 
 class CanonHitTrace(BaseModel):
@@ -266,6 +455,9 @@ class WorldCanonEvent(BaseModel):
 
 
 class WorldCanonPack(BaseModel):
+    work_aliases: list[str] = Field(default_factory=list)
+    work_members: list[str] = Field(default_factory=list)
+    other_works: list[str] = Field(default_factory=list)
     version: str = "1.0.0"
     split_policy: Literal["train_only", "train_dev", "all"] = "all"
     default_continuity: Continuity = "game_main"
@@ -419,6 +611,26 @@ class GroupMessageItem(BaseModel):
     reply_to_speaker: str = ""
     is_bot: bool = False
     message_id: str = ""
+    authored_by_self: bool | None = None
+
+    @property
+    def is_self(self) -> bool:
+        # Older stored turns use bot:<character> or bot. An external bot has a QQ id.
+        if self.authored_by_self is not None:
+            return self.authored_by_self
+        return self.is_bot and (self.speaker_id in ("", "bot") or self.speaker_id.startswith("bot:"))
+
+
+class GroupImageItem(BaseModel):
+    image_id: str = ""
+    msg_id: str = ""
+    speaker_id: str = ""
+    speaker_name: str = ""
+    caption: str = ""
+    entities: list[str] = Field(default_factory=list)
+    timestamp: str = ""
+    origin: str = "message"
+    url: str = ""
 
 
 class GroupContext(BaseModel):
@@ -430,12 +642,18 @@ class GroupContext(BaseModel):
     mentioned_names: list[str] = Field(default_factory=list)
     mentioned_bot: bool = False
     force_reply: bool = False
+    sampled: bool = False
     recent_messages: list[GroupMessageItem] = Field(default_factory=list)
+    recent_images: list[GroupImageItem] = Field(default_factory=list)
+    image_reference_missing: bool = False
     trigger_message_id: str = ""
     reply_to_message_id: str = ""
     reply_to_is_bot: bool = False
     reply_to_excerpt: str = ""
     chat_mode: Literal["", "quiet", "normal", "active"] = ""
+    playful_mode: bool = False
+    fact_check_mode: bool = False
+    group_scope: str = ""
 
     @property
     def memory_owner(self) -> str:
@@ -445,6 +663,38 @@ class GroupContext(BaseModel):
         if value and value not in {"default", "*", "anonymous:"} and not value.startswith("name:"):
             return value
         return "name:" + self.speaker_name.strip() if self.speaker_name.strip() else "anonymous:"
+
+
+class GroupPublicMemory(BaseModel):
+    """Public group-chat fact shared by everyone in one character's group scope.
+
+    Never contains private DM facts, private profile slots, or relationship-stage
+    deltas; it is retrieved as a scoped, low-trust reference for group replies.
+    """
+
+    id: str = ""
+    character_id: str = ""
+    group_scope: str = ""
+    content: str
+    category: str = "group_fact"
+    confidence: float = Field(default=0.6, ge=0.0, le=1.0)
+    keywords: list[str] = Field(default_factory=list)
+    source_message_ids: list[str] = Field(default_factory=list)
+    source_speaker_ids: list[str] = Field(default_factory=list)
+    mention_count: int = Field(default=1, ge=1)
+    active: bool = True
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+    expires_at: datetime | None = None
+    dedup_key: str = ""
+
+    def effective_confidence(self, now: datetime | None = None, decay_per_day: float = 0.015) -> float:
+        reference = now or utc_now()
+        age_days = max(0.0, (reference - self.updated_at).total_seconds() / 86400.0)
+        return max(0.0, self.confidence - max(0.0, decay_per_day) * age_days)
+
+    def is_expired(self, now: datetime | None = None) -> bool:
+        return self.expires_at is not None and (now or utc_now()) >= self.expires_at
 
 
 class SpeakerPolicy(BaseModel):
@@ -463,6 +713,12 @@ class SpeakerPolicy(BaseModel):
 
 
 class WillingnessDecision(BaseModel):
+    @property
+    def participation(self) -> Literal["silent", "react", "engage"]:
+        if not self.should_reply:
+            return "silent"
+        return "react" if self.reason.startswith("organic:") else "engage"
+
     should_reply: bool
     score: float
     reason: str
@@ -479,7 +735,14 @@ class SceneState(BaseModel):
     time_of_day: str = "afternoon"
 
 
+class SocialProgress(BaseModel):
+    trust: float = 0.0
+    last_trust_change_at: datetime | None = None
+    rewarded_turns: dict[str, int] = Field(default_factory=dict)
+
+
 class AffectionGateMeta(BaseModel):
+    by_speaker: dict[str, SocialProgress] = Field(default_factory=dict)
     recent_gain_in_window: float = 0.0
     window_started_at: datetime | None = None
     last_affection_change_at: datetime | None = None
@@ -610,6 +873,8 @@ class RagRetrievalMetrics(BaseModel):
     episodic_hits: list[RagHitTrace] = Field(default_factory=list)
     dropped_below_threshold: int = 0
     canon_story_hits: list[CanonHitTrace] = Field(default_factory=list)
+    canon_scene_hits: list[CanonSceneHit] = Field(default_factory=list)
+    canon_line_hits: list[CanonLineHit] = Field(default_factory=list)
     world_canon_hits: list[WorldFactTrace] = Field(default_factory=list)
     style_exemplar_hits: list[StyleHitTrace] = Field(default_factory=list)
     voice_policy_id: str = ""
@@ -667,6 +932,8 @@ class EpisodicMemoryProposal(BaseModel):
 
 
 class StateProposal(BaseModel):
+    interaction: str = ""
+    reason: str = ""
     mood: str | None = None
     affection_delta: float = 0.0
     flag_updates: dict[str, Any] = Field(default_factory=dict)
@@ -733,6 +1000,26 @@ class StreamingGateMetrics(BaseModel):
     replaced_output: str | None = None
 
 
+class EvidenceLedger(BaseModel):
+    """Deterministic per-turn evidence facts. Gate decisions and traces must use this, not prose."""
+
+    has_image: bool = False
+    image_ids: list[str] = Field(default_factory=list)
+    images: list[ImageEvidence] = Field(default_factory=list)
+    decision: FactDecision = Field(default_factory=FactDecision)
+    image_descriptions: list[str] = Field(default_factory=list)
+    has_quote: bool = False
+    has_web_research: bool = False
+    image_research_used: bool = False
+    evidence_sources: list[str] = Field(default_factory=list)
+    search_status: str = "not_requested"
+    search_entity: str = ""
+
+    @property
+    def can_see_image(self) -> bool:
+        return bool(self.has_image and self.image_descriptions)
+
+
 class PostGateMetrics(BaseModel):
     passed: bool = True
     retries: int = 0
@@ -740,6 +1027,8 @@ class PostGateMetrics(BaseModel):
     violations: list[str] = Field(default_factory=list)
     used_fallback: bool = False
     used_moderation_fallback: bool = False
+    evidence_gate_triggered: bool = False
+    evidence_violations: list[str] = Field(default_factory=list)
 
 
 class CacheMetrics(BaseModel):
@@ -783,6 +1072,8 @@ class SearchHit(BaseModel):
 class ResearchBrief(BaseModel):
     """Bounded result from an external web-research pre-pass (never injected into trusted canon)."""
 
+    cache_hit: bool = False
+
     summary: str = ""
     sources: list[SearchHit] = Field(default_factory=list)
     queries: list[str] = Field(default_factory=list)
@@ -799,10 +1090,21 @@ class TurnTrace(BaseModel):
     director_cue: str = ""
     search_status: str = "not_requested"
     search_mode: str = ""
+    has_image: bool = False
+    image_ids: list[str] = Field(default_factory=list)
+    has_quote: bool = False
+    has_web_research: bool = False
+    image_research_used: bool = False
+    evidence_sources: list[str] = Field(default_factory=list)
+    build_id: str = ""
+    config_hash: str = ""
+    group_scope: str = ""
     search_reason: str = ""
     trimmed_items: list[str] = Field(default_factory=list)
     injected_context_counts: dict[str, int] = Field(default_factory=dict)
     injected_canon_ids: list[str] = Field(default_factory=list)
+    injected_canon_scene_ids: list[str] = Field(default_factory=list)
+    injected_canon_line_ids: list[str] = Field(default_factory=list)
     injected_world_fact_ids: list[str] = Field(default_factory=list)
     search_query_sent: str = ""
     search_sources: list[SearchHit] = Field(default_factory=list)
@@ -872,6 +1174,7 @@ class SessionAsyncEvent(BaseModel):
 
 
 class StateGateOutcome(BaseModel):
+    limited_delta: float | None = None
     proposed_affection_delta: float
     applied_affection_delta: float
     affection_after: float

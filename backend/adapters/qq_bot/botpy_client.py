@@ -305,6 +305,7 @@ def create_botpy_client(config: QQBotConfig, bridge: QQBotBridge) -> Any:
                 msg_elements=_raw_dict_list(raw_d, "msg_elements"),
                 message_type=int(raw_d.get("message_type") or 0) if isinstance(raw_d, dict) else 0,
                 ark_data=_raw_dict(raw_d, "ark_data"),
+                msg_idx=str(raw_d.get("msg_idx") or "") if isinstance(raw_d, dict) else "",
                 ref_msg_idx=_raw_ref_msg_idx(raw_d),
                 sender_name=_raw_sender_name(raw_d),
             )
@@ -340,6 +341,7 @@ def create_botpy_client(config: QQBotConfig, bridge: QQBotBridge) -> Any:
                 msg_elements=_raw_dict_list(raw_d, "msg_elements"),
                 message_type=int(raw_d.get("message_type") or 0) if isinstance(raw_d, dict) else 0,
                 ark_data=_raw_dict(raw_d, "ark_data"),
+                msg_idx=str(raw_d.get("msg_idx") or "") if isinstance(raw_d, dict) else "",
                 ref_msg_idx=_raw_ref_msg_idx(raw_d),
                 sender_name=_raw_sender_name(raw_d),
             )

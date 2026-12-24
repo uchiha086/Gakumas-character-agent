@@ -1,6 +1,7 @@
 """HTML/CSS/JS fragments for the console debug & ops toolkit."""
 
-DEBUG_NAV_BUTTONS = """    <button class="tab-btn" id="tab-btn-lab" onclick="switchTab('lab')">调试实验室</button>
+DEBUG_NAV_BUTTONS = """    <button class="tab-btn" id="tab-btn-gmem" onclick="switchTab('gmem')">群聊记忆管理</button>
+    <button class="tab-btn" id="tab-btn-lab" onclick="switchTab('lab')">调试实验室</button>
     <button class="tab-btn" id="tab-btn-ops" onclick="switchTab('ops')">运行维护</button>
 """
 
@@ -37,6 +38,9 @@ DEBUG_TABS_HTML = r"""
           <button class="sm" onclick="opsUseManualSession()">使用手填</button>
           <button class="sm" onclick="opsUseSelectedMember()">用当前检视成员</button>
           <button class="sm" onclick="opsRefreshSessionPicker()">刷新列表</button>
+          <label style="font-size:11px;color:var(--muted);"><input type="checkbox" id="opsFullIdToggle" checked onchange="opsRenderSessionOptions()"/> 下拉显示完整 openid</label>
+          <button class="sm" onclick="opsCopyTargetId('openid')">复制 openid</button>
+          <button class="sm" onclick="opsCopyTargetId('session')">复制 session_id</button>
           <span id="opsTargetBadge" class="badge info">未选择</span>
         </div>
         <div style="font-size:11px;color:var(--muted);">读写开关与强制注入针对目标会话在真实 Bridge 管道生效（不删数据）；沙盒对话与多人剧本只在独立内存沙盒执行，不发 QQ、不写正式 DB。</div>
@@ -392,6 +396,95 @@ DEBUG_TABS_HTML = r"""
       </div>
     </section>
   </div>
+
+  <!-- TAB 6: WHOLE GROUP MEMORY MANAGEMENT -->
+  <div id="tab-gmem" class="hidden" style="display:flex;flex-direction:column;gap:14px;">
+    <section class="card">
+      <div class="card-body" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="row" style="flex-wrap:wrap;">
+          <b style="font-size:13px;">选择群聊：</b>
+          <select id="gmGroupSelect" class="ops-select" style="width:auto;min-width:340px;" onchange="gmOnGroupChange(this.value)"></select>
+          <input id="gmGroupManual" class="ops-input" style="width:280px;" placeholder="或粘贴完整群 group_openid"/>
+          <button class="sm" onclick="gmUseManualGroup()">使用手填群 ID</button>
+          <button class="sm" onclick="gmLoadGroups(true)">刷新群列表</button>
+          <span id="gmGroupBadge" class="badge info">未选择群</span>
+        </div>
+        <div id="gmScopeNote" style="font-size:11px;color:var(--muted);"></div>
+      </div>
+    </section>
+
+    <div class="ops-grid">
+      <section class="card">
+        <div class="card-head"><span>群成员范围勾选 & 批量重置</span><span class="badge gold">默认保护制作人</span></div>
+        <div class="card-body" style="display:flex;flex-direction:column;gap:8px;">
+          <div class="row" style="flex-wrap:wrap;">
+            <button class="sm" onclick="gmSelectAll(true)">全选</button>
+            <button class="sm" onclick="gmSelectAll(false)">全不选</button>
+            <button class="sm" onclick="gmSelectNonOwner()">仅选非制作人</button>
+            <span style="font-size:11px;color:var(--muted);">勾选谁就只操作谁，不会碰未勾选的会话</span>
+          </div>
+          <div id="gmMembersBox" style="max-height:260px;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:8px;font-size:11px;">请选择群聊。</div>
+          <div class="ops-sub">
+            <b style="font-size:12px;">对勾选成员批量清理以下范围：</b>
+            <div class="ops-checks" style="margin:8px 0;">
+              <label><input type="checkbox" class="gmResetScope" value="episodic" checked/>情景记忆</label>
+              <label><input type="checkbox" class="gmResetScope" value="profile"/>画像槽位</label>
+              <label><input type="checkbox" class="gmResetScope" value="milestones"/>里程碑</label>
+              <label><input type="checkbox" class="gmResetScope" value="flags"/>custom_flags</label>
+              <label><input type="checkbox" class="gmResetScope" value="relationship"/>好感与阶段</label>
+              <label><input type="checkbox" class="gmResetScope" value="history"/>历史对话轮次</label>
+            </div>
+            <div class="row" style="justify-content:space-between;flex-wrap:wrap;">
+              <label style="font-size:11px;color:var(--muted);"><input type="checkbox" id="gmBackupFirst" checked/>操作前在线备份整库</label>
+              <button class="danger sm" onclick="gmBatchReset()">对勾选成员批量清理</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><span>写入全群共同回忆（广播到成员）</span><span class="badge info">两种可见范围</span></div>
+        <div class="card-body" style="display:flex;flex-direction:column;gap:8px;">
+          <div style="font-size:11px;color:var(--muted);">用途：比如一次全群线下活动、大家共同的梗，想让她对群里每个人都记得。</div>
+          <textarea id="gmBcContent" class="ops-ta" rows="3" placeholder="例如：2026年圣诞前夕，群里大家一起在初星学园排练厅陪琴音做了通宵加练。"></textarea>
+          <div class="form-grid">
+            <label class="ops-label">类别 category<select id="gmBcCat" class="ops-select"><option value="shared_event">shared_event 共同事件</option><option value="emotional_milestone">emotional_milestone 羁绊节点</option><option value="preference">preference 喜好</option></select></label>
+            <label class="ops-label">日期 event_date（可选）<input id="gmBcDate" class="ops-input" placeholder="YYYY-MM-DD"/></label>
+            <label class="ops-label">重要度 importance<input id="gmBcImp" class="ops-input" value="0.85"/></label>
+            <label class="ops-label">写入方式<select id="gmBcMode" class="ops-select"><option value="member_copy">按成员各自写入（推荐，严格归属 speaker_id 不串人）</option><option value="character_global">角色全局共享（1 条，该角色所有会话含私聊/别群均可见）</option></select></label>
+          </div>
+          <div class="row" style="justify-content:space-between;flex-wrap:wrap;">
+            <label style="font-size:11px;color:var(--muted);"><input type="checkbox" id="gmBcIncludeOwner" checked/> 也包含制作人</label>
+            <button class="primary sm" onclick="gmBroadcast()">写入共同回忆到勾选成员</button>
+          </div>
+          <pre id="gmActionResult" class="ops-pre" style="max-height:220px;">批量操作结果会显示在这里。</pre>
+        </div>
+      </section>
+    </div>
+
+    <section class="card">
+      <div class="card-head">
+        <span>全群成员记忆总览（跨成员检索与逐条管理）</span>
+        <div class="row" style="flex-wrap:wrap;">
+          <select id="gmFilterKind" class="ops-select" style="width:auto;" onchange="gmLoadOverview()">
+            <option value="all">全部类型</option><option value="episodic">情景记忆</option><option value="profile">画像槽位</option><option value="milestone">里程碑</option>
+          </select>
+          <select id="gmFilterSpeaker" class="ops-select" style="width:auto;" onchange="gmLoadOverview()"><option value="">全部成员</option></select>
+          <input id="gmFilterQuery" class="ops-input" style="width:180px;" placeholder="搜索内容/关键词" onkeydown="if(event.key==='Enter')gmLoadOverview()"/>
+          <button class="primary sm" onclick="gmLoadOverview()">查询</button>
+          <button class="sm" onclick="gmLoadOverview()">刷新</button>
+        </div>
+      </div>
+      <div class="card-body" style="display:flex;flex-direction:column;gap:10px;">
+        <div id="gmOverviewSummary" style="font-size:11px;color:var(--muted);"></div>
+        <div id="gmItemsBox" style="max-height:520px;overflow:auto;font-size:11px;">请选择群聊查看全群记忆。</div>
+        <details>
+          <summary>角色全局共享记忆（scope=character_global，影响该角色全部会话）<span id="gmGlobalCount" class="badge warn">0</span></summary>
+          <div id="gmGlobalBox" style="margin-top:6px;font-size:11px;"></div>
+        </details>
+      </div>
+    </section>
+  </div>
 """
 
 DEBUG_MODAL_HTML = r"""
@@ -440,19 +533,61 @@ function opsShow(elId, obj) {
   if (el) el.innerHTML = `<pre class="ops-pre" style="margin:0;">${esc(typeof obj === 'string' ? obj : JSON.stringify(obj, null, 2))}</pre>`;
 }
 
+let opsSessionCache = [];
+
+function nickOf(x) {
+  const alias = (x.member_alias || '').trim();
+  const nick = (x.sender_name || '').trim();
+  if (alias && nick && alias !== nick) return `${alias}(${nick})`;
+  if (alias || nick) return alias || nick;
+  return '群友' + ((x.actor_openid || x.sid || '').slice(-4) || '');
+}
+
 async function opsRefreshSessionPicker() {
-  try {
-    await loadGroups();
-  } catch (e) {}
-  const sel = document.getElementById('opsSessionSelect');
+  try { await loadGroups(); } catch (e) {}
   const list = [];
-  (groupsData.groups || []).forEach(g => (g.members || []).forEach(m => list.push({sid: m.session_id, label: `群 ${g.group_alias || shortId(g.group_openid)} / ${m.member_alias || shortId(m.actor_openid)}`})));
-  (groupsData.c2c || []).forEach(c => list.push({sid: c.session_id, label: `私聊 ${c.member_alias || shortId(c.actor_openid || c.session_id)}`}));
+  (groupsData.groups || []).forEach(g => (g.members || []).forEach(m => {
+    const gname = g.group_alias || ('群' + (g.group_openid || '').slice(-4));
+    list.push({sid: m.session_id, actor_openid: m.actor_openid || '', group: gname, member_alias: m.member_alias, sender_name: m.sender_name});
+  }));
+  (groupsData.c2c || []).forEach(c => list.push({sid: c.session_id, actor_openid: c.actor_openid || '', group: '私聊', member_alias: c.member_alias, sender_name: c.sender_name}));
   Object.values(liveSessions || {}).forEach(s => {
-    if (!list.find(x => x.sid === s.session_id)) list.push({sid: s.session_id, label: shortId(s.session_id)});
+    if (!list.find(x => x.sid === s.session_id)) list.push({sid: s.session_id, actor_openid: '', group: '实时会话', member_alias: '', sender_name: ''});
   });
-  sel.innerHTML = '<option value="">-- 选择会话 --</option>' + list.map(x => `<option value="${esc(x.sid)}">${esc(x.label)} (${esc(shortId(x.sid))})</option>`).join('');
+  opsSessionCache = list;
+  opsRenderSessionOptions();
+}
+
+function opsRenderSessionOptions() {
+  const full = document.getElementById('opsFullIdToggle') ? document.getElementById('opsFullIdToggle').checked : true;
+  const sel = document.getElementById('opsSessionSelect');
+  sel.innerHTML = '<option value="">-- 选择会话（昵称 / 完整 openid / session_id）--</option>' + opsSessionCache.map(x => {
+    const oid = full ? (x.actor_openid || '(无 openid)') : (x.actor_openid ? x.actor_openid.slice(0,6) + '…' + x.actor_openid.slice(-4) : '-');
+    const label = `${x.group} ｜ ${nickOf(x)} ｜ openid: ${oid} ｜ ${x.sid}`;
+    return `<option value="${esc(x.sid)}" title="${esc(x.sid)}">${esc(label)}</option>`;
+  }).join('');
   if (opsTargetSid) sel.value = opsTargetSid;
+}
+
+async function copyText(s) {
+  if (!s) return toast('没有可复制的内容', true);
+  try {
+    await navigator.clipboard.writeText(s);
+  } catch (e) {
+    const ta = document.createElement('textarea');
+    ta.value = s; document.body.appendChild(ta); ta.select();
+    document.execCommand('copy'); ta.remove();
+  }
+  toast('已复制: ' + (s.length > 36 ? s.slice(0, 18) + '…' + s.slice(-6) : s));
+}
+
+function opsCopyTargetId(kind) {
+  const sid = opsRequireTarget();
+  if (kind === 'session') return copyText(sid);
+  const found = opsSessionCache.find(x => x.sid === sid);
+  const oid = found && found.actor_openid ? found.actor_openid : (sid.startsWith('qq_c2c_') ? sid.slice(7) : '');
+  if (!oid) return toast('未能从会话解析 openid（群共享会话请直接复制 session_id）', true);
+  copyText(oid);
 }
 
 async function opsPickSession(sid) {
@@ -883,6 +1018,15 @@ function renderTraceDetailHtml(d) {
   const t = d.trace || {};
   const s = d.summary || {};
   const cc = d.cache_compare || {};
+  const status = (t.rag_retrieval || {}).retrieval_status || s.retrieval_status || {};
+  const conv = status.conversation || {};
+  const web = status.research;
+  const u = status.understanding;
+  const webLabels = {off_topic:'偏离主题',incomplete:'缺少关键结果',stale:'资料过期',official_source:'有官方来源',sourced:'附有来源',unverified:'无可核实来源',conflict:'与原作冲突',inconclusive:'说法不一',empty:'未返回资料',none:'无摘要'};
+  const participation = {silent:'保持沉默',react:'轻量接话',engage:'直接参与'};
+  const intent = {correction:'重新核对', invitation:'未来邀请', followup:'追问', ordinary:'普通对话'};
+  const certainty = {none:'无图片判断', unresolved:'线索不足', tentative:'仅有候选', disputed:'存在冲突或纠正'};
+  const issues = [...(conv.conflicts||[]), ...((t.post_gate||{}).evidence_violations||[])];
   const hashBadge = cc.has_previous_turn
     ? (cc.system_prefix_identical ? '<span class="badge ok">静态前缀 Hash 与上轮一致</span>' : '<span class="badge warn">静态前缀 Hash 变化（检查人设/系统提示改动）</span>')
     : '<span class="badge">首轮/无前序 trace</span>';
@@ -893,6 +1037,24 @@ function renderTraceDetailHtml(d) {
   </div>
   <div>session: <code>${esc(t.session_id)}</code> · trace_id: <code>${esc(t.trace_id)}</code></div>
   <div>注入计数: ${esc(JSON.stringify(s.injected_context_counts || {}))} · Cache 命中: ${(s.cache_metrics && s.cache_metrics.prompt_cache_hit_tokens) || 0} / ${(s.cache_metrics && s.cache_metrics.prompt_tokens) || 0}</div>
+  ${u ? `<section class="card" style="padding:12px;margin:8px 0">
+    <div><b>V6.0 · 对话理解</b>　${esc(u.status)} · ${esc(u.elapsed_ms)} ms · ${esc(u.intent)} · ${esc(u.confidence || '本地判断')}</div>
+    <div>话题　${esc(u.domain || '开放话题')} · ${conv.topic_inherited?'已接续':'独立'} · 当前 ${esc(u.threads||0)} 个已识别话题</div>
+    <div>检索改写　${esc(u.query || u.topic || '沿用原问')}</div>
+    <div>证据　${esc((u.evidence||{}).source || '常规检索')} · ${esc(({covered:'已覆盖',missing:'依据不足',unknown:'未判定'})[(u.evidence||{}).coverage]||'—')}${(u.evidence||{}).conflict?' · 旧答与资料冲突':''}</div>
+    <details><summary>相关消息、模型用量和判断依据</summary><pre class="ops-pre">${esc(JSON.stringify(u,null,2))}</pre></details>
+  </section>` : ''}
+  ${web ? `<div>群聊 · ${esc(participation[(t.group_willingness||{}).participation] || '常规')} · 保留 ${esc(web.group_messages_kept)} 条 · 联网 ${esc(web.reason)} · ${(web.rounds||[]).length} 轮 · ${esc(webLabels[web.quality] || web.quality)}</div>
+  <div>联网证据 · ${web.delivered?'已送达模型':(t.trimmed_items||[]).includes('research:budget')?'预算不足，已移除':'未注入'} · 查询词 ${esc(web.query||'无')}</div>
+  <details><summary>查询记录、来源和裁剪</summary><pre class="ops-pre">${esc(JSON.stringify({research:web,queries:t.search_query_sent,sources:t.search_sources,trimmed:t.trimmed_items},null,2))}</pre></details>` : ''}
+  <div>图片诊断 · 本轮 ${(t.image_ids||[]).length} 张 · 引用旧图 ${((t.group_context||{}).recent_images||[]).length} 张 · 图片研究 ${t.image_research_used?'有线索':'无'} · ${esc((t.evidence_sources||[]).join(' / '))}</div>
+  ${conv.intent ? `<div>对话理解 · ${esc(intent[conv.intent] || conv.intent)} · 指代 ${esc(conv.ambiguous?'有歧义':(conv.focus||[]).join(' / ')||'无')} · ${esc(certainty[conv.identity]||'')} · 候选 ${esc((conv.candidates||[]).join(' / ')||'无')}</div>
+  <div>世界设定 · ${esc((status.world||{}).reason||'无')} · 剧情 · ${esc((status.canon||{}).reason||'无')} · 冲突与拦截 · ${esc(issues.join(' / ')||'无')}</div>
+  <details><summary>证据来源和判断</summary><pre class="ops-pre">${esc(JSON.stringify(conv,null,2))}</pre></details>` : ''}
+  <details><summary>外观候选与旧图描述</summary><pre class="ops-pre">${esc([
+    ...(t.user_input||'').split('\n').filter(x=>x.includes('视觉说明')||x.includes('图片检索线索')),
+    ...((t.group_context||{}).recent_images||[]).map(im=>im.caption)
+  ].join('\n')||'无')}</pre></details>
   <details open><summary>Ephemeral Tail（本轮动态尾注，含 author_note / RAG / Canon）</summary><pre class="ops-pre">${esc(t.ephemeral_tail || '')}</pre></details>
   <details><summary>相邻轮 State Diff</summary><pre class="ops-pre">${esc(JSON.stringify(d.state_diff_from_prev_trace || {}, null, 2))}</pre></details>
   <details><summary>State Gate / Post Gate / Retrieval Status</summary><pre class="ops-pre">${esc(JSON.stringify({state_gate: t.state_gate, post_gate: t.post_gate, retrieval_status: s.retrieval_status, canon_top_candidates: (t.rag_retrieval||{}).canon_top_candidates}, null, 2))}</pre></details>
@@ -1098,5 +1260,198 @@ async function opsLoadAudit() {
   tbody.innerHTML = (data.items || []).map(a =>
     `<tr><td style="white-space:nowrap;">${esc((a.ts||'').slice(5,19).replace('T',' '))}</td><td><span class="badge info">${esc(a.action)}</span></td><td style="word-break:break-all;">${esc(shortId(a.target))}</td><td style="max-width:520px;word-break:break-word;font-size:10px;">${esc(JSON.stringify(a.after ?? a.before ?? {})).slice(0, 360)}</td></tr>`
   ).join('');
+}
+
+// ---- Whole-group memory management tab ----
+let gmCurrentGid = '';
+let gmOverviewCache = null;
+
+async function initGroupMemTab() {
+  await gmLoadGroups(false);
+}
+
+async function gmLoadGroups(reselect) {
+  try { await loadGroups(); } catch (e) {}
+  const sel = document.getElementById('gmGroupSelect');
+  const groups = groupsData.groups || [];
+  sel.innerHTML = '<option value="">-- 选择群聊 --</option>' + groups.map(g => {
+    const gname = g.group_alias ? `${g.group_alias} (${g.group_openid})` : `群 ${g.group_openid}`;
+    return `<option value="${esc(g.group_openid)}">${esc(gname)} · ${g.member_count}人</option>`;
+  }).join('');
+  if (!gmCurrentGid && groups.length) gmCurrentGid = groups[0].group_openid;
+  if (reselect || gmCurrentGid) {
+    sel.value = gmCurrentGid;
+    if (sel.value !== gmCurrentGid) sel.value = '';
+  }
+  if (gmCurrentGid && sel.value === gmCurrentGid) {
+    await gmLoadOverview();
+  }
+}
+
+function gmOnGroupChange(gid) {
+  gmCurrentGid = gid || '';
+  if (gmCurrentGid) gmLoadOverview();
+}
+
+function gmUseManualGroup() {
+  const v = document.getElementById('gmGroupManual').value.trim();
+  if (!v) return toast('请填写完整 group_openid', true);
+  gmCurrentGid = v;
+  const sel = document.getElementById('gmGroupSelect');
+  if (!Array.from(sel.options).some(o => o.value === v)) {
+    const opt = document.createElement('option');
+    opt.value = v; opt.textContent = '群 ' + v;
+    sel.appendChild(opt);
+  }
+  sel.value = v;
+  gmLoadOverview();
+}
+
+async function gmLoadOverview() {
+  const box = document.getElementById('gmItemsBox');
+  if (!gmCurrentGid) { box.innerHTML = '<div style="color:var(--muted);">请先选择群聊。</div>'; return; }
+  document.getElementById('gmGroupBadge').textContent = gmCurrentGid;
+  const qs = new URLSearchParams({
+    group_openid: gmCurrentGid,
+    query: document.getElementById('gmFilterQuery').value || '',
+    speaker_openid: document.getElementById('gmFilterSpeaker').value || '',
+    kind: document.getElementById('gmFilterKind').value || 'all',
+  });
+  const data = await opsApi('/group-memory?' + qs.toString());
+  gmOverviewCache = data;
+  document.getElementById('gmScopeNote').textContent =
+    `当前会话模式：group_session_scope=${data.group_session_scope}。${data.note}`;
+
+  // Member checkbox list (preserve prior unchecked choices on refresh if already rendered)
+  const prevChecked = {};
+  document.querySelectorAll('.gmMemBox').forEach(b => { prevChecked[b.value] = b.checked; });
+  const hasPrev = Object.keys(prevChecked).length > 0;
+  document.getElementById('gmMembersBox').innerHTML = data.members.length ? data.members.map(m => {
+    const checked = hasPrev ? !!prevChecked[m.session_id] : !m.is_owner;
+    const c = m.counts || {};
+    const name = (m.member_alias ? esc(m.member_alias) + ' ' : '') + (m.sender_name ? '(' + esc(m.sender_name) + ')' : '');
+    return `<div style="padding:5px 0;border-bottom:1px dashed var(--border);">
+      <label style="display:flex;align-items:flex-start;gap:6px;cursor:pointer;">
+        <input type="checkbox" class="gmMemBox" value="${esc(m.session_id)}" ${checked ? 'checked' : ''} style="margin-top:2px;"/>
+        <div style="flex:1;">
+          <div><b>${name || esc(m.label)}</b> ${m.is_owner ? '<span class="badge gold">制作人</span>' : ''} <span class="badge pink">Lv.${Number(m.affection||0).toFixed(1)} ${esc(m.relationship_stage)}</span> <span class="badge">画像${c.profile}/里${c.milestones}/情${c.episodic}</span></div>
+          <div style="font-size:10px;color:var(--muted);word-break:break-all;">openid: ${esc(m.actor_openid || '(群共享)')} · session: ${esc(m.session_id)}</div>
+        </div>
+      </label>
+    </div>`;
+  }).join('') : '<div style="color:var(--muted);">该群暂无成员会话记录（成员发过言后自动出现）。</div>';
+
+  // Speaker filter options (keep selection)
+  const curSpk = document.getElementById('gmFilterSpeaker').value;
+  document.getElementById('gmFilterSpeaker').innerHTML = '<option value="">全部成员</option>' +
+    data.members.map(m => `<option value="${esc(m.actor_openid)}" ${m.actor_openid===curSpk?'selected':''}>${esc(m.label)} (${esc(m.actor_openid)})</option>`).join('');
+
+  document.getElementById('gmOverviewSummary').textContent =
+    `群共 ${data.member_count} 个成员会话，本次检索匹配 ${data.total_matched} 条成员私有记忆；下方按钮直接对归属成员会话生效。`;
+
+  const kindLabel = {profile: '画像', milestone: '里程碑', episodic: '情景记忆'};
+  const rows = (data.items || []).map(it => {
+    const statusBadge = it.kind === 'episodic'
+      ? (it.status === 'active' ? '<span class="badge ok">召回中</span>' : `<span class="badge warn">${esc(it.status)}</span>`)
+      : (it.pinned ? '<span class="badge gold">置顶</span>' : '<span class="badge">普通</span>');
+    const sid = it.session_id.replace(/'/g, '');
+    const iid = it.item_id.replace(/'/g, '');
+    let actions = '';
+    if (it.kind === 'episodic') {
+      actions = `<button class="sm" onclick="gmToggleItem('episodic','${sid}','${iid}',null,${it.status==='active'?'false':'true'},'${it.scope}')">${it.status==='active'?'停用召回':'恢复召回'}</button>`;
+    } else {
+      actions = `<button class="sm" onclick="gmToggleItem('${it.kind}','${sid}','${iid}',${it.pinned?'false':'true'},null)">${it.pinned?'取消置顶':'置顶'}</button>`;
+    }
+    actions += `<button class="danger sm" onclick="gmDeleteItem('${it.kind}','${sid}','${iid}')">删除</button>`;
+    return `<tr><td><b>${esc(it.member_label)}</b><div style="font-size:10px;color:var(--muted);word-break:break-all;">openid: ${esc(it.actor_openid)}</div></td>` +
+      `<td><span class="badge info">${kindLabel[it.kind]||it.kind}</span> ${statusBadge}</td>` +
+      `<td><b>${esc(it.title)}</b><div style="margin-top:2px;">${esc(it.content)}</div><div style="font-size:10px;color:var(--muted);">speaker_id=${esc(it.speaker_id||'-')} · scope=${esc(it.scope||'-')}</div></td>` +
+      `<td style="white-space:nowrap;"><div class="row">${actions}</div></td></tr>`;
+  }).join('');
+  document.getElementById('gmItemsBox').innerHTML = rows
+    ? `<table class="ops-table"><thead><tr><th>归属成员</th><th>类型/状态</th><th>内容</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table>`
+    : '<div style="color:var(--muted);">没有匹配的记忆条目</div>';
+
+  document.getElementById('gmGlobalCount').textContent = String((data.global_shared || []).length);
+  document.getElementById('gmGlobalBox').innerHTML = (data.global_shared || []).length
+    ? data.global_shared.map(g => `<div class="item" style="margin-bottom:4px;"><div class="row" style="justify-content:space-between;"><b>${esc(g.content)}</b><div class="row"><button class="sm" onclick="gmToggleItem('episodic','${(g.session_id||'').replace(/'/g,'')}','${g.item_id}',null,${g.status==='active'?'false':'true'},'character_global')">${g.status==='active'?'停用':'恢复'}</button><button class="danger sm" onclick="gmDeleteGlobal('${g.item_id}')">删除</button></div></div></div>`).join('')
+    : '<div style="color:var(--muted);">无角色全局共享记忆</div>';
+}
+
+function gmSelectedSessionIds() {
+  return Array.from(document.querySelectorAll('.gmMemBox:checked')).map(b => b.value);
+}
+function gmSelectAll(v) { document.querySelectorAll('.gmMemBox').forEach(b => { b.checked = v; }); }
+function gmSelectNonOwner() {
+  const members = (gmOverviewCache && gmOverviewCache.members) || [];
+  const nonOwner = new Set(members.filter(m => !m.is_owner).map(m => m.session_id));
+  document.querySelectorAll('.gmMemBox').forEach(b => { b.checked = nonOwner.has(b.value); });
+}
+
+async function gmBatchReset() {
+  if (!gmCurrentGid) return toast('请先选择群聊', true);
+  const scopes = Array.from(document.querySelectorAll('.gmResetScope:checked')).map(x => x.value);
+  if (!scopes.length) return toast('至少勾选一个清理范围', true);
+  const sids = gmSelectedSessionIds();
+  if (!sids.length) return toast('至少勾选一个成员会话', true);
+  if (!confirm(`确认对该群勾选的 ${sids.length} 个成员会话批量清理？\n范围: ${scopes.join(', ')}\n（默认跳过制作人，如需包含请确认下方勾选或手动执行）`)) return;
+  // If user explicitly selected an owner session AND confirmed, ask once more specifically for owner.
+  const members = (gmOverviewCache && gmOverviewCache.members) || [];
+  const ownerSelected = members.filter(m => m.is_owner && sids.includes(m.session_id)).map(m => m.session_id);
+  let allowOwner = false;
+  if (ownerSelected.length) allowOwner = confirm(`你勾选了 ${ownerSelected.length} 个制作人专属会话，确定连制作人的记忆也一起清理吗？`);
+  const res = await opsApi('/group-memory/batch-reset', 'POST', {
+    group_openid: gmCurrentGid, scopes, session_ids: sids,
+    include_owner: allowOwner, backup_first: document.getElementById('gmBackupFirst').checked,
+  });
+  opsShow('gmActionResult', res);
+  toast(`群批量清理完成：${res.ok_count}/${res.total} 个会话`);
+  gmLoadOverview();
+}
+
+async function gmBroadcast() {
+  if (!gmCurrentGid) return toast('请先选择群聊', true);
+  const content = document.getElementById('gmBcContent').value.trim();
+  if (!content) return toast('请填写共同回忆内容', true);
+  const mode = document.getElementById('gmBcMode').value;
+  const sids = gmSelectedSessionIds();
+  if (!sids.length) return toast('请在左侧勾选至少一个成员', true);
+  if (mode === 'character_global' && !confirm('character_global 对【该角色所有会话】（含私聊、其他群）可见，确定写入？')) return;
+  const res = await opsApi('/group-memory/broadcast', 'POST', {
+    group_openid: gmCurrentGid, content,
+    category: document.getElementById('gmBcCat').value,
+    importance: parseFloat(document.getElementById('gmBcImp').value || '0.85'),
+    event_date: document.getElementById('gmBcDate').value.trim() || null,
+    session_ids: sids, scope_mode: mode,
+    include_owner: document.getElementById('gmBcIncludeOwner').checked,
+  });
+  opsShow('gmActionResult', res);
+  toast('共同回忆写入完成（' + res.written_count + ' 条记录）');
+  gmLoadOverview();
+}
+
+async function gmToggleItem(kind, sid, itemId, pinned, enabled, scope) {
+  const body = {kind, item_id: itemId, scope: scope || 'session'};
+  if (pinned !== null) body.pinned = pinned;
+  if (enabled !== null) body.enabled = enabled;
+  await opsApi(`/sessions/${encodeURIComponent(sid)}/memory-control`, 'POST', body);
+  toast('已更新该条记忆');
+  gmLoadOverview();
+}
+
+async function gmDeleteGlobal(itemId) {
+  if (!confirm('确认删除这条角色全局共享记忆？（该角色所有会话都不再召回）')) return;
+  await opsApi('/group-memory/delete-global', 'POST', {data: {memory_id: itemId}});
+  toast('已删除全局共享记忆');
+  gmLoadOverview();
+}
+
+async function gmDeleteItem(kind, sid, itemId) {
+  if (!confirm(`确认永久删除这条记忆？\n归属会话: ${sid}\nID: ${itemId}`)) return;
+  const sub = kind === 'profile' ? 'profile' : (kind === 'milestone' ? 'milestones' : 'episodic');
+  const r = await fetch(`/api/qq/sessions/${encodeURIComponent(sid)}/memories/${sub}/${encodeURIComponent(itemId)}`, {method: 'DELETE'});
+  if (!r.ok) return toast('删除失败', true);
+  toast('已删除该记忆');
+  gmLoadOverview();
 }
 """

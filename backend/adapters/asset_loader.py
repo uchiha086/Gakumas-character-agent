@@ -13,9 +13,11 @@ from backend.engine.shared.config import GatesConfig, PipelineConfig, RuntimeCon
 from backend.engine.shared.errors import CharacterNotFoundError, ConfigValidationError
 from backend.engine.shared.models import (
     CanonEpisodesPack,
+    CanonScenesPack,
     CharacterCard,
     CharacterKnowledgeView,
     CharacterState,
+    ConversationProfile,
     Lorebook,
     RelationshipsPack,
     StyleExemplarsPack,
@@ -81,6 +83,7 @@ class FileSystemAssetProvider:
         self._lorebooks: dict[str, Lorebook] = {}
         self._relationships: dict[str, RelationshipsPack] = {}
         self._canon_episodes: dict[str, CanonEpisodesPack] = {}
+        self._canon_scenes: dict[str, CanonScenesPack] = {}
         self._style_exemplars: dict[str, StyleExemplarsPack] = {}
         self._voice_models: dict[str, VoiceModelPack] = {}
         self._voice_anchors: dict[str, VoiceAnchorsPack] = {}
@@ -118,8 +121,10 @@ class FileSystemAssetProvider:
         lores: dict[str, Lorebook] = {}
         rels: dict[str, RelationshipsPack] = {}
         canon_packs: dict[str, CanonEpisodesPack] = {}
+        scene_packs: dict[str, CanonScenesPack] = {}
         style_packs: dict[str, StyleExemplarsPack] = {}
         voice_packs: dict[str, VoiceModelPack] = {}
+        profiles: dict[str, ConversationProfile] = {}
         anchor_packs: dict[str, VoiceAnchorsPack] = {}
         states: dict[str, CharacterState] = {}
         views: dict[str, CharacterKnowledgeView] = {}
@@ -144,6 +149,23 @@ class FileSystemAssetProvider:
                     canon_pack = CanonEpisodesPack.model_validate(_load_json(canon_path))
                 else:
                     canon_pack = CanonEpisodesPack(character_id=card.id)
+                profile_path = entry / "conversation_profile.json"
+                profile = (
+                    ConversationProfile.model_validate(_load_json(profile_path))
+                    if profile_path.exists() else ConversationProfile(character_id=card.id)
+                )
+                valid_ids = {ep.id for ep in canon_pack.episodes if ep.split == "train"}
+                if profile.character_id != card.id or any(
+                    ref not in valid_ids for event in profile.events
+                    for ref in (event.outcome, event.cause, *event.process)
+                ):
+                    raise ConfigValidationError(f"Invalid conversation profile or non-train reference: {profile_path}")
+                profiles[card.id] = profile
+                scenes_path = entry / "canon_scenes.json"
+                if scenes_path.exists():
+                    scene_pack = CanonScenesPack.model_validate(_load_json(scenes_path))
+                else:
+                    scene_pack = CanonScenesPack(character_id=card.id)
                 style_path = entry / "style_exemplars.json"
                 if style_path.exists():
                     style_pack = StyleExemplarsPack.model_validate(_load_json(style_path))
@@ -159,6 +181,7 @@ class FileSystemAssetProvider:
                 lores[card.id] = lore
                 rels[card.id] = rel_pack
                 canon_packs[card.id] = canon_pack
+                scene_packs[card.id] = scene_pack
                 style_packs[card.id] = style_pack
                 voice_packs[card.id] = voice_pack
                 anchor_path = entry / "voice_anchors.json"
@@ -182,8 +205,10 @@ class FileSystemAssetProvider:
         self._lorebooks = lores
         self._relationships = rels
         self._canon_episodes = canon_packs
+        self._canon_scenes = scene_packs
         self._style_exemplars = style_packs
         self._voice_models = voice_packs
+        self._conversation_profiles = profiles
         self._voice_anchors = anchor_packs
         self._knowledge_views = views
         self._initial_states = states
@@ -218,6 +243,12 @@ class FileSystemAssetProvider:
             return CanonEpisodesPack(character_id=character_id)
         return pack
 
+    def get_canon_scenes(self, character_id: str) -> CanonScenesPack:
+        pack = self._canon_scenes.get(character_id)
+        if pack is None:
+            return CanonScenesPack(character_id=character_id)
+        return pack
+
     def get_style_exemplars(self, character_id: str) -> StyleExemplarsPack:
         pack = self._style_exemplars.get(character_id)
         if pack is None:
@@ -229,6 +260,9 @@ class FileSystemAssetProvider:
         if pack is None:
             return VoiceModelPack(character_id=character_id)
         return pack
+
+    def get_conversation_profile(self, character_id: str) -> ConversationProfile:
+        return self._conversation_profiles[character_id]
 
     def get_voice_anchors(self, character_id: str) -> VoiceAnchorsPack:
         pack = self._voice_anchors.get(character_id)

@@ -1,0 +1,182 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "BehaviorRule": {
+      "additionalProperties": false,
+      "properties": {
+        "context": {
+          "default": "",
+          "enum": [
+            "",
+            "shopping"
+          ],
+          "title": "Context",
+          "type": "string"
+        },
+        "triggers": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Triggers",
+          "type": "array"
+        },
+        "reaction": {
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Reaction",
+          "type": "string"
+        }
+      },
+      "required": [
+        "triggers",
+        "reaction"
+      ],
+      "title": "BehaviorRule",
+      "type": "object"
+    },
+    "EventIndexEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "route": {
+          "default": "",
+          "title": "Route",
+          "type": "string"
+        },
+        "result": {
+          "default": "",
+          "enum": [
+            "won",
+            "lost",
+            "unknown",
+            ""
+          ],
+          "title": "Result",
+          "type": "string"
+        },
+        "domain": {
+          "default": "",
+          "title": "Domain",
+          "type": "string"
+        },
+        "season": {
+          "default": "",
+          "title": "Season",
+          "type": "string"
+        },
+        "roles": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Roles",
+          "type": "array"
+        },
+        "aliases": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Aliases",
+          "type": "array"
+        },
+        "key": {
+          "minLength": 1,
+          "title": "Key",
+          "type": "string"
+        },
+        "participants": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Participants",
+          "type": "array"
+        },
+        "triggers": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Triggers",
+          "type": "array"
+        },
+        "exclude": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Exclude",
+          "type": "array"
+        },
+        "outcome": {
+          "title": "Outcome",
+          "type": "string"
+        },
+        "cause": {
+          "title": "Cause",
+          "type": "string"
+        },
+        "process": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Process",
+          "type": "array"
+        }
+      },
+      "required": [
+        "key",
+        "participants",
+        "triggers",
+        "outcome",
+        "cause"
+      ],
+      "title": "EventIndexEntry",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "perspective": {
+      "default": "",
+      "title": "Perspective",
+      "type": "string"
+    },
+    "work": {
+      "default": "",
+      "title": "Work",
+      "type": "string"
+    },
+    "alternate_routes": {
+      "additionalProperties": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "title": "Alternate Routes",
+      "type": "object"
+    },
+    "character_id": {
+      "title": "Character Id",
+      "type": "string"
+    },
+    "events": {
+      "items": {
+        "$ref": "#/$defs/EventIndexEntry"
+      },
+      "title": "Events",
+      "type": "array"
+    },
+    "behaviors": {
+      "items": {
+        "$ref": "#/$defs/BehaviorRule"
+      },
+      "title": "Behaviors",
+      "type": "array"
+    }
+  },
+  "required": [
+    "character_id"
+  ],
+  "title": "ConversationProfile",
+  "type": "object"
+}

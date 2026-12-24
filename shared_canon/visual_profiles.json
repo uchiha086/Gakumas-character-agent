@@ -1,0 +1,100 @@
+[
+  {
+    "slug": "saki",
+    "name": "花海咲季",
+    "hair": "红棕双马尾",
+    "feature": "蓝眼",
+    "source": "https://gakuen.idolmaster-official.jp/idol/saki/"
+  },
+  {
+    "slug": "temari",
+    "name": "月村手毬",
+    "hair": "深青长发",
+    "feature": "绿眼",
+    "source": "https://gakuen.idolmaster-official.jp/idol/temari/"
+  },
+  {
+    "slug": "kotone",
+    "name": "藤田琴音",
+    "hair": "金色双麻花辫",
+    "feature": "棕眼",
+    "source": "https://gakuen.idolmaster-official.jp/idol/kotone/"
+  },
+  {
+    "slug": "mao",
+    "name": "有村麻央",
+    "hair": "淡粉短发",
+    "feature": "蓝眼",
+    "source": "https://gakuen.idolmaster-official.jp/idol/mao/"
+  },
+  {
+    "slug": "lilja",
+    "name": "葛城莉莉娅",
+    "hair": "银白短发",
+    "feature": "蓝眼",
+    "source": "https://gakuen.idolmaster-official.jp/idol/lilja/"
+  },
+  {
+    "slug": "china",
+    "name": "仓本千奈",
+    "hair": "深棕长发",
+    "feature": "麦穗发饰",
+    "source": "https://gakuen.idolmaster-official.jp/idol/china/"
+  },
+  {
+    "slug": "sumika",
+    "name": "紫云清夏",
+    "hair": "橙色长发",
+    "feature": "绿眼",
+    "source": "https://gakuen.idolmaster-official.jp/idol/sumika/"
+  },
+  {
+    "slug": "hiro",
+    "name": "筱泽广",
+    "hair": "浅亚麻长发",
+    "feature": "黑色双发夹",
+    "source": "https://gakuen.idolmaster-official.jp/idol/hiro/"
+  },
+  {
+    "slug": "rinami",
+    "name": "姬崎莉波",
+    "hair": "棕色侧发髻",
+    "feature": "蓝眼",
+    "source": "https://gakuen.idolmaster-official.jp/idol/rinami/"
+  },
+  {
+    "slug": "ume",
+    "name": "花海佑芽",
+    "hair": "红棕短发",
+    "feature": "棕眼",
+    "source": "https://gakuen.idolmaster-official.jp/idol/ume/"
+  },
+  {
+    "slug": "misuzu",
+    "name": "秦谷美铃",
+    "hair": "深紫短发",
+    "feature": "白花发饰",
+    "source": "https://gakuen.idolmaster-official.jp/idol/misuzu/"
+  },
+  {
+    "slug": "sena",
+    "name": "十王星南",
+    "hair": "浅金长发",
+    "feature": "蓝眼",
+    "source": "https://gakuen.idolmaster-official.jp/idol/sena/"
+  },
+  {
+    "slug": "tsubame",
+    "name": "雨夜燕",
+    "hair": "深灰高马尾",
+    "feature": "蓝绿眼",
+    "source": "https://gakuen.idolmaster-official.jp/idol/tsubame/"
+  },
+  {
+    "slug": "kanae",
+    "name": "冰渡香名江",
+    "hair": "灰色短发",
+    "feature": "白色蕾丝发带",
+    "source": "https://gakuen.idolmaster-official.jp/idol/kanae/"
+  }
+]

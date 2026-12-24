@@ -34,6 +34,7 @@ from backend.engine.shared.models import (
     Lorebook,
     Milestone,
     PostTurnAnalysisResult,
+    SocialProgress,
     SpeakerPolicy,
     TurnMessage,
     UserProfileSlot,
@@ -235,6 +236,12 @@ class PostTurnAnalyzer:
             timeout_seconds=cfg.pipeline.llm_provider.request_timeout_seconds,
         )
         analysis = self._parse_result(raw_json)
+        proposal = analysis.state_proposal
+        if cfg.pipeline.relationship_growth.enabled:
+            typed = user_input.split("\n\n[", 1)[0]
+            if re.search(cfg.gates.money_offer, typed):
+                proposal.interaction = "gift_claim"
+                proposal.reason = "仅陈述送礼或给钱，不据此提升关系"
         ground_analysis(
             analysis, user_input, current.date(),
             question=re.compile(cfg.gates.memory_question),
@@ -476,8 +483,26 @@ class PostTurnAnalyzer:
             rejected_flags.extend(analysis.state_proposal.flag_updates.keys())
         working_state.custom_flags = new_flags
 
-        effective_delta = 0.0 if rel_locked else analysis.state_proposal.affection_delta
-        gate_outcome = self._state_gate.evaluate_affection(
+        growth = cfg.pipeline.relationship_growth
+        proposal = analysis.state_proposal
+        kind = proposal.interaction if proposal.interaction in (
+            growth.affection_caps.keys() | growth.trust_deltas.keys()
+        ) else "legacy"
+        progress = meta.by_speaker.get(speaker_id, SocialProgress())
+        trust_before = progress.trust
+        effective_delta = 0.0 if rel_locked else proposal.affection_delta
+        policy_reason = ""
+        repeated = (
+            kind in progress.rewarded_turns
+            and turn_index - progress.rewarded_turns[kind] <= growth.repeat_window_turns
+        )
+        if growth.enabled and effective_delta > 0:
+            limit = growth.affection_caps.get(kind, effective_delta)
+            if repeated:
+                effective_delta, policy_reason = 0.0, "repeat"
+            elif effective_delta > limit:
+                effective_delta, policy_reason = limit, "interaction_cap"
+        gate_outcome = self._state_gate.settle_affection(
             state=working_state,
             proposed_delta=effective_delta,
             now=current,
@@ -512,6 +537,23 @@ class PostTurnAnalyzer:
                     "clamped_reason": reason,
                 }
             )
+        trust_rule = ""
+        if growth.enabled and not rel_locked and kind != "legacy":
+            trust_change = growth.trust_deltas.get(kind, 0.0)
+            if trust_change > 0:
+                last = progress.last_trust_change_at
+                if repeated or proposal.affection_delta <= 0:
+                    trust_change, trust_rule = 0.0, "repeat" if repeated else "no_positive_signal"
+                elif last and (current - last).total_seconds() < growth.trust_cooldown_seconds:
+                    trust_change, trust_rule = 0.0, "cooldown"
+            elif trust_change < 0 and proposal.affection_delta >= 0:
+                trust_change, trust_rule = 0.0, "no_negative_signal"
+            progress.trust = round(min(growth.trust_max, max(0.0, trust_before + trust_change)), 2)
+            if progress.trust != trust_before:
+                progress.last_trust_change_at = current
+            if gate_outcome.applied_affection_delta > 0 or progress.trust > trust_before:
+                progress.rewarded_turns[kind] = turn_index
+            meta.by_speaker[speaker_id] = progress
         if gate_outcome.applied_affection_delta != 0:
             meta.last_affection_change_at = current
             if gate_outcome.applied_affection_delta > 0:
@@ -553,6 +595,18 @@ class PostTurnAnalyzer:
             expected_min_source_turn=turn_index,
         )
         state_cas_skipped = int(written.state_source_turn) > turn_index
+        audit = gate_outcome.model_dump(mode="json")
+        audit.update(
+            interaction=kind, reason=proposal.reason[:100], proposed_affection_delta=proposal.affection_delta,
+            affection_before=state.affection, trust_before=trust_before, trust_after=progress.trust,
+            trust_rule=trust_rule, mood_before=state.mood, mood_after=col_updates.get("mood", state.mood),
+            clamped_reason=gate_outcome.clamped_reason or policy_reason or None,
+            status="cas_skipped" if state_cas_skipped else "applied",
+        )
+        if state_cas_skipped:
+            audit.update(applied_affection_delta=0.0, affection_after=state.affection,
+                         stage_after=state.relationship_stage, mood_after=state.mood, trust_after=trust_before)
+        await self._store.record_gate(session_id, turn_index, audit)
         if anchor_dropped_expired:
             await self._store.increment_metric("anchor_dropped_expired_total", 1)
 
@@ -575,7 +629,7 @@ class PostTurnAnalyzer:
             "new_milestones": added_milestones,
             "new_memories": new_mem_ids,
             "deduped_memories": deduped_ids,
-            "state_gate": gate_outcome.model_dump(mode="json"),
+            "state_gate": audit,
             "flag_updates": applied_flags,
             "flag_rejected": rejected_flags,
             "ooc_review": analysis.ooc_review.model_dump(mode="json"),

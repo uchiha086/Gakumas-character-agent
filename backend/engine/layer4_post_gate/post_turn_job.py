@@ -6,22 +6,26 @@ only final column updates and memory batches acquire the store's short write loc
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
 from backend.engine.layer2_context_rag.context_orchestrator import ContextOrchestrator
+from backend.engine.layer4_post_gate.group_memory_extractor import GroupMemoryExtractor
 from backend.engine.layer4_post_gate.post_turn_analyzer import PostTurnAnalyzer
 from backend.engine.layer4_post_gate.session_queue import PerSessionAsyncQueue
 from backend.engine.shared.config import RuntimeConfig
 from backend.engine.shared.dates import resolved_dates
-from backend.engine.shared.models import CharacterCard, Lorebook, SpeakerPolicy
+from backend.engine.shared.models import CharacterCard, GroupContext, Lorebook, SpeakerPolicy
 from backend.engine.shared.protocols import (
     LLMClientProtocol,
     MemoryStoreProtocol,
     SessionStoreProtocol,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class PostTurnJobRunner:
@@ -37,6 +41,7 @@ class PostTurnJobRunner:
         get_config: Callable[[], RuntimeConfig],
         should_omit_user_text: Callable[[str], bool],
         local_time_fn: Callable[[datetime], datetime],
+        group_memory_extractor: GroupMemoryExtractor | None = None,
     ) -> None:
         self._store = session_store
         self._mem = memory_store
@@ -47,6 +52,7 @@ class PostTurnJobRunner:
         self._get_config = get_config
         self._should_omit_user_text = should_omit_user_text
         self._local_time_fn = local_time_fn
+        self._group_memory_extractor = group_memory_extractor
 
     def enqueue(
         self,
@@ -64,6 +70,7 @@ class PostTurnJobRunner:
         current_time: datetime,
         is_group: bool = False,
         speaker_policy: SpeakerPolicy | None = None,
+        group_context: GroupContext | None = None,
     ) -> None:
         current_date = current_time.strftime("%Y-%m-%d")
 
@@ -99,6 +106,10 @@ class PostTurnJobRunner:
                     "state_gate": None,
                     "ooc_review": {},
                 }
+                await self._store.record_gate(session_id, turn_index, {
+                    "status": "skipped", "applied_affection_delta": 0,
+                    "clamped_reason": "low_info" if skipped_low_info else "analysis_unavailable",
+                })
             await self._store.save_state_checkpoint(session_id, turn_index)
             self._queue.publish_event(session_id, "async_post_done", payload)
             return payload
@@ -118,6 +129,28 @@ class PostTurnJobRunner:
             else:
                 await _analyze()
             if is_group:
+                if (
+                    self._group_memory_extractor is not None
+                    and group_context is not None
+                    and not skipped_low_info
+                    and not skip_untrusted
+                    and speaker_id != "anonymous:"
+                ):
+                    try:
+                        await self._group_memory_extractor.extract_and_store(
+                            card=card,
+                            group_context=group_context,
+                            user_input=user_input,
+                            now=current_time,
+                        )
+                    except Exception:
+                        # Group memory is best-effort; a failure must never fail the post-turn job.
+                        logger.warning(
+                            "group public memory post-turn failed session=%s turn=%s",
+                            session_id,
+                            turn_index,
+                            exc_info=True,
+                        )
                 # Group rooms keep rolling summary/window untouched; tail uses DB recent public messages.
                 await self._store.save_state_checkpoint(session_id, turn_index)
                 return

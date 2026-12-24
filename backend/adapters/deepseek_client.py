@@ -9,6 +9,7 @@ from typing import Any
 import httpx
 from openai import AsyncOpenAI, BadRequestError, DefaultAsyncHttpxClient
 
+from backend.adapters.usage_meter import record_usage
 from backend.engine.shared.errors import ContentModerationError, ParallelToolCallsError
 from backend.engine.shared.models import CacheMetrics, LlmChunk, ToolCall
 
@@ -73,6 +74,7 @@ class DeepSeekLLMClient:
             async for event in stream:
                 usage_obj = getattr(event, "usage", None)
                 if usage_obj is not None:
+                    record_usage("dialogue", usage_obj, model)
                     yield LlmChunk(
                         delta="",
                         usage=CacheMetrics(
@@ -128,6 +130,16 @@ class DeepSeekLLMClient:
         fn = calls[0].function
         return ToolCall(name=fn.name, arguments=fn.arguments)
 
+    async def understand_json(self, **kwargs: Any) -> tuple[str, dict[str, int]]:
+        model = str(kwargs["model"])
+        timeout = kwargs.pop("timeout_seconds")
+        response = await self._client.with_options(max_retries=0).chat.completions.create(
+            **kwargs, timeout=timeout, stream=False, response_format={"type": "json_object"},
+            extra_body={"thinking": {"type": "disabled"}},
+        )
+        usage = record_usage("understanding", getattr(response, "usage", None), model)
+        return str(response.choices[0].message.content or "{}"), usage
+
     async def complete_text(
         self,
         *,
@@ -146,6 +158,7 @@ class DeepSeekLLMClient:
                 max_tokens=max_tokens,
                 timeout=timeout_seconds,
             )
+            record_usage("text", getattr(resp, "usage", None), model)
             if not resp.choices:
                 return ""
             content = resp.choices[0].message.content
@@ -174,6 +187,7 @@ class DeepSeekLLMClient:
                 response_format={"type": "json_object"},
                 timeout=timeout_seconds,
             )
+            record_usage("analysis_json", getattr(resp, "usage", None), model)
             if not resp.choices:
                 return "{}"
             content = resp.choices[0].message.content

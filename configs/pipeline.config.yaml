@@ -38,6 +38,18 @@ web_search:
   max_snippet_chars: 240
   # 知识缺口联网预研究（DeepSeek 原生 deepseek_web_search 服务端搜索/按图搜索；非 deep_tool function tools）
   auto_knowledge_lookup: true        # 本地 lorebook/world_canon 未覆盖的信息型提问自动联网；寒暄/情绪互动不搜
+  research_max_rounds: 2
+  research_min_retry_seconds: 2
+  trusted_domains: ["idolmaster-official.jp", "bandainamcoent.co.jp", "bandainamcoent.com"]
+  topic_terms:
+    "生放": ["生放送", "配信", "出演者"]
+    "卡池": ["ガシャ", "開催期間"]
+    "新卡": ["新登場", "ガシャ"]
+    "技能卡": ["スキルカード", "強化"]
+    "玩偶": ["ぬいぐるみ", "グッズ"]
+    "立牌": ["アクリルスタンド"]
+    "学马仕": ["学園アイドルマスター"]
+    "学园偶像大师": ["学園アイドルマスター"]
   research_model: "deepseek-flash"
   research_timeout_seconds: 14       # 单次非思考联网研究预算（实测文本搜索约 2s、图片搜索约 4s）
   research_max_tokens: 650
@@ -83,6 +95,15 @@ models:
   post_turn_analyzer: "deepseek-chat"      # 统一异步后处理（记忆 + 状态 + OOC 复盘）
   canon_selector: "deepseek-chat"          # canon_story_rag.guided_selection_enabled=true 时的精排模型
   offline_eval_judge: ""                   # 不硬编码默认裁判：须用 --judge-model / EVAL_JUDGE_MODEL 显式指定（建议跨家族），或 --no-judge
+
+# 检索前 LLM 查询理解/扩展轮（best-effort：仅知识型问句触发；超时/失败回退原 query，不阻塞生成）
+llm_query_expansion:
+  enabled: true
+  model: ""                 # 空=复用 models.canon_selector
+  timeout_seconds: 3.0
+  max_queries: 2
+  max_tokens: 200
+  trigger: '吗|呢|[?？]|什么|怎么|谁|哪|多少|是不是|真的|记得|忘了|认识|组成|打败|输|赢'
 
 # 本地 Embedding 方案（补齐 DeepSeek 无官方 Embeddings API 的缺口）
 embeddings:
@@ -141,6 +162,7 @@ temporal_hook:
 
 # Layer 2: 上下文预算、Block Eviction、三层记忆治理与混合 RAG
 context_budget:
+  protected_recent_messages: 4
   max_total_tokens: 6000
   per_message_overhead_tokens: 4    # 每条 chat message framing 固定开销估算
   dialogue_few_shot_limit: 6        # 静态卡 few-shot 最大条数（防静态前缀膨胀）
@@ -150,7 +172,9 @@ context_budget:
     - "style_exemplar"
     - "voice_anchor"
     - "episodic_memory"
+    - "group_public_memory"
     - "group_message"
+    - "canon_scene"
     - "relationship"
     - "supplement_relationship"
     - "canon_story"
@@ -161,7 +185,8 @@ context_budget:
   protected_min_lore_entries: 1          # 受保护设定底线：群闲聊历史先裁，保底至少留1条命中世界书（全部裁完仍超预算时的兜底二次裁剪除外）
   protected_min_supplement_rel_entries: 2 # 受保护关系态度素材底线（同上）
   protected_min_world_facts: 2          # 受保护世界事实底线（保底阶段不砍光原子事实，避免假命中）
-  protected_min_canon_hits: 1           # 受保护剧情 RAG 底线（同上）
+  protected_min_canon_hits: 2           # 受保护剧情 RAG 底线（保住同章节对决+胜负两条摘要）
+  protected_min_canon_scenes: 1         # 受保护场景证据底线（召回的场景不被预算裁光）
   short_term_window_high_watermark: 16   # Block Eviction 高水位线（替代逐轮滑窗保缓存）
   evict_batch_turns: 8                   # 触发时一次批量压入滚动摘要的轮数
   memory_scope_default: "session"        # session | character_global
@@ -245,7 +270,19 @@ context_budget:
       importance: 0.20
   canon_story_rag:
     enabled: true
-    top_k: 3
+    top_k: 4
+    query_synonym_map:            # 口语->原作书面词归一（仅检索 query，不改用户原文）
+      刚开始见面: 初遇
+      第一次见面: 初遇
+      比跳舞: 舞蹈对决
+      跳舞比赛: 舞蹈对决
+      比舞: 舞蹈对决
+      跳舞: 舞蹈
+      见面: 初遇
+      谁赢了: 胜负
+      谁输了: 胜负
+      谁赢: 胜负
+      谁输: 胜负
     min_semantic_similarity: 0.56         # 基础纯向量准入线（不再要求前置关键词门放行）
     intent_semantic_floor: 0.50           # 命中显式原作意图或角色经历问句时的向量准入线
     lexical_min_cosine_floor: 0.52        # 完整关键词/实体短语命中且词法检索上榜时的下限
@@ -275,6 +312,27 @@ context_budget:
     guided_selection_timeout_seconds: 4.0
     meta_profile_intent: '声优|身高|体重|三围|血型|星座|罗马音|(?:生日|年龄).{0,3}(?:几|多少|哪天|哪一天|多大)'
     plot_word_intent: '剧情|初遇|第一次|演出|舞台|比赛|公演|故事|经历|相处|发生什么|怎么认识|训练|练习'
+  canon_scene_rag:                       # 场景/台词级证据（中文译文为主，单语渲染控预算）
+    enabled: true
+    top_k: 4
+    max_turns: 10
+    max_chars_per_scene: 1100          # 单场景双语片段字符预算（中文译文+日文原文）
+    picked_episode_bonus: 0.20
+    min_score: 0.18
+    line_lookup_enabled: true
+    max_line_hits: 3
+    line_min_trigram_overlap: 3        # 日文原文行级检索阈值
+    line_min_bigram_overlap: 2         # 中文译文行级检索阈值
+    zh_line_min_coverage: 0.45         # 中文查询与单行译文的 bigram 覆盖率下限
+    zh_line_min_line_coverage: 0.25    # 单行译文自身被查询覆盖的 bigram 比例下限（防止通用词长行误命中）
+    bilingual_enabled: true            # 中文译文通道 + 日文原文通道并行检索，RRF 融合
+    chinese_weight: 0.55
+    japanese_weight: 0.45
+    rrf_k: 20
+    bilingual_fusion_bonus: 0.05       # 双通道同时命中同一场景的加分（译文与原文互证）
+    alias_expansion_enabled: true      # 用 shared_canon 实体的中文名/别名生成日文查询变体
+    max_japanese_query_variants: 4
+    display_mode: "bilingual"          # bilingual=中文译文为主+日文原文核对；zh_primary=仅中文译文
   world_canon_rag:                       # 共享世界设定/实体档案/关系边 RAG（与角色知情视图配合）
     enabled: true
     max_facts: 5                         # 单次最多注入原子事实条数（防 lorebook 3~5 槽挤占）
@@ -362,7 +420,58 @@ group_chat:
     presence_penalty: 0.05
     max_tokens: 160
 
+# P2: 轻量群公共记忆（公开群聊事实，按 character x group 隔离；不含私聊/画像/关系推断）
+group_memory:
+  enabled: true
+  extraction_enabled: true             # 异步侧写：仅提取公开群聊事实，失败不影响回复
+  max_items_per_group: 60
+  max_injected: 6
+  min_confidence: 0.35
+  min_inject_confidence: 0.25
+  confidence_decay_per_day: 0.015
+  ttl_days: 45
+  extraction_max_tokens: 450
+  extraction_max_candidates: 3
+  extraction_recent_messages: 10
+  max_content_chars: 120
+  ambient_limit: 2
+  min_keyword_chars: 2
+  injection_max_chars: 700
+
 # P4.5: 拆条气泡与拟人打字延迟（输出层切分，不破坏流式门禁与单轮落库）
+visual_match:
+  enabled: true
+  min_similarity: 0.72
+  min_margin: 0.04
+
+relationship_growth:
+  enabled: true
+  trust_max: 10
+  trust_cooldown_seconds: 300
+  repeat_window_turns: 6
+  trust_deltas: {understanding: 0.2, support: 0.3, respect: 0.5, deception: -1}
+  affection_caps: {casual: 0, gift_claim: 0, praise: 0.2, understanding: 0.3, support: 0.5, respect: 0.2, milestone: 1}
+
+conversation:
+  semantic_min: 0.60
+  semantic_margin: 0.09
+  semantic_examples:
+    correction: ["你是不是认错了", "重新认一认呢", "你说的不对呀", "你认错人了吧", "再仔细看看，刚才说错了", "提醒你一下这是你同学", "给你个提示，她和你同校", "这个答案不太对，再想想"]
+    invitation: ["让她来你那儿坐坐", "下次带她到你家玩吧", "邀请她来家里做客怎么样", "要不要约她一起去玩"]
+    followup: ["接着上面说", "她后来怎么样了", "接着说刚才的事吧", "你为什么这么说", "那个人之后呢"]
+    current_info: ["今天直播有哪些嘉宾", "今晚生放的出演者有哪些", "新卡池具体什么时候开放", "最新活动什么时候截止"]
+    public_info: ["讲讲这个网络梗的出处", "这款游戏的技能效果如何", "能解释一下这个专有名词吗"]
+    independent: ["你喜欢什么", "今天怎么样", "我想换个话题", "你们班有多少同学", "现在天气怎么样"]
+  enabled: true
+  event_recall: true
+  followups: true
+  behavior: true
+  rhythm: true
+  history_turns: 4
+  repeat_count: 2
+  short_chars: 18
+  topic_chars: 100
+
 output_bubbles:
   enabled: true
   max_bubbles: 3
@@ -446,3 +555,45 @@ async_post_processing:
   db_only_session_lock: true             # 锁仅包毫秒级 DB 原子写入，绝不包 LLM I/O
   events_sse_channel: "/api/sessions/{session_id}/events"
   persist_turn_trace: true
+
+understanding:
+  enabled: true
+  model: "deepseek-flash"
+  timeout_seconds: 2.0
+  max_tokens: 256
+  topics_enabled: true
+  event_routes: true
+  web_planning: true
+  social_enabled: true
+  consistency: true
+  visual_guard: true
+  expression: true
+  telemetry: true
+  history_size: 60
+  history_for_llm: 10
+  max_topics: 5
+  topic_ttl: 600
+  topic_messages: 12
+  cooldown_seconds: 45
+  quota_window: 600
+  quota_limit: 3
+  passive_baseline: 0.02
+  probabilities: {direct: 1.0, continuation: 0.8, personal: 0.70, familiar: 0.40, meme: 0.30, open: 0.08, ambient: 0.01}
+  flash_rates: [1.0, 0.02, 4.0]
+  peak_multiplier: 2.0
+  # 公开主题词典仅用于实体归一和消歧，不包含剧情结论。
+  domains:
+    "咒术回战": ["呪術廻戦", "宿傩", "宿儺", "五条悟", "茈发动", "新宿决战", "新宿決戦", "无量空处", "虚式茈"]
+    "H.I.F.": ["hif", "h.i.f", "一番星", "Hatsuboshi Idol Festival", "冬季赛", "夏季赛"]
+    "N.I.A.": ["nia", "n.i.a", "NEXT IDOL AUDITION"]
+    "REVERSI": ["リバーシ"]
+  related_terms:
+    "咒术回战": ["新宿", "12月24日", "茈", "决战"]
+  search_aliases:
+    "咒术回战": ["呪術廻戦", "五条悟", "两面宿傩", "新宿决战"]
+    "H.I.F.": ["学園アイドルマスター", "Hatsuboshi IDOL FESTIVAL"]
+    "N.I.A.": ["学園アイドルマスター", "NEXT IDOL AUDITION"]
+  local_domains: ["H.I.F.", "N.I.A.", "REVERSI"]
+  reject_topics:
+    "H.I.F.": ["缺氧", "HIF Global", "hypoxia", "绿氢"]
+    "新宿": ["儿童专场", "儿童活动", "亲子活动"]
