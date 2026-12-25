@@ -1,20 +1,20 @@
 {
   "version": "1.0.0",
-  "entities": 55,
-  "facts": 605,
+  "entities": 56,
+  "facts": 608,
   "fact_layer": {
-    "entity_bio": 354,
+    "entity_bio": 356,
     "profile_stat": 112,
-    "world_rule": 139
+    "world_rule": 140
   },
   "verification_status": {
-    "derived_from_canon": 399,
-    "verified": 206
+    "derived_from_canon": 401,
+    "verified": 207
   },
   "continuity": {
     "collab": 1,
     "four_koma": 1,
-    "game_main": 597,
+    "game_main": 600,
     "manga_gold_rush": 5,
     "spinoff": 1
   },

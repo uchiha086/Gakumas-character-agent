@@ -21,6 +21,7 @@ from backend.engine.shared.config import GatesConfig, PipelineConfig
 from backend.engine.shared.errors import ConfigValidationError
 
 from scripts.asset_provenance import validate_provenance
+from scripts.world_summary import summary_errors
 
 ROOT = Path(__file__).resolve().parent.parent
 SCHEMAS_DIR = ROOT / "schemas"
@@ -482,6 +483,11 @@ def validate_world_canon(
     if wc_val and wc_path.exists():
         wc_doc = _load_json(wc_path)
         _validate_instance(wc_doc, wc_val, "shared_canon/world_canon.json", errors)
+        summary_path = wc_path.with_name("build_summary.json")
+        try:
+            errors.extend(summary_errors(wc_doc, _load_json(summary_path)))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            errors.append(f"Cannot verify shared_canon/build_summary.json: {exc}")
     elif not wc_path.exists():
         errors.append("Missing shared_canon/world_canon.json (shared world canon pack required)")
 
