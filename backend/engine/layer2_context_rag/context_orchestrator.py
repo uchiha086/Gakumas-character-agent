@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from html import escape
@@ -630,6 +631,193 @@ class AssembledPrompt:
     used_world_event_ids: list[str] = field(default_factory=list)
 
 
+@dataclass
+class _TrimState:
+    cur_lore: list[LorebookEntry]
+    cur_canon: list[CanonEpisode]
+    cur_canon_scenes: list[CanonSceneHit]
+    cur_canon_lines: list[CanonLineHit]
+    cur_style: list[StyleExemplar]
+    cur_anchors: list[VoiceAnchor]
+    cur_mem: list[MemorySnippet]
+    cur_tools: list[str]
+    cur_profiles: list[UserProfileSlot]
+    cur_milestones: list[Milestone]
+    cur_rel: list[RelationshipEntry]
+    cur_fuzzy_rel: list[RelationshipEntry]
+    cur_sup_rel: list[RelationshipEntry]
+    cur_world: WorldCanonSelection | None
+    cur_group: GroupContext | None
+    cur_group_public: list[GroupPublicMemory]
+    preferred: dict[int, int]
+
+
+def _prepare_group_window(
+    *,
+    group_context: GroupContext | None,
+    reply_plan: ReplyPlan | None,
+    window_limit: int,
+) -> tuple[GroupContext | None, dict[int, int]]:
+    preferred: dict[int, int] = {}
+    selected = list(group_context.recent_messages) if group_context else []
+    if reply_plan and reply_plan.preferred_history:
+        preferred = {
+            id(selected[i]): len(reply_plan.preferred_history) - rank
+            for rank, i in enumerate(reply_plan.preferred_history)
+            if 0 <= i < len(selected)
+        }
+        if group_context and group_context.reply_to_message_id:
+            for item in selected:
+                if item.message_id == group_context.reply_to_message_id:
+                    preferred[id(item)] = len(selected) + 1
+        if len(selected) > window_limit:
+            order = sorted(range(len(selected)), key=lambda i: (preferred.get(id(selected[i]), 0), i))
+            selected = [selected[i] for i in sorted(order[-window_limit:])]
+    cur_group = (
+        group_context.model_copy(update={"recent_messages": selected[-window_limit:]})
+        if group_context is not None
+        else None
+    )
+    return cur_group, preferred
+
+
+def _resolve_effective_trim_orders(
+    *,
+    base_order: list[str],
+    cur_web: str,
+    is_group_native: bool,
+    reply_plan: ReplyPlan | None,
+) -> tuple[list[str], list[str]]:
+    floor_order = base_order
+    trim_cats = floor_order
+    if (cur_web or is_group_native) and not (reply_plan and reply_plan.required_ids):
+        trim_cats = [c for c in trim_cats if c != "group_message"] + ["group_message"]
+        incidental = {"canon_story", "canon_scene", "world_canon"}
+        floor_order = sorted(floor_order, key=lambda c: c not in incidental)
+    return trim_cats, floor_order
+
+
+def _pop_trim_category(
+    state: _TrimState,
+    cat: str,
+    *,
+    budget: ContextBudgetConfig,
+    respect_floors: bool = True,
+) -> str | None:
+    if cat == "tool_observation" and state.cur_tools:
+        state.cur_tools.pop()
+        return "tool_observation"
+    if cat == "episodic_memory" and state.cur_mem:
+        return f"episodic:{state.cur_mem.pop().memory_id}"
+    if cat == "canon_scene":
+        if state.cur_canon_scenes:
+            floor = budget.protected_min_canon_scenes if respect_floors else 0
+            if len(state.cur_canon_scenes) <= floor:
+                return None
+            return f"canon_scene:{state.cur_canon_scenes.pop().scene_id}"
+        if state.cur_canon_lines:
+            return f"canon_line:{state.cur_canon_lines.pop().line_id}"
+    if cat == "canon_story" and state.cur_canon:
+        floor = budget.protected_min_canon_hits if respect_floors else 0
+        if len(state.cur_canon) <= floor:
+            return None
+        return f"canon:{state.cur_canon.pop().id}"
+    if cat == "world_canon" and state.cur_world is not None:
+        if state.cur_world.events:
+            return f"world_event:{state.cur_world.events.pop().id}"
+        if state.cur_world.relations:
+            return f"world_rel:{state.cur_world.relations.pop().id}"
+        if state.cur_world.context_entities:
+            return f"world_ent:{state.cur_world.context_entities.pop().id}"
+        if state.cur_world.facts:
+            floor = budget.protected_min_world_facts if respect_floors else 0
+            if len(state.cur_world.facts) <= floor:
+                return None
+            return f"world_fact:{state.cur_world.facts.pop().id}"
+    if cat == "style_exemplar" and state.cur_style:
+        return f"style:{state.cur_style.pop().id}"
+    if cat == "voice_anchor" and state.cur_anchors:
+        return f"voice_anchor:{state.cur_anchors.pop().id}"
+    if cat == "lorebook_low_priority" and state.cur_lore:
+        floor = budget.protected_min_lore_entries if respect_floors else 0
+        if len(state.cur_lore) <= floor:
+            return None
+        return f"lore:{state.cur_lore.pop().id}"
+    if cat == "supplement_relationship" and state.cur_sup_rel:
+        floor = budget.protected_min_supplement_rel_entries if respect_floors else 0
+        if len(state.cur_sup_rel) <= floor:
+            return None
+        return f"sup_rel:{state.cur_sup_rel.pop().id}"
+    if cat == "group_public_memory" and state.cur_group_public:
+        item = state.cur_group_public.pop()
+        return f"group_public_memory:{item.id}"
+    if cat == "group_message" and state.cur_group is not None and state.cur_group.recent_messages:
+        if respect_floors and len(state.cur_group.recent_messages) <= budget.protected_recent_messages:
+            return None
+        idx = 0
+        if (
+            len(state.cur_group.recent_messages) > 2
+            and state.cur_group.reply_to_message_id
+            and state.cur_group.recent_messages[0].message_id == state.cur_group.reply_to_message_id
+        ):
+            idx = 1
+        if state.preferred and len(state.cur_group.recent_messages) > 1:
+            messages_now = state.cur_group.recent_messages
+            idx = min(
+                range(len(messages_now)),
+                key=lambda i: (
+                    state.preferred.get(id(messages_now[i]), 0),
+                    i == len(messages_now) - 1,
+                    i,
+                ),
+            )
+        state.cur_group.recent_messages.pop(idx)
+        return "group_msg:oldest" if idx == 0 else "group_msg:after_quote"
+    if cat in ("relationship", "fuzzy_relationship"):
+        if state.cur_fuzzy_rel:
+            return f"fuzzy_rel:{state.cur_fuzzy_rel.pop().id}"
+        if state.cur_rel:
+            return f"rel:{state.cur_rel.pop().id}"
+    if cat == "milestone" and state.cur_milestones:
+        return f"milestone:{state.cur_milestones.pop().id}"
+    if cat == "user_profile" and state.cur_profiles:
+        return f"profile:{state.cur_profiles.pop().key}"
+    return None
+
+
+def _compute_prompt_token_breakdown(
+    *,
+    frozen_prefix: list[dict[str, str]],
+    history_msgs: list[dict[str, str]],
+    tail: str,
+    estimate_tokens: Callable[[str], int],
+    per_msg: int,
+) -> dict[str, int]:
+    def _count(msgs: list[dict[str, str]]) -> int:
+        return sum(estimate_tokens(m["content"]) + per_msg for m in msgs)
+
+    def _tag_span_est(open_tag: str, close_tag: str) -> int:
+        s = tail.find(open_tag)
+        e = tail.find(close_tag)
+        if s == -1 or e == -1 or e < s:
+            return 0
+        return estimate_tokens(tail[s : e + len(close_tag)])
+
+    tail_tokens = estimate_tokens(tail) + per_msg
+    canon_tok = _tag_span_est("<trusted_canon_context>", "</trusted_canon_context>")
+    style_tok = _tag_span_est("<trusted_style_reference>", "</trusted_style_reference>")
+    mem_tok = _tag_span_est("<untrusted_memory_data>", "</untrusted_memory_data>")
+    return {
+        "static": _count(frozen_prefix[:1]),
+        "summary": _count(frozen_prefix[1:]),
+        "history": _count(history_msgs),
+        "canon": canon_tok,
+        "style": style_tok,
+        "untrusted_mem": mem_tok,
+        "user_tail": max(0, tail_tokens - canon_tok - style_tok - mem_tok),
+    }
+
+
 class ContextOrchestrator:
     def __init__(
         self,
@@ -1039,26 +1227,31 @@ class ContextOrchestrator:
             if is_group_native
             else max_recent_group_messages
         )
-        preferred: dict[int, int] = {}
-        selected = list(group_context.recent_messages) if group_context else []
-        if reply_plan and reply_plan.preferred_history:
-            preferred = {id(selected[i]): len(reply_plan.preferred_history)-rank
-                         for rank, i in enumerate(reply_plan.preferred_history) if 0 <= i < len(selected)}
-            if group_context and group_context.reply_to_message_id:
-                for item in selected:
-                    if item.message_id == group_context.reply_to_message_id:
-                        preferred[id(item)] = len(selected)+1
-            if len(selected) > window_limit:
-                order = sorted(range(len(selected)), key=lambda i: (preferred.get(id(selected[i]), 0), i))
-                selected = [selected[i] for i in sorted(order[-window_limit:])]
-        cur_group = (
-            group_context.model_copy(
-                update={"recent_messages": selected[-window_limit:]}
-            )
-            if group_context is not None
-            else None
+        cur_group, preferred = _prepare_group_window(
+            group_context=group_context,
+            reply_plan=reply_plan,
+            window_limit=window_limit,
         )
         cur_group_public = list(group_public_memories or [])
+        trim_state = _TrimState(
+            cur_lore=cur_lore,
+            cur_canon=cur_canon,
+            cur_canon_scenes=cur_canon_scenes,
+            cur_canon_lines=cur_canon_lines,
+            cur_style=cur_style,
+            cur_anchors=cur_anchors,
+            cur_mem=cur_mem,
+            cur_tools=cur_tools,
+            cur_profiles=cur_profiles,
+            cur_milestones=cur_milestones,
+            cur_rel=cur_rel,
+            cur_fuzzy_rel=cur_fuzzy_rel,
+            cur_sup_rel=cur_sup_rel,
+            cur_world=cur_world,
+            cur_group=cur_group,
+            cur_group_public=cur_group_public,
+            preferred=preferred,
+        )
         trimmed: list[str] = []
         max_tokens = (
             int(max_total_tokens_override)
@@ -1131,94 +1324,21 @@ class ContextOrchestrator:
             )
             return tail_str, fixed_tokens + self._estimate_tokens(tail_str) + per_msg
 
-        def _pop_category(cat: str, *, respect_floors: bool = True) -> str | None:
-            if cat == "tool_observation" and cur_tools:
-                cur_tools.pop()
-                return "tool_observation"
-            if cat == "episodic_memory" and cur_mem:
-                return f"episodic:{cur_mem.pop().memory_id}"
-            if cat == "canon_scene":
-                if cur_canon_scenes:
-                    floor = self._budget.protected_min_canon_scenes if respect_floors else 0
-                    if len(cur_canon_scenes) <= floor:
-                        return None
-                    return f"canon_scene:{cur_canon_scenes.pop().scene_id}"
-                if cur_canon_lines:
-                    return f"canon_line:{cur_canon_lines.pop().line_id}"
-            if cat == "canon_story" and cur_canon:
-                floor = self._budget.protected_min_canon_hits if respect_floors else 0
-                if len(cur_canon) <= floor:
-                    return None
-                return f"canon:{cur_canon.pop().id}"
-            if cat == "world_canon" and cur_world is not None:
-                if cur_world.events:
-                    return f"world_event:{cur_world.events.pop().id}"
-                if cur_world.relations:
-                    return f"world_rel:{cur_world.relations.pop().id}"
-                if cur_world.context_entities:
-                    return f"world_ent:{cur_world.context_entities.pop().id}"
-                if cur_world.facts:
-                    floor = self._budget.protected_min_world_facts if respect_floors else 0
-                    if len(cur_world.facts) <= floor:
-                        return None
-                    return f"world_fact:{cur_world.facts.pop().id}"
-            if cat == "style_exemplar" and cur_style:
-                return f"style:{cur_style.pop().id}"
-            if cat == "voice_anchor" and cur_anchors:
-                return f"voice_anchor:{cur_anchors.pop().id}"
-            if cat == "lorebook_low_priority" and cur_lore:
-                floor = self._budget.protected_min_lore_entries if respect_floors else 0
-                if len(cur_lore) <= floor:
-                    return None
-                return f"lore:{cur_lore.pop().id}"
-            if cat == "supplement_relationship" and cur_sup_rel:
-                floor = self._budget.protected_min_supplement_rel_entries if respect_floors else 0
-                if len(cur_sup_rel) <= floor:
-                    return None
-                return f"sup_rel:{cur_sup_rel.pop().id}"
-            if cat == "group_public_memory" and cur_group_public:
-                item = cur_group_public.pop()
-                return f"group_public_memory:{item.id}"
-            if cat == "group_message" and cur_group is not None and cur_group.recent_messages:
-                if respect_floors and len(cur_group.recent_messages) <= self._budget.protected_recent_messages:
-                    return None
-                # Preserve a quoted message as long as it fits alongside the latest speaker.
-                idx = 0
-                if (len(cur_group.recent_messages) > 2 and cur_group.reply_to_message_id
-                        and cur_group.recent_messages[0].message_id == cur_group.reply_to_message_id):
-                    idx = 1
-                if preferred and len(cur_group.recent_messages) > 1:
-                    messages_now = cur_group.recent_messages
-                    idx = min(range(len(messages_now)), key=lambda i: (
-                        preferred.get(id(messages_now[i]), 0), i == len(messages_now)-1, i))
-                cur_group.recent_messages.pop(idx)
-                return "group_msg:oldest" if idx == 0 else "group_msg:after_quote"
-            if cat in ("relationship", "fuzzy_relationship"):
-                if cur_fuzzy_rel:
-                    return f"fuzzy_rel:{cur_fuzzy_rel.pop().id}"
-                if cur_rel:
-                    return f"rel:{cur_rel.pop().id}"
-            if cat == "milestone" and cur_milestones:
-                return f"milestone:{cur_milestones.pop().id}"
-            if cat == "user_profile" and cur_profiles:
-                return f"profile:{cur_profiles.pop().key}"
-            return None
-
         tail, est_tokens = _build_and_count()
-        floor_order = self._resolved_trim_order()
-        trim_cats = floor_order
         # Public lookup and room chatter should not lose the thread to incidental story hits.
         # For explicit event recall, retain normal canon floors and ranking.
-        if (cur_web or is_group_native) and not (reply_plan and reply_plan.required_ids):
-            trim_cats = [c for c in trim_cats if c != "group_message"] + ["group_message"]
-            # Sacrifice incidental story hits first, but keep the configured precedence
-            # of core lore and relationship floors over a long stretch of chatter.
-            incidental = {"canon_story", "canon_scene", "world_canon"}
-            floor_order = sorted(floor_order, key=lambda c: c not in incidental)
+        trim_cats, floor_order = _resolve_effective_trim_orders(
+            base_order=self._resolved_trim_order(),
+            cur_web=cur_web,
+            is_group_native=is_group_native,
+            reply_plan=reply_plan,
+        )
         # Pass 1: trim lowest-priority categories down to their protected floors.
         for cat in trim_cats:
             while est_tokens > max_tokens:
-                label = _pop_category(cat, respect_floors=True)
+                label = _pop_trim_category(
+                    trim_state, cat, budget=self._budget, respect_floors=True
+                )
                 if label is None:
                     break
                 trimmed.append(label)
@@ -1235,7 +1355,9 @@ class ContextOrchestrator:
         if est_tokens > max_tokens:
             for cat in floor_order:
                 while est_tokens > max_tokens:
-                    label = _pop_category(cat, respect_floors=False)
+                    label = _pop_trim_category(
+                        trim_state, cat, budget=self._budget, respect_floors=False
+                    )
                     if label is None:
                         break
                     trimmed.append(label)
@@ -1253,26 +1375,13 @@ class ContextOrchestrator:
             # exceeds budget: surface explicit flag (caller emits input_too_long) instead of slicing.
             trimmed.append("budget:unresolved_floor_exceeded")
 
-        def _tag_span_est(open_tag: str, close_tag: str) -> int:
-            s = tail.find(open_tag)
-            e = tail.find(close_tag)
-            if s == -1 or e == -1 or e < s:
-                return 0
-            return self._estimate_tokens(tail[s : e + len(close_tag)])
-
-        tail_tokens = self._estimate_tokens(tail) + per_msg
-        canon_tok = _tag_span_est("<trusted_canon_context>", "</trusted_canon_context>")
-        style_tok = _tag_span_est("<trusted_style_reference>", "</trusted_style_reference>")
-        mem_tok = _tag_span_est("<untrusted_memory_data>", "</untrusted_memory_data>")
-        breakdown = {
-            "static": _count_msgs(frozen_prefix[:1]),
-            "summary": _count_msgs(frozen_prefix[1:]),
-            "history": _count_msgs(history_msgs),
-            "canon": canon_tok,
-            "style": style_tok,
-            "untrusted_mem": mem_tok,
-            "user_tail": max(0, tail_tokens - canon_tok - style_tok - mem_tok),
-        }
+        breakdown = _compute_prompt_token_breakdown(
+            frozen_prefix=frozen_prefix,
+            history_msgs=history_msgs,
+            tail=tail,
+            estimate_tokens=self._estimate_tokens,
+            per_msg=per_msg,
+        )
 
         messages = [*frozen_prefix, *history_msgs, {"role": "user", "content": tail}]
         return AssembledPrompt(
