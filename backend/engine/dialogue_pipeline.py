@@ -49,6 +49,104 @@ from backend.engine.shared.protocols import (
 from backend.engine.shared.text_utils import render_cultural_voice_rule, split_expr_and_body
 
 _EXPR_PREFIX_RE = re.compile(r"^\[expr:([a-z_]+)\]\s*")
+_FILLER_RETRY_FEEDBACK = (
+    "上一稿太像通用场面话或汇报搜索过程，换成任何角色说都成立。"
+    "请保留你的性格边界和真实不确定处，但从给定的关系卡/设定素材里挑一个具体的对象、"
+    "细节或明确偏好带出来（可以不全照办，但要给出你愿意说的具体看法），"
+    "用你自己的口吻直接说，别念出这些要求。"
+)
+
+
+def _make_expression_event(
+    *,
+    data: dict[str, Any],
+    mood: str,
+    td_info: TimeDeltaInfo,
+    fallback_used: bool | None = None,
+) -> StreamEvent:
+    payload = {
+        **data,
+        "mood": mood,
+        "time_delta": td_info.model_dump(mode="json"),
+    }
+    if fallback_used is not None:
+        payload["fallback_used"] = fallback_used
+    return StreamEvent(event="expression", data=payload)
+
+
+def _build_gate_metrics(
+    res: Any,
+    *,
+    attempt: int,
+    flushed_clean: bool | None = None,
+    aborted_and_retried: bool | None = None,
+    thought_chars_override: int | None = None,
+) -> StreamingGateMetrics:
+    clean = (
+        flushed_clean
+        if flushed_clean is not None
+        else (not res.aborted_before_flush and not res.post_flush_violation)
+    )
+    retried = (
+        aborted_and_retried
+        if aborted_and_retried is not None
+        else (attempt > 0 or res.aborted_before_flush)
+    )
+    return StreamingGateMetrics(
+        thought_chars=(
+            thought_chars_override if thought_chars_override is not None else len(res.thought)
+        ),
+        expr_parsed=res.expr_parsed,
+        expr_fallback_used=res.expr_fallback_used,
+        buffered_body_chars=res.buffered_body_chars,
+        flushed_clean=clean,
+        aborted_and_retried=retried,
+        post_flush_violation=res.post_flush_violation,
+        replaced_output=res.replaced_output,
+    )
+
+
+def _build_retry_feedback(*, route_intent: str, first_violation: str) -> str:
+    if route_intent == "meta_attack":
+        return "不要复述用户的话，换个日常话题，只说一句。"
+    return f"上一稿触发门禁规则（{first_violation}），请保持角色纯口语重说。"
+
+
+def _decide_filler_retry(
+    *,
+    filler_retries: int,
+    filler_max: int,
+    res: Any,
+    gates: Any,
+    min_body_chars: int,
+    grounding_names: list[str] | None,
+) -> str | None:
+    if filler_retries >= filler_max or res.post_flush_violation:
+        return None
+    cand_body = res.replaced_output if res.replaced_output is not None else res.flushed_body
+    return detect_filler_reason(
+        body=cand_body,
+        gates=gates,
+        min_body_chars=min_body_chars,
+        grounding_names=grounding_names,
+    )
+
+
+def _merge_cache_metrics(base: CacheMetrics, extra: CacheMetrics) -> CacheMetrics:
+    return CacheMetrics(
+        prompt_tokens=base.prompt_tokens + extra.prompt_tokens,
+        prompt_cache_hit_tokens=base.prompt_cache_hit_tokens + extra.prompt_cache_hit_tokens,
+        prompt_cache_miss_tokens=base.prompt_cache_miss_tokens + extra.prompt_cache_miss_tokens,
+        completion_tokens=base.completion_tokens + extra.completion_tokens,
+    )
+
+
+def _build_stage2_recent_context(history: list[TurnMessage], card_name: str) -> str:
+    return "\n".join(
+        f"{'对方' if m.role == 'user' else card_name}："
+        f"{_EXPR_PREFIX_RE.sub('', m.content).strip().replace(chr(10), ' ')}"
+        for m in [m for m in history if not m.aborted][-4:]
+    )
 
 
 @dataclass
@@ -201,13 +299,8 @@ async def run_dialogue_stage(
                         elif ge.event == "expression":
                             final_expr = str(ge.data.get("expression", "neutral"))
                             if not do_two_stage:
-                                yield StreamEvent(
-                                    event="expression",
-                                    data={
-                                        **ge.data,
-                                        "mood": working_state.mood,
-                                        "time_delta": td_info.model_dump(mode="json"),
-                                    },
+                                yield _make_expression_event(
+                                    data=ge.data, mood=working_state.mood, td_info=td_info
                                 )
                         elif ge.event == "thought_complete":
                             inner_thought = str(ge.data.get("thought", ""))
@@ -227,14 +320,11 @@ async def run_dialogue_stage(
                     else card.fallback_lines[0]
                 )
                 final_expr, final_body = split_expr_and_body(mod_line)
-                yield StreamEvent(
-                    event="expression",
-                    data={
-                        "expression": final_expr,
-                        "mood": working_state.mood,
-                        "time_delta": td_info.model_dump(mode="json"),
-                        "fallback_used": True,
-                    },
+                yield _make_expression_event(
+                    data={"expression": final_expr},
+                    mood=working_state.mood,
+                    td_info=td_info,
+                    fallback_used=True,
                 )
                 visible_ttft_ms = max(1, int((time.perf_counter() - t_start) * 1000))
                 yield StreamEvent(event="token", data={"delta": final_body})
@@ -248,12 +338,8 @@ async def run_dialogue_stage(
                     final_body = gate.result.flushed_body
                     final_expr = gate.result.expr_parsed or final_expr
                     violations.append(f"stream_error:{type(exc).__name__}")
-                    last_gate_metrics = StreamingGateMetrics(
-                        thought_chars=len(gate.result.thought),
-                        expr_parsed=gate.result.expr_parsed,
-                        expr_fallback_used=gate.result.expr_fallback_used,
-                        buffered_body_chars=gate.result.buffered_body_chars,
-                        flushed_clean=False,
+                    last_gate_metrics = _build_gate_metrics(
+                        gate.result, attempt=attempt, flushed_clean=False, aborted_and_retried=False
                     )
                     break
                 outcome.discard_turn = True
@@ -264,12 +350,8 @@ async def run_dialogue_stage(
                 aborted = True
             if aborted:
                 final_body = gate.result.flushed_body
-                last_gate_metrics = StreamingGateMetrics(
-                    thought_chars=len(gate.result.thought),
-                    expr_parsed=gate.result.expr_parsed,
-                    expr_fallback_used=gate.result.expr_fallback_used,
-                    buffered_body_chars=gate.result.buffered_body_chars,
-                    flushed_clean=False,
+                last_gate_metrics = _build_gate_metrics(
+                    gate.result, attempt=attempt, flushed_clean=False, aborted_and_retried=False
                 )
                 if not gate.result.flushed_any:
                     # Pre-flush disconnect: discard cleanly without persisting
@@ -279,63 +361,46 @@ async def run_dialogue_stage(
 
             finish_events, res = gate.finish()
             inner_thought = res.thought or inner_thought
-            last_gate_metrics = StreamingGateMetrics(
-                thought_chars=len(res.thought),
-                expr_parsed=res.expr_parsed,
-                expr_fallback_used=res.expr_fallback_used,
-                buffered_body_chars=res.buffered_body_chars,
-                flushed_clean=not res.aborted_before_flush and not res.post_flush_violation,
-                aborted_and_retried=(attempt > 0 or res.aborted_before_flush),
-                post_flush_violation=res.post_flush_violation,
-                replaced_output=res.replaced_output,
-            )
+            last_gate_metrics = _build_gate_metrics(res, attempt=attempt)
 
             if res.aborted_before_flush:
                 violations.extend(res.violations)
                 if attempt - filler_retries < max_retries:
                     attempt += 1
-                    retry_feedback = ("不要复述用户的话，换个日常话题，只说一句。"
-                                      if route.intent == "meta_attack" else
-                                      f"上一稿触发门禁规则（{res.violations[0]}），请保持角色纯口语重说。")
+                    retry_feedback = _build_retry_feedback(
+                        route_intent=route.intent, first_violation=res.violations[0]
+                    )
                     continue
                 # Retries exhausted -> preset in-character fallback
                 used_fallback = True
                 final_expr, final_body = split_expr_and_body(card.fallback_lines[0])
-                yield StreamEvent(
-                    event="expression",
-                    data={
-                        "expression": final_expr,
-                        "mood": working_state.mood,
-                        "time_delta": td_info.model_dump(mode="json"),
-                        "fallback_used": True,
-                    },
+                yield _make_expression_event(
+                    data={"expression": final_expr},
+                    mood=working_state.mood,
+                    td_info=td_info,
+                    fallback_used=True,
                 )
                 visible_ttft_ms = max(1, int((time.perf_counter() - t_start) * 1000))
                 yield StreamEvent(event="token", data={"delta": final_body})
                 break
 
-            if filler_retries < filler_max and not res.post_flush_violation:
-                cand_body = res.replaced_output if res.replaced_output is not None else res.flushed_body
-                filler_reason = detect_filler_reason(
-                    body=cand_body,
-                    gates=cfg.gates,
-                    min_body_chars=filler_cfg.min_body_chars,
-                    grounding_names=grounding_names,
+            filler_reason = _decide_filler_retry(
+                filler_retries=filler_retries,
+                filler_max=filler_max,
+                res=res,
+                gates=cfg.gates,
+                min_body_chars=filler_cfg.min_body_chars,
+                grounding_names=grounding_names,
+            )
+            if filler_reason:
+                filler_retries += 1
+                attempt += 1
+                retry_feedback = _FILLER_RETRY_FEEDBACK
+                yield StreamEvent(
+                    event="gate_retry",
+                    data={"attempt": attempt + 1, "reason": f"filler:{filler_reason}"},
                 )
-                if filler_reason:
-                    filler_retries += 1
-                    attempt += 1
-                    retry_feedback = (
-                        "上一稿太像通用场面话或汇报搜索过程，换成任何角色说都成立。"
-                        "请保留你的性格边界和真实不确定处，但从给定的关系卡/设定素材里挑一个具体的对象、"
-                        "细节或明确偏好带出来（可以不全照办，但要给出你愿意说的具体看法），"
-                        "用你自己的口吻直接说，别念出这些要求。"
-                    )
-                    yield StreamEvent(
-                        event="gate_retry",
-                        data={"attempt": attempt + 1, "reason": f"filler:{filler_reason}"},
-                    )
-                    continue
+                continue
 
             if do_two_stage:
                 for fe in finish_events:
@@ -359,13 +424,8 @@ async def run_dialogue_stage(
                     yield StreamEvent(event="token", data=fe.data)
                 elif fe.event == "expression":
                     final_expr = str(fe.data.get("expression", "neutral"))
-                    yield StreamEvent(
-                        event="expression",
-                        data={
-                            **fe.data,
-                            "mood": working_state.mood,
-                            "time_delta": td_info.model_dump(mode="json"),
-                        },
+                    yield _make_expression_event(
+                        data=fe.data, mood=working_state.mood, td_info=td_info
                     )
                 elif fe.event == "thought_complete":
                     yield StreamEvent(event="thought_complete", data=fe.data)
@@ -390,11 +450,7 @@ async def run_dialogue_stage(
             rw_streamed_to_client = False
             if stage1_clean_for_rewrite and voice_plan is not None:
                 rewrite_tpl = assets.get_prompt_template("voice_rewriter")
-                recent_context = "\n".join(
-                    f"{'对方' if m.role == 'user' else card.name}："
-                    f"{_EXPR_PREFIX_RE.sub('', m.content).strip().replace(chr(10), ' ')}"
-                    for m in [m for m in history if not m.aborted][-4:]
-                )
+                recent_context = _build_stage2_recent_context(history, card.name)
                 rewrite_msgs = build_rewrite_messages(
                     template=rewrite_tpl,
                     card=card,
@@ -430,20 +486,7 @@ async def run_dialogue_stage(
                             aborted = True
                             break
                         if rw_chunk.usage is not None:
-                            cache_metrics = CacheMetrics(
-                                prompt_tokens=cache_metrics.prompt_tokens + rw_chunk.usage.prompt_tokens,
-                                prompt_cache_hit_tokens=(
-                                    cache_metrics.prompt_cache_hit_tokens
-                                    + rw_chunk.usage.prompt_cache_hit_tokens
-                                ),
-                                prompt_cache_miss_tokens=(
-                                    cache_metrics.prompt_cache_miss_tokens
-                                    + rw_chunk.usage.prompt_cache_miss_tokens
-                                ),
-                                completion_tokens=(
-                                    cache_metrics.completion_tokens + rw_chunk.usage.completion_tokens
-                                ),
-                            )
+                            cache_metrics = _merge_cache_metrics(cache_metrics, rw_chunk.usage)
                         if not rw_chunk.delta:
                             continue
                         evs = rw_gate.feed(rw_chunk.delta)
@@ -451,13 +494,8 @@ async def run_dialogue_stage(
                             if ge.event == "expression":
                                 rw_expr = str(ge.data.get("expression", brain_expr))
                                 rw_streamed_to_client = True
-                                yield StreamEvent(
-                                    event="expression",
-                                    data={
-                                        **ge.data,
-                                        "mood": working_state.mood,
-                                        "time_delta": td_info.model_dump(mode="json"),
-                                    },
+                                yield _make_expression_event(
+                                    data=ge.data, mood=working_state.mood, td_info=td_info
                                 )
                             elif ge.event == "token":
                                 if not rw_emitted_token:
@@ -480,13 +518,8 @@ async def run_dialogue_stage(
                             if fe.event == "expression":
                                 rw_expr = str(fe.data.get("expression", rw_expr))
                                 rw_streamed_to_client = True
-                                yield StreamEvent(
-                                    event="expression",
-                                    data={
-                                        **fe.data,
-                                        "mood": working_state.mood,
-                                        "time_delta": td_info.model_dump(mode="json"),
-                                    },
+                                yield _make_expression_event(
+                                    data=fe.data, mood=working_state.mood, td_info=td_info
                                 )
                             elif fe.event == "token":
                                 if not rw_emitted_token:
@@ -505,15 +538,12 @@ async def run_dialogue_stage(
                         if rw_body and (rw_streamed_to_client or not rw_res.post_flush_violation):
                             final_expr = rw_expr
                             final_body = rw_body
-                            last_gate_metrics = StreamingGateMetrics(
-                                thought_chars=len(inner_thought),
-                                expr_parsed=rw_res.expr_parsed,
-                                expr_fallback_used=rw_res.expr_fallback_used,
-                                buffered_body_chars=rw_res.buffered_body_chars,
+                            last_gate_metrics = _build_gate_metrics(
+                                rw_res,
+                                attempt=attempt,
                                 flushed_clean=not rw_res.post_flush_violation,
                                 aborted_and_retried=last_gate_metrics.aborted_and_retried,
-                                post_flush_violation=rw_res.post_flush_violation,
-                                replaced_output=rw_res.replaced_output,
+                                thought_chars_override=len(inner_thought),
                             )
                             rewritten_ok = True
                             rag_metrics.style_rewritten = True
@@ -541,14 +571,11 @@ async def run_dialogue_stage(
                 # Lossless fallback to Stage 1 validated brain draft (nothing sent yet)
                 final_expr = brain_expr
                 final_body = brain_draft
-                yield StreamEvent(
-                    event="expression",
-                    data={
-                        "expression": final_expr,
-                        "mood": working_state.mood,
-                        "time_delta": td_info.model_dump(mode="json"),
-                        "fallback_used": False,
-                    },
+                yield _make_expression_event(
+                    data={"expression": final_expr},
+                    mood=working_state.mood,
+                    td_info=td_info,
+                    fallback_used=False,
                 )
                 visible_ttft_ms = max(1, int((time.perf_counter() - t_start) * 1000))
                 yield StreamEvent(event="token", data={"delta": final_body})
