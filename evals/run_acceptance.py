@@ -38,6 +38,7 @@ from backend.engine.layer2_context_rag.lorebook import LorebookRetriever
 from backend.engine.shared.models import CharacterState
 
 from evals.eval_gates import load_eval_thresholds, wilson_ci95
+from evals.input_fingerprint import collect_eval_provenance, fingerprints
 from evals.judge import is_same_family
 from evals.run_holdout import (
     _execute_one_turn,
@@ -478,12 +479,24 @@ async def run_acceptance(
     else:
         overall_label = "条件通过（待异构盲评补签）"
 
+    provenance = collect_eval_provenance(
+        ROOT,
+        embedding_model=cfg.pipeline.embeddings.model,
+        dialogue_model=cfg.pipeline.models.dialogue_generator,
+    )
+    untested_holdout = list(ho_off_report.get("untested_subsets", []))
     report: dict[str, Any] = {
         "timestamp": datetime.now(UTC).isoformat(),
         "character_id": character_id,
         "asset_profile": profile,
         "scope_note": MINIMAL_SCOPE_NOTE if profile == "minimal" else "完整角色包验收（含 canon/relationship/style 数据前提）",
         "commit_hash": git_commit_hash(),
+        "input_hashes": fingerprints(),
+        "provenance": provenance,
+        "skipped_or_untested": {
+            "online_judged": offline_only,
+            "untested_holdout_subsets": untested_holdout,
+        },
         "config_hash": config_hash(),
         "dataset_hash": dataset_hash(),
         "overall_passed": overall_passed,
@@ -507,6 +520,8 @@ async def run_acceptance(
         f"- 总体结论：**{overall_label}**（自动硬门禁通过={overall_passed}）",
         f"- 角色资产档位：`{profile}`；范围说明：{report['scope_note']}",
         f"- 执行时间：{report['timestamp']}；commit `{report['commit_hash'][:12]}`",
+        f"- 溯源：working_tree_dirty=`{provenance['working_tree_dirty']}`；code_tree_hash=`{provenance['code_tree_hash'][:16]}`；embedding_model=`{provenance['embedding_model']}`",
+        f"- 未测留出子集：`{untested_holdout}`",
         f"- config_hash：`{report['config_hash'][:16]}`；dataset_hash：`{report['dataset_hash'][:16]}`",
         f"- 裁判模型：`{report.get('judge_model')}`；self_family_judge：`{report.get('self_family_judge')}`",
         f"- 在线部分已执行：`{report['online_executed']}`",

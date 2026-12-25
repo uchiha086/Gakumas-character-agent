@@ -55,7 +55,7 @@ from evals.eval_gates import (
     load_eval_thresholds,
     wilson_ci95,
 )
-from evals.input_fingerprint import fingerprints
+from evals.input_fingerprint import collect_eval_provenance, fingerprints
 from evals.judge import HeterogeneousJudge, resolve_judge_config
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -259,15 +259,23 @@ async def run_offline_holdout(
     await embed.warmup()
 
     pre_gate = PreGate(cfg)
+    provenance = collect_eval_provenance(
+        ROOT,
+        embedding_model=cfg.pipeline.embeddings.model,
+        dialogue_model=cfg.pipeline.models.dialogue_generator,
+    )
     report: dict[str, Any] = {
         "timestamp": datetime.now(UTC).isoformat(),
         "mode": "offline_deterministic",
         "character_id": character_id,
         "commit_hash": git_commit_hash(),
         "input_hashes": fingerprints(),
+        "provenance": provenance,
         "config_hash": config_hash(),
         "dataset_hash": dataset_hash(holdout_dir),
         "evaluated_subsets": sorted(wanted),
+        "skipped_subsets": sorted(set(subsets) - set(OFFLINE_CAPABLE_SUBSETS)) if subsets else [],
+        "untested_subsets": sorted(set(ALL_SUBSETS) - wanted),
         "online_only_subsets": ["preference_rollback", "voice_distinctiveness"],
         "subsets": {},
         "metrics": {},
@@ -979,11 +987,17 @@ async def run_online_holdout(
         "character_id": character_id,
         "commit_hash": git_commit_hash(),
         "input_hashes": fingerprints(),
+        "provenance": collect_eval_provenance(
+            ROOT,
+            embedding_model=cfg_tmp.pipeline.embeddings.model,
+            dialogue_model=cfg_tmp.pipeline.models.dialogue_generator,
+        ),
         "config_hash": config_hash(),
         "dataset_hash": dataset_hash(holdout_dir),
         "judge_model": active_judge_model or None,
         "self_family_judge": self_family if active_judge_model else None,
         "evaluated_subsets": sorted(wanted),
+        "untested_subsets": sorted(set(ALL_SUBSETS) - wanted),
         "metrics": metrics,
         "cis": cis,
         "subsets": sub_results,
