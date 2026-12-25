@@ -532,7 +532,7 @@ class ContextOrchestrator:
                         ts_label = gm.timestamp.split("T", 1)[1][:5]
                     reply_tag = f"(回复{gm.reply_to_speaker})" if gm.reply_to_speaker else ""
                     lines.append(
-                        f"- [{ts_label}] {gm.speaker_name}{reply_tag}: {_clean_group_history_text(gm.content)}"
+                        f"- [{ts_label}] {gm.speaker_name}{reply_tag}: {_clean_group_history_text(strip_thought_tags(gm.content))}"
                     )
                 grp_title = f"群名：{group_context.group_name} | " if group_context.group_name else ""
                 group_body = "\n".join(lines) if lines else "（暂无更早群消息）"

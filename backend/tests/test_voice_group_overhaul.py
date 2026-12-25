@@ -173,8 +173,9 @@ def test_group_native_history_alternation_and_tail_cleanliness() -> None:
         max_recent_group_messages=2,
     )
     assert "豆乳锅" in fallback.ephemeral_tail and "爬山" not in fallback.ephemeral_tail
-    # This checks the log window and escaping only. Raw adapter thought text is a separate L1 issue.
-    assert "<thought>" not in fallback.ephemeral_tail and "听着就好玩" in fallback.ephemeral_tail
+    assert "想下怎么说" not in fallback.ephemeral_tail
+    assert "thought" not in fallback.ephemeral_tail and "[expr:happy]听着就好玩" in fallback.ephemeral_tail
+    assert recent[2].content.startswith("<thought>")  # never mutate the public history
     assert [msg["role"] for msg in fallback.messages] == ["system", "user"]
 
 
