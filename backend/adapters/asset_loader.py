@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from pydantic import ValidationError
 
 from backend.engine.shared.config import GatesConfig, PipelineConfig, RuntimeConfig
 from backend.engine.shared.errors import CharacterNotFoundError, ConfigValidationError
@@ -44,8 +45,30 @@ def load_dotenv_file(root: Path) -> Path | None:
     return env_path
 
 
-def _load_yaml(path: Path) -> dict[str, Any]:
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+class _ConfigLoader(yaml.SafeLoader):
+    """Reject repeated explicit keys before PyYAML discards the earlier value."""
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
+        seen: set[str] = set()
+        for key, _ in node.value:
+            if key.tag == "tag:yaml.org,2002:merge":
+                continue
+            if not isinstance(key.value, str):
+                raise ConfigValidationError(f"Expected scalar key at line {key.start_mark.line + 1}")
+            if key.value in seen:
+                raise ConfigValidationError(
+                    f"Duplicate key {key.value!r} at line {key.start_mark.line + 1}"
+                )
+            seen.add(key.value)
+        mapping: dict[Any, Any] = super().construct_mapping(node, deep=deep)
+        return mapping
+
+
+def load_config_yaml(path: Path) -> dict[str, Any]:
+    try:
+        data = yaml.load(path.read_text(encoding="utf-8"), Loader=_ConfigLoader)
+    except (yaml.YAMLError, ConfigValidationError) as exc:
+        raise ConfigValidationError(f"{path.name}: {exc}") from exc
     if not isinstance(data, dict):
         raise ConfigValidationError(f"Expected YAML mapping in {path}")
     return data
@@ -93,20 +116,24 @@ class FileSystemAssetProvider:
         self._load_characters()
 
     def _load_config(self) -> RuntimeConfig:
-        pipeline_raw = _load_yaml(self.root / "configs" / "pipeline.config.yaml")
+        pipeline_raw = load_config_yaml(self.root / "configs" / "pipeline.config.yaml")
         for section, vals in self._pipeline_overrides.items():
             if isinstance(vals, dict) and isinstance(pipeline_raw.get(section), dict):
                 pipeline_raw[section] = {**pipeline_raw[section], **vals}
             else:
                 pipeline_raw[section] = vals
-        gates_raw = _load_yaml(self.root / "configs" / "gates.rules.yaml")
+        gates_raw = load_config_yaml(self.root / "configs" / "gates.rules.yaml")
         try:
             return RuntimeConfig(
                 pipeline=PipelineConfig.from_raw(pipeline_raw),
                 gates=GatesConfig.from_raw(gates_raw),
             )
-        except Exception as exc:
-            raise ConfigValidationError(f"Config validation failed: {exc}") from exc
+        except ValidationError as exc:
+            details = [
+                f"{'.'.join(map(str, e['loc']))}: {e['msg']}"
+                for e in exc.errors(include_input=False)
+            ]
+            raise ConfigValidationError("Config validation failed: " + "; ".join(details)) from exc
 
     def _load_prompts(self) -> dict[str, str]:
         prompts_dir = self.root / "prompts"

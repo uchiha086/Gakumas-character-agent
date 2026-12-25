@@ -28,7 +28,7 @@ backend = [
   "defusedxml>=0.7",
   "fastapi>=0.115",
   "uvicorn[standard]>=0.30",
-  "pydantic>=2.9",
+  "pydantic>=2.12",
   "openai==2.36.0",
   "aiosqlite>=0.20",
   "jieba>=0.42",

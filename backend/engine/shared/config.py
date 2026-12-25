@@ -73,7 +73,19 @@ class ModelsConfig(BaseModel):
     offline_eval_judge: str = ""
 
 
+class DisabledEmbeddingFallback(BaseModel):
+    """Accept historical YAML, but never enable an unimplemented network fallback."""
+
+    enabled: Literal[False] = False
+    base_url: str = ""
+    api_key_env: str = ""
+    model: str = ""
+
+
 class EmbeddingsConfig(BaseModel):
+    api_fallback: DisabledEmbeddingFallback = Field(
+        default_factory=DisabledEmbeddingFallback, exclude=True, repr=False,
+    )
     provider: str = "local_fastembed"
     model: str = "BAAI/bge-small-zh-v1.5"
     dimensions: int = 512
@@ -95,7 +107,7 @@ class StorageConfig(BaseModel):
 
 
 class LocalEmbeddingEscalationConfig(BaseModel):
-    enabled: bool = True
+    enabled: Literal[False] = False
     memory_top1_threshold: float = 0.52
     reuse_hits_in_layer2: bool = True
 
@@ -107,7 +119,7 @@ class RoutingConfig(BaseModel):
         default_factory=LocalEmbeddingEscalationConfig
     )
     # DEPRECATED (R1): foreground router LLM is removed; kept false for YAML back-compat only.
-    router_llm_gray_zone_only: bool = False
+    router_llm_gray_zone_only: Literal[False] = False
     min_message_chars_for_deep_check: int = Field(default=60, gt=0)
     long_gap_escalation_hours: float = 12.0
     long_form_request_regex: str = (
@@ -689,7 +701,7 @@ class PipelineConfig(BaseModel):
 
     @classmethod
     def from_raw(cls, data: dict[str, Any]) -> PipelineConfig:
-        return cls.model_validate(data)
+        return cls.model_validate(data, extra="forbid")
 
 
 class PreGateRulesConfig(BaseModel):
@@ -800,7 +812,7 @@ class GatesConfig(BaseModel):
 
     @classmethod
     def from_raw(cls, data: dict[str, Any]) -> GatesConfig:
-        return cls.model_validate(data)
+        return cls.model_validate(data, extra="forbid")
 
 
 class RuntimeConfig(BaseModel):

@@ -63,24 +63,32 @@ web_search:
 # 各槽位采样参数（防止复读机退化与 JSON 空白死循环）
 sampling:
   dialogue_generator:
+    enforce_json_object: false
+    empty_response_fallback: true
     temperature: 1.2                 # Phase 0A Spike 验证：1.0/1.2/1.3 均 6/6 干净，1.2 活人感与稳定性最优
     top_p: 0.9
     frequency_penalty: 0.15          # P2：降低重复惩罚避免模型刻意避开自身惯用句式导致措辞生硬
     presence_penalty: 0.10           # P2：降低主题漂移惩罚，减少强行换生僻词
     max_tokens: 320                  # 日常闲聊物理防止长篇大论说教
   dialogue_generator_long:           # 用户明确要求写代码/详细展开时切换的采样档（配合 post_gate.max_output_chars_long）
+    enforce_json_object: false
+    empty_response_fallback: true
     temperature: 1.1
     top_p: 0.9
     frequency_penalty: 0.20
     presence_penalty: 0.20
     max_tokens: 640
   json_slots:
+    frequency_penalty: 0.0
+    presence_penalty: 0.0
     temperature: 0.1
     top_p: 0.95
     max_tokens: 600                  # 防止 DeepSeek json_object 模式偶发空白死循环
     enforce_json_object: true
     empty_response_fallback: true
   post_turn_analyzer:
+    frequency_penalty: 0.0
+    presence_penalty: 0.0
     temperature: 0.1
     top_p: 0.95
     max_tokens: 1000                 # 统一 5 项后处理任务独立容量，防长 JSON 半路截断
@@ -114,11 +122,7 @@ embeddings:
   document_instruction_prefix: ""
   run_in_threadpool: true            # 必须包入 asyncio.to_thread() 防阻塞事件循环
   local_cache_dir: "./data/models"   # 国内环境可配合 HF_ENDPOINT 环境变量预下载
-  api_fallback:
-    enabled: false
-    base_url: ""
-    api_key_env: ""
-    model: ""
+  # 本地推理。旧 api_fallback 仅兼容关闭状态，启用会拒绝加载。
 
 # 零运维单文件存储与中文混合 RAG 后端
 storage:
@@ -368,6 +372,8 @@ context_budget:
       tired: sincere_vulnerable
       neutral: casual_banter
   voice_guidance:
+    render_demo_pairs: true
+    director_cue_max_chars: 0
     enabled: false                      # G1 人类盲评裁决 LOCK_SINGLE_STAGE (A0)：默认关闭（A2/B1 实验仍可覆盖开启）
     style_rewrite_enabled: false         # V3 同集 A/B：默认单阶段，保留可选的双阶段语气改写
     render_fingerprint: false            # 不向模型暴露 p25/中位数字符统计
