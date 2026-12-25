@@ -168,25 +168,147 @@ class WorldCanonRetriever:
         vector_scores: dict[str, float] | None = None,
         identity_only: bool = False,
     ) -> WorldCanonSelection:
-        empty = WorldCanonSelection()
         if not self._config.enabled or not pack.entities or not query.strip():
-            return empty
+            return WorldCanonSelection()
 
         entities_by_id = {e.id: e for e in pack.entities}
-        view_map: dict[str, EntityKnowledgeView] = {}
-        if view is not None:
-            view_map = {ev.entity_id: ev for ev in view.entity_views}
-
-        self_id = ""
-        if view is not None and view.self_entity_id in entities_by_id:
-            self_id = view.self_entity_id
-        if not self_id and character_id:
-            self_id = next(
-                (e.id for e in pack.entities if e.character_id == character_id), ""
-            )
-
+        view_map: dict[str, EntityKnowledgeView] = (
+            {ev.entity_id: ev for ev in view.entity_views} if view is not None else {}
+        )
+        self_id = self._resolve_self_entity_id(pack, entities_by_id, view, character_id)
         query_norm = _norm(query)
         q_comp = _compact(query)
+        mentioned, derived_surnames = self._collect_mentioned_entities(
+            pack=pack, entities_by_id=entities_by_id, query_norm=query_norm, q_comp=q_comp
+        )
+        if identity_only:
+            return self._select_identity_only(pack=pack, entities_by_id=entities_by_id, mentioned=mentioned)
+
+        mentioned_ids = set(mentioned)
+        other_mentioned_ids = mentioned_ids - ({self_id} if self_id else set())
+        mention_spans = self._collect_mention_spans(
+            pack=pack, mentioned_ids=mentioned_ids, derived_surnames=derived_surnames, q_comp=q_comp
+        )
+        self_ent = entities_by_id.get(self_id) if self_id else None
+        self_terms: list[str] = ["你", "你自己"]
+        if self_ent is not None:
+            self_terms.extend([self_ent.name_ja, self_ent.name_zh, *self_ent.aliases])
+        nonself_owners = find_nonself_possessive_owners(query, self_terms)
+
+        strong_person_subjects = {
+            eid for eid in mentioned_ids
+            if entities_by_id[eid].entity_type == "person" and mentioned[eid] >= 3
+        }
+        allowed_cont = self._allowed_continuities(query, state)
+        explicit_person_cont_ok = strong_person_subjects
+
+        wh_query = bool(self._wh_re.search(query)) or bool(_WH_HINT.search(query))
+        rule_topic = bool(_RULE_TOPIC_RE.search(query))
+        def_topic = bool(_DEF_TOPIC_RE.search(query))
+        rel_topic = bool(_REL_TOPIC_RE.search(query))
+        self_intro = bool(_SELF_INTRO_RE.search(query))
+        pred_hits = {p for p, rgx in self._pred_res.items() if rgx.search(query)}
+
+        scored_facts, picked_facts, fact_labels = self._score_and_select_facts(
+            pack=pack,
+            entities_by_id=entities_by_id,
+            view_map=view_map,
+            self_id=self_id,
+            query=query,
+            q_comp=q_comp,
+            mentioned=mentioned,
+            mentioned_ids=mentioned_ids,
+            other_mentioned_ids=other_mentioned_ids,
+            mention_spans=mention_spans,
+            nonself_owners=nonself_owners,
+            allowed_cont=allowed_cont,
+            explicit_person_cont_ok=explicit_person_cont_ok,
+            wh_query=wh_query,
+            rule_topic=rule_topic,
+            def_topic=def_topic,
+            self_intro=self_intro,
+            pred_hits=pred_hits,
+            vector_scores=vector_scores,
+        )
+        picked_rels = self._select_relations(
+            pack=pack,
+            self_id=self_id,
+            mentioned_ids=mentioned_ids,
+            allowed_cont=allowed_cont,
+            explicit_person_cont_ok=explicit_person_cont_ok,
+            rel_topic=rel_topic,
+        )
+        picked_events, event_labels = self._select_events(
+            pack=pack,
+            entities_by_id=entities_by_id,
+            view=view,
+            query=query,
+            q_comp=q_comp,
+            mentioned_ids=mentioned_ids,
+            allowed_cont=allowed_cont,
+        )
+        ctx_entities, entity_labels = self._build_context_entities(
+            pack=pack,
+            entities_by_id=entities_by_id,
+            view_map=view_map,
+            self_id=self_id,
+            mentioned=mentioned,
+            mentioned_ids=mentioned_ids,
+            picked_facts=picked_facts,
+            picked_rels=picked_rels,
+            wh_query=wh_query,
+        )
+        self._apply_char_budget(
+            picked_facts=picked_facts,
+            fact_labels=fact_labels,
+            picked_rels=picked_rels,
+            picked_events=picked_events,
+            event_labels=event_labels,
+            ctx_entities=ctx_entities,
+            entity_labels=entity_labels,
+        )
+        traces = self._build_fact_traces(
+            scored_facts=scored_facts, picked_facts=picked_facts, entities_by_id=entities_by_id
+        )
+        return WorldCanonSelection(
+            facts=picked_facts,
+            relations=picked_rels,
+            events=picked_events,
+            context_entities=ctx_entities,
+            fact_labels=fact_labels,
+            event_labels=event_labels,
+            entity_labels=entity_labels,
+            traces=traces,
+        )
+
+    @staticmethod
+    def _resolve_self_entity_id(
+        pack: WorldCanonPack,
+        entities_by_id: dict[str, WorldEntity],
+        view: CharacterKnowledgeView | None,
+        character_id: str,
+    ) -> str:
+        if view is not None and view.self_entity_id in entities_by_id:
+            return view.self_entity_id
+        if character_id:
+            return next((e.id for e in pack.entities if e.character_id == character_id), "")
+        return ""
+
+    @staticmethod
+    def _familiarity_for(subj_id: str, self_id: str, view_map: dict[str, EntityKnowledgeView]) -> str:
+        if subj_id == self_id:
+            return "self"
+        ev = view_map.get(subj_id)
+        return ev.familiarity if ev is not None else "public_only"
+
+    def _collect_mentioned_entities(
+        self,
+        *,
+        pack: WorldCanonPack,
+        entities_by_id: dict[str, WorldEntity],
+        query_norm: str,
+        q_comp: str,
+    ) -> tuple[dict[str, int], dict[str, str]]:
         mentioned: dict[str, int] = {}
         for ent in pack.entities:
             best_len = 0
@@ -196,7 +318,6 @@ class WorldCanonRetriever:
             if best_len > 0:
                 mentioned[ent.id] = best_len
 
-        # Configured short acronym mappings (e.g. P -> term_producer) on token boundaries only.
         for abbr, target_eid in self._config.abbr_entity_map.items():
             a_norm = _norm(abbr).strip()
             if not a_norm or target_eid not in entities_by_id:
@@ -205,7 +326,6 @@ class WorldCanonRetriever:
             if re.search(pat, query_norm, flags=re.IGNORECASE):
                 mentioned[target_eid] = max(mentioned.get(target_eid, 0), max(1, len(a_norm)))
 
-        # Pack-unique 2-char person surnames (e.g. 黑井 -> 黑井崇男); ambiguous surnames like 十王 never derive.
         surname_counts: dict[str, int] = {}
         for ent in pack.entities:
             if ent.entity_type != "person":
@@ -223,23 +343,34 @@ class WorldCanonRetriever:
                 if surname_counts.get(sur) == 1 and sur in q_comp:
                     derived_surnames[sur] = ent.id
                     mentioned[ent.id] = max(mentioned.get(ent.id, 0), len(sur))
+        return mentioned, derived_surnames
 
-        if identity_only:
-            # Only public names and pack affiliation. No stats, implied familiarity or events.
-            identity = WorldCanonSelection()
-            for eid in sorted(mentioned, key=lambda key: (-mentioned[key], key)):
-                ent = entities_by_id[eid]
-                if ent.entity_type != "person" or eid not in pack.work_members or not pack.work_aliases:
-                    continue
-                if len(identity.context_entities) >= self._config.max_context_entities:
-                    break
-                identity.context_entities.append(ent)
-                identity.entity_labels[eid] = f"原作《{pack.work_aliases[0]}》，不构成图片身份证明"
-            return identity
-        mentioned_ids = set(mentioned)
-        other_mentioned_ids = mentioned_ids - ({self_id} if self_id else set())
-        # Alias start/end positions in compact query for binding attribute words to the
-        # nearest preceding mentioned person (e.g. "琴音...香名江...她三围" -> 三围 belongs to 香名江).
+    def _select_identity_only(
+        self,
+        *,
+        pack: WorldCanonPack,
+        entities_by_id: dict[str, WorldEntity],
+        mentioned: dict[str, int],
+    ) -> WorldCanonSelection:
+        identity = WorldCanonSelection()
+        for eid in sorted(mentioned, key=lambda key: (-mentioned[key], key)):
+            ent = entities_by_id[eid]
+            if ent.entity_type != "person" or eid not in pack.work_members or not pack.work_aliases:
+                continue
+            if len(identity.context_entities) >= self._config.max_context_entities:
+                break
+            identity.context_entities.append(ent)
+            identity.entity_labels[eid] = f"原作《{pack.work_aliases[0]}》，不构成图片身份证明"
+        return identity
+
+    @staticmethod
+    def _collect_mention_spans(
+        *,
+        pack: WorldCanonPack,
+        mentioned_ids: set[str],
+        derived_surnames: dict[str, str],
+        q_comp: str,
+    ) -> dict[str, list[tuple[int, int]]]:
         mention_spans: dict[str, list[tuple[int, int]]] = {}
         for ent in pack.entities:
             if ent.id not in mentioned_ids:
@@ -256,13 +387,35 @@ class WorldCanonRetriever:
                     spans.append((start, start + len(t_comp)))
                     start = q_comp.find(t_comp, start + 1)
             mention_spans[ent.id] = spans
+        return mention_spans
 
-        self_ent = entities_by_id.get(self_id) if self_id else None
-        self_terms: list[str] = ["你", "你自己"]
-        if self_ent is not None:
-            self_terms.extend([self_ent.name_ja, self_ent.name_zh, *self_ent.aliases])
-        nonself_owners = find_nonself_possessive_owners(query, self_terms)
-
+    def _score_and_select_facts(
+        self,
+        *,
+        pack: WorldCanonPack,
+        entities_by_id: dict[str, WorldEntity],
+        view_map: dict[str, EntityKnowledgeView],
+        self_id: str,
+        query: str,
+        q_comp: str,
+        mentioned: dict[str, int],
+        mentioned_ids: set[str],
+        other_mentioned_ids: set[str],
+        mention_spans: dict[str, list[tuple[int, int]]],
+        nonself_owners: list[str] | set[str],
+        allowed_cont: set[str],
+        explicit_person_cont_ok: set[str],
+        wh_query: bool,
+        rule_topic: bool,
+        def_topic: bool,
+        self_intro: bool,
+        pred_hits: set[str],
+        vector_scores: dict[str, float] | None,
+    ) -> tuple[
+        list[tuple[float, int, WorldFact, str, bool, bool]],
+        list[WorldFact],
+        dict[str, str],
+    ]:
         def attr_belongs_to_subj(subj_id: str, pred: str) -> bool:
             if not other_mentioned_ids:
                 return True
@@ -278,33 +431,10 @@ class WorldCanonRetriever:
                     if nearest_eid == subj_id:
                         return True
             return False
-        strong_person_subjects = {
-            eid for eid in mentioned_ids
-            if entities_by_id[eid].entity_type == "person" and mentioned[eid] >= 3
-        }
-        allowed_cont = self._allowed_continuities(query, state)
-        # Strongly named non-main-route persons may surface their own public bio tagged by continuity.
-        explicit_person_cont_ok = strong_person_subjects
-
-        wh_query = bool(self._wh_re.search(query)) or bool(_WH_HINT.search(query))
-        rule_topic = bool(_RULE_TOPIC_RE.search(query))
-        def_topic = bool(_DEF_TOPIC_RE.search(query))
-        rel_topic = bool(_REL_TOPIC_RE.search(query))
-        self_intro = bool(_SELF_INTRO_RE.search(query))
-
-        pred_hits = {p for p, rgx in self._pred_res.items() if rgx.search(query)}
-
-        def familiarity_for(subj_id: str) -> str:
-            if subj_id == self_id:
-                return "self"
-            ev = view_map.get(subj_id)
-            return ev.familiarity if ev is not None else "public_only"
 
         def continuity_ok(cont: str, subj_id: str) -> bool:
             if cont in allowed_cont:
                 return True
-            # Explicitly named person from another media can be discussed AS that media's character,
-            # never silently presented as game-main experience (labelled in prompt).
             return subj_id in explicit_person_cont_ok
 
         scored_facts: list[tuple[float, int, WorldFact, str, bool, bool]] = []
@@ -328,7 +458,7 @@ class WorldCanonRetriever:
                 and _compact(kw) in q_comp
             ]
             pred_hit = fact.predicate in pred_hits
-            fam = familiarity_for(subj_id)
+            fam = self._familiarity_for(subj_id, self_id, view_map)
             is_self_subj = subj_id == self_id
 
             allow_profile_stat = (
@@ -367,9 +497,6 @@ class WorldCanonRetriever:
             ):
                 continue
 
-            # Vector-only semantic supplement: admitted ONLY after all continuity/privacy/
-            # profile-stat binding gates above passed. Never pulls an unrelated person's fact
-            # into a question explicitly about someone else, and only on question-like turns.
             lexical_admit = not (
                 not subj_match and not self_bio_default and (
                     len(kw_hits) < 2 and not (topic_pred_match and kw_hits)
@@ -386,13 +513,9 @@ class WorldCanonRetriever:
                 and vec_subject_ok
             )
             vec_only = bool(vec_admit and not lexical_admit)
-
-            # Topic cues ("是什么" / "规则") alone never pull all global definition/rule cards;
-            # without a matched subject they require at least one non-generic keyword hit.
             if not lexical_admit and not vec_admit:
                 continue
 
-            base = 0.0
             if vec_only:
                 base = 45.0
             elif subj_match:
@@ -414,7 +537,6 @@ class WorldCanonRetriever:
             if self_intro and is_self_subj:
                 score += 25.0
             if not specific_match and subj_match:
-                # Bare mention of a person/entity: only high-priority summary/overview facts.
                 if fact.predicate not in ("official_summary", "definition", "school_role"):
                     score -= 25.0
             score += min(0.9, _char_bigram_overlap(q_comp, fact.fact_text + " " + " ".join(fact.keywords)) * 5)
@@ -460,8 +582,18 @@ class WorldCanonRetriever:
             per_pred_count[pred_key] = p_cnt + 1
             picked_facts.append(fact)
             fact_labels[fact.id] = label
+        return scored_facts, picked_facts, fact_labels
 
-        # 1-hop relations around mentioned entities (direct pair edges first).
+    def _select_relations(
+        self,
+        *,
+        pack: WorldCanonPack,
+        self_id: str,
+        mentioned_ids: set[str],
+        allowed_cont: set[str],
+        explicit_person_cont_ok: set[str],
+        rel_topic: bool,
+    ) -> list[EntityRelation]:
         rel_candidates: list[tuple[float, int, EntityRelation]] = []
         for rel in pack.relations:
             if not rel.enabled:
@@ -485,9 +617,19 @@ class WorldCanonRetriever:
                     score += 20.0
             rel_candidates.append((score, rel.priority, rel))
         rel_candidates.sort(key=lambda item: (-item[0], -item[1], item[2].id))
-        picked_rels = [item[2] for item in rel_candidates[: self._config.max_relations]]
+        return [item[2] for item in rel_candidates[: self._config.max_relations]]
 
-        # Global event cards: only personal experience, publicly known events, or explicit meta plot queries.
+    def _select_events(
+        self,
+        *,
+        pack: WorldCanonPack,
+        entities_by_id: dict[str, WorldEntity],
+        view: CharacterKnowledgeView | None,
+        query: str,
+        q_comp: str,
+        mentioned_ids: set[str],
+        allowed_cont: set[str],
+    ) -> tuple[list[WorldCanonEvent], dict[str, str]]:
         exp_ids = set(view.experienced_story_ids) if view is not None else set()
         pub_ids = set(view.public_known_story_ids) if view is not None else set()
         meta_plot_q = bool(re.search(r"第.{1,4}话|第.{1,4}章|原作剧情|哪一集|哪集|剧情里|原作里", query))
@@ -536,8 +678,21 @@ class WorldCanonRetriever:
         for _s, _p, ev, lbl in ev_candidates[: self._config.max_events]:
             picked_events.append(ev)
             event_labels[ev.id] = lbl
+        return picked_events, event_labels
 
-        # Context entities carry per-character perspective notes even when facts were privacy-blocked.
+    def _build_context_entities(
+        self,
+        *,
+        pack: WorldCanonPack,
+        entities_by_id: dict[str, WorldEntity],
+        view_map: dict[str, EntityKnowledgeView],
+        self_id: str,
+        mentioned: dict[str, int],
+        mentioned_ids: set[str],
+        picked_facts: list[WorldFact],
+        picked_rels: list[EntityRelation],
+        wh_query: bool,
+    ) -> tuple[list[WorldEntity], dict[str, str]]:
         ctx_entities: list[WorldEntity] = []
         entity_labels: dict[str, str] = {}
         fact_subjs = {f.subject_entity_id for f in picked_facts}
@@ -547,7 +702,7 @@ class WorldCanonRetriever:
                 break
             ent = entities_by_id[eid]
             ent_view = view_map.get(eid)
-            fam = familiarity_for(eid)
+            fam = self._familiarity_for(eid, self_id, view_map)
             has_picked = eid in fact_subjs or any(
                 eid in (r.subject_entity_id, r.object_entity_id) for r in picked_rels
             )
@@ -565,18 +720,27 @@ class WorldCanonRetriever:
                 parts.append(f"公开简介：{ent.summary_zh}")
             ctx_entities.append(ent)
             entity_labels[eid] = "；".join(parts)
+        return ctx_entities, entity_labels
 
-        # Deterministic total-character budget guard: drop events, then relations, then facts.
-        def _est_chars(
-            fs: list[WorldFact], rs: list[EntityRelation], es: list[WorldCanonEvent]
-        ) -> int:
-            total = sum(len(f.fact_text) + len(fact_labels.get(f.id, "")) + 20 for f in fs)
-            total += sum(len(r.fact_text) + 20 for r in rs)
-            total += sum(len(e.summary) + len(e.title) + 30 for e in es)
+    def _apply_char_budget(
+        self,
+        *,
+        picked_facts: list[WorldFact],
+        fact_labels: dict[str, str],
+        picked_rels: list[EntityRelation],
+        picked_events: list[WorldCanonEvent],
+        event_labels: dict[str, str],
+        ctx_entities: list[WorldEntity],
+        entity_labels: dict[str, str],
+    ) -> None:
+        def _est_chars() -> int:
+            total = sum(len(f.fact_text) + len(fact_labels.get(f.id, "")) + 20 for f in picked_facts)
+            total += sum(len(r.fact_text) + 20 for r in picked_rels)
+            total += sum(len(e.summary) + len(e.title) + 30 for e in picked_events)
             total += sum(len(entity_labels.get(e.id, "")) + len(e.name_zh) + 30 for e in ctx_entities)
             return total
 
-        while _est_chars(picked_facts, picked_rels, picked_events) > self._config.max_total_chars:
+        while _est_chars() > self._config.max_total_chars:
             if picked_events:
                 drop = picked_events.pop()
                 event_labels.pop(drop.id, None)
@@ -588,8 +752,15 @@ class WorldCanonRetriever:
             else:
                 break
 
+    @staticmethod
+    def _build_fact_traces(
+        *,
+        scored_facts: list[tuple[float, int, WorldFact, str, bool, bool]],
+        picked_facts: list[WorldFact],
+        entities_by_id: dict[str, WorldEntity],
+    ) -> list[WorldFactTrace]:
         score_map = {item[2].id: item[0] for item in scored_facts}
-        traces = [
+        return [
             WorldFactTrace(
                 fact_id=f.id,
                 title=f"{entities_by_id[f.subject_entity_id].name_zh}:{f.predicate}",
@@ -597,13 +768,3 @@ class WorldCanonRetriever:
             )
             for f in picked_facts
         ]
-        return WorldCanonSelection(
-            facts=picked_facts,
-            relations=picked_rels,
-            events=picked_events,
-            context_entities=ctx_entities,
-            fact_labels=fact_labels,
-            event_labels=event_labels,
-            entity_labels=entity_labels,
-            traces=traces,
-        )

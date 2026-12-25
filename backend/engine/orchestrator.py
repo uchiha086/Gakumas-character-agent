@@ -386,6 +386,60 @@ def merge_hybrid_metrics(
     return rag_metrics
 
 
+def _build_world_alias_pairs(alias_pack: WorldCanonPack) -> list[tuple[str, str]]:
+    """Build unique (zh_form, ja_form) alias pairs from a WorldCanonPack for scene retrieval."""
+    alias_terms: list[tuple[str, str]] = []
+    seen_pairs: set[tuple[str, str]] = set()
+    for entity in alias_pack.entities:
+        pairs = [(entity.name_zh, entity.name_ja)]
+        for alias in entity.aliases:
+            pairs.append((alias, entity.name_ja))
+            pairs.append((entity.name_zh, alias))
+        for zh_form, ja_form in pairs:
+            if (
+                zh_form
+                and ja_form
+                and zh_form != ja_form
+                and (zh_form, ja_form) not in seen_pairs
+            ):
+                seen_pairs.add((zh_form, ja_form))
+                alias_terms.append((zh_form, ja_form))
+    return alias_terms
+
+
+def _link_scene_parent_episodes(
+    *,
+    canon_hits: list[CanonEpisode],
+    canon_scene_hits: list[CanonSceneHit],
+    canon_line_hits: list[CanonLineHit],
+    event_match_active: bool,
+    load_all_episodes: Callable[[], list[CanonEpisode]],
+) -> tuple[list[CanonEpisode], list[CanonSceneHit], list[CanonLineHit]]:
+    """Filter scene/line hits to event match or attach parent episode anchors with chapter-first sort."""
+    if event_match_active:
+        event_ids = {ep.id for ep in canon_hits}
+        return (
+            canon_hits,
+            [h for h in canon_scene_hits if h.episode_id in event_ids],
+            [h for h in canon_line_hits if h.episode_id in event_ids],
+        )
+    if canon_scene_hits:
+        parent_ids = list(dict.fromkeys(h.episode_id for h in canon_scene_hits))[:2]
+        have = {ep.id for ep in canon_hits}
+        anchors = [
+            ep for ep in load_all_episodes()
+            if ep.id in parent_ids and ep.id not in have
+        ]
+        if anchors:
+            canon_hits = [*anchors, *canon_hits]
+        scene_chapters = {h.story_id.rsplit("_", 1)[0] for h in canon_scene_hits}
+        canon_hits = sorted(
+            canon_hits,
+            key=lambda ep: 0 if ep.story_id.rsplit("_", 1)[0] in scene_chapters else 1,
+        )[:5]
+    return canon_hits, canon_scene_hits, canon_line_hits
+
+
 class _Layer2RetrievalResults(NamedTuple):
     episodic: tuple[list[MemorySnippet], RagRetrievalMetrics | None]
     canon: tuple[list[CanonEpisode], list[CanonHitTrace]]
@@ -1624,22 +1678,7 @@ class TurnOrchestrator:
             if callable(scene_fn):
                 alias_terms: list[tuple[str, str]] = []
                 try:
-                    alias_pack = self._assets.get_world_canon()
-                    seen_pairs: set[tuple[str, str]] = set()
-                    for entity in alias_pack.entities:
-                        pairs = [(entity.name_zh, entity.name_ja)]
-                        for alias in entity.aliases:
-                            pairs.append((alias, entity.name_ja))
-                            pairs.append((entity.name_zh, alias))
-                        for zh_form, ja_form in pairs:
-                            if (
-                                zh_form
-                                and ja_form
-                                and zh_form != ja_form
-                                and (zh_form, ja_form) not in seen_pairs
-                            ):
-                                seen_pairs.add((zh_form, ja_form))
-                                alias_terms.append((zh_form, ja_form))
+                    alias_terms = _build_world_alias_pairs(self._assets.get_world_canon())
                 except Exception:
                     alias_terms = []
                 try:
@@ -1657,27 +1696,13 @@ class TurnOrchestrator:
         # Scene hits carry episode_id: attach parent episode summaries as factual anchors
         # (cheap lookup, no extra retrieval) so outcome-level conclusions survive even when
         # the episode-level ranker missed them. Anchors first => budget trimming keeps them.
-        if event_match is not None:
-            event_ids = {ep.id for ep in canon_hits}
-            canon_scene_hits = [h for h in canon_scene_hits if h.episode_id in event_ids]
-            canon_line_hits = [h for h in canon_line_hits if h.episode_id in event_ids]
-        elif canon_scene_hits and canon_hits is not None:
-            parent_ids = list(dict.fromkeys(h.episode_id for h in canon_scene_hits))[:2]
-            have = {ep.id for ep in canon_hits}
-            anchors = [
-                ep for ep in self._assets.get_canon_episodes(card.id).episodes
-                if ep.id in parent_ids and ep.id not in have
-            ]
-            if anchors:
-                canon_hits = [*anchors, *canon_hits]
-            # Keep episodes from the same story chapter as the scene evidence ahead of
-            # unrelated ones so budget trimming (which pops from the tail) drops the
-            # unrelated filler first and preserves the arc's outcome summary.
-            scene_chapters = {h.story_id.rsplit("_", 1)[0] for h in canon_scene_hits}
-            canon_hits = sorted(
-                canon_hits,
-                key=lambda ep: 0 if ep.story_id.rsplit("_", 1)[0] in scene_chapters else 1,
-            )[:5]
+        canon_hits, canon_scene_hits, canon_line_hits = _link_scene_parent_episodes(
+            canon_hits=canon_hits,
+            canon_scene_hits=canon_scene_hits,
+            canon_line_hits=canon_line_hits,
+            event_match_active=event_match is not None,
+            load_all_episodes=lambda: self._assets.get_canon_episodes(card.id).episodes,
+        )
 
         rag_metrics.canon_story_hits = canon_hit_traces
         rag_metrics.canon_scene_hits = canon_scene_hits
