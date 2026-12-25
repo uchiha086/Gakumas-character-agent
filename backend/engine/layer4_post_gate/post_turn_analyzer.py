@@ -306,7 +306,102 @@ class PostTurnAnalyzer:
             or (not speaker_policy.lock_relationship and speaker_policy.allow_flag_updates)
         )
 
-        # 1. Profile slots (canonical alias mapping BEFORE regex check; full-slot importance eviction)
+        (
+            accepted_slots,
+            rejected_slots,
+            evicted_slots,
+            forgotten_slots,
+            forgotten_mem_count,
+        ) = await self._apply_profile_slots_and_forgets(
+            cfg=cfg,
+            card=card,
+            session_id=session_id,
+            turn_index=turn_index,
+            analysis=analysis,
+            current=current,
+            speaker_id=speaker_id,
+            allow_ltm=allow_ltm,
+        )
+        added_milestones = await self._apply_milestones(
+            cfg=cfg,
+            card=card,
+            session_id=session_id,
+            turn_index=turn_index,
+            analysis=analysis,
+            current=current,
+            speaker_id=speaker_id,
+            allow_milestones=allow_milestones,
+        )
+        new_mem_ids, deduped_ids = await self._apply_episodic_memories(
+            cfg=cfg,
+            card=card,
+            session_id=session_id,
+            turn_index=turn_index,
+            analysis=analysis,
+            current=current,
+            speaker_id=speaker_id,
+            allow_ltm=allow_ltm,
+            vectors=vectors,
+        )
+        (
+            state_cas_skipped,
+            anchor_dropped_expired,
+            audit,
+            applied_flags,
+            rejected_flags,
+        ) = await self._settle_state_and_anchor(
+            cfg=cfg,
+            state=state,
+            lorebook=lorebook,
+            session_id=session_id,
+            turn_index=turn_index,
+            analysis=analysis,
+            current=current,
+            speaker_policy=speaker_policy,
+            speaker_id=speaker_id,
+            rel_locked=rel_locked,
+            allow_flags=allow_flags,
+        )
+
+        # 5. Memory lifecycle: lazy TTL expiry + periodic Consolidation
+        expired_count, consolidated_count = await self.maintain(
+            session_id, card.id, turn_index, current
+        )
+
+        return {
+            "turn_index": turn_index,
+            "skipped_low_info": False,
+            "relationship_locked": rel_locked,
+            "profile_updates": accepted_slots,
+            "profile_rejected": rejected_slots,
+            "profile_evicted": evicted_slots,
+            "state_cas_skipped": state_cas_skipped,
+            "anchor_dropped_expired": anchor_dropped_expired,
+            "forgotten_slots": forgotten_slots,
+            "forgotten_memories": forgotten_mem_count,
+            "new_milestones": added_milestones,
+            "new_memories": new_mem_ids,
+            "deduped_memories": deduped_ids,
+            "state_gate": audit,
+            "flag_updates": applied_flags,
+            "flag_rejected": rejected_flags,
+            "ooc_review": analysis.ooc_review.model_dump(mode="json"),
+            "expired_count": expired_count,
+            "consolidated_count": consolidated_count,
+        }
+
+    async def _apply_profile_slots_and_forgets(
+        self,
+        *,
+        cfg: RuntimeConfig,
+        card: CharacterCard,
+        session_id: str,
+        turn_index: int,
+        analysis: PostTurnAnalysisResult,
+        current: datetime,
+        speaker_id: str,
+        allow_ltm: bool,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[str], int]:
         slot_cfg = cfg.pipeline.context_budget.user_profile_slots
         aliases = slot_cfg.canonical_aliases
         accepted_slots: list[dict[str, Any]] = []
@@ -360,14 +455,11 @@ class PostTurnAnalyzer:
                     {"key": saved.key, "value": saved.value, "supersedes": saved.supersedes}
                 )
 
-        # 1b. Explicit user forget / correction requests (session-scoped only)
         forgotten_slots: list[str] = []
         forgotten_mem_count = 0
         for req in analysis.forget_profile_keys:
             canon_target = canonicalize_profile_key(req.target.strip(), aliases)
             if any(slot["key"] == canon_target for slot in accepted_slots):
-                # A correction may include a request to forget the former value.
-                # The newly installed value belongs to the same key.
                 continue
             if await self._mem.delete_profile_slot(card.id, session_id, canon_target, speaker_id=speaker_id):
                 forgotten_slots.append(canon_target)
@@ -381,8 +473,20 @@ class PostTurnAnalyzer:
             forgotten_mem_count += await self._mem.deactivate_episodic_memories(
                 card.id, session_id, req.target.strip(), speaker_id=speaker_id
             )
+        return accepted_slots, rejected_slots, evicted_slots, forgotten_slots, forgotten_mem_count
 
-        # 2. Milestones (pinned, max_pinned: 6)
+    async def _apply_milestones(
+        self,
+        *,
+        cfg: RuntimeConfig,
+        card: CharacterCard,
+        session_id: str,
+        turn_index: int,
+        analysis: PostTurnAnalysisResult,
+        current: datetime,
+        speaker_id: str,
+        allow_milestones: bool,
+    ) -> list[str]:
         max_pinned = cfg.pipeline.context_budget.milestones.max_pinned
         added_milestones: list[str] = []
         if allow_milestones:
@@ -403,8 +507,21 @@ class PostTurnAnalyzer:
                     max_pinned=max_pinned,
                 )
                 added_milestones.append(ms.title)
+        return added_milestones
 
-        # 3. Episodic memories (embed with empty doc prefix + cosine >= 0.88 pre-write dedup)
+    async def _apply_episodic_memories(
+        self,
+        *,
+        cfg: RuntimeConfig,
+        card: CharacterCard,
+        session_id: str,
+        turn_index: int,
+        analysis: PostTurnAnalysisResult,
+        current: datetime,
+        speaker_id: str,
+        allow_ltm: bool,
+        vectors: list[list[float]],
+    ) -> tuple[list[str], list[str]]:
         rag_cfg = cfg.pipeline.context_budget.episodic_rag
         dedup_thr = rag_cfg.dedup_cosine_threshold
         new_mem_ids: list[str] = []
@@ -418,10 +535,12 @@ class PostTurnAnalyzer:
             if proposals and self._embed is not None:
                 for prop, vec in zip(proposals, vectors, strict=True):
                     owner = speaker_id
-                    if (speaker_id != "default" and prop.category == "shared_event"
-                            and re.search(cfg.gates.shared_event, prop.evidence)):
+                    if (
+                        speaker_id != "default"
+                        and prop.category == "shared_event"
+                        and re.search(cfg.gates.shared_event, prop.evidence)
+                    ):
                         owner = "*"
-                    # Check pre-write dedup against existing active memories
                     nearest = await self._mem.search_episodic_vectors(
                         card.id, session_id, vec, top_k=1, now=current, private_only=True, speaker_id=owner
                     )
@@ -458,8 +577,23 @@ class PostTurnAnalyzer:
                         await self._supersede_explicit(
                             card.id, session_id, speaker_id, prop.supersedes, mem.id
                         )
+        return new_mem_ids, deduped_ids
 
-        # 4. State Transition Gate (asymmetric + rolling 1-hour window + dynamic flag allowlist)
+    async def _settle_state_and_anchor(
+        self,
+        *,
+        cfg: RuntimeConfig,
+        state: CharacterState,
+        lorebook: Lorebook,
+        session_id: str,
+        turn_index: int,
+        analysis: PostTurnAnalysisResult,
+        current: datetime,
+        speaker_policy: SpeakerPolicy | None,
+        speaker_id: str,
+        rel_locked: bool,
+        allow_flags: bool,
+    ) -> tuple[bool, bool, dict[str, Any], dict[str, Any], list[str]]:
         meta = state.affection_gate_meta.model_copy(deep=True)
         if meta.window_started_at is None or (current - meta.window_started_at).total_seconds() >= 3600:
             meta.window_started_at = current
@@ -467,7 +601,6 @@ class PostTurnAnalyzer:
         working_state = state.model_copy(deep=True)
         working_state.affection_gate_meta = meta
 
-        # Filter custom_flags updates through dynamic allowlist (zero hardcoded flags!)
         allowed_flags = _derive_allowed_flags(cfg, lorebook)
         applied_flags: dict[str, Any] = {}
         rejected_flags: list[str] = []
@@ -576,8 +709,6 @@ class PostTurnAnalyzer:
         anchor_dropped_expired = False
         if anchor_text and speaker_id == "default":
             anchor_for = turn_index + 1
-            # Exact target turn only: once target turn has committed (turn_count >= anchor_for), drop.
-            # Inside batch_write session lock, turn_count cannot advance concurrently from foreground.
             too_late = state.turn_count >= anchor_for
             newer_exists = (
                 state.next_turn_anchor_for_turn is not None
@@ -609,33 +740,7 @@ class PostTurnAnalyzer:
         await self._store.record_gate(session_id, turn_index, audit)
         if anchor_dropped_expired:
             await self._store.increment_metric("anchor_dropped_expired_total", 1)
-
-        # 5. Memory lifecycle: lazy TTL expiry + periodic Consolidation
-        expired_count, consolidated_count = await self.maintain(
-            session_id, card.id, turn_index, current
-        )
-
-        return {
-            "turn_index": turn_index,
-            "skipped_low_info": False,
-            "relationship_locked": rel_locked,
-            "profile_updates": accepted_slots,
-            "profile_rejected": rejected_slots,
-            "profile_evicted": evicted_slots,
-            "state_cas_skipped": state_cas_skipped,
-            "anchor_dropped_expired": anchor_dropped_expired,
-            "forgotten_slots": forgotten_slots,
-            "forgotten_memories": forgotten_mem_count,
-            "new_milestones": added_milestones,
-            "new_memories": new_mem_ids,
-            "deduped_memories": deduped_ids,
-            "state_gate": audit,
-            "flag_updates": applied_flags,
-            "flag_rejected": rejected_flags,
-            "ooc_review": analysis.ooc_review.model_dump(mode="json"),
-            "expired_count": expired_count,
-            "consolidated_count": consolidated_count,
-        }
+        return state_cas_skipped, anchor_dropped_expired, audit, applied_flags, rejected_flags
 
     async def _supersede_explicit(
         self,
