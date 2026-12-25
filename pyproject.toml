@@ -2,7 +2,7 @@
 name = "anime-character-agent-workspace"
 version = "3.0.0"
 description = "Governance, validation, and layered eval tooling for anime-character-agent."
-requires-python = ">=3.12"
+requires-python = ">=3.12,<3.13"
 
 [project.optional-dependencies]
 dev = [
@@ -39,6 +39,8 @@ backend = [
 ]
 qq = [
   "qq-botpy>=1.2",
+  "pillow>=10",
+  "onnxruntime>=1.17",
 ]
 
 [tool.setuptools]

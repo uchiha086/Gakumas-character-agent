@@ -1,6 +1,6 @@
 # 下一步整改方向与执行计划（评审提案稿）
 
-> 状态：待评审提案。本文档不替代当前生效的 [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md)，也不改动线上代码。
+> 状态：待评审提案。本文档不替代当前生效的 [DEVELOPMENT_PLAN.md](../DEVELOPMENT_PLAN.md)，也不改动线上代码。
 > 建议在 R0 阶段评审通过后，将批准的部分合并回 `DEVELOPMENT_PLAN.md`，并同步修订 `ARCHITECTURE.md` 与 `AGENTS.md`（注意 `AGENTS.md` 必须 ≤100 行）。
 > 时间估算口径：以 1 名熟悉本仓库的开发者（配合 AI 编码助手）为基准，单位“人日”为有效工程时间；在线评测与人工盲评的等待时间单列。
 

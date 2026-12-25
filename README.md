@@ -13,7 +13,9 @@
 - **三通道低延迟编排**：`fast_path` / `deep_inline`（单次流式 `<thought>`）/ 可选只读 `deep_tool`（Native FC，默认关闭，硬上限 `<= 2`）。
 - **全量原作语料工程与防泄露评测**：基于两座开源剧本仓库 + 六大官方/Wiki 信源固化《学园偶像大师》语料方法论（[docs/GAKUMAS_CORPUS_PLAYBOOK.md](./docs/GAKUMAS_CORPUS_PLAYBOOK.md)），采用 `story_id` 确定性 **60/20/20（`train`/`dev`/`blind`）** 隔离与 `deepseek-reasoner` 异构裁判。
 
-## 项目进度与 Phase 4 实测验收指标
+## 历史进度与 Phase 4 实测验收指标
+
+以下数据沿用阶段报告。合库后的旧 blind 集仅供回归，当前独立评测见 [评测说明](evals/README.md)。
 
 | 阶段 | 状态 | 关键产出 |
 | :--- | :---: | :--- |
@@ -40,6 +42,8 @@
 
 ## 核心文档与 Skill
 
+[文档导航与版本对照](docs/README.md)
+
 - **《学园偶像大师》语料搜索与建模方法论**：[docs/GAKUMAS_CORPUS_PLAYBOOK.md](./docs/GAKUMAS_CORPUS_PLAYBOOK.md)
 - **可复用 Agent Skill（自动发现）**：[.agents/skills/gakumas-corpus-research/SKILL.md](./.agents/skills/gakumas-corpus-research/SKILL.md)
 - **Phase 4 评测定档报告**：[docs/P4_EVAL_REPORT.md](./docs/P4_EVAL_REPORT.md)
@@ -51,27 +55,33 @@
 
 ## 快速开始、门控与评测命令
 
-```bash
-# 1. 复制环境变量并填入 DEEPSEEK_API_KEY
-cp .env.example .env
+以下命令从仓库根目录执行。只支持 Python 3.12（本机 3.12.4），另需 Node.js 和 npm。建议先激活干净的 3.12 虚拟环境。首次安装使用锁文件，已有依赖时 npm ci 会重建 frontend/node_modules。
 
-# 2. Windows 一键启动前后端调试台（或双击 start_dev.bat）
-python scripts/launch_dev.py
-
-# 3. 本地完整门控（架构边界 + 资产/防泄露 + ruff + mypy + pytest + Eval 脚手架）
-python scripts/gate.py
-
-# 4. AST 架构边界检查规则自测
+```powershell
+python --version
+python -m pip install -e ".[backend,dev,qq]"
+npm --prefix frontend ci
 python scripts/check_architecture.py --self-test
-
-# 5. 分层评测入口
-python evals/run_eval.py --layer all --mode scaffold
-python evals/run_eval.py --layer all --mode offline
-python evals/run_eval.py --layer b --mode live --split dev
-
-# 6. 踩坑即入库（校验并追加回归用例至 evals/datasets/*.jsonl）
-python scripts/add_regression.py --help
+python scripts/gate.py
+python evals/run_voice_bench.py --mode scaffold
+python -m evals.run_holdout
 ```
+
+完整门控需要前端依赖及本地 BGE。首次获取模型可能需要网络，离线环境请预置与配置匹配的 FastEmbed 缓存到 `data/models/`。评测使用本地临时库，无需复制聊天记录或密钥。视觉匹配另需参考索引与模型，详见 [QQ 指南](docs/QQ_BOT_GUIDE.md)。门控不含付费在线评测。
+
+### 启动真实聊天
+
+首次在本地创建 `.env` 并填写 `DEEPSEEK_API_KEY`。不要覆盖已有配置。生成和外部服务可能产生费用。
+
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+# 填好密钥后启动前后端
+python scripts/launch_dev.py
+# 仅启动后端时改用下行
+python -m uvicorn backend.app.main:create_app --factory --workers 1
+```
+
+调试台仅供本地开发。需要记录回归用例时运行 `python scripts/add_regression.py --help`。评测口径与在线成本确认见 [评测说明](evals/README.md)。
 
 ### 新增《学园偶像大师》角色语料（概要）
 
