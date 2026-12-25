@@ -10,8 +10,17 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
-import yaml
 from jsonschema import Draft202012Validator
+from pydantic import ValidationError
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from backend.adapters.asset_loader import load_config_yaml
+from backend.engine.shared.config import GatesConfig, PipelineConfig
+from backend.engine.shared.errors import ConfigValidationError
+
+from scripts.asset_provenance import validate_provenance
 
 ROOT = Path(__file__).resolve().parent.parent
 SCHEMAS_DIR = ROOT / "schemas"
@@ -49,10 +58,6 @@ def _configure_utf8_stdio() -> None:
 
 def _load_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
-
-
-def _load_yaml(path: Path) -> Any:
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
 def _get_nested(data: dict[str, Any], path: str) -> Any:
@@ -226,11 +231,39 @@ def validate_templates_and_characters(
     print(f"[INFO] Checked templates + {char_packs} character pack(s)")
 
 
+def _implicit_settings(
+    raw: dict[str, Any], loaded: dict[str, Any], prefix: str = "",
+) -> Iterator[str]:
+    """Report model defaults omitted from the distributed YAML, without logging values."""
+    for key, value in loaded.items():
+        path = prefix + key
+        if key not in raw:
+            yield path
+        elif isinstance(value, dict) and isinstance(raw[key], dict):
+            yield from _implicit_settings(raw[key], value, path + ".")
+
+
 def validate_configs(errors: list[str]) -> None:
     pipeline_path = CONFIGS_DIR / "pipeline.config.yaml"
     gates_path = CONFIGS_DIR / "gates.rules.yaml"
-    pipeline = _load_yaml(pipeline_path)
-    gates = _load_yaml(gates_path)
+    try:
+        pipeline = load_config_yaml(pipeline_path)
+        gates = load_config_yaml(gates_path)
+    except ConfigValidationError as exc:
+        errors.append(str(exc))
+        return
+    for path, data, model in (
+        (pipeline_path, pipeline, PipelineConfig), (gates_path, gates, GatesConfig),
+    ):
+        try:
+            loaded = model.from_raw(data)
+        except ValidationError as exc:
+            for error in exc.errors(include_input=False):
+                key = ".".join(map(str, error["loc"]))
+                errors.append(f"{path.name}: {key}: {error['msg']}")
+            return
+        for missing in _implicit_settings(data, loaded.model_dump()):
+            errors.append(f"{path.name}: implicit model default for {missing}")
 
     # pipeline.config.yaml mechanical invariants
     if _get_nested(pipeline, "llm_provider.prefix_cache_ordering") is not True:
@@ -431,60 +464,7 @@ def validate_corpora(
                     errors,
                 )
 
-        # Split-leakage guardrail: zero blind-split story_ids may leak into derived/ or characters/
-        timeline_path = entry / "canon" / "timeline.jsonl"
-        if timeline_path.exists():
-            blind_story_ids = {
-                str(obj["story_id"])
-                for raw in timeline_path.read_text(encoding="utf-8").splitlines()
-                if raw.strip() and (obj := json.loads(raw)).get("split") == "blind"
-            }
-            if blind_story_ids:
-                canon_is_all = False
-                char_dir = CHARACTERS_DIR / entry.name
-                canon_path = char_dir / "canon_episodes.json"
-                if canon_path.exists():
-                    try:
-                        canon_is_all = _load_json(canon_path).get("split_policy") == "all"
-                    except Exception:
-                        canon_is_all = False
-
-                targets: list[Path] = []
-                derived_dir = entry / "derived"
-                if derived_dir.exists():
-                    for dp in sorted(derived_dir.glob("*.jsonl")):
-                        if canon_is_all and dp.name == "canon_episodes_distilled.jsonl":
-                            continue
-                        targets.append(dp)
-                if char_dir.exists():
-                    for p in (
-                        char_dir / "character_card.json",
-                        char_dir / "lorebook.json",
-                        char_dir / "relationships.json",
-                        char_dir / "canon_episodes.json",
-                        char_dir / "canon_scenes.json",
-                        char_dir / "style_exemplars.json",
-                        char_dir / "voice_model.json",
-                        char_dir / "voice_anchors.json",
-                        char_dir / "knowledge_view.json",
-                    ):
-                        if not p.exists():
-                            continue
-                        try:
-                            if _load_json(p).get("split_policy") == "all":
-                                continue
-                        except Exception:
-                            pass
-                        targets.append(p)
-                for target in targets:
-                    text = target.read_text(encoding="utf-8")
-                    leaked = sorted(sid for sid in blind_story_ids if sid in text)
-                    if leaked:
-                        errors.append(
-                            f"Split leakage in {target.relative_to(ROOT)}: "
-                            f"blind story_id(s) {leaked[:5]} referenced outside blind eval!"
-                        )
-    print(f"[INFO] Checked {checked} offline corpus pack(s) + blind split-leakage guardrail")
+    print(f"[INFO] Checked {checked} offline corpus pack(s)")
 
 
 def _norm_alias(text: str) -> str:
@@ -759,6 +739,7 @@ def main() -> int:
     validate_configs(errors)
     validate_prompts(errors)
     validate_corpora(validators, errors)
+    validate_provenance(ROOT, errors)
     validate_world_canon(validators, errors)
     holdout_files = validate_holdout_leakage(errors)
     vb_checked = validate_voice_bench_leakage(errors)

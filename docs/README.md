@@ -8,7 +8,7 @@
 |---|---|
 | 如何开发、分层和验收 | [协作约束](../AGENTS.md) · [架构与群聊边界](ARCHITECTURE.md) · [治理进度](DEVELOPMENT_PLAN.md) |
 | 如何启动 QQ 和定位问题 | [QQ 操作指南](QQ_BOT_GUIDE.md) · [控制台工具设计](CONSOLE_DEBUG_TOOLKIT_MICRO_SPEC.md) |
-| 如何维护角色与来源 | [语料工作流](GAKUMAS_CORPUS_PLAYBOOK.md) · [数据契约](../schemas/) · [来源与评测边界](../evals/README.md) |
+| 如何维护角色与来源 | [语料工作流](GAKUMAS_CORPUS_PLAYBOOK.md) · [数据契约](../schemas/) · [配置与资产校验](CONFIG_AND_ASSETS.md) · [来源与评测边界](../evals/README.md) |
 | 如何验证变更 | [评测入口](../evals/README.md) · [本地门控](../scripts/gate.py) |
 
 ## 版本口径
