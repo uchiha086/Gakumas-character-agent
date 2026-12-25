@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import io
 from collections.abc import Callable
 from typing import Any
@@ -14,7 +15,7 @@ from backend.adapters.qq_bot.bridge import NoopReplySender, QQBotBridge
 from backend.adapters.qq_bot.config import QQBotConfig
 from backend.adapters.qq_bot.message_content import format_model_user_input, parse_qq_message
 from backend.adapters.qq_bot.session_router import QQAliasStore, QQBindingStore, QQIncomingMessage
-from backend.adapters.qq_bot.vision_caption import VisionCaptioner
+from backend.adapters.qq_bot.vision_caption import VisionCaptioner, _image_to_jpeg_b64_data_url
 from backend.adapters.sqlite_store import SQLiteSessionStore
 from backend.engine.orchestrator import TurnOrchestrator
 from backend.tests.conftest import REPO_ROOT, ScriptedLLMClient
@@ -25,6 +26,18 @@ def _tiny_png() -> bytes:
     buf = io.BytesIO()
     Image.new("RGB", (64, 64), (220, 120, 140)).save(buf, format="PNG")
     return buf.getvalue()
+
+
+@pytest.mark.parametrize("mode", ["RGBA", "RGB"])
+def test_vision_jpeg_conversion_preserves_size_and_rgb(mode: str) -> None:
+    raw = io.BytesIO()
+    Image.new(mode, (10, 12)).save(raw, format="PNG")
+    uri = _image_to_jpeg_b64_data_url(raw.getvalue())
+    prefix, encoded = uri.split(",", 1)
+    assert prefix == "data:image/jpeg;base64"
+    with Image.open(io.BytesIO(base64.b64decode(encoded))) as jpeg:
+        assert jpeg.format == "JPEG" and jpeg.size == (10, 12) and jpeg.mode == "RGB"
+        assert jpeg.getpixel((0, 0)) == ((255, 255, 255) if mode == "RGBA" else (0, 0, 0))
 
 
 class _FakeCaptioner:

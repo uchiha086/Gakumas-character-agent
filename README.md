@@ -67,6 +67,8 @@ python evals/run_voice_bench.py --mode scaffold
 python -m evals.run_holdout
 ```
 
+安装约束采用本地已验证的 OpenAI SDK 与 HTTPX 组合。Windows x64 固定 ONNX Runtime 1.20.1，本机在 1.32.0 导入原生模块时异常退出。其他平台需要单独验证。
+
 完整门控需要前端依赖及本地 BGE。首次获取模型可能需要网络，离线环境请预置与配置匹配的 FastEmbed 缓存到 `data/models/`。评测使用本地临时库，无需复制聊天记录或密钥。视觉匹配另需参考索引与模型，详见 [QQ 指南](docs/QQ_BOT_GUIDE.md)。门控不含付费在线评测。
 
 ### 启动真实聊天

@@ -87,7 +87,7 @@ def _is_private_or_local_host(hostname: str) -> bool:
 
 
 def _image_to_jpeg_b64_data_url(raw: bytes) -> str:
-    img = Image.open(BytesIO(raw))
+    img: Image.Image = Image.open(BytesIO(raw))
     fmt = (img.format or "").upper()
     if fmt not in _ALLOWED_IMAGE_FORMATS:
         raise ValueError(f"unsupported image format: {fmt or 'unknown'}")

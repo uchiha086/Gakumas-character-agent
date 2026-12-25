@@ -2,6 +2,10 @@
 
 本分支位于桌面 `QQbot/` 目录，在不改动 `backend/engine/` 4 层契约的前提下，新增了官方 **QQ 开放平台 WebSocket 适配层** 与 **实时开发调试观察台**。
 
+### 视觉匹配资源
+
+可选的本地视觉匹配读取 `shared_canon/visual_profiles.json`、`data/models/clip_visual_q8.onnx` 和 `data/models/gakumas_reference.npz`。参考图片位于 `data/models/gakumas_reference/`。索引中的角色顺序必须与档案一致，命中仅作为候选提示。生成脚本 `scripts/build_visual_index.py` 会写入本地索引，带 `--download` 时还会访问外部来源。普通安装和门控不要求重建这些资产。
+
 ## 1. 已锁定的设计选择
 - **群聊会话隔离**：默认 `per_user`（`qq_grp_{group_openid}_{member_openid}`），防止群友串记忆或互刷好感；如需全群共享上下文，可将 `QQ_GROUP_SESSION_SCOPE` 改为 `shared_group`。
 - **同会话并发策略**：**每会话有界串行队列**（`QQ_SESSION_MAX_QUEUE_DEPTH=2`），严格 FIFO 顺序处理并统计 `queue_wait_ms`；队满时立即回一条戏内提示并记录 `overflow`。
