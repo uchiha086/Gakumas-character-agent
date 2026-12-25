@@ -85,6 +85,7 @@ async def test_p0_live_bench_with_injected_stub_client(tmp_path: Path) -> None:
         embedding_provider=FakeEmbeddingProvider(),
     )
     assert code == 0, report.get("error")
+    assert report["reference_mode"] == "retrieval_assisted"
     assert (tmp_path / "report_stub_test.json").exists()
     assert report["metrics"]["drift"]["n"] == 4
     assert report["metrics"]["canon_reference"]["n"] == 2
@@ -160,6 +161,21 @@ def test_group_native_history_alternation_and_tail_cleanliness() -> None:
     assert tail.rfind("</untrusted_memory_data>") < tail.rfind("<author_note>") < tail.rfind("<user_message>")
     assert "你们平时在群里偶尔会聊上几句" in tail
     assert "这是公开群聊" in tail
+
+    # Disabled native history uses only the selected suffix in the untrusted tail.
+    fallback = ctx.assemble(
+        card=card, state=state, history=[], user_input="你也想来吃吗？", group_context=gc,
+        time_delta=TimeDeltaInfo(
+            elapsed_seconds=0, gap_bucket="continuous", local_time_of_day="evening"
+        ),
+        time_delta_text="晚上", execution_path="fast_path", lorebook_hits=[], episodic_hits=[],
+        deflect_in_character=False, next_turn_anchor="", native_group_history=False,
+        max_recent_group_messages=2,
+    )
+    assert "豆乳锅" in fallback.ephemeral_tail and "爬山" not in fallback.ephemeral_tail
+    # This checks the log window and escaping only. Raw adapter thought text is a separate L1 issue.
+    assert "<thought>" not in fallback.ephemeral_tail and "听着就好玩" in fallback.ephemeral_tail
+    assert [msg["role"] for msg in fallback.messages] == ["system", "user"]
 
 
 def test_group_willingness_modes_and_structured_reply_to_bot() -> None:

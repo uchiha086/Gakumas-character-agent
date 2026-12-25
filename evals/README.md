@@ -8,6 +8,26 @@
 
 > 当前 `core/` 与 `blind/`（`legacy_blind_merged`）均已填充正式回归与检索用例（原 76 话 blind 语料已合库）；独立留出盲测集需使用未合库的新建 `holdout/` 数据。日常试聊踩坑可通过 `scripts/add_regression.py` 累积用例。
 
+## 开发验收与隔离
+
+以下命令从仓库根目录运行，全部无需在线生成。门控包含前端构建，首次执行前按[安装说明](../README.md)准备依赖与 BGE。
+
+```powershell
+python scripts/gate.py
+python -m evals.run_holdout
+python -m evals.run_acceptance --offline-only --character-id fujita_kotone
+python -m evals.run_acceptance --offline-only --character-id arimura_mao
+python -m evals.world_canon_eval
+python evals/run_voice_bench.py --mode scaffold --reference-mode independent
+python -m evals.input_fingerprint
+```
+
+- `python evals/run_holdout.py` 也可直接运行。四项离线指标不含真实回答的偏好回滚和语气区分度。干扰候选入围率不代表终稿错引率。
+- 语气评测默认 `retrieval_assisted`。合库后 100 个参考故事样本中有 96 条原句可在同故事运行场景中找到。报告的 evidence_ids 反映实际注入，完整包成绩只能作检索辅助回归。
+- `--reference-mode independent` 仅用于题库对应的琴音。临时目录只加载角色卡、初始状态、空知识库、语气锚点和通用配置及提示。预检拦截原句或参考故事 ID，运行时拒绝场景、剧情、世界知识、风格检索和联网证据。无法证明模型预训练未见相同内容。两种模式不能混做盲评。使用不同 label 保存结果，避免覆盖。
+- scaffold 校验输入，注入假客户端的单测验证运行路径。真实在线运行需单独确认成本并显式传入 `--yes`。请勿将参考答案复制进角色资产。
+- 留出和语气报告的 input_hashes 按目录记录输入，按相对路径和换行归一后的文件内容计算 SHA-256。可与 [B2 基线](../docs/B2_INPUTS.json) 对比。语气模式在相同的仓库输入上选择不同子集，报告需同时注明模式。外部缓存与模型文件不在这五组指纹内。
+
 ## 目录结构
 
 ```text

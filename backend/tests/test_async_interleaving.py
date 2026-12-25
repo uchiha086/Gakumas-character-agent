@@ -557,6 +557,14 @@ async def test_13_synthetic_v1_db_online_backup_and_idempotent_migration(tmp_pat
         assert len(slots) == 3
         assert all(s.canonical_key == s.key for s in slots)
         assert len(await store.list_episodic_memories("c1", "s1")) == 3
+        with sqlite3.connect(db) as migrated:
+            assert migrated.execute("PRAGMA user_version").fetchone() == (2,)
+            index = migrated.execute("PRAGMA index_info(idx_episodic_active_supersede)")
+            assert [row[2] for row in index] == [
+                "character_id", "session_id", "speaker_id", "status", "superseded_by_id",
+            ]
+            assert migrated.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        migrated.close()
     finally:
         await store.close()
 

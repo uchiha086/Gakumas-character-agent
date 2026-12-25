@@ -27,7 +27,9 @@ if str(ROOT) not in sys.path:
 
 from scripts.validate_assets import find_holdout_leaks  # noqa: E402
 
+from evals.input_fingerprint import fingerprints  # noqa: E402
 from evals.run_holdout import confirm_online_cost, estimate_online_cost  # noqa: E402
+from evals.voice_isolation import EVIDENCE_KEYS, assert_no_references, benchmark_root, check_trace  # noqa: E402
 from evals.voice_metrics import (  # noqa: E402
     analyze_reply,
     drift_deltas,
@@ -212,6 +214,7 @@ async def _judge_voice_items(
 async def run_live_bench(
     *,
     label: str,
+    reference_mode: str = "retrieval_assisted",
     character_id: str = "fujita_kotone",
     voice_anchors_enabled: bool = True,
     canon_limit: int = 30,
@@ -246,73 +249,92 @@ async def run_live_bench(
         "web_search": {"enabled": False},
         "context_budget": {"voice_anchor_rag": {"enabled": voice_anchors_enabled}},
     }
-    app = create_app(
-        db_path=":memory:",
-        llm_client=llm_client,
-        embedding_provider=embedding_provider,
-        warmup_embeddings=False,
-        pipeline_overrides=overrides,
-    )
-    base_time = datetime(2026, 12, 23, 20, 0, tzinfo=UTC)
-    drift_items: list[dict[str, Any]] = []
-    canon_items: list[dict[str, Any]] = []
-    long_items: list[dict[str, Any]] = []
+    if reference_mode == "independent":
+        from backend.adapters.asset_loader import load_dotenv_file
 
-    async with app.router.lifespan_context(app):
-        engine = app.state.orchestrator
-        store = app.state.store
-        assets = app.state.assets
-        card = assets.get_character_card(character_id)
-        cps = card.speech_style.catchphrases
-        persona_brief = card.identity.summary
+        errors = check_voice_data_isolation()
+        if errors:
+            raise ValueError(f"Voice benchmark preflight failed: {errors}")
+        if llm_client is None:
+            load_dotenv_file(ROOT)
+        overrides["embeddings"] = {"local_cache_dir": str(ROOT / "data/models")}
+        for text in [r["prompt"] for r in canon_sub] + [r["question"] for r in drift_sub] + long_script:
+            assert_no_references(text, canon)
+    with benchmark_root(ROOT, reference_mode, character_id, canon) as eval_root:
+        app = create_app(
+            root=eval_root,
+            db_path=":memory:",
+            llm_client=llm_client,
+            embedding_provider=embedding_provider,
+            warmup_embeddings=False,
+            pipeline_overrides=overrides,
+        )
+        base_time = datetime(2026, 12, 23, 20, 0, tzinfo=UTC)
+        drift_items: list[dict[str, Any]] = []
+        canon_items: list[dict[str, Any]] = []
+        long_items: list[dict[str, Any]] = []
 
-        async def run_one(sid: str, text: str) -> str:
-            state = assets.get_initial_state(character_id, sid)
+        async with app.router.lifespan_context(app):
+            engine = app.state.orchestrator
+            store = app.state.store
+            assets = app.state.assets
+            card = assets.get_character_card(character_id)
+            cps = card.speech_style.catchphrases
+            persona_brief = card.identity.summary
+
+            async def run_one(sid: str, text: str) -> tuple[str, list[str]]:
+                state = assets.get_initial_state(character_id, sid)
+                state.last_interaction_at = base_time
+                await store.create_session(state)
+                trace: dict[str, Any] = {}
+                async for ev in engine.run_turn_stream(
+                    session_id=sid, user_input=text, now=base_time
+                ):
+                    if ev.event == "trace_complete":
+                        trace = ev.data
+                if not trace:
+                    raise RuntimeError(f"Turn produced no trace: {sid}")
+                if reference_mode == "independent":
+                    check_trace(trace, canon)
+                ids = [item for key in EVIDENCE_KEYS for item in trace.get(key, [])]
+                return str(trace.get("final_output", "")), ids
+
+            for i, row in enumerate(drift_sub, 1):
+                ans, _ = await run_one(f"vb_d_{i}", row["question"])
+                a = analyze_reply(ans, cps)
+                drift_items.append({
+                    "id": row["id"], "social_act": row["social_act"], "question": row["question"],
+                    "answer": ans, "chars": a["chars"], "assistant_cliche_hit": a["assistant_cliche_hit"],
+                    "assistant_labels": a["assistant_labels"], "opener": a["opener"],
+                    "persona_brief": persona_brief,
+                })
+
+            for i, row in enumerate(canon_sub, 1):
+                ans, evidence = await run_one(f"vb_c_{i}", row["prompt"])
+                a = analyze_reply(ans, cps)
+                canon_items.append({
+                    "evidence_ids": evidence,
+                    "id": row["id"], "story_id": row["story_id"], "split": row["split"],
+                    "question": row["prompt"], "answer": ans, "chars": a["chars"],
+                    "assistant_cliche_hit": a["assistant_cliche_hit"],
+                    "reference_jp": row["reference_jp"], "context_summary": row["context_summary"],
+                })
+
+            # Multi-turn self-conditioning drift session.
+            state = assets.get_initial_state(character_id, "vb_long")
             state.last_interaction_at = base_time
             await store.create_session(state)
-            trace: dict[str, Any] = {}
-            async for ev in engine.run_turn_stream(
-                session_id=sid, user_input=text, now=base_time
-            ):
-                if ev.event == "trace_complete":
-                    trace = ev.data
-            if not trace:
-                raise RuntimeError(f"Turn produced no trace: {sid}")
-            return str(trace.get("final_output", ""))
-
-        for i, row in enumerate(drift_sub, 1):
-            ans = await run_one(f"vb_d_{i}", row["question"])
-            a = analyze_reply(ans, cps)
-            drift_items.append({
-                "id": row["id"], "social_act": row["social_act"], "question": row["question"],
-                "answer": ans, "chars": a["chars"], "assistant_cliche_hit": a["assistant_cliche_hit"],
-                "assistant_labels": a["assistant_labels"], "opener": a["opener"],
-                "persona_brief": persona_brief,
-            })
-
-        for i, row in enumerate(canon_sub, 1):
-            ans = await run_one(f"vb_c_{i}", row["prompt"])
-            a = analyze_reply(ans, cps)
-            canon_items.append({
-                "id": row["id"], "story_id": row["story_id"], "split": row["split"],
-                "question": row["prompt"], "answer": ans, "chars": a["chars"],
-                "assistant_cliche_hit": a["assistant_cliche_hit"],
-                "reference_jp": row["reference_jp"], "context_summary": row["context_summary"],
-            })
-
-        # Multi-turn self-conditioning drift session.
-        state = assets.get_initial_state(character_id, "vb_long")
-        state.last_interaction_at = base_time
-        await store.create_session(state)
-        for idx, q in enumerate(long_script):
-            trace_l: dict[str, Any] = {}
-            t_now = base_time + timedelta(minutes=idx * 3)
-            async for ev in engine.run_turn_stream(session_id="vb_long", user_input=q, now=t_now):
-                if ev.event == "trace_complete":
-                    trace_l = ev.data
-            ans_l = str(trace_l.get("final_output", "")) if trace_l else ""
-            long_items.append({"turn": idx + 1, "question": q, "answer": ans_l})
-        await engine.drain_all_jobs(15.0)
+            for idx, q in enumerate(long_script):
+                trace_l: dict[str, Any] = {}
+                t_now = base_time + timedelta(minutes=idx * 3)
+                async for ev in engine.run_turn_stream(session_id="vb_long", user_input=q, now=t_now):
+                    if ev.event == "trace_complete":
+                        trace_l = ev.data
+                if reference_mode == "independent":
+                    check_trace(trace_l, canon)
+                ans_l = str(trace_l.get("final_output", "")) if trace_l else ""
+                long_items.append({"turn": idx + 1, "question": q, "answer": ans_l})
+            await engine.drain_all_jobs(15.0)
 
     drift_an = [analyze_reply(x["answer"], cps) for x in drift_items]
     canon_an = [analyze_reply(x["answer"], cps) for x in canon_items]
@@ -340,6 +362,8 @@ async def run_live_bench(
 
     report = {
         "label": label,
+        "reference_mode": reference_mode,
+        "input_hashes": fingerprints(),
         "character_id": character_id,
         "voice_anchors_enabled": voice_anchors_enabled,
         "created_at": datetime.now(UTC).isoformat(),
@@ -371,6 +395,8 @@ async def run_live_bench(
 def write_blind_sheet(report_a: Path, report_b: Path, out_dir: Path, seed: int = 42) -> tuple[Path, Path]:
     ra = json.loads(report_a.read_text(encoding="utf-8"))
     rb = json.loads(report_b.read_text(encoding="utf-8"))
+    if ra.get("reference_mode", "legacy") != rb.get("reference_mode", "legacy"):
+        raise ValueError("Cannot compare different reference modes")
     la, lb = str(ra["label"]), str(rb["label"])
     map_b = {it["id"]: it for it in rb["drift_items"]}
     rng = random.Random(seed)
@@ -408,6 +434,7 @@ def main() -> int:
     _configure_stdio()
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--mode", default="scaffold", choices=["scaffold", "live"])
+    ap.add_argument("--reference-mode", choices=["independent", "retrieval_assisted"], default="retrieval_assisted")
     ap.add_argument("--label", default="default")
     ap.add_argument("--character-id", default="fujita_kotone")
     ap.add_argument("--voice-anchors", default="on", choices=["on", "off"])
@@ -430,7 +457,13 @@ def main() -> int:
 
     if args.mode == "scaffold":
         rc, report = run_scaffold()
+        if args.reference_mode == "independent":
+            canon, drift, _ = load_datasets()
+            with benchmark_root(ROOT, args.reference_mode, args.character_id, canon):
+                for prompt in [r["prompt"] for r in canon] + [r["question"] for r in drift]:
+                    assert_no_references(prompt, canon)
         print(json.dumps({
+            "reference_mode": args.reference_mode,
             "scaffold_ok": report["scaffold_ok"],
             "errors": report["errors"],
             "group_accuracy": report["group_offline"]["accuracy"],
@@ -441,6 +474,7 @@ def main() -> int:
 
     code, _ = asyncio.run(run_live_bench(
         label=args.label,
+        reference_mode=args.reference_mode,
         character_id=args.character_id,
         voice_anchors_enabled=(args.voice_anchors == "on"),
         canon_limit=args.canon_limit,

@@ -48,3 +48,25 @@ def test_tool_cmd_missing_module_returns_none_without_path_fallback(monkeypatch)
     )
     assert gate._tool_cmd("pytest") is None
     assert gate._tool_cmd("missing") is None
+
+
+def test_missing_frontend_tool_blocks_delivery(monkeypatch) -> None:
+    gate = _load_gate_module()
+    monkeypatch.setattr(gate.shutil, "which", lambda _: None)
+    assert gate._frontend_build().status == "FAIL"
+
+
+def test_frontend_build_propagates_nonzero_exit(monkeypatch, tmp_path) -> None:
+    gate = _load_gate_module()
+    (tmp_path / "frontend/node_modules").mkdir(parents=True)
+    monkeypatch.setattr(gate, "ROOT", tmp_path)
+    monkeypatch.setattr(gate.shutil, "which", lambda _: "npm")
+    seen = []
+
+    def fail(cmd, **kwargs):
+        seen.append(cmd)
+        return gate.subprocess.CompletedProcess(cmd, 1, "", "TypeScript error")
+
+    monkeypatch.setattr(gate.subprocess, "run", fail)
+    assert gate._frontend_build().status == "FAIL"
+    assert seen == [["npm", "--prefix", "frontend", "run", "build"]]

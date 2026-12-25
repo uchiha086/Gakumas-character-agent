@@ -34,6 +34,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 from backend.adapters.asset_loader import FileSystemAssetProvider
 from backend.adapters.canon_store import InMemoryCanonStore
 from backend.adapters.embedding_provider import FastEmbedProvider
@@ -52,6 +55,7 @@ from evals.eval_gates import (
     load_eval_thresholds,
     wilson_ci95,
 )
+from evals.input_fingerprint import fingerprints
 from evals.judge import HeterogeneousJudge, resolve_judge_config
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -260,6 +264,7 @@ async def run_offline_holdout(
         "mode": "offline_deterministic",
         "character_id": character_id,
         "commit_hash": git_commit_hash(),
+        "input_hashes": fingerprints(),
         "config_hash": config_hash(),
         "dataset_hash": dataset_hash(holdout_dir),
         "evaluated_subsets": sorted(wanted),
@@ -973,6 +978,7 @@ async def run_online_holdout(
         "mode": "online",
         "character_id": character_id,
         "commit_hash": git_commit_hash(),
+        "input_hashes": fingerprints(),
         "config_hash": config_hash(),
         "dataset_hash": dataset_hash(holdout_dir),
         "judge_model": active_judge_model or None,

@@ -9,7 +9,8 @@ Runs:
   2. Schema / template / config / prompt invariant checks (scripts/validate_assets.py)
   3. Layered Eval scaffold validation (evals/run_eval.py --layer all --mode scaffold)
   4. Offline hard gates + offline BGE RAG eval (evals/run_eval.py --mode offline --require-rag; --no-rag skips)
-  5. Backend quality tools via `[sys.executable, -m, ruff/mypy/pytest]` — default strict, missing tool FAILs.
+  5. TypeScript check and production build (npm --prefix frontend run build).
+  6. Backend quality tools via `[sys.executable, -m, ruff/mypy/pytest]` — default strict, missing tool FAILs.
 """
 
 from __future__ import annotations
@@ -127,6 +128,16 @@ def _tool_cmd(tool: str) -> list[str] | None:
     return [sys.executable, "-m", tool]
 
 
+def _frontend_build() -> CheckResult:
+    name = "Frontend TypeScript + Vite"
+    npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
+    if not npm:
+        return CheckResult(name, "FAIL", 0, "Install Node.js and npm")
+    if not (ROOT / "frontend/node_modules").is_dir():
+        return CheckResult(name, "FAIL", 0, "Run npm --prefix frontend ci")
+    return _run_step(name, [npm, "--prefix", "frontend", "run", "build"])
+
+
 def _run_step(name: str, cmd: list[str]) -> CheckResult:
     start = time.perf_counter()
     proc = subprocess.run(
@@ -140,7 +151,13 @@ def _run_step(name: str, cmd: list[str]) -> CheckResult:
     )
     elapsed_ms = int((time.perf_counter() - start) * 1000)
     if proc.returncode == 0:
-        return CheckResult(name, "PASS", elapsed_ms, "ok")
+        detail = "ok"
+        if name == "Pytest Unit Tests" and proc.stdout.strip():
+            detail = proc.stdout.strip().splitlines()[-1]
+            for line in proc.stdout.splitlines():
+                if line.startswith("SKIPPED"):
+                    print(line)
+        return CheckResult(name, "PASS", elapsed_ms, detail)
 
     if proc.stdout.strip():
         print(f"--- {name} stdout ---")
@@ -191,6 +208,7 @@ def main() -> int:
             )
         )
 
+    results.append(_frontend_build())
     has_backend_py = BACKEND_DIR.exists() and any(BACKEND_DIR.rglob("*.py"))
     if not has_backend_py:
         results.append(CheckResult("Backend Quality (ruff/mypy/pytest)", "FAIL", 0, "backend/ missing"))
@@ -198,7 +216,7 @@ def main() -> int:
         tool_specs = [
             ("Ruff Lint", "ruff", ["check", "backend", "scripts", "evals"]),
             ("Mypy Typecheck", "mypy", ["backend", "scripts", "evals"]),
-            ("Pytest Unit Tests", "pytest", []),
+            ("Pytest Unit Tests", "pytest", ["-ra", "-o", "addopts=", "-q"]),
         ]
         for label, binary, extra_args in tool_specs:
             base_cmd = _tool_cmd(binary)
