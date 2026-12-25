@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from importlib import metadata as importlib_metadata
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 
@@ -384,6 +384,39 @@ def merge_hybrid_metrics(
                 t for t in rag_metrics.episodic_hits if t.memory_id in kept_ids
             ]
     return rag_metrics
+
+
+class _Layer2RetrievalResults(NamedTuple):
+    episodic: tuple[list[MemorySnippet], RagRetrievalMetrics | None]
+    canon: tuple[list[CanonEpisode], list[CanonHitTrace]]
+    style: tuple[list[StyleExemplar], list[StyleHitTrace]]
+    voice: VoiceGuidancePlan | None
+    search: tuple[str, list[Any]]
+
+
+async def _gather_layer2_retrievals(
+    *,
+    run_episodic: Callable[[], Awaitable[tuple[list[MemorySnippet], RagRetrievalMetrics | None]]],
+    run_canon: Callable[[], Awaitable[tuple[list[CanonEpisode], list[CanonHitTrace]]]],
+    run_style: Callable[[], Awaitable[tuple[list[StyleExemplar], list[StyleHitTrace]]]],
+    run_voice: Callable[[], Awaitable[VoiceGuidancePlan | None]],
+    run_search: Callable[[], Awaitable[tuple[str, list[Any]]]],
+) -> _Layer2RetrievalResults:
+    """Run the five deferred Layer 2 retrieval factories concurrently via asyncio.gather."""
+    episodic, canon, style, voice, search = await asyncio.gather(
+        run_episodic(),
+        run_canon(),
+        run_style(),
+        run_voice(),
+        run_search(),
+    )
+    return _Layer2RetrievalResults(
+        episodic=episodic,
+        canon=canon,
+        style=style,
+        voice=voice,
+        search=search,
+    )
 
 
 class TurnOrchestrator:
@@ -1559,12 +1592,12 @@ class TurnOrchestrator:
             (style_hits, style_hit_traces),
             voice_plan,
             (search_status, search_sources),
-        ) = await asyncio.gather(
-            _run_episodic(),
-            _run_canon(),
-            _run_style(),
-            _run_voice(),
-            _run_search(),
+        ) = await _gather_layer2_retrievals(
+            run_episodic=_run_episodic,
+            run_canon=_run_canon,
+            run_style=_run_style,
+            run_voice=_run_voice,
+            run_search=_run_search,
         )
         episodic_hits = apply_memory_debug_overrides(
             episodic_hits,
