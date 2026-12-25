@@ -261,6 +261,131 @@ def select_opener_cues(
     return hard, streak
 
 
+def is_group_social_candidate(
+    *,
+    understanding_enabled: bool,
+    social_enabled: bool,
+    group_context: GroupContext | None,
+) -> bool:
+    """Return True when a sampled group turn is eligible for organic social evaluation."""
+    return bool(
+        understanding_enabled
+        and social_enabled
+        and group_context
+        and group_context.sampled
+        and not group_context.mentioned_bot
+        and not group_context.reply_to_is_bot
+    )
+
+
+def should_skip_group_turn_early(
+    *,
+    should_reply: bool,
+    reason: str,
+    social_candidate: bool,
+    phatic: bool,
+) -> bool:
+    """Return True when Layer 1 should emit reply_skipped before Layer 2/understanding."""
+    return not should_reply and (
+        not social_candidate
+        or phatic
+        or reason in {"skipped:other_thread", "skipped:quiet_mode"}
+    )
+
+
+def apply_lore_debug_overrides(
+    lore_hits: list[LorebookEntry],
+    *,
+    all_entries: list[LorebookEntry],
+    exclude_ids: list[str],
+    force_ids: list[str],
+) -> list[LorebookEntry]:
+    """Apply debug exclude/force overrides to lorebook hits preserving exact ordering semantics."""
+    result = lore_hits
+    if exclude_ids and result:
+        blocked = set(exclude_ids)
+        result = [e for e in result if e.id not in blocked]
+    if force_ids:
+        have = {e.id for e in result}
+        by_id = {e.id: e for e in all_entries if e.enabled}
+        forced = [by_id[lid] for lid in force_ids if lid in by_id and lid not in have]
+        if forced:
+            result = forced + result
+    return result
+
+
+def apply_memory_debug_overrides(
+    episodic_hits: list[MemorySnippet],
+    *,
+    exclude_ids: list[str],
+) -> list[MemorySnippet]:
+    """Filter episodic memory hits by debug exclude_ids preserving original order."""
+    if exclude_ids and episodic_hits:
+        blocked = set(exclude_ids)
+        return [m for m in episodic_hits if m.memory_id not in blocked]
+    return episodic_hits
+
+
+def apply_canon_debug_overrides(
+    canon_hits: list[CanonEpisode],
+    canon_hit_traces: list[CanonHitTrace],
+    *,
+    exclude_ids: list[str],
+    force_ids: list[str],
+    top_k: int,
+    load_all_episodes: Callable[[], list[CanonEpisode]],
+) -> tuple[list[CanonEpisode], list[CanonHitTrace]]:
+    """Apply debug exclude/force overrides to canon hits and traces with lazy episode loading."""
+    hits = canon_hits
+    traces = canon_hit_traces
+    if exclude_ids and hits:
+        blocked = set(exclude_ids)
+        hits = [ep for ep in hits if ep.id not in blocked]
+        kept_ids = {ep.id for ep in hits}
+        traces = [tr for tr in traces if tr.episode_id in kept_ids]
+    if force_ids:
+        have_ids = {ep.id for ep in hits}
+        all_eps = {ep.id: ep for ep in load_all_episodes() if ep.enabled}
+        forced_eps = [all_eps[cid] for cid in force_ids if cid in all_eps and cid not in have_ids]
+        if forced_eps:
+            hits = (forced_eps + hits)[: max(top_k, len(forced_eps))]
+            kept_ids = {ep.id for ep in hits}
+            traces = [tr for tr in traces if tr.episode_id in kept_ids] + [
+                CanonHitTrace(
+                    episode_id=ep.id,
+                    story_id=ep.story_id,
+                    title=ep.title,
+                    raw_cosine=0.0,
+                    lexical_rank=None,
+                    score=0.0,
+                )
+                for ep in forced_eps
+                if all(tr.episode_id != ep.id for tr in traces)
+            ]
+            final_ids = {ep.id for ep in hits}
+            traces = [tr for tr in traces if tr.episode_id in final_ids]
+    return hits, traces
+
+
+def merge_hybrid_metrics(
+    rag_metrics: RagRetrievalMetrics,
+    hybrid_metrics: RagRetrievalMetrics | None,
+    *,
+    episodic_hits: list[MemorySnippet],
+    exclude_memory_ids: list[str],
+) -> RagRetrievalMetrics:
+    """Merge hybrid episodic RAG metrics and apply exclude_memory_ids trace filtering."""
+    if hybrid_metrics is not None:
+        hybrid_metrics.relationship_hits = rag_metrics.relationship_hits
+        rag_metrics = hybrid_metrics
+        if exclude_memory_ids:
+            kept_ids = {m.memory_id for m in episodic_hits}
+            rag_metrics.episodic_hits = [
+                t for t in rag_metrics.episodic_hits if t.memory_id in kept_ids
+            ]
+    return rag_metrics
+
+
 class TurnOrchestrator:
     """Character-agnostic vertical slice orchestrator (Phase 1A)."""
 
@@ -739,8 +864,11 @@ class TurnOrchestrator:
         top1_cosine: float | None = None
 
         v6 = cfg.pipeline.understanding
-        social_candidate = bool(v6.enabled and v6.social_enabled and group_context and group_context.sampled
-                                and not group_context.mentioned_bot and not group_context.reply_to_is_bot)
+        social_candidate = is_group_social_candidate(
+            understanding_enabled=v6.enabled,
+            social_enabled=v6.social_enabled,
+            group_context=group_context,
+        )
         # Layer 1 Group-Chat Reply Willingness Gate (only active in mode="group")
         willingness_payload: dict[str, Any] | None = None
         quick_lore = None
@@ -763,8 +891,11 @@ class TurnOrchestrator:
             )
             willingness_payload = willingness.model_dump(mode="json")
             willingness_payload["participation"] = willingness.participation
-            if not willingness.should_reply and (
-                not social_candidate or phatic or willingness.reason in {"skipped:other_thread", "skipped:quiet_mode"}
+            if should_skip_group_turn_early(
+                should_reply=willingness.should_reply,
+                reason=willingness.reason,
+                social_candidate=social_candidate,
+                phatic=phatic,
             ):
                 yield StreamEvent(event="reply_skipped", data=willingness_payload)
                 return
@@ -1156,18 +1287,12 @@ class TurnOrchestrator:
                     self_terms=[card.name],
                 )
             )
-        if ov.exclude_lore_ids and lore_hits:
-            blocked_lore = set(ov.exclude_lore_ids)
-            lore_hits = [e for e in lore_hits if e.id not in blocked_lore]
-        if ov.force_lore_ids:
-            have_lore = {e.id for e in lore_hits}
-            by_lore_id = {e.id: e for e in lorebook.entries if e.enabled}
-            forced_lore = [
-                by_lore_id[lid] for lid in ov.force_lore_ids
-                if lid in by_lore_id and lid not in have_lore
-            ]
-            if forced_lore:
-                lore_hits = forced_lore + lore_hits
+        lore_hits = apply_lore_debug_overrides(
+            lore_hits,
+            all_entries=lorebook.entries,
+            exclude_ids=ov.exclude_lore_ids,
+            force_ids=ov.force_lore_ids,
+        )
         lore_titles = [e.title for e in lore_hits]
         rag_metrics = RagRetrievalMetrics(
             lorebook_hits=lore_titles,
@@ -1441,50 +1566,24 @@ class TurnOrchestrator:
             _run_voice(),
             _run_search(),
         )
-        if ov.exclude_memory_ids and episodic_hits:
-            blocked_mem = set(ov.exclude_memory_ids)
-            episodic_hits = [m for m in episodic_hits if m.memory_id not in blocked_mem]
-        if ov.exclude_canon_ids and canon_hits:
-            blocked_canon = set(ov.exclude_canon_ids)
-            canon_hits = [ep for ep in canon_hits if ep.id not in blocked_canon]
-            kept_cids = {ep.id for ep in canon_hits}
-            canon_hit_traces = [tr for tr in canon_hit_traces if tr.episode_id in kept_cids]
-        if ov.force_canon_ids:
-            have_cids = {ep.id for ep in canon_hits}
-            all_eps = {ep.id: ep for ep in self._assets.get_canon_episodes(card.id).episodes if ep.enabled}
-            forced_eps = [
-                all_eps[cid] for cid in ov.force_canon_ids
-                if cid in all_eps and cid not in have_cids
-            ]
-            if forced_eps:
-                canon_hits = (forced_eps + canon_hits)[: max(canon_cfg.top_k, len(forced_eps))]
-                kept_cids = {ep.id for ep in canon_hits}
-                canon_hit_traces = [
-                    tr for tr in canon_hit_traces if tr.episode_id in kept_cids
-                ] + [
-                    CanonHitTrace(
-                        episode_id=ep.id,
-                        story_id=ep.story_id,
-                        title=ep.title,
-                        raw_cosine=0.0,
-                        lexical_rank=None,
-                        score=0.0,
-                    )
-                    for ep in forced_eps
-                    if all(tr.episode_id != ep.id for tr in canon_hit_traces)
-                ]
-                canon_hit_traces = [
-                    tr for tr in canon_hit_traces
-                    if tr.episode_id in {ep.id for ep in canon_hits}
-                ]
-        if hybrid_metrics is not None:
-            hybrid_metrics.relationship_hits = rag_metrics.relationship_hits
-            rag_metrics = hybrid_metrics
-            if ov.exclude_memory_ids:
-                kept_mids = {m.memory_id for m in episodic_hits}
-                rag_metrics.episodic_hits = [
-                    t for t in rag_metrics.episodic_hits if t.memory_id in kept_mids
-                ]
+        episodic_hits = apply_memory_debug_overrides(
+            episodic_hits,
+            exclude_ids=ov.exclude_memory_ids,
+        )
+        canon_hits, canon_hit_traces = apply_canon_debug_overrides(
+            canon_hits,
+            canon_hit_traces,
+            exclude_ids=ov.exclude_canon_ids,
+            force_ids=ov.force_canon_ids,
+            top_k=canon_cfg.top_k,
+            load_all_episodes=lambda: self._assets.get_canon_episodes(card.id).episodes,
+        )
+        rag_metrics = merge_hybrid_metrics(
+            rag_metrics,
+            hybrid_metrics,
+            episodic_hits=episodic_hits,
+            exclude_memory_ids=ov.exclude_memory_ids,
+        )
         canon_scene_hits: list[CanonSceneHit] = []
         canon_line_hits: list[CanonLineHit] = []
         if want_canon and self._canon_retriever is not None and canon_hits is not None:
