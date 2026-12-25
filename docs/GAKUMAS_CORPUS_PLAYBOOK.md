@@ -103,8 +103,8 @@
 
   ```powershell
   python scripts/fetch_official_pages.py        # 抓取官网 /idol/ /system/ /introduction/ 等一手页（带缓存）
-  python scripts/build_shared_canon.py          # 挖掘本地 CSV + 蒸馏事实/事件 + 生成 knowledge_view（可断点续传）
-  python scripts/build_shared_canon.py --offline # 仅用 data/shared_canon_cache/ 离线重建，结果可复现
+  python scripts/build_shared_canon.py          # 默认离线预览，不更新资产或缓存
+  python scripts/build_shared_canon.py --offline # 显式离线预览，缓存缺失时终止
   ```
 
   本地剧本优先挖掘顺序：① `pstory` 下 **`world-explanation*.csv`**（亚纱里老师直接讲「初」定期公演的中间/最终试验、N.I.A 多校合办、H.I.F 新规则/課題曲/自由曲/`プリマステラ`）；② 主线 `unit/01-01`~`01-04` 全 66 话（即使目标角色未开口也进全局事件库，角色知情由 `experienced_story_ids` 过滤）；③ `tutorial`、`produce` 与含 `cmmn` 的公共课程脚本（严格剔除纯 UI/卡组选项行）；④ N.I.A / 极月学园关键词（`極月学園`、`賀陽`、`藍井`、`白草`、`SyngUp`、`100プロ`、`961プロ`）命中的高信号剧情；⑤ 全体 14 位育成偶像各自的 `cidol`/`dear` 本篇，而非只收目标角色提及片段。
@@ -163,13 +163,22 @@ python scripts/distill_canon_episodes.py `
 - `corpus/<character_id>/derived/canon_episodes_distilled.jsonl`（断点续传检查点）
 - `corpus/<character_id>/behavior/third_party_profile.jsonl`（强制 `is_character_known: false`）
 
-### Step 5：生成派生候选池与隔离评测集，并精修角色包
+### Step 5：预览候选并按目标审查
+
+以下四个脚本默认只预览（等同 `--dry-run`）。`--output-dir` 导出至仓库外的空目录并保留相对路径。仅在审批通过后使用 `--apply` 写回仓库。这三种模式互斥。命令行开关不代替角色内容授权。
+
+| 脚本 | 目标及保护 |
+|---|---|
+| `build_voice_anchors.py` | 默认预览琴音锚点。写入必须明确选择 `--target anchors`、`--target kotone-card` 或 `--target mao-card` 之一。卡片打印逐行差异，注意版本和既有手工修改。 |
+| `build_shared_canon.py` | 世界包、两份知识视图、摘要整组预检。默认离线。`--online` 仅与导出或写入配合，可能计费并更新独立缓存，需事先批准。 |
+| `build_derived_and_evals.py` | 默认 `--target derived` 仅含两份派生候选、两份行为数据和 manifest。开发集需 `--target dev --allow-evals`，盲集需 `--target blind --allow-evals --allow-blind`。每次仅处理一组。 |
+| `build_canon_scenes.py` | `--character <id>` 指定角色。比对父剧情、权限、源窗口和逐句原文、译文、说话人。写回仅支持标准输入和目标路径，自定义导出请用 `--output-dir`。 |
 
 ```powershell
-python scripts/build_derived_and_evals.py `
-  --character-id <character_id> `
-  --corpus-dir corpus/<character_id>
+python scripts/build_derived_and_evals.py --character-id <character_id> --target derived --dry-run
 ```
+
+各组先暂存全部候选，检查输出列表和内容格式，写入前复核目标是否被修改。逐文件替换遇到异常会逆序恢复已写文件。若有并发修改导致无法恢复，按报错路径人工复核。跨文件不保证断电原子性，操作期间请避免并发构建。
 
 随后对照 `corpus/<character_id>/behavior/` 实证词频与 `third_party_profile.jsonl`，人工精修：
 - `characters/<character_id>/character_card.json`（校准人称、口癖频率、篇幅、关系阶段称呼与 Few-shot）

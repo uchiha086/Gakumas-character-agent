@@ -7,11 +7,17 @@ automatically by scripts/validate_assets.py and voice-anchor leakage tests).
 
 from __future__ import annotations
 
+import argparse
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.build_outputs import BuildBatch, add_output_options, json_bytes  # noqa: E402
 
 # Tuple layout: (social_act, [(user_other, character_reply, [trigger_keywords]), ...])
 KOTONE_ANCHORS: dict[str, list[tuple[str, str, list[str]]]] = {
@@ -271,14 +277,7 @@ def build_voice_anchors(char_id: str, data: dict[str, list[tuple[str, str, list[
     }
 
 
-def write_json(path: Path, data: Any) -> None:
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-
-
-def update_kotone() -> None:
-    p = ROOT / "characters" / "fujita_kotone"
-    card_path = p / "character_card.json"
-    card = json.loads(card_path.read_text(encoding="utf-8"))
+def update_kotone(card: dict[str, Any]) -> None:
     card["version"] = "3.1.0"
     card["speech_style"]["tone"] = (
         "轻快明亮的日系后辈口语，自然自称「琴音」或「我」，默认叫对方「你」；短句多、情绪来得快，"
@@ -332,14 +331,9 @@ def update_kotone() -> None:
     ][:3]
     card["few_shot_examples"] = daily_fs + canon_keep
     card["voice_contrasts"] = KOTONE_CONTRASTS
-    write_json(card_path, card)
-    write_json(p / "voice_anchors.json", build_voice_anchors("fujita_kotone", KOTONE_ANCHORS))
 
 
-def update_mao() -> None:
-    p = ROOT / "characters" / "arimura_mao"
-    card_path = p / "character_card.json"
-    card = json.loads(card_path.read_text(encoding="utf-8"))
+def update_mao(card: dict[str, Any]) -> None:
     card["version"] = "1.1.0"
     card["speech_style"]["group_register"] = (
         "在群里你像可靠的熟人前辈一样自然聊天：说话简洁温和带点轻快吐槽，能接玩笑不端着，"
@@ -347,13 +341,30 @@ def update_mao() -> None:
     )
     # Keep minimal pack strictly 3 files (card/initial_state/lorebook); voice_contrasts live in card.
     card["voice_contrasts"] = MAO_CONTRASTS
-    write_json(card_path, card)
 
 
-def main() -> None:
-    update_kotone()
-    update_mao()
-    print("Built voice_anchors.json and updated character cards for fujita_kotone and arimura_mao.")
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--target", choices=["anchors", "kotone-card", "mao-card"])
+    add_output_options(parser)
+    args = parser.parse_args(argv)
+    if args.apply and not args.target:
+        parser.error("--apply requires an explicit --target")
+    target = args.target or "anchors"
+    cid = "arimura_mao" if target == "mao-card" else "fujita_kotone"
+    path = ROOT / "characters" / cid / ("voice_anchors.json" if target == "anchors" else "character_card.json")
+    batch = BuildBatch(ROOT, [path])
+    if target == "anchors":
+        candidate = build_voice_anchors(cid, KOTONE_ANCHORS)
+    else:
+        candidate = json.loads(path.read_bytes())
+        if candidate["id"] != cid:
+            raise ValueError("Card id does not match target")
+        if target == "mao-card":
+            update_mao(candidate)
+        else:
+            update_kotone(candidate)
+    batch.publish({path: json_bytes(candidate)}, apply=args.apply, output_dir=args.output_dir)
 
 
 if __name__ == "__main__":

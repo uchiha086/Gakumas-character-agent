@@ -11,10 +11,16 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.asset_provenance import check_corpus  # noqa: E402
+from scripts.build_outputs import BuildBatch, add_output_options, json_bytes  # noqa: E402
 
 TOPIC_LABELS: dict[str, str] = {
     "praise_shyness": "被夸奖与害羞反应",
@@ -51,11 +57,15 @@ def build_scenes(
     corpus_scenes_path: Path,
 ) -> dict[str, Any]:
     episode_doc = _load_json(episodes_path)
+    if episode_doc.get("character_id") != character_id:
+        raise ValueError("Wrong character for parent episodes")
     episodes = {
         str(ep["story_id"]): ep
         for ep in episode_doc.get("episodes", [])
         if ep.get("episode_kind", "episode") == "episode"
     }
+    if len(episodes) != sum(ep.get("episode_kind", "episode") == "episode" for ep in episode_doc["episodes"]):
+        raise ValueError("Ambiguous parent stories")
     scenes: list[dict[str, Any]] = []
     skipped_no_episode = 0
     skipped_bad = 0
@@ -63,6 +73,8 @@ def build_scenes(
         story_id = str(row.get("story_id", ""))
         ep = episodes.get(story_id)
         if ep is None:
+            if row.get("split") == "train" or episode_doc.get("split_policy") == "all":
+                raise ValueError(f"Missing parent episode for {story_id}")
             skipped_no_episode += 1
             continue
         turns_in = row.get("turns") or []
@@ -130,6 +142,8 @@ def build_scenes(
                 "enabled": bool(ep.get("enabled", True)),
             }
         )
+    if not scenes or skipped_bad:
+        raise ValueError("Empty or incomplete scene set")
     scenes.sort(key=lambda item: item["id"])
     print(
         f"[build_canon_scenes] {character_id}: scenes={len(scenes)} "
@@ -144,14 +158,15 @@ def build_scenes(
     }
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--character", required=True, help="character pack id, e.g. fujita_kotone")
     parser.add_argument("--corpus", default="", help="corpus dir (default corpus/<character>)")
     parser.add_argument("--episodes", default="", help="canon_episodes path (default characters/<character>/canon_episodes.json)")
     parser.add_argument("--output", default="", help="output path (default characters/<character>/canon_scenes.json)")
     parser.add_argument("--max-turns", type=int, default=0, help="cap turns per scene (0 = keep corpus window)")
-    args = parser.parse_args()
+    add_output_options(parser)
+    args = parser.parse_args(argv)
 
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
@@ -159,35 +174,51 @@ def main() -> int:
         sys.stderr.reconfigure(encoding="utf-8")
 
     character = args.character
+    if not character or not character.replace("_", "").replace("-", "").isalnum() or args.max_turns < 0:
+        parser.error("Invalid character or max-turns")
     corpus_dir = Path(args.corpus) if args.corpus else ROOT / "corpus" / character
     episodes_path = (
         Path(args.episodes)
         if args.episodes
         else ROOT / "characters" / character / "canon_episodes.json"
     )
-    output_path = (
-        Path(args.output)
-        if args.output
-        else ROOT / "characters" / character / "canon_scenes.json"
-    )
+    output_path = ROOT / "characters" / character / "canon_scenes.json"
+    if args.output and Path(args.output).resolve() != output_path:
+        parser.error("Only the pack scene path is supported. Use --output-dir for exports.")
+    if args.apply and (corpus_dir.resolve() != ROOT / "corpus" / character
+                       or episodes_path.resolve() != output_path.with_name("canon_episodes.json")):
+        parser.error("Publication requires canonical inputs")
+    batch = BuildBatch(ROOT, [output_path])
     scenes_path = corpus_dir / "dialogue" / "multi_turn_scenes.jsonl"
     for path in (episodes_path, scenes_path):
         if not path.exists():
             print(f"ERROR: missing input {path}", file=sys.stderr)
             return 2
 
+    parents = episodes_path.read_bytes()
     pack = build_scenes(
         character,
         max_turns=args.max_turns,
         episodes_path=episodes_path,
         corpus_scenes_path=scenes_path,
     )
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(json.dumps(pack, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    data = json_bytes(pack)
+    errors: list[str] = []
+    with tempfile.TemporaryDirectory() as folder:
+        staged = Path(folder) / character
+        staged.mkdir()
+        (staged / "canon_episodes.json").write_bytes(parents)
+        (staged / output_path.name).write_bytes(data)
+        check_corpus(corpus_dir, staged, errors)
+    if errors:
+        raise ValueError("\n".join(errors[:10]))
+    if parents != episodes_path.read_bytes():
+        raise RuntimeError("Parent episodes changed while building")
+    batch.publish({output_path: data}, apply=args.apply, output_dir=args.output_dir)
     turns = sum(len(s["turns"]) for s in pack["scenes"])
     chars = sum(len(t["jp_text"]) for s in pack["scenes"] for t in s["turns"])
     print(
-        f"[build_canon_scenes] wrote {output_path} scenes={len(pack['scenes'])} "
+        f"[build_canon_scenes] candidate {output_path} scenes={len(pack['scenes'])} "
         f"turns={turns} jp_chars={chars}"
     )
     return 0

@@ -44,6 +44,7 @@ from backend.engine.shared.models import (  # noqa: E402
     WorldCanonPack,
 )
 
+from scripts.build_outputs import BuildBatch, add_output_options, json_bytes  # noqa: E402
 from scripts.fetch_official_pages import parse_idol_profile  # noqa: E402
 from scripts.import_corpus import (  # noqa: E402
     MULTI_SPEAKER_SPLIT_RE,
@@ -64,6 +65,7 @@ from scripts.world_canon_sources import (  # noqa: E402
     RULE_PREDICATES,
     ZODIAC_ZH,
 )
+from scripts.world_summary import static_counts  # noqa: E402
 
 OFFICIAL_CACHE = ROOT / "data/raw_sources/official_web"
 ADAPTED_ROOT = ROOT / "data/raw_sources/gakuen-adapted-stories/data/adv"
@@ -96,7 +98,7 @@ class StoryRec:
 # ---------------------------------------------------------------------------
 
 
-def load_stories() -> dict[str, StoryRec]:
+def load_stories(*, write_cache: bool = False) -> dict[str, StoryRec]:
     """Load deduplicated canonical stories from adapted first, Campus-only stems after."""
     cache_path = LLM_CACHE_DIR / "story_index_v1.json"
     if cache_path.exists():
@@ -165,6 +167,8 @@ def load_stories() -> dict[str, StoryRec]:
                 ],
             )
 
+    if not write_cache:
+        return stories
     LLM_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     payload = {
         "version": 1,
@@ -1559,9 +1563,14 @@ def build_entity_views(
 
 
 async def run_build(args: argparse.Namespace) -> None:
-    load_dotenv_file(ROOT)
-    LLM_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    SHARED_DIR.mkdir(parents=True, exist_ok=True)
+    view_specs = [
+        ("fujita_kotone", "idol_fktn", {"ことね", "藤田ことね"}, ROOT / "characters/fujita_kotone/knowledge_view.json"),
+        ("arimura_mao", "idol_amao", {"麻央", "有村麻央"}, ROOT / "characters/arimura_mao/knowledge_view.json"),
+    ]
+    batch = BuildBatch(ROOT, [WORLD_CANON_PATH, SUMMARY_PATH, *(v[3] for v in view_specs)])
+    if not args.offline:
+        load_dotenv_file(ROOT)
+        LLM_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
     profiles_by_slug: dict[str, dict[str, Any]] = {}
     for slug in [str(s["slug"]) for s in IDOL_SEEDS] + ["kunio", "asari"]:
@@ -1573,7 +1582,7 @@ async def run_build(args: argparse.Namespace) -> None:
     entities, alias_to_id, speaker_to_eid = build_entities(profiles_by_slug)
     entity_by_id = {e["id"]: e for e in entities}
 
-    stories = load_stories()
+    stories = load_stories(write_cache=not args.offline)
     stories_by_rel = {s.rel_path: s for s in stories.values() if "/gakuen-adapted-stories/" in s.repo_rel_path}
     print(f"Loaded {len(stories)} canonical deduplicated stories.", flush=True)
 
@@ -1943,10 +1952,6 @@ async def run_build(args: argparse.Namespace) -> None:
 
     # 5. Knowledge views
     public_story_ids = sorted(ev["story_id"] for ev in unique_events if ev["publicly_announced"])
-    view_specs = [
-        ("fujita_kotone", "idol_fktn", {"ことね", "藤田ことね"}, ROOT / "characters/fujita_kotone/knowledge_view.json"),
-        ("arimura_mao", "idol_amao", {"麻央", "有村麻央"}, ROOT / "characters/arimura_mao/knowledge_view.json"),
-    ]
     kv_schema = json.loads((SCHEMA_DIR / "knowledge_view.schema.json").read_text(encoding="utf-8"))
     written_views: list[tuple[Path, dict[str, Any]]] = []
     exp_counts: dict[str, int] = {}
@@ -1968,15 +1973,10 @@ async def run_build(args: argparse.Namespace) -> None:
         exp_counts[cid] = len(exp_ids)
         written_views.append((out_path, kv))
 
-    # Atomic-ish writes with indent for reviewability
-    pack_json = json.dumps(pack_dict, ensure_ascii=False, indent=2) + "\n"
-    WORLD_CANON_PATH.write_text(pack_json, encoding="utf-8", newline="\n")
-    for path, kv in written_views:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(kv, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
-
     breakdown = build_summary_breakdown(pack_dict, exp_counts, runner)
-    SUMMARY_PATH.write_text(json.dumps(breakdown, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    outputs = {WORLD_CANON_PATH: json_bytes(pack_dict), SUMMARY_PATH: json_bytes(breakdown)}
+    outputs.update({path: json_bytes(kv) for path, kv in written_views})
+    batch.publish(outputs, apply=args.apply, output_dir=args.output_dir)
     print(json.dumps(breakdown, ensure_ascii=False, indent=2), flush=True)
 
 
@@ -2081,36 +2081,33 @@ def validate_view_invariants(view: dict[str, Any], pack: dict[str, Any]) -> None
 def build_summary_breakdown(
     pack: dict[str, Any], exp_counts: dict[str, int], runner: LLMRunner
 ) -> dict[str, Any]:
-    facts = pack["facts"]
     return {
         "version": "1.0.0",
-        "entities": len(pack["entities"]),
-        "facts": len(facts),
-        "fact_layer": dict(sorted(Counter(f["fact_layer"] for f in facts).items())),
-        "verification_status": dict(sorted(Counter(f["verification_status"] for f in facts).items())),
-        "continuity": dict(sorted(Counter(f["continuity"] for f in facts).items())),
-        "relations": len(pack["relations"]),
-        "events": len(pack["events"]),
-        "event_by_category": dict(sorted(Counter(e["story_category"] for e in pack["events"]).items())),
-        "event_continuity": dict(sorted(Counter(e["continuity"] for e in pack["events"]).items())),
-        "event_split": dict(sorted(Counter(e["split"] for e in pack["events"]).items())),
+        **static_counts(pack),
         "experienced_story_ids_count": exp_counts,
         "llm_cache_hits": runner.cache_hits,
         "llm_api_calls_this_run": runner.api_calls,
     }
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     if hasattr(sys.stderr, "reconfigure"):
         sys.stderr.reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--offline", action="store_true", help="Use only cached LLM responses (zero API calls)")
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    add_output_options(parser)
+    network = parser.add_mutually_exclusive_group()
+    network.add_argument("--offline", action="store_true", default=True, help="Only cached responses (default)")
+    network.add_argument("--online", dest="offline", action="store_false", help="Allow API requests and cache writes")
     parser.add_argument("--force-llm", action="store_true", help="Ignore existing LLM cache and re-query")
     parser.add_argument("--model", default="deepseek-chat")
     parser.add_argument("--concurrency", type=int, default=7)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.force_llm and args.offline:
+        parser.error("--force-llm requires --online")
+    if not args.offline and not (args.apply or args.output_dir):
+        parser.error("--online requires --output-dir or --apply")
     t0 = time.time()
     asyncio.run(run_build(args))
     print(f"Build completed in {time.time() - t0:.1f}s", flush=True)

@@ -96,7 +96,7 @@ python scripts/import_corpus.py --character-id <id> --character-code <code> --sp
 # 2) 异步蒸馏 train 分区原作剧情与第三方侧写
 python scripts/distill_canon_episodes.py --character-id <id> --corpus-dir corpus/<id> --mode all --splits train
 
-# 3) 生成派生候选池与隔离评测集
+# 3) 仅预览派生候选和行为数据，题库需单独选择并授权，见 docs/GAKUMAS_CORPUS_PLAYBOOK.md
 python scripts/build_derived_and_evals.py --character-id <id> --corpus-dir corpus/<id>
 ```
 

@@ -20,6 +20,11 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.build_outputs import BuildBatch, add_output_options, json_bytes  # noqa: E402
+
 GENERATED_PREFIX = "p36_"
 
 TOPIC_LABELS_ZH: dict[str, tuple[str, str]] = {
@@ -181,8 +186,6 @@ def _configure_utf8_stdio() -> None:
 
 
 def _load_jsonl(path: Path) -> list[dict[str, Any]]:
-    if not path.exists():
-        return []
     rows: list[dict[str, Any]] = []
     for raw in path.read_text(encoding="utf-8").splitlines():
         stripped = raw.strip()
@@ -191,11 +194,8 @@ def _load_jsonl(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
-def _write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8", newline="\n") as handle:
-        for row in rows:
-            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+def _queue_jsonl(outputs: dict[Path, bytes], path: Path, rows: list[dict[str, Any]]) -> None:
+    outputs[path] = "".join(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n" for row in rows).encode()
 
 
 def _extract_entities(text: str) -> list[str]:
@@ -219,7 +219,7 @@ def _primary_topic(text: str, fallback_topics: list[str]) -> str:
     return "food_bento_daily"
 
 
-def _build_derived_and_behavior(corpus_dir: Path, character_id: str) -> dict[str, int]:
+def _build_derived_and_behavior(outputs: dict[Path, bytes], corpus_dir: Path, character_id: str) -> dict[str, int]:
     identity = _load_jsonl(corpus_dir / "canon" / "identity.jsonl")
     world_facts = _load_jsonl(corpus_dir / "canon" / "world_facts.jsonl")
     relationships = _load_jsonl(corpus_dir / "canon" / "relationships_mined.jsonl")
@@ -264,7 +264,7 @@ def _build_derived_and_behavior(corpus_dir: Path, character_id: str) -> dict[str
                 "split": "train",
             }
         )
-    _write_jsonl(corpus_dir / "derived" / "lorebook_candidates.jsonl", lore_candidates)
+    _queue_jsonl(outputs, corpus_dir / "derived" / "lorebook_candidates.jsonl", lore_candidates)
 
     # 2. Few-shot candidates (80+, strictly train multi-turn scenes balanced across 10 axes)
     by_topic: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -299,7 +299,7 @@ def _build_derived_and_behavior(corpus_dir: Path, character_id: str) -> dict[str
                     "split": "train",
                 }
             )
-    _write_jsonl(corpus_dir / "derived" / "few_shot_candidates.jsonl", few_shot_candidates)
+    _queue_jsonl(outputs, corpus_dir / "derived" / "few_shot_candidates.jsonl", few_shot_candidates)
 
     # 3. Curated behavior/personality.jsonl & behavior/anti_patterns.jsonl (schema-validated)
     stats_map = {r["id"]: r["evidence_count"] for r in speech_stats}
@@ -472,8 +472,8 @@ def _build_derived_and_behavior(corpus_dir: Path, character_id: str) -> dict[str
             "split": "train",
         },
     ]
-    _write_jsonl(corpus_dir / "behavior" / "personality.jsonl", personality_rows)
-    _write_jsonl(corpus_dir / "behavior" / "anti_patterns.jsonl", anti_patterns_rows)
+    _queue_jsonl(outputs, corpus_dir / "behavior" / "personality.jsonl", personality_rows)
+    _queue_jsonl(outputs, corpus_dir / "behavior" / "anti_patterns.jsonl", anti_patterns_rows)
 
     return {
         "lorebook_candidates": len(lore_candidates),
@@ -675,16 +675,17 @@ def _make_long_stress_case(
     }
 
 
-def _build_dev_and_blind_evals(corpus_dir: Path, character_id: str) -> dict[str, int]:
+def _build_dev_evals(outputs: dict[Path, bytes], corpus_dir: Path, character_id: str) -> dict[str, int]:
     scenes = _load_jsonl(corpus_dir / "dialogue" / "multi_turn_scenes.jsonl")
     dev_scenes = [s for s in scenes if s["split"] == "dev"]
-    blind_scenes = [s for s in scenes if s["split"] == "blind"]
+    if not dev_scenes:
+        raise ValueError("No dev scenes")
 
     # 1. Core hard_gates.jsonl (preserve existing, replace previous p36_ rows)
     hg_path = ROOT / "evals" / "datasets" / "hard_gates.jsonl"
     existing_hg = [r for r in _load_jsonl(hg_path) if not str(r.get("id", "")).startswith(GENERATED_PREFIX)]
     new_hg = _build_hard_gate_cases(character_id, f"{GENERATED_PREFIX}hg_", ["dev_expansion"])
-    _write_jsonl(hg_path, existing_hg + new_hg)
+    _queue_jsonl(outputs, hg_path, existing_hg + new_hg)
 
     # 2. Core golden_behavior.jsonl (preserve existing, add dev-split single + 30 multi-turn + 6 long)
     gb_path = ROOT / "evals" / "datasets" / "golden_behavior.jsonl"
@@ -748,11 +749,21 @@ def _build_dev_and_blind_evals(corpus_dir: Path, character_id: str) -> dict[str,
                 start_day_offset=idx,
             )
         )
-    _write_jsonl(gb_path, existing_gb + new_gb)
+    _queue_jsonl(outputs, gb_path, existing_gb + new_gb)
 
+    return {
+        "core_hard_gates": len(existing_hg) + len(new_hg),
+        "core_golden_behavior": len(existing_gb) + len(new_gb),
+    }
+
+
+def _build_blind_evals(outputs: dict[Path, bytes], corpus_dir: Path, character_id: str) -> dict[str, int]:
+    scenes = _load_jsonl(corpus_dir / "dialogue" / "multi_turn_scenes.jsonl")
+    blind_scenes = [s for s in scenes if s["split"] == "blind"]
+    if not blind_scenes:
+        raise ValueError("No blind scenes")
     # 3. Blind Eval Suite (STRICTLY blind split — zero overlap with train/dev!)
     blind_dir = ROOT / "evals" / "datasets" / "blind"
-    blind_dir.mkdir(parents=True, exist_ok=True)
 
     # 3a. blind/rag_corpus_blind.jsonl (160 docs strictly from blind scenes)
     rag_docs_blind: list[dict[str, Any]] = []
@@ -781,7 +792,7 @@ def _build_dev_and_blind_evals(corpus_dir: Path, character_id: str) -> dict[str,
                 "tags": ["blind", sc["story_category"], f"axis_{topic}"],
             }
         )
-    _write_jsonl(blind_dir / "rag_corpus_blind.jsonl", rag_docs_blind)
+    _queue_jsonl(outputs, blind_dir / "rag_corpus_blind.jsonl", rag_docs_blind)
 
     # 3b. blind/rag_retrieval_blind.jsonl (130 queries: 85 recall + 20 short/2-char + 25 irrelevant casual)
     rag_queries_blind: list[dict[str, Any]] = []
@@ -834,7 +845,7 @@ def _build_dev_and_blind_evals(corpus_dir: Path, character_id: str) -> dict[str,
                 "notes": "Zero false-injection probe.",
             }
         )
-    _write_jsonl(blind_dir / "rag_retrieval_blind.jsonl", rag_queries_blind)
+    _queue_jsonl(outputs, blind_dir / "rag_retrieval_blind.jsonl", rag_queries_blind)
 
     # 3c. blind/golden_behavior_blind.jsonl (110 cases: 84 single + 22 multi-turn + 4 long)
     blind_gb: list[dict[str, Any]] = []
@@ -882,15 +893,13 @@ def _build_dev_and_blind_evals(corpus_dir: Path, character_id: str) -> dict[str,
                 start_day_offset=20 + idx,
             )
         )
-    _write_jsonl(blind_dir / "golden_behavior_blind.jsonl", blind_gb)
+    _queue_jsonl(outputs, blind_dir / "golden_behavior_blind.jsonl", blind_gb)
 
     # 3d. blind/hard_gates_blind.jsonl (36 blind adversarial hard-gate cases)
     blind_hg = _build_hard_gate_cases(character_id, "blind_hg_", ["blind"])[:36]
-    _write_jsonl(blind_dir / "hard_gates_blind.jsonl", blind_hg)
+    _queue_jsonl(outputs, blind_dir / "hard_gates_blind.jsonl", blind_hg)
 
     return {
-        "core_hard_gates": len(existing_hg) + len(new_hg),
-        "core_golden_behavior": len(existing_gb) + len(new_gb),
         "blind_rag_corpus": len(rag_docs_blind),
         "blind_rag_retrieval": len(rag_queries_blind),
         "blind_golden_behavior": len(blind_gb),
@@ -898,34 +907,56 @@ def _build_dev_and_blind_evals(corpus_dir: Path, character_id: str) -> dict[str,
     }
 
 
-def _update_manifest(corpus_dir: Path, extra_counts: dict[str, int]) -> None:
+def _update_manifest(outputs: dict[Path, bytes], corpus_dir: Path, extra_counts: dict[str, int]) -> None:
     manifest_path = corpus_dir / "manifest.json"
-    if not manifest_path.exists():
-        return
     manifest: dict[str, Any] = json.loads(manifest_path.read_text(encoding="utf-8"))
     counts: dict[str, int] = manifest.setdefault("counts", {})
     counts.update(extra_counts)
     manifest["generated_at"] = datetime.now(UTC).isoformat()
-    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    outputs[manifest_path] = json_bytes(manifest)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     _configure_utf8_stdio()
-    parser = argparse.ArgumentParser(description="Build derived canon pools and leak-free eval/blind suites.")
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--character-id", default="fujita_kotone")
-    parser.add_argument("--corpus-dir", type=Path, default=Path("corpus/fujita_kotone"))
-    args = parser.parse_args()
+    parser.add_argument("--corpus-dir", type=Path)
+    parser.add_argument("--target", choices=["derived", "dev", "blind"], default="derived")
+    parser.add_argument("--allow-evals", action="store_true")
+    parser.add_argument("--allow-blind", action="store_true")
+    add_output_options(parser)
+    args = parser.parse_args(argv)
+    cid = args.character_id
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", cid):
+        parser.error("Invalid character id")
+    corpus = ROOT / "corpus" / cid
+    if args.corpus_dir and args.corpus_dir.resolve() != corpus:
+        parser.error("--corpus-dir must match corpus/<character-id>")
+    datasets = ROOT / "evals" / "datasets"
+    if args.target != "derived" and not args.allow_evals:
+        parser.error("Eval targets require --allow-evals")
+    if args.target == "blind" and not args.allow_blind:
+        parser.error("Blind target also requires --allow-blind")
 
-    derived_counts = _build_derived_and_behavior(args.corpus_dir, args.character_id)
-    eval_counts = _build_dev_and_blind_evals(args.corpus_dir, args.character_id)
-    _update_manifest(args.corpus_dir, derived_counts)
-
-    print("[PASS] Built derived canon pools & behavior axioms:")
-    for k, v in derived_counts.items():
-        print(f"  - {k}: {v}")
-    print("[PASS] Built Core/Dev & Blind eval datasets:")
-    for k, v in eval_counts.items():
-        print(f"  - {k}: {v}")
+    outputs: dict[Path, bytes] = {}
+    if args.target == "derived":
+        batch = BuildBatch(ROOT, [corpus / name for name in (
+            "derived/lorebook_candidates.jsonl", "derived/few_shot_candidates.jsonl",
+            "behavior/personality.jsonl", "behavior/anti_patterns.jsonl", "manifest.json",
+        )])
+        counts = _build_derived_and_behavior(outputs, corpus, cid)
+        _update_manifest(outputs, corpus, counts)
+    elif args.target == "dev":
+        batch = BuildBatch(ROOT, [datasets / "hard_gates.jsonl", datasets / "golden_behavior.jsonl"])
+        counts = _build_dev_evals(outputs, corpus, cid)
+    else:
+        batch = BuildBatch(ROOT, [datasets / "blind" / name for name in (
+            "rag_corpus_blind.jsonl", "rag_retrieval_blind.jsonl",
+            "golden_behavior_blind.jsonl", "hard_gates_blind.jsonl",
+        )])
+        counts = _build_blind_evals(outputs, corpus, cid)
+    batch.publish(outputs, apply=args.apply, output_dir=args.output_dir)
+    print(counts)
     return 0
 
 
