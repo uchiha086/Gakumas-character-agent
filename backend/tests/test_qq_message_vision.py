@@ -307,3 +307,28 @@ def test_parallel_mixed_message_101_elements_treated_as_current_not_quote() -> N
     txt = format_model_user_input(p, ["黄头发Q版角色立牌摆在商场展位上。"])
     assert "[被引用的原消息内容" not in txt
     assert "随消息附带的图片" in txt and "黄头发Q版角色立牌" in txt
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status,reason,gets,posts", [
+    (503, "skipped", 2, 1), (403, "unreadable:http_403", 1, 0),
+    (200, "unreadable:decode", 1, 0), (502, "unreadable:http_502", 2, 0),
+])
+async def test_download_retry_is_bounded_and_only_for_transient_get(
+    status: int, reason: str, gets: int, posts: int,
+) -> None:
+    calls: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls.append(req.method)
+        if req.method == "POST":
+            return httpx.Response(200, json={"choices": [{"message": {"content": "舞台"}}]})
+        if status == 503 and len(calls) == 2:
+            return httpx.Response(200, content=_tiny_png())
+        return httpx.Response(status, content=b"invalid")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        cap = VisionCaptioner(api_key="test", client=client)
+        result = await cap.describe_many_with_status([("图", "https://multimedia.nt.qq.com.cn/image")])
+        assert result[0][1] == reason
+        assert calls == ["GET"] * gets + ["POST"] * posts

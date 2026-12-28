@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-@@SCRIPT_HASH@@'; style-src 'sha256-@@STYLE_HASH@@'; base-uri 'none'; form-action 'none'">
+<title>琴音回复盲选</title>
+<style>
+:root {
+  color-scheme:light;
+  --bg:#f6f7f9; --ink:#21313f; --muted:#586b7a; --line:#dce2e8;
+  --soft:#eef2f5; --accent:#b84d37; --warm:#fff0e9; --green:#176a5d; --mint:#e6f5ef;
+}
+* {box-sizing:border-box}
+[hidden] {display:none!important}
+body {margin:0; background:var(--bg); color:var(--ink); font:14px/1.65 system-ui,"PingFang SC","Microsoft YaHei UI",sans-serif}
+h1,h2,p,blockquote {margin:0}
+h1 {font-size:24px; line-height:1.4; letter-spacing:.3px}
+h2 {font-size:17px; line-height:1.55}
+button {background:white; color:inherit; font:inherit; cursor:pointer; touch-action:manipulation; border:1px solid var(--line); border-radius:9px; padding:8px 16px; min-height:42px}
+button:focus-visible,summary:focus-visible {outline:3px solid #4b87c3; outline-offset:3px}
+button:disabled {cursor:default; color:#81909c; background:var(--soft); border-color:transparent}
+button:not(:disabled):hover {border-color:#8297a7}
+.wrap {max-width:1040px; padding:0 clamp(16px,4vw,48px); margin:auto}
+.bar {display:flex; align-items:center; justify-content:space-between; gap:14px}
+.cluster {display:flex; align-items:center; gap:10px}
+header {background:white; border-bottom:1px solid var(--line)}
+header .wrap {padding-block:19px}
+.logo {width:42px; height:42px}
+.kicker {font-size:11px; font-weight:650; color:var(--muted); letter-spacing:1.4px}
+.note {font-size:13px; color:var(--muted)}
+.status {display:inline-flex; align-items:center; gap:7px; background:var(--mint); color:var(--green); font-size:12px; font-weight:600; border-radius:20px; padding:5px 12px; flex-shrink:0}
+.status::before {content:""; width:6px; height:6px; border-radius:50%; background:currentColor}
+main.wrap {display:grid; gap:19px; padding-top:21px}
+.counter {font-size:15px; font-weight:650; font-variant-numeric:tabular-nums}
+#progress-text {color:var(--green); font-size:13px; font-variant-numeric:tabular-nums}
+progress {display:block; appearance:none; width:100%; height:6px; border:0; border-radius:9px; background:var(--line); overflow:hidden; margin:10px 0}
+progress::-webkit-progress-bar {background:var(--line)}
+progress::-webkit-progress-value {background:var(--green); border-radius:9px}
+progress::-moz-progress-bar {background:var(--green); border-radius:9px}
+summary {font-size:13px; cursor:pointer; color:var(--muted); width:fit-content}
+#jump {display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; max-height:184px; overflow:auto; padding:5px}
+#jump button {font-size:13px; font-variant-numeric:tabular-nums; padding:6px 10px; min-height:38px; min-width:40px}
+#jump .done {color:var(--green); background:var(--mint); border-color:#bfded4}
+#jump [aria-current=step] {border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); color:var(--accent); font-weight:650}
+.scene {background:white; border:1px solid var(--line); border-radius:15px; padding:17px 22px; display:grid; gap:13px}
+.lines {display:grid; gap:5px}
+.line {display:grid; grid-template-columns:36px minmax(0,1fr); gap:10px; align-items:baseline; color:var(--muted)}
+.line b {font-size:12px; font-weight:600}
+.text {white-space:pre-wrap; overflow-wrap:anywhere; text-align:left; line-height:1.8}
+#question {font-size:17px; font-weight:600; color:var(--ink)}
+.current {border-top:1px solid #e9eef1; padding-top:12px}
+.current b {color:var(--accent)}
+.choices {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:12px}
+.option {border-radius:14px; display:flex; flex-direction:column; padding:17px 20px; gap:12px; min-width:0; text-align:left}
+.option-head {display:flex; gap:9px; width:100%; align-items:center; font-weight:650}
+.check {width:19px; height:19px; border-radius:50%; border:1.5px solid #a8b6c1; display:inline-grid; place-items:center; flex:none}
+.option[aria-pressed=true] {background:#f2fbf7; border-color:var(--green); box-shadow:0 0 0 1px var(--green)}
+.option[aria-pressed=true] .check {background:var(--green); border-color:var(--green)}
+.option[aria-pressed=true] .check::after {content:""; width:8px; height:4px; border-left:2px solid white; border-bottom:2px solid white; transform:rotate(-45deg) translate(1px,-1px)}
+.option[aria-pressed=true] .option-head {color:var(--green)}
+.reply {font-size:16px; display:block; min-height:3.6em; width:100%}
+.secondary {gap:5px; padding-block:13px}
+.secondary .note {padding-left:28px}
+kbd {margin-left:auto; font:12px/1.5 Consolas,monospace; display:inline-block; border:1px solid var(--line); border-radius:5px; color:var(--muted); padding:1px 6px; background:#fff}
+.instructions {font-size:12px; color:var(--muted); margin-top:9px}
+#ready {border-radius:12px; background:var(--mint); color:var(--green); padding:14px 18px}
+#ready p {font-size:13px; margin-top:3px}
+footer {margin-top:18px; background:white; border-top:1px solid var(--line); padding:13px 0 max(14px,env(safe-area-inset-bottom)); position:sticky; bottom:0; z-index:2}
+footer .wrap {display:grid; gap:8px}
+#previous,#next {padding-inline:19px; font-weight:600}
+#next:not(:disabled) {background:var(--ink); border-color:var(--ink); color:white}
+#download:not(:disabled) {color:white; background:var(--green); border-color:var(--green); font-weight:650}
+#download:not(:disabled):hover,#next:not(:disabled):hover {filter:brightness(1.16)}
+#feedback {color:var(--green); font-weight:550; font-size:13px; overflow-wrap:anywhere}
+#notice {font-size:12px; color:var(--muted)}
+#feedback:empty {display:none}
+@media(max-width:640px) {
+  header .wrap {padding-block:13px}
+  h1 {font-size:21px}
+  h2 {font-size:16px}
+  .bar {gap:8px}
+  .wrap {padding-inline:14px}
+  main.wrap {gap:14px; padding-top:14px}
+  .scene {padding:13px 15px; gap:10px}
+  .line {column-gap:3px}
+  #question {font-size:16px}
+  .choices {gap:9px; margin-top:9px}
+  .option {padding:13px 15px; gap:7px}
+  .primary {grid-column:1/-1}
+  .reply {min-height:0; font-size:15px}
+  .secondary {padding:11px}
+  .secondary .note {font-size:12px; padding-left:0}
+  .option-head {gap:7px}
+  kbd,.instructions {display:none}
+  footer {margin-top:14px; padding-top:10px}
+  #previous,#next,#download {padding-inline:11px; font-size:13px}
+  #actions {display:grid; grid-template-columns:auto auto; gap:8px}
+  #feedback {grid-row:1; grid-column:1/-1}
+  #download {justify-self:end}
+  .cluster {gap:7px}
+  #notice {line-height:1.55}
+}
+@media(max-width:370px) {
+  .status {padding-inline:7px}
+  #previous,#next,#download {padding-inline:7px}
+  #download {font-size:12px}
+}
+@media(max-height:520px) {footer {position:static}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap bar">
+    <div class="cluster">
+      <svg class="logo" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+        <rect width="44" height="44" rx="13" fill="#b84d37"/>
+        <path d="M9 14a4 4 0 0 1 4-4h12a4 4 0 0 1 4 4v7a4 4 0 0 1-4 4h-8l-6 5v-5a4 4 0 0 1-2-4Z" fill="#fff"/>
+        <path d="M17 22a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4v6a4 4 0 0 1-3 4v4l-5-4h-6a4 4 0 0 1-4-4Z" fill="#ffd1b8" stroke="#b84d37" stroke-width="1.6"/>
+        <path d="M22.5 25h.3m3.2 0h.3m3.2 0h.3" stroke="#b84d37" stroke-linecap="round" stroke-width="2"/>
+      </svg>
+      <div><div class="kicker">私聊　/　匿名评审</div><h1>琴音回复盲选</h1></div>
+    </div>
+    <span class="status">仅在本机</span>
+  </div>
+</header>
+<noscript><p class="wrap">请用启用 JavaScript 的本地浏览器打开这份选票。无需联网。</p></noscript>
+<main class="wrap">
+  <section id="position" aria-label="投票进度">
+    <div class="bar"><span class="counter" id="counter" aria-live="polite"></span><b id="progress-text"></b></div>
+    <progress id="progress" value="0" max="1" aria-label="已选题数"></progress>
+    <details id="navigation">
+      <summary>跳转题号，查看或修改选票</summary>
+      <nav id="jump" aria-label="题目列表"></nav>
+    </details>
+  </section>
+  <section class="scene" aria-label="聊天内容">
+    <div class="lines" id="history">
+      <div class="line"><b>上文</b><p class="text" id="prior-user"></p></div>
+      <div class="line"><b>琴音</b><p class="text" id="prior-reply"></p></div>
+    </div>
+    <p class="note" id="no-history" hidden>本题没有提供前情。</p>
+    <div class="line current"><b>本轮</b><blockquote class="text" id="question"></blockquote></div>
+  </section>
+  <section>
+    <h2 id="prompt">哪条回复更像琴音，也更接得住这句话？</h2>
+    <div class="choices" role="group" aria-labelledby="prompt">
+      <button class="option primary" id="left" aria-pressed="false">
+        <span class="option-head"><span class="check"></span>左边更好<kbd>1</kbd></span>
+        <span class="text reply" id="left-text"></span>
+      </button>
+      <button class="option primary" id="right" aria-pressed="false">
+        <span class="option-head"><span class="check"></span>右边更好<kbd>2</kbd></span>
+        <span class="text reply" id="right-text"></span>
+      </button>
+      <button class="option secondary" id="tie" aria-pressed="false">
+        <span class="option-head"><span class="check"></span>相当<kbd>3</kbd></span>
+        <span class="note">两条都合适，难分高下</span>
+      </button>
+      <button class="option secondary" id="neither" aria-pressed="false">
+        <span class="option-head"><span class="check"></span>都不合适<kbd>4</kbd></span>
+        <span class="note">两条都没接好这句话</span>
+      </button>
+    </div>
+    <p class="instructions">每位评审只看一套。点击选项或按 1–4 选择。按 ← → 翻题，可随时返回改选。</p>
+  </section>
+  <section id="ready" hidden>
+    <h2>已全部选完</h2>
+    <p>请下载选票并交给评审组织者。改选后，请重新下载并使用最新文件。</p>
+  </section>
+</main>
+<footer>
+  <div class="wrap">
+    <div class="bar" id="actions">
+      <div class="cluster"><button id="previous" disabled>上一题</button><button id="next" disabled>下一题</button></div>
+      <span id="feedback" role="status"></span>
+      <button id="download" disabled>下载选票 CSV</button>
+    </div>
+    <div id="notice">选择只保留在当前页面，刷新或关闭会清空。全部选完后即可下载，页面不会上传任何内容。</div>
+  </div>
+</footer>
+<script type="application/json" id="ballot-data">@@BALLOT_DATA@@</script>
+<script>
+"use strict";
+(() => {
+  const get = id => document.getElementById(id);
+  const {columns, entries, batch} = JSON.parse(get("ballot-data").textContent);
+  const choices = ["L", "R", "Tie", "Neither"];
+  const buttons = ["left","right","tie","neither"].map(get);
+  const votes = Array(entries.length).fill("");
+  const jumps = entries.map((row, i) => {
+    const button = document.createElement("button");
+    button.addEventListener("click", () => go(i));
+    get("jump").append(button);
+    return button;
+  });
+  let index = 0;
+  let downloaded = false;
+  const complete = () => votes.every(value => choices.includes(value));
+
+  // The source cells are immutable. Only remove the CSV formula guard for display.
+  const shown = text => text.replace(/^'(?=\s*[=+@-])/, "");
+  function showQuestion() {
+    const [,input,left,right] = entries[index];
+    const split = /^上文　([\s\S]+?)\r?\n琴音　([\s\S]+?)\r?\n本轮　([\s\S]+)$/.exec(input);
+    get("history").hidden = !split;
+    get("no-history").hidden = Boolean(split);
+    get("prior-user").textContent = split ? split[1] : "";
+    get("prior-reply").textContent = split ? split[2] : "";
+    get("question").textContent = split ? split[3] : shown(input);
+    get("left-text").textContent = shown(left);
+    get("right-text").textContent = shown(right);
+  }
+  function update() {
+    const n = votes.filter(Boolean).length;
+    const finished = complete();
+    const last = index === entries.length - 1;
+    get("counter").textContent = "第 " + (index + 1) + " / " + entries.length + " 题";
+    get("progress-text").textContent = "已选 " + n + " 题";
+    get("progress").max = entries.length;
+    get("progress").value = n;
+    get("previous").disabled = index === 0;
+    const jumpToMissing = last && !finished && votes.indexOf("") !== index;
+    get("next").textContent = jumpToMissing ? "去未选题" : "下一题";
+    get("next").disabled = last && !jumpToMissing;
+    get("ready").hidden = !finished;
+    get("download").disabled = !finished;
+    buttons.forEach((button, i) => button.setAttribute("aria-pressed", String(votes[index] === choices[i])));
+    jumps.forEach((button, i) => {
+      const selected = Boolean(votes[i]);
+      button.className = selected ? "done" : "";
+      button.setAttribute("aria-label", "第 " + (i+1) + " 题，" + (selected ? "已选" : "未选"));
+      button.setAttribute("aria-current", i === index ? "step" : "false");
+      button.textContent = (i+1) + (selected ? " ✓" : "");
+    });
+  }
+  function go(next) {
+    if (next < 0 || next >= entries.length) return;
+    index = next;
+    get("navigation").open = false;
+    if (!downloaded) get("feedback").textContent = "";
+    showQuestion();
+    update();
+    get("position").scrollIntoView({block:"nearest"});
+  }
+  function select(i) {
+    const old = votes[index];
+    votes[index] = choices[i];
+    update();
+    if (old === votes[index]) return;
+    get("feedback").textContent = downloaded ? "已改票，请重新下载" :
+      complete() ? "全部选完，可以下载" : old ? "已修改本题" : "已选，可继续下一题";
+  }
+  buttons.forEach((button, i) => button.addEventListener("click", () => select(i)));
+  get("previous").addEventListener("click", () => go(index-1));
+  get("next").addEventListener("click", () => go(index+1 < entries.length ? index+1 : votes.indexOf("")));
+  document.addEventListener("keydown", event => {
+    if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || event.isComposing || event.repeat) return;
+    if (/^[1-4]$/.test(event.key)) select(Number(event.key)-1);
+    else if (event.key === "ArrowLeft") get("previous").click();
+    else if (event.key === "ArrowRight") get("next").click();
+    else return;
+    event.preventDefault();
+  });
+
+  // Quote every field. Preserve commas, double quotes and embedded CR/LF exactly.
+  const csvRow = cells => cells.map(value => '"' + value.replace(/"/g, '""') + '"').join(",");
+  get("download").addEventListener("click", () => {
+    if (!complete()) return;
+    const lines = [csvRow(columns), ...entries.map((cells, i) => csvRow([...cells, votes[i]]))];
+    const file = new Blob(["\ufeff",lines.join("\r\n"),"\r\n"], {type:"text/csv;charset=utf-8"});
+    const url = URL.createObjectURL(file);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "votes_" + batch + ".csv";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    downloaded = true;
+    get("feedback").textContent = "已请求下载，请检查下载目录";
+  });
+  showQuestion();
+  update();
+})();
+</script>
+</body>
+</html>

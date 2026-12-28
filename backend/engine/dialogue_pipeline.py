@@ -22,6 +22,7 @@ from backend.engine.layer2_context_rag.lorebook import LorebookRetriever
 from backend.engine.layer3_agent_loop.dialogue_runner import DialogueRunner, until_disconnect
 from backend.engine.layer3_agent_loop.tool_planner import plan_tools
 from backend.engine.layer3_agent_loop.voice_rewriter import build_rewrite_messages
+from backend.engine.layer4_post_gate.evidence_gate import strip_non_content_markers
 from backend.engine.layer4_post_gate.filler_detector import detect_filler_reason
 from backend.engine.layer4_post_gate.streaming_gate import StreamingBufferGate
 from backend.engine.shared.config import RuntimeConfig
@@ -47,6 +48,7 @@ from backend.engine.shared.protocols import (
     ToolPlannerProtocol,
 )
 from backend.engine.shared.text_utils import render_cultural_voice_rule, split_expr_and_body
+from backend.engine.shared.turn_budget import TurnDeadline, timed_chunks
 
 _EXPR_PREFIX_RE = re.compile(r"^\[expr:([a-z_]+)\]\s*")
 _FILLER_RETRY_FEEDBACK = (
@@ -162,6 +164,7 @@ class DialogueStageOutcome:
     used_moderation_fallback: bool = False
     attempt: int = 0
     filler_retries: int = 0
+    quality_observations: list[str] = field(default_factory=list)
     cache_metrics: CacheMetrics = field(default_factory=CacheMetrics)
     violations: list[str] = field(default_factory=list)
     raw_ttft_ms: int = 0
@@ -203,6 +206,7 @@ async def run_dialogue_stage(
     filler_retry_active: bool = False,
     grounding_names: list[str] | None = None,
     temperature_override: float | None = None,
+    deadline: TurnDeadline | None = None,
 ) -> AsyncIterator[StreamEvent]:
     # Layer 3 + Layer 4 streaming gate with retry / moderation / fallback / disconnect handling
     vg_cfg = cfg.pipeline.context_budget.voice_guidance
@@ -254,7 +258,7 @@ async def run_dialogue_stage(
                 pipeline=cfg.pipeline, client=llm_client,
                 template=assets.get_prompt_template("tool_planner"),
                 character_name=card.name, context=assembled.messages[1:],
-                search_memory=search_memory, lookup_lore=lookup_lore,
+                search_memory=search_memory, lookup_lore=lookup_lore, deadline=deadline,
             )
             if tool_observations:
                 observations.extend(tool_observations)
@@ -270,6 +274,11 @@ async def run_dialogue_stage(
                 config=cfg, card=card, execution_path=route.execution_path,
                 hold_until_finish=(route.intent == "meta_attack" or do_two_stage),
                 long_form=long_form,
+                speaker_name=(
+                    group_context.speaker_name
+                    if group_context is not None and group_context.mode == "group"
+                    else ""
+                ),
             )
             emitted_any_token = False
             try:
@@ -277,7 +286,7 @@ async def run_dialogue_stage(
                     pipeline=cfg.pipeline, card=card, messages=assembled.messages,
                     disconnected=disconnected, long_form=long_form,
                     is_group=(group_context is not None and group_context.mode == "group"),
-                    temperature_override=temperature_override,
+                    temperature_override=temperature_override, deadline=deadline,
                 ):
                     if is_disconnected is not None and await is_disconnected():
                         aborted = True
@@ -392,6 +401,16 @@ async def run_dialogue_stage(
                 min_body_chars=filler_cfg.min_body_chars,
                 grounding_names=grounding_names,
             )
+            # A conversational hedge is not a failed answer. Reserve the bounded
+            # retry for a requested comparison backed by actual retrieved people.
+            if filler_reason:
+                question = strip_non_content_markers(pre_sanitized_input)
+                comparing = any(word in question for word in ("排名", "排个名", "排序", "排一下", "选一个"))
+                if cfg.gates.filler_stance_marker:
+                    comparing |= bool(re.search(cfg.gates.filler_stance_marker, question))
+                if not (filler_reason == "empty_evasion" and grounding_names and comparing):
+                    outcome.quality_observations.append(f"quality:{filler_reason}")
+                    filler_reason = ""
             if filler_reason:
                 filler_retries += 1
                 attempt += 1
@@ -475,13 +494,14 @@ async def run_dialogue_stage(
                         "presence_penalty": cfg.pipeline.sampling.dialogue_generator.presence_penalty,
                         "max_tokens": vg_cfg.rewrite_max_tokens,
                     }
+                    timeout = vg_cfg.rewrite_timeout_seconds
                     rewrite_stream = llm_client.stream_chat(
                         messages=rewrite_msgs,
                         model=cfg.pipeline.models.dialogue_generator,
                         sampling=rw_sampling,
-                        timeout_seconds=vg_cfg.rewrite_timeout_seconds,
+                        timeout_seconds=deadline.require(timeout, generating=True) if deadline else timeout,
                     )
-                    async for rw_chunk in until_disconnect(rewrite_stream, disconnected):
+                    async for rw_chunk in timed_chunks(until_disconnect(rewrite_stream, disconnected), deadline):
                         if disconnected is not None and disconnected.is_set():
                             aborted = True
                             break

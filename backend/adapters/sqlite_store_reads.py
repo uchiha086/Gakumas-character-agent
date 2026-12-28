@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 import aiosqlite
 import numpy as np
 
+from backend.adapters import sqlite_group_sources as groups
 from backend.engine.shared.errors import SessionNotFoundError
 from backend.engine.shared.models import (
     CharacterState,
@@ -41,8 +42,6 @@ class _SQLiteReadMixin:
         def _require_conn(self) -> aiosqlite.Connection: ...
         def _require_read_conn(self) -> aiosqlite.Connection: ...
         def _segment_text(self, character_id: str, text: str, *, filter_stopwords: bool) -> list[str]: ...
-        @staticmethod
-        def _group_public_memory_from_row(row: aiosqlite.Row) -> GroupPublicMemory: ...
 
     async def list_sessions(self, character_id: str | None = None) -> list[SessionSummary]:
         conn = self._require_conn()
@@ -393,6 +392,17 @@ class _SQLiteReadMixin:
             row = await cur.fetchone()
         return TurnTrace.model_validate_json(row["trace_json"]) if row is not None else None
 
+    async def blocked_group_sources(self, character_id: str, group_scope: str, messages: list[str]) -> set[str]:
+        return await groups.blocked(self._require_read_conn(), character_id, group_scope.strip(), messages)
+
+    async def is_group_source_revoked(self, session_id: str, turn_index: int) -> bool:
+        rows = await self._require_read_conn().execute_fetchall(
+            "SELECT 1 FROM turn_traces WHERE session_id=? AND turn_index=? "
+            "AND json_extract(trace_json,'$.rag_retrieval.retrieval_status.source_revoked')=1",
+            (session_id, turn_index),
+        )
+        return bool(rows)
+
     async def list_group_public_memories(
         self,
         character_id: str,
@@ -407,14 +417,16 @@ class _SQLiteReadMixin:
         conn = self._require_read_conn()
         sql = (
             "SELECT * FROM group_public_memories "
-            "WHERE character_id = ? AND group_scope = ?"
+            "WHERE character_id = ? AND group_scope = ? AND category<>?"
         )
         if not include_inactive:
             sql += " AND active = 1"
-        cur = await conn.execute(sql, (character_id, group_scope.strip()))
+        cur = await conn.execute(sql, (character_id, group_scope.strip(), groups.MASK))
         rows = await cur.fetchall()
         reference = now or utc_now()
-        items = [self._group_public_memory_from_row(r) for r in rows]
+        items = [groups.visible(r, reference, include_expired) for r in rows]
+        if not include_inactive:
+            items = [m for m in items if m.active]
         if not include_expired:
             items = [m for m in items if not m.is_expired(reference)]
         items.sort(key=lambda m: (m.confidence, m.updated_at), reverse=True)

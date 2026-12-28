@@ -407,6 +407,10 @@ async def test_queue_cancel_abort_audit_backup_and_group_params(tmp_path: Path) 
         # Group params validate + persist + restore
         gp = ops.get_group_params()
         assert "reply_threshold" in gp["group_chat"]
+        opt = ops.bridge.assets.get_config().pipeline.understanding
+        assert gp["participation"]["group_banter_enabled"] == opt.group_banter_enabled
+        assert gp["participation"]["everyday_candidate_limit"] == opt.everyday_candidate_limit
+        assert "group_banter_enabled" not in gp["understanding"]
         updated = ops.update_group_params({"mode": "quiet", "reply_threshold": 0.77})
         assert updated["group_chat"]["mode"] == "quiet"
         assert abs(updated["group_chat"]["reply_threshold"] - 0.77) < 1e-6

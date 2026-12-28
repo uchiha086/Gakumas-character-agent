@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 import re
 import subprocess
@@ -21,6 +22,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from backend.adapters.asset_loader import FileSystemAssetProvider
+from backend.adapters.qq_bot.audience import speaker_policy_for_actor
 from backend.adapters.qq_bot.console_ops_group import _ConsoleOpsGroupMixin
 from backend.adapters.qq_bot.console_ops_sandbox import _ConsoleOpsSandboxMixin
 from backend.adapters.sqlite_store import SQLiteSessionStore
@@ -240,6 +242,7 @@ class ConsoleOps(_ConsoleOpsGroupMixin, _ConsoleOpsSandboxMixin):
     ) -> None:
         self.bridge = bridge
         self._restarter = restarter
+        self._restart_helper: subprocess.Popen[bytes] | None = None
         self.exit_delay_seconds = float(exit_delay_seconds)
         self._read_switches: dict[str, dict[str, bool]] = {}
         self._injection_overrides: dict[str, dict[str, Any]] = {}
@@ -253,6 +256,7 @@ class ConsoleOps(_ConsoleOpsGroupMixin, _ConsoleOpsSandboxMixin):
         self._sandbox_assets: FileSystemAssetProvider | None = None
         self._group_overrides: dict[str, Any] = {}
         self._understanding_overrides: dict[str, Any] = {}
+        self._legacy_probability_snapshot = False
         self._test_cases: list[dict[str, Any]] = []
 
         self.bridge.orchestrator.async_queue.add_event_listener(self._on_async_event)
@@ -266,7 +270,7 @@ class ConsoleOps(_ConsoleOpsGroupMixin, _ConsoleOpsSandboxMixin):
         if self._understanding_overrides:
             try:
                 self._apply_understanding_overrides_live(
-                    self._understanding_overrides, persist=False
+                    self._proactive_patch(self._understanding_overrides), persist=False
                 )
             except Exception:
                 pass
@@ -298,6 +302,11 @@ class ConsoleOps(_ConsoleOpsGroupMixin, _ConsoleOpsSandboxMixin):
                 uc = raw.get("understanding_overrides")
                 if isinstance(uc, dict):
                     self._understanding_overrides = dict(uc)
+                    # Old consoles replaced the entire table. Absent categories in those
+                    # snapshots intentionally fall back to ambient, even after another edit.
+                    self._legacy_probability_snapshot = (
+                        "probabilities" in uc and not raw.get("merge_probabilities")
+                    )
                 tc = raw.get("test_cases")
                 if isinstance(tc, list):
                     self._test_cases = [dict(x) for x in tc if isinstance(x, dict)]
@@ -311,6 +320,7 @@ class ConsoleOps(_ConsoleOpsGroupMixin, _ConsoleOpsSandboxMixin):
         payload: dict[str, Any] = {
             "group_chat_overrides": self._group_overrides,
             "understanding_overrides": self._understanding_overrides,
+            "merge_probabilities": not self._legacy_probability_snapshot,
             "test_cases": getattr(self, "_test_cases", []),
             "updated_at": utc_now().isoformat(),
         }
@@ -559,6 +569,17 @@ class ConsoleOps(_ConsoleOpsGroupMixin, _ConsoleOpsSandboxMixin):
     def effective_speaker_policy(
         self, session_id: str, policy: SpeakerPolicy | None
     ) -> SpeakerPolicy | None:
+        if self.bridge.is_shared_session(session_id):
+            # Access ceilings stay per-speaker, never write them onto the room.
+            if policy is None:
+                policy = speaker_policy_for_actor(
+                    is_owner=False, role_title=self.bridge.config.owner_role_title,
+                    allow_long_term_memory=self.bridge.config.non_owner_allow_long_term_memory,
+                )
+            policy = policy.model_copy(update={
+                "shared_relationship_read_only": True, "allow_new_milestones": False,
+                "allow_flag_updates": False,
+            })
         sw = self._read_switches.get(session_id, {})
         if policy is None or not sw:
             return policy
@@ -582,38 +603,42 @@ class ConsoleOps(_ConsoleOpsGroupMixin, _ConsoleOpsSandboxMixin):
     async def selective_reset(
         self, session_id: str, scopes: list[str], *, backup_first: bool = False
     ) -> dict[str, Any]:
+        self.bridge.require_individual_session(session_id)
         clean_scopes = {s for s in scopes if s in _SELECTIVE_SCOPES}
         invalid = set(scopes) - _SELECTIVE_SCOPES
         if invalid:
             raise ValueError(f"不支持的重置范围: {sorted(invalid)}")
         if not clean_scopes:
             raise ValueError("至少勾选一个重置范围")
-        await self.bridge.orchestrator.async_queue.drain_session(session_id)
-        state_before = await self.bridge.store.get_state(session_id)
-        backup_path: str | None = None
-        if backup_first:
-            backup = await self.create_backup(label="before_reset")
-            backup_path = backup.get("path")
+        async with self.bridge.sessions.change(session_id):
+            state_before = await self.bridge.store.get_state(session_id)
+            backup_path: str | None = None
+            if backup_first:
+                backup = await self.create_backup(label="before_reset")
+                backup_path = backup.get("path")
 
-        store_any: Any = self.bridge.store
-        db_scopes = clean_scopes - {"relationship"}
-        if db_scopes:
-            await store_any.selective_clear_session(session_id, db_scopes)
-        if "relationship" in clean_scopes:
-            init_state = self.bridge.assets.get_initial_state(
-                state_before.character_id, session_id
-            )
-            await store_any.update_state_columns(
-                session_id,
-                {
-                    "affection": float(init_state.affection),
-                    "relationship_stage": init_state.relationship_stage,
-                    "mood": init_state.mood,
-                    "expression": init_state.expression,
-                    "affection_gate_meta": {},
-                },
-            )
-        state_after = await self.bridge.store.get_state(session_id)
+            store_any: Any = self.bridge.store
+            async with store_any.batch_write(session_id):
+                db_scopes = clean_scopes - {"relationship"}
+                if db_scopes:
+                    await store_any.selective_clear_session(session_id, db_scopes)
+                if "relationship" in clean_scopes:
+                    init_state = self.bridge.assets.get_initial_state(
+                        state_before.character_id, session_id
+                    )
+                    await store_any.update_state_columns(
+                        session_id,
+                        {
+                            "affection": float(init_state.affection),
+                            "relationship_stage": init_state.relationship_stage,
+                            "mood": init_state.mood,
+                            "expression": init_state.expression,
+                            "affection_gate_meta": {},
+                        },
+                    )
+                state_after = await self.bridge.store.get_state(session_id)
+            if "history" in clean_scopes:
+                self.bridge.sessions.forget_public_history(session_id)
         self.audit(
             "session.selective_reset",
             target=session_id,
@@ -638,6 +663,7 @@ class ConsoleOps(_ConsoleOpsGroupMixin, _ConsoleOpsSandboxMixin):
     async def apply_state_preset(
         self, session_id: str, preset: str, *, force: bool = False
     ) -> dict[str, Any]:
+        self.bridge.require_individual_session(session_id)
         if preset not in _STAGE_PRESETS:
             raise ValueError(f"未知预设: {preset}")
         spec = _STAGE_PRESETS[preset]
@@ -679,6 +705,7 @@ class ConsoleOps(_ConsoleOpsGroupMixin, _ConsoleOpsSandboxMixin):
         flag_value: Any = None,
         delete_flag: bool = False,
     ) -> dict[str, Any]:
+        self.bridge.require_individual_session(session_id)
         state = await self.bridge.store.get_state(session_id)
         updates: dict[str, Any] = {}
         if next_turn_anchor is not None:
@@ -735,6 +762,7 @@ class ConsoleOps(_ConsoleOpsGroupMixin, _ConsoleOpsSandboxMixin):
         enabled: bool | None = None,
         scope: str = "session",
     ) -> dict[str, Any]:
+        self.bridge.require_individual_session(session_id)
         store_any: Any = self.bridge.store
         state = await self.bridge.store.get_state(session_id)
         cid = state.character_id
@@ -786,6 +814,7 @@ class ConsoleOps(_ConsoleOpsGroupMixin, _ConsoleOpsSandboxMixin):
     async def inject_test_memory(
         self, session_id: str, payload: dict[str, Any]
     ) -> dict[str, Any]:
+        self.bridge.require_individual_session(session_id)
         kind = str(payload.get("kind") or "episodic")
         if kind == "profile":
             slot = await self.bridge.upsert_member_profile_slot(
@@ -860,7 +889,7 @@ class ConsoleOps(_ConsoleOpsGroupMixin, _ConsoleOpsSandboxMixin):
         kinds: list[str] | None = None,
         target_speaker_id: str | None = None,
     ) -> dict[str, Any]:
-        # Ensure target session exists by creating from initial state if absent.
+        self.bridge.require_individual_session(target_session_id)
         try:
             await self.bridge.store.get_state(target_session_id)
         except Exception as exc:
@@ -943,17 +972,19 @@ class ConsoleOps(_ConsoleOpsGroupMixin, _ConsoleOpsSandboxMixin):
     # Rollback / regenerate on live session (with group 1-turn rollback cap)
     # ------------------------------------------------------------------
     async def rollback_session(self, session_id: str, target_turn: int | None = None) -> dict[str, Any]:
-        state = await self.bridge.store.get_state(session_id)
-        if state.turn_count <= 0:
-            raise ValueError("当前会话还没有可回退的轮次")
-        tgt = int(target_turn) if target_turn is not None else state.turn_count - 1
-        if session_id.startswith("qq_grp_"):
-            # Group invariant: rollback limited to the last 1 turn.
-            tgt = max(tgt, state.turn_count - 1)
-        if tgt >= state.turn_count:
-            tgt = state.turn_count - 1
-        before = state.turn_count
-        new_state = await self.bridge.orchestrator.rollback_session(session_id, tgt)
+        self.bridge.require_individual_session(session_id)
+        async with self.bridge.sessions.change(session_id, reserve=False):
+            state = await self.bridge.store.get_state(session_id)
+            if state.turn_count <= 0:
+                raise ValueError("当前会话还没有可回退的轮次")
+            tgt = int(target_turn) if target_turn is not None else state.turn_count - 1
+            if session_id.startswith("qq_grp_"):
+                # Group invariant: rollback limited to the last 1 turn.
+                tgt = max(tgt, state.turn_count - 1)
+            if tgt >= state.turn_count:
+                tgt = state.turn_count - 1
+            before = state.turn_count
+            new_state = await self.bridge.sessions.rollback(session_id, tgt, before)
         self.audit(
             "session.rollback",
             target=session_id,
@@ -1429,7 +1460,9 @@ class ConsoleOps(_ConsoleOpsGroupMixin, _ConsoleOpsSandboxMixin):
         if self._group_overrides:
             self._apply_group_overrides_live(self._group_overrides, persist=False)
         if self._understanding_overrides:
-            self._apply_understanding_overrides_live(self._understanding_overrides, persist=False)
+            self._apply_understanding_overrides_live(
+                self._proactive_patch(self._understanding_overrides), persist=False
+            )
         self.audit("recovery.hot_reload", after={"group_overrides_reapplied": list(self._group_overrides)})
         return {"ok": True, "tier": "hot_reload", "group_overrides_kept": sorted(self._group_overrides)}
 
@@ -1437,7 +1470,7 @@ class ConsoleOps(_ConsoleOpsGroupMixin, _ConsoleOpsSandboxMixin):
         args = [
             a
             for a in sys.argv[1:]
-            if a != "--open-browser" and not a.startswith("--open-browser=")
+            if a not in ("--open-browser", "--replace-console") and not a.startswith("--open-browser=")
         ]
         if "-m" not in args:
             args = ["-m", "backend.qq_bot", *args]
@@ -1459,32 +1492,30 @@ class ConsoleOps(_ConsoleOpsGroupMixin, _ConsoleOpsSandboxMixin):
         if self._restarter is not None:
             self._restarter(cmd, pid, root)
         else:
-            self._spawn_restart_helper(cmd, pid, root)
+            if self._restart_helper is not None and self._restart_helper.poll() is None:
+                raise SessionConflictError("已请求重启，请等待当前实例退出。")
+            self._restart_helper = self._spawn_restart_helper(cmd, root)
         self.audit("recovery.graceful_restart", after={"pid": pid, "command": cmd})
         asyncio.create_task(self._delayed_exit())
         return {"restarting": True, "old_pid": pid, "command": cmd}
 
     @staticmethod
-    def _spawn_restart_helper(cmd: list[str], old_pid: int, cwd: Path) -> None:
+    def _spawn_restart_helper(cmd: list[str], cwd: Path) -> subprocess.Popen[bytes]:
+        # Keep the sole pipe writer on this instance until exit. The helper never
+        # probes or signals a PID, including on Windows where kill(pid, 0) is unsafe.
         script = (
-            "import os, sys, time, subprocess\n"
-            "cwd = sys.argv[1]\n"
-            "pid = int(sys.argv[2])\n"
-            "deadline = time.time() + 60\n"
-            "while time.time() < deadline:\n"
-            "    try:\n"
-            "        os.kill(pid, 0)\n"
-            "    except OSError:\n"
-            "        break\n"
-            "    time.sleep(0.5)\n"
-            "subprocess.Popen(sys.argv[3:], cwd=cwd)\n"
+            "import sys, subprocess\n"
+            "if sys.stdin.buffer.read(1) == b'':\n"
+            "    subprocess.Popen(sys.argv[1:], stdin=subprocess.DEVNULL, "
+            "creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))\n"
         )
         flags = 0
         if sys.platform.startswith("win"):
-            flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
-        subprocess.Popen(
-            [sys.executable, "-c", script, str(cwd), str(old_pid), *cmd],
+            flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+        return subprocess.Popen(
+            [sys.executable, "-c", script, *cmd],
             cwd=str(cwd),
+            stdin=subprocess.PIPE,
             creationflags=flags,
             close_fds=True,
         )
@@ -1501,6 +1532,13 @@ class ConsoleOps(_ConsoleOpsGroupMixin, _ConsoleOpsSandboxMixin):
         cfg = self.bridge.assets.get_config()
         return {
             "group_chat": cfg.pipeline.group_chat.model_dump(mode="json"),
+            # Read-only policy from the running engine, separate from editable overrides.
+            "participation": cfg.pipeline.understanding.model_dump(include={
+                "enabled", "social_enabled", "group_social_enabled", "group_motives_enabled",
+                "group_everyday_enabled", "group_banter_enabled", "banter_exchange_seconds",
+                "group_image_enabled", "image_candidate_limit",
+                "everyday_max_chars", "everyday_candidate_limit", "social_candidate_limit",
+            }),
             "understanding": {
                 f: getattr(cfg.pipeline.understanding, f) for f in self._PROACTIVE_FIELDS
             },
@@ -1540,23 +1578,32 @@ class ConsoleOps(_ConsoleOpsGroupMixin, _ConsoleOpsSandboxMixin):
         "probabilities", "cooldown_seconds", "quota_window", "quota_limit", "passive_baseline",
     )
 
+    @classmethod
+    def _proactive_patch(cls, updates: dict[str, Any]) -> dict[str, Any]:
+        clean = {k: v for k, v in updates.items() if k in cls._PROACTIVE_FIELDS}
+        patch = UnderstandingConfig.model_validate(clean).model_dump(exclude_unset=True)
+        if "probabilities" in patch:
+            probs = patch["probabilities"]
+            if any(not math.isfinite(value) for value in probs.values()):
+                raise ValueError("接话概率必须是有限数值")
+            patch["probabilities"] = {k: max(0.0, min(1.0, v)) for k, v in probs.items()}
+        return patch
+
     def _apply_understanding_overrides_live(
-        self, updates: dict[str, Any], *, persist: bool
-    ) -> dict[str, Any]:
-        cfg = self.bridge.assets.get_config()
-        uc = cfg.pipeline.understanding
-        merged = {**uc.model_dump(), **updates}
-        probs = merged.get("probabilities")
-        if isinstance(probs, dict):
-            merged["probabilities"] = {
-                str(k): max(0.0, min(1.0, float(v))) for k, v in probs.items()
-            }
-        validated = UnderstandingConfig.model_validate(merged)
+        self, patch: dict[str, Any], *, persist: bool
+    ) -> None:
+        uc = self.bridge.assets.get_config().pipeline.understanding
         before = {f: getattr(uc, f) for f in self._PROACTIVE_FIELDS}
-        for field in self._PROACTIVE_FIELDS:
-            setattr(uc, field, getattr(validated, field))
+        for field, value in patch.items():
+            if field == "probabilities" and (persist or not self._legacy_probability_snapshot):
+                value = {**uc.probabilities, **value}
+            setattr(uc, field, value)
         if persist:
-            self._understanding_overrides = {**self._understanding_overrides, **updates}
+            # Only edited keys should shadow future YAML changes.
+            if "probabilities" in patch:
+                saved = self._understanding_overrides.get("probabilities", {})
+                patch["probabilities"] = {**saved, **patch["probabilities"]}
+            self._understanding_overrides.update(patch)
             self._save_persisted_state()
         self.audit(
             "understanding.update_proactive",
@@ -1564,20 +1611,22 @@ class ConsoleOps(_ConsoleOpsGroupMixin, _ConsoleOpsSandboxMixin):
             after={f: getattr(uc, f) for f in self._PROACTIVE_FIELDS},
             note=f"persist={persist}",
         )
-        return self.get_group_params()
 
     def update_group_params(self, body: dict[str, Any]) -> dict[str, Any]:
-        gc_updates = body.get("group_chat") if isinstance(body.get("group_chat"), dict) else body
-        allowed = set(GroupChatConfig.model_fields)
-        clean = {k: v for k, v in dict(gc_updates or {}).items() if k in allowed}
+        for key in ("group_chat", "runtime_settings", "understanding"):
+            if key in body and not isinstance(body[key], dict):
+                raise ValueError(f"{key} 必须是对象")
+        gc_updates = body.get("group_chat", body)
+        clean = {k: v for k, v in gc_updates.items() if k in GroupChatConfig.model_fields}
         rt = body.get("runtime_settings")
-        if isinstance(rt, dict) and rt:
+        patch = self._proactive_patch(body["understanding"]) if body.get("understanding") else {}
+        # For mixed requests, check every later section before the first live mutation.
+        if clean and (rt or patch):
+            GroupChatConfig.model_validate(clean)
+        if rt:
             self.bridge.update_runtime_settings(rt)
-        ud = body.get("understanding")
-        if isinstance(ud, dict) and ud:
-            clean_u = {k: v for k, v in ud.items() if k in self._PROACTIVE_FIELDS}
-            if clean_u:
-                self._apply_understanding_overrides_live(clean_u, persist=True)
+        if patch:
+            self._apply_understanding_overrides_live(patch, persist=True)
         if not clean:
             return self.get_group_params()
         return self._apply_group_overrides_live(clean, persist=True)
@@ -1585,6 +1634,7 @@ class ConsoleOps(_ConsoleOpsGroupMixin, _ConsoleOpsSandboxMixin):
     def clear_group_overrides(self) -> dict[str, Any]:
         self._group_overrides = {}
         self._understanding_overrides = {}
+        self._legacy_probability_snapshot = False
         self._save_persisted_state()
         if hasattr(self.bridge.assets, "reload"):
             self.bridge.orchestrator.reload_config()

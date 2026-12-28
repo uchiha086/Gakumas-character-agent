@@ -58,20 +58,38 @@ class ReplyWillingnessGate:
         mentioned = group_context.mentioned_bot or (
             bool(card.name) and card.name in cleaned
         ) or (bool(short_name) and len(short_name) >= 2 and short_name in cleaned)
+        recent = [row for row in group_context.recent_messages if row.source != "backfill"]
 
         if group_context.sampled and not group_context.reply_to_is_bot and not group_context.mentioned_bot:
-            previous = group_context.recent_messages[-1] if group_context.recent_messages else None
+            previous = recent[-1] if recent else None
+            social = group_context.social
+            aside = bool(social and social.reason in {"everyday", "image_share"})
+            priority = bool(social and social.priority and (aside or social.reason in {"continuation", "opportunity"}))
             other = group_context.reply_to_speaker.strip()
             directed_elsewhere = bool(
                 (other and other not in (card.name, short_name))
+                or (social and social.target == "other")
                 or group_context.mentioned_names
+                or group_context.mentioned_ids
                 or group_context.reply_to_message_id
                 or group_context.reply_to_excerpt
             )
-            if directed_elsewhere or (not mentioned and previous and previous.is_bot and not previous.is_self):
+            other_bot = bool(previous and previous.is_bot and not previous.is_self and not priority and not mentioned)
+            if aside and previous and previous.is_bot and not previous.is_self:
+                # The public aside checks apply the configured room window. An undated or
+                # incomparable message cannot be assumed to be outside that window.
+                try:
+                    other_bot = not priority or now is None or datetime.fromisoformat(previous.timestamp) > now
+                except (ValueError, TypeError):
+                    other_bot = True
+            if directed_elsewhere or other_bot:
                 return WillingnessDecision(
                     should_reply=False, score=0, reason="skipped:other_thread",
                     addressee_speaker=other, reply_message_id=trigger_mid,
+                )
+            if priority and mode == "quiet":
+                return WillingnessDecision(
+                    should_reply=False, score=0, reason="skipped:quiet_mode", reply_message_id=trigger_mid,
                 )
         if mentioned:
             score = min(1.0, max(0.0, cfg.mention_score))
@@ -86,7 +104,7 @@ class ReplyWillingnessGate:
         # Count trailing consecutive bot messages for anti-spam cooldown
         trailing_bot_turns = 0
         last_bot_ts: datetime | None = None
-        for msg in reversed(group_context.recent_messages):
+        for msg in reversed(recent):
             if msg.is_self:
                 trailing_bot_turns += 1
                 if last_bot_ts is None and msg.timestamp:
@@ -103,7 +121,7 @@ class ReplyWillingnessGate:
 
         # Find most recent bot timestamp even if a human message followed it
         if last_bot_ts is None:
-            for msg in reversed(group_context.recent_messages):
+            for msg in reversed(recent):
                 if msg.is_self and msg.timestamp:
                     try:
                         last_bot_ts = datetime.fromisoformat(msg.timestamp.replace("Z", "+00:00"))
@@ -157,11 +175,11 @@ class ReplyWillingnessGate:
                 in_continuation = delta_sec <= cfg.continuation_window_seconds
             except TypeError:
                 in_continuation = False
-        elif any(m.is_self for m in group_context.recent_messages[-2:]):
+        elif any(m.is_self for m in recent[-2:]):
             in_continuation = True
 
         if group_context.sampled:
-            last = group_context.recent_messages[-1] if group_context.recent_messages else None
+            last = recent[-1] if recent else None
             in_continuation = bool(in_continuation and last and last.is_self)
             if not in_continuation and not lorebook_hit_count and not reasons and not any(
                 cue in cleaned for cue in ("大家", "有人", "推荐", "要不要")

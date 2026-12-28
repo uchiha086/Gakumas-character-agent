@@ -131,6 +131,53 @@
       ],
       "title": "EventIndexEntry",
       "type": "object"
+    },
+    "GroupMotive": {
+      "additionalProperties": false,
+      "description": "A pack-authored reason to join a public discussion, never a reply template.",
+      "properties": {
+        "opportunities": {
+          "items": {
+            "enum": [
+              "open_question",
+              "progress",
+              "greeting",
+              "everyday",
+              "banter",
+              "cheer"
+            ],
+            "type": "string"
+          },
+          "maxItems": 6,
+          "minItems": 1,
+          "title": "Opportunities",
+          "type": "array"
+        },
+        "keywords": {
+          "items": {
+            "maxLength": 24,
+            "minLength": 2,
+            "type": "string"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "title": "Keywords",
+          "type": "array"
+        },
+        "cue": {
+          "maxLength": 100,
+          "minLength": 1,
+          "title": "Cue",
+          "type": "string"
+        }
+      },
+      "required": [
+        "opportunities",
+        "keywords",
+        "cue"
+      ],
+      "title": "GroupMotive",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -172,6 +219,14 @@
       },
       "title": "Behaviors",
       "type": "array"
+    },
+    "motives": {
+      "additionalProperties": {
+        "$ref": "#/$defs/GroupMotive"
+      },
+      "maxProperties": 24,
+      "title": "Motives",
+      "type": "object"
     }
   },
   "required": [

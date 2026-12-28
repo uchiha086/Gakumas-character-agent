@@ -1,5 +1,7 @@
 # Evaluations Scaffold & Calibration (v2.0)
 
+v4 入口见[工程验证](../docs/V4_IMPLEMENTATION.md)和[独立评测与发布](../docs/V4_VOICE_RELEASE.md)。`run_v4_voice` 测当前卡，`run_v4_c2c` 测历史卡，`run_v4_faults` 用临时库回放投递，`run_v4_release` 校验真实证据。
+
 > **口径说明（R0 起）**：`evals/datasets/blind/` 路径为兼容旧链接保留，其 **76 话检索语料/用例早已合入生产角色库与训练侧语料**，不再是独立盲测留出集。所有离线报告与 `run_eval.py` 摘要统一将该套件打印为 **`legacy_blind_merged`（合库回归集）**。真正独立的新留出集见后续 `evals/datasets/holdout/`（R4 建设）。
 
 本目录采用 **两层轻量评估闭环（JSONL + 单条 CLI）**：
@@ -7,6 +9,18 @@
 - **Layer B（行为黄金集，改 Prompt / 换模型 / 合并主分支前跑）**：`golden_behavior.jsonl`（角色 × 语言 × 场景小矩阵；代码规则断言 + 异构裁判 `deepseek-reasoner` 扣分制 Rubric）。
 
 > 当前 `core/` 与 `blind/`（`legacy_blind_merged`）均已填充正式回归与检索用例（原 76 话 blind 语料已合库）；独立留出盲测集需使用未合库的新建 `holdout/` 数据。日常试聊踩坑可通过 `scripts/add_regression.py` 累积用例。
+
+## 当前 v4.0 验收入口
+
+[验收手册](../docs/V4_ACCEPTANCE.md)末节列出可复跑的命令。群聊决策、日常开关和表情专项可不带历史库运行。接梗脚本需要本地历史，自动检查用临时库测试。`run_acceptance --offline-only` 的退出码针对离线范围，整体状态可能仍为 `incomplete`。
+
+现用 rc2 用 `python -m evals.run_v4_voice --suite all --rag bge` 回放五组私聊与群聊控制及三段合成续聊。独立人评、G5 时延、G7 试用和回退记录统一由 `python -m evals.run_acceptance --v4-release <本地证据目录>` 核对。字段契约、构建指纹与完整示例见[私聊对照与发布证据](../docs/V4_VOICE_RELEASE.md)。
+
+## v4.0 M1 私聊对照
+
+M1 用[冻结的 rc1](../characters/fujita_kotone/experiments/m1_base_card.json)重建四组输入。[现用卡 rc2](../characters/fujita_kotone/character_card.json)及其[人物侧写](../docs/FUJITA_KOTONE_PORTRAIT.md)单独验证。复跑时同时核对 `provenance.config_revision`、`provenance.gate_revision`、`fixture_hash` 和各臂 `request_hash`。新配置下重放成功不代表首批输入仍相同。详见[工作树核验](../docs/V4_WORKTREE_AUDIT.md)。
+
+从根目录运行 `python -m evals.run_v4_c2c --pairs pilot` 即可预览 T8、T10 的四组请求。默认不使用外部模型，完整 BGE 矩阵、已有实答、匿名投票与票据校验见 [M0 与 M1 报告](../docs/V4_M0_M1_REPORT.md)。每次单独指定在线选项都会产生新费用。开发样本与正式独立评测分开。
 
 ## 开发验收与隔离
 

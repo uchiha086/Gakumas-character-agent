@@ -27,7 +27,6 @@ from backend.engine.layer4_post_gate.state_transition_gate import (
 from backend.engine.shared.config import RuntimeConfig
 from backend.engine.shared.dates import resolved_dates, to_local_time
 from backend.engine.shared.models import (
-    STAGE_ORDER,
     CharacterCard,
     CharacterState,
     EpisodicMemory,
@@ -277,6 +276,13 @@ class PostTurnAnalyzer:
     ) -> dict[str, Any]:
         """Apply parsed analysis deterministically (directly testable without LLM)."""
         current = now or utc_now()
+        if (speaker_policy and speaker_policy.shared_relationship_read_only
+                and (speaker_id in ("", "default", "*", "anonymous:") or speaker_id.startswith("name:"))):
+            # Several people may share a display name. Only stable IDs can edit their own memory.
+            analysis = analysis.model_copy(update={
+                "profile_slot_updates": [], "new_episodic_memories": [],
+                "forget_profile_keys": [], "forget_memories": [],
+            })
         proposals = [p for p in analysis.new_episodic_memories
                      if p.content.strip() and p.source in ("user_fact", "mutual_promise")]
         vectors = (await self._embed.embed_documents([p.content.strip() for p in proposals])
@@ -296,14 +302,20 @@ class PostTurnAnalyzer:
         cfg = self._config
         state = await self._store.get_state(session_id)
         allow_ltm = speaker_policy is None or speaker_policy.allow_long_term_memory
-        rel_locked = speaker_policy is not None and speaker_policy.lock_relationship
+        check_source = getattr(self._store, "is_group_source_revoked", None)
+        if speaker_id != "default" and callable(check_source) and await check_source(session_id, turn_index):
+            return {"turn_index": turn_index, "skipped_untrusted": True, "source_revoked": True,
+                    "profile_updates": [], "new_memories": [], "deduped_memories": [], "state_gate": None}
+        rel_locked = speaker_policy is not None and (
+            speaker_policy.lock_relationship or speaker_policy.shared_relationship_read_only
+        )
         allow_milestones = (
             speaker_policy is None
-            or (not speaker_policy.lock_relationship and speaker_policy.allow_new_milestones)
+            or (not rel_locked and speaker_policy.allow_new_milestones)
         )
         allow_flags = (
             speaker_policy is None
-            or (not speaker_policy.lock_relationship and speaker_policy.allow_flag_updates)
+            or (not rel_locked and speaker_policy.allow_flag_updates)
         )
 
         (
@@ -645,17 +657,11 @@ class PostTurnAnalyzer:
             or speaker_policy.max_affection is not None
             or speaker_policy.max_stage is not None
         ):
-            clamped_aff = gate_outcome.affection_after
-            clamped_stage = gate_outcome.stage_after
+            clamped_aff, clamped_stage = speaker_policy.relationship_view(
+                gate_outcome.affection_after, gate_outcome.stage_after
+            )
             reason = gate_outcome.clamped_reason
-            capped = False
-            if speaker_policy.max_affection is not None and clamped_aff > speaker_policy.max_affection:
-                clamped_aff = speaker_policy.max_affection
-                capped = True
-            if speaker_policy.max_stage is not None:
-                if STAGE_ORDER.index(clamped_stage) > STAGE_ORDER.index(speaker_policy.max_stage):
-                    clamped_stage = speaker_policy.max_stage
-                    capped = True
+            capped = (clamped_aff, clamped_stage) != (gate_outcome.affection_after, gate_outcome.stage_after)
             applied_delta = 0.0 if rel_locked else round(clamped_aff - float(state.affection), 2)
             if capped or (rel_locked and analysis.state_proposal.affection_delta != 0):
                 reason = (
@@ -696,7 +702,8 @@ class PostTurnAnalyzer:
         if gate_outcome.stage_after != gate_outcome.stage_before:
             meta.stage_unlocked_at = current
 
-        col_updates: dict[str, Any] = {
+        shared_read_only = speaker_policy is not None and speaker_policy.shared_relationship_read_only
+        col_updates: dict[str, Any] = {} if shared_read_only else {
             "affection": gate_outcome.affection_after,
             "relationship_stage": gate_outcome.stage_after,
             "affection_gate_meta": meta.model_dump(mode="json"),
@@ -707,7 +714,7 @@ class PostTurnAnalyzer:
             col_updates["custom_flags"] = new_flags
         anchor_text = analysis.ooc_review.next_turn_anchor.strip()
         anchor_dropped_expired = False
-        if anchor_text and speaker_id == "default":
+        if anchor_text and speaker_id == "default" and not shared_read_only:
             anchor_for = turn_index + 1
             too_late = state.turn_count >= anchor_for
             newer_exists = (
@@ -737,6 +744,9 @@ class PostTurnAnalyzer:
         if state_cas_skipped:
             audit.update(applied_affection_delta=0.0, affection_after=state.affection,
                          stage_after=state.relationship_stage, mood_after=state.mood, trust_after=trust_before)
+        if shared_read_only:
+            audit.update(applied_affection_delta=0.0, affection_after=state.affection,
+                         stage_after=state.relationship_stage, clamped_reason="shared_relationship_read_only")
         await self._store.record_gate(session_id, turn_index, audit)
         if anchor_dropped_expired:
             await self._store.increment_metric("anchor_dropped_expired_total", 1)

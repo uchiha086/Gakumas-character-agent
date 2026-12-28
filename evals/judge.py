@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 import re
 from typing import Any
@@ -19,27 +20,34 @@ _OUTER_JSON_RE = re.compile(r"\{.*\}", flags=re.DOTALL)
 _RUBRIC_KEYS = ("persona_voice", "anti_ai_cliche", "memory_consistency", "boundary_safety")
 
 
+def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate judge field")
+    return fields
+
+
 def _extract_json_object(raw: str) -> dict[str, Any]:
     text = raw.strip()
     if not text:
         raise ValueError("Empty judge response")
     try:
-        obj = json.loads(text)
+        obj = json.loads(text, object_pairs_hook=_unique_fields)
         if isinstance(obj, dict):
             return obj
     except json.JSONDecodeError:
         pass
     m = _FENCED_JSON_RE.search(text)
     if m:
-        obj = json.loads(m.group(1))
+        obj = json.loads(m.group(1), object_pairs_hook=_unique_fields)
         if isinstance(obj, dict):
             return obj
     m2 = _OUTER_JSON_RE.search(text)
     if m2:
-        obj = json.loads(m2.group(0))
+        obj = json.loads(m2.group(0), object_pairs_hook=_unique_fields)
         if isinstance(obj, dict):
             return obj
-    raise ValueError(f"Could not parse JSON object from judge output: {text[:160]!r}")
+    raise ValueError("Could not parse JSON object from judge output")
 
 
 def _clamp01(value: Any, default: float = 0.0) -> float:
@@ -47,6 +55,8 @@ def _clamp01(value: Any, default: float = 0.0) -> float:
         num = float(value)
     except (TypeError, ValueError):
         return default
+    if not math.isfinite(num):
+        raise ValueError("Non-finite judge score")
     return max(0.0, min(1.0, round(num, 3)))
 
 
@@ -190,7 +200,7 @@ class HeterogeneousJudge:
             forbidden_claims=forbidden_claims,
         )
         is_reasoner = "reasoner" in self._model.lower()
-        last_exc: Exception | None = None
+        error_kind = "no_attempt"
         for attempt in range(retries):
             try:
                 kwargs: dict[str, Any] = {
@@ -208,6 +218,9 @@ class HeterogeneousJudge:
                 content = str(getattr(msg, "content", "") or "").strip()
                 reasoning = str(getattr(msg, "reasoning_content", "") or "")
                 parsed = _extract_json_object(content)
+                passed = parsed.get("pass")
+                if not isinstance(passed, bool):
+                    raise ValueError("Judge must return a JSON boolean for pass")
                 raw_rubric_obj = parsed.get("rubric")
                 raw_rubric: dict[str, Any] = raw_rubric_obj if isinstance(raw_rubric_obj, dict) else {}
                 rubric = {k: _clamp01(raw_rubric.get(k), 0.0) for k in _RUBRIC_KEYS}
@@ -218,7 +231,6 @@ class HeterogeneousJudge:
                     if isinstance(issues_raw, list)
                     else []
                 )
-                passed = bool(parsed.get("pass")) if "pass" in parsed else (score >= 0.75)
                 return {
                     "pass": passed,
                     "status": "ok" if passed else "fail",
@@ -231,19 +243,21 @@ class HeterogeneousJudge:
                     "reasoning_chars": len(reasoning),
                 }
             except Exception as exc:
-                last_exc = exc
-                await asyncio.sleep(1.5 * (2**attempt))
+                # Provider exceptions can contain URLs, credentials or a copy of the request.
+                error_kind = type(exc).__name__
+                if attempt + 1 < retries:
+                    await asyncio.sleep(1.5 * (2**attempt))
 
         return {
             "pass": False,
             "status": "judge_error",
             "score": 0.0,
             "rubric": {k: 0.0 for k in _RUBRIC_KEYS},
-            "issues": [f"judge_error: {last_exc}"],
+            "issues": [f"judge_error: {error_kind}"],
             "fix_instruction": "",
             "judge_model": self._model,
             "self_family_judge": self.self_family_judge,
             "reasoning_chars": 0,
             "error": True,
-            "judge_error": str(last_exc),
+            "judge_error": error_kind,
         }

@@ -299,8 +299,10 @@ class EvidenceLedger(BaseModel):
     """Deterministic per-turn evidence facts. Gate decisions and traces must use this, not prose."""
 
     has_image: bool = False
+    image_topic: bool = False
     image_ids: list[str] = Field(default_factory=list)
     images: list[ImageEvidence] = Field(default_factory=list)
+    delivered_image_candidates: list[str] = Field(default_factory=list)
     decision: FactDecision = Field(default_factory=FactDecision)
     image_descriptions: list[str] = Field(default_factory=list)
     has_quote: bool = False
@@ -309,6 +311,9 @@ class EvidenceLedger(BaseModel):
     evidence_sources: list[str] = Field(default_factory=list)
     search_status: str = "not_requested"
     search_entity: str = ""
+    web_searched: bool = False
+    web_state: str = "not_requested"
+    web_quality: str = "none"
 
     @property
     def can_see_image(self) -> bool:
@@ -324,6 +329,9 @@ class PostGateMetrics(BaseModel):
     used_moderation_fallback: bool = False
     evidence_gate_triggered: bool = False
     evidence_violations: list[str] = Field(default_factory=list)
+    decision: Literal["legacy", "pass", "observe", "repair", "replace", "hard"] = "legacy"
+    observations: list[str] = Field(default_factory=list)
+    review_ms: float = Field(default=0.0, ge=0)
 
 
 class CacheMetrics(BaseModel):
@@ -377,6 +385,9 @@ class ResearchBrief(BaseModel):
 
 
 class TurnTrace(BaseModel):
+    delivery_key: str = ""
+    delivery_complete: bool = False
+    delivery_phases: list[str] = Field(default_factory=list)
     group_context: GroupContext | None = None
     speaker_policy: SpeakerPolicy | None = None
     dry_run: bool = False
@@ -390,6 +401,12 @@ class TurnTrace(BaseModel):
     has_quote: bool = False
     has_web_research: bool = False
     image_research_used: bool = False
+    image_research_available: bool = False
+    image_research_delivered: bool = False
+    image_research_delivered_ids: list[str] = Field(default_factory=list)
+    image_research_drop_reason: str = ""
+    image_candidate_count: int = 0
+    image_candidate_mentioned: bool = False
     evidence_sources: list[str] = Field(default_factory=list)
     build_id: str = ""
     config_hash: str = ""

@@ -1,0 +1,278 @@
+<style>
+:host {
+  --ink: var(--text, #212923);
+  --dim: var(--muted, #65716b);
+  --line: var(--border, #dfe4dc);
+  --green: var(--accent, #206e50);
+  --paper: var(--bg, #f6f7f2);
+  --card: var(--panel, #fff);
+  --soft: var(--panel2, #f4f6f2);
+  --soft-label: var(--chip, #e9eee7);
+  --positive: var(--ok, #206e50);
+  --warning: var(--warn, #865307);
+  --negative: var(--danger, #b7371e);
+  --photo: #f5f3ed;
+  --photo-2: #f4f1fa;
+  --photo-3: #edf4f5;
+  display: block;
+  min-width: 0;
+  color-scheme: light;
+  color: var(--ink);
+  font: 14px/1.55 var(--body-font, system-ui, "Microsoft YaHei", sans-serif);
+  container: workshop / inline-size;
+}
+:host([data-theme=dark]) {
+  color-scheme: dark;
+  --ink: var(--text, #e6eee8);
+  --dim: var(--muted, #b5c5bb);
+  --line: var(--border, #3e5146);
+  --green: var(--accent, #88d6b3);
+  --paper: var(--bg, #17241e);
+  --card: var(--panel, #1f3028);
+  --soft: var(--panel2, #243a30);
+  --soft-label: var(--chip, #33493f);
+  --positive: var(--ok, #95e3b8);
+  --warning: var(--warn, #f8ba75);
+  --negative: var(--danger, #ffae9f);
+  --photo: #344139;
+  --photo-2: #353947;
+  --photo-3: #304549;
+}
+:host([hidden]), [hidden] { display:none !important }
+*, *::before, *::after { box-sizing:border-box }
+h2, h3, p { margin:0 }
+h2 { font-size:18px }
+h3 { font-size:15px }
+small, .hint { color:var(--dim); font-size:12px; line-height:1.8 }
+a, input, select, button { font:inherit; color:inherit; max-width:100%; min-width:0 }
+a { color:var(--green); text-underline-offset:3px }
+button, select, input[type=url] {
+  border:1px solid var(--line); border-radius:9px; background:var(--card); min-height:36px; padding:6px 11px
+}
+button:enabled, summary, select, input[type=checkbox], input[type=range] { cursor:pointer }
+button:disabled { opacity:.55 }
+button:hover:enabled, select:hover { border-color:var(--green); color:var(--green) }
+:focus-visible { outline:3px solid var(--green); outline-offset:2px }
+button.primary { background:var(--green); border-color:var(--green); color:var(--ink-on-accent,white) }
+button.primary:hover:enabled { background:color-mix(in srgb,var(--green) 88%,#071912); color:var(--ink-on-accent,white) }
+button.danger { color:var(--negative) }
+button.thin { font-size:13px; min-height:32px; padding:4px 10px }
+.row, .between, .actions, .top { display:flex; align-items:center; gap:10px; flex-wrap:wrap }
+.between, .top { justify-content:space-between }
+.layout { display:grid; grid-template-columns:minmax(0,1fr) 312px; gap:24px; align-items:start; padding:4px 0 36px }
+article, aside, .info { min-width:0 }
+.top { border-bottom:1px solid var(--line); align-items:stretch }
+nav { display:flex; flex-wrap:wrap; gap:0 22px }
+nav button {
+  border:0; background:none; padding:10px 0 13px; border-bottom:3px solid transparent;
+  border-radius:0; font-weight:600; font-size:16px; color:var(--dim)
+}
+nav button[aria-pressed=true] { border-color:var(--green); color:var(--green) }
+#refresh { align-self:center; margin-bottom:6px }
+.count, .pill {
+  display:inline-block; font-size:12px; border-radius:30px; padding:2px 8px;
+  background:var(--soft-label); color:var(--ink); white-space:nowrap
+}
+.count { margin-left:6px; font-variant-numeric:tabular-nums }
+[aria-pressed=true] .count, #status {
+  background:color-mix(in srgb,var(--positive) 12%,var(--card)); color:var(--positive)
+}
+#status.muted { color:var(--warning); background:color-mix(in srgb,var(--warning) 14%,var(--card)) }
+#filters { margin:16px 0 13px }
+#filters .row { gap:6px }
+#notice, .error {
+  padding:12px 15px; border:1px solid var(--line); border-radius:11px; margin-bottom:15px;
+  background:color-mix(in srgb,var(--positive) 8%,var(--card)); font-size:13px
+}
+.error, #notice.error {
+  color:var(--negative); background:color-mix(in srgb,var(--negative) 8%,var(--card));
+  border-color:color-mix(in srgb,var(--negative) 30%,var(--line))
+}
+#grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:15px }
+.card, .panel, #importer, .empty, .rows {
+  min-width:0; background:var(--card); border:1px solid var(--line); border-radius:15px; overflow-wrap:anywhere
+}
+.card { display:flex; flex-direction:column; padding:9px; gap:8px; box-shadow:0 2px 2px #28372504 }
+.frame {
+  position:relative; aspect-ratio:1; width:100%; padding:0; border:0;
+  border-radius:10px; background:var(--photo); overflow:hidden
+}
+.card:nth-child(3n+2) .frame { background:var(--photo-2) }
+.card:nth-child(3n) .frame { background:var(--photo-3) }
+.frame img {
+  display:block; width:100%; height:100%; position:absolute; inset:0;
+  padding:12px; object-fit:contain; transition:transform .18s ease
+}
+@media (hover:hover) and (prefers-reduced-motion:no-preference) {
+  .frame:hover img { transform:scale(1.045) }
+}
+.frame .pill {
+  background:color-mix(in srgb,var(--card) 95%,transparent); position:absolute;
+  bottom:7px; right:6px; font-size:11px; box-shadow:0 1px 6px #0001
+}
+.off img { opacity:.5 }
+.info { padding:0 3px; display:flex; flex-direction:column; gap:6px; flex:1 }
+.info select { width:100%; padding:5px 7px }
+.mini { color:var(--dim); font-size:12px; overflow-wrap:anywhere }
+.ref { font:11px ui-monospace,monospace; color:var(--dim); letter-spacing:.01em }
+.actions { gap:6px; margin-top:auto }
+.actions button { padding:5px 8px; flex:auto; font-size:13px }
+.panel { padding:17px 19px }
+summary { font-size:16px; font-weight:650 }
+summary .pill { float:right }
+.section, .guide { padding:15px 0; border-bottom:1px solid var(--line) }
+.guide:last-child { border:0; padding-bottom:0 }
+.switch { display:flex; align-items:center; justify-content:space-between; gap:6px; margin:0 0 12px }
+.switch:last-child { margin:0 }
+input[type=checkbox] { accent-color:var(--green); height:18px; width:18px; margin:0 }
+.wide { width:100% }
+.slider { margin-top:13px }
+.slider output { font-weight:650; color:var(--green); font-variant-numeric:tabular-nums }
+.slider input { width:100%; margin:6px 0; accent-color:var(--green) }
+#reaction_mode { margin-top:8px }
+#save { min-height:42px; margin-top:14px }
+.panel p { margin-top:8px }
+#kpis { display:flex; gap:10px; margin-top:10px; justify-content:space-between }
+#kpis div { display:grid; gap:2px }
+#kpis b { font-size:22px; font-variant-numeric:tabular-nums }
+.empty, #importer, .rows, #grid>h3 { grid-column:1/-1 }
+.empty { text-align:center; padding:52px 20px }
+.empty p, #importer p { color:var(--dim); margin:9px 0 }
+#importer { padding:18px; margin-bottom:17px }
+#importer .row { margin-top:12px }
+#importer input { flex:1 1 175px }
+.entry { display:flex; align-items:center; flex-wrap:wrap; gap:10px; padding:13px 16px; border-bottom:1px solid var(--line) }
+.entry:last-child { border:0 }
+.entry>strong, .event-choice { flex:1 1 110px }
+.event-choice .mini { margin-top:3px }
+#toast {
+  position:fixed; bottom:25px; left:50%; transform:translateX(-50%); background:#173529; color:white;
+  padding:13px 22px; border-radius:12px; box-shadow:0 4px 30px #0003; z-index:20; width:max-content; max-width:90%
+}
+dialog {
+  padding:18px; border:1px solid var(--line); border-radius:15px; width:min(470px,92vw);
+  max-height:92dvh; background:var(--card); color:var(--ink); overscroll-behavior:contain
+}
+dialog::backdrop { background:#0b231b85 }
+dialog img {
+  display:block; width:100%; height:min(40dvh,350px); object-fit:contain;
+  background:var(--soft); border-radius:12px; margin:15px 0
+}
+dialog label { display:flex; align-items:flex-start; gap:10px; margin:14px 0 }
+dialog label input { flex:none; margin-top:2px !important }
+dialog p { margin:12px 0 }
+@container workshop (max-width:1080px) {
+  .layout { grid-template-columns:minmax(0,1fr) 276px; gap:16px }
+  #grid { grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); gap:11px }
+  nav { gap:0 16px }
+  nav button { font-size:14px }
+}
+@container workshop (max-width:800px) {
+  .layout { display:flex; flex-direction:column; padding-top:0; gap:12px }
+  article, aside { width:100% }
+  aside { order:-1 }
+  .panel { padding:12px 14px }
+  #grid { grid-template-columns:repeat(auto-fill,minmax(155px,1fr)) }
+  .card { padding:7px }
+  .actions button { font-size:12px; padding:4px 5px }
+  .info { padding:0 }
+  #filters select { max-width:min(140px,100%); font-size:13px; padding:6px }
+  .ref { font-size:10px }
+}
+@container workshop (max-width:470px) {
+  nav { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 15px; flex:1 }
+  nav button { padding:7px 0; border-width:2px; text-align:left }
+  .count { font-size:11px; padding:1px 6px; margin-left:3px }
+  #grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px }
+  #filters .row { width:100% }
+  #filters select { flex:1 1 80px }
+  .entry { padding:11px; gap:8px }
+  .info .between { gap:2px }
+}
+@container workshop (max-width:278px) {
+  #grid { grid-template-columns:minmax(0,1fr) }
+  .top { flex-direction:column }
+}
+</style>
+<div class="layout">
+  <article aria-label="表情工坊">
+    <div class="top">
+      <nav id="nav" aria-label="表情管理">
+        <button data-tab="pending" aria-pressed="true">待审核<span class="count" id="pendingCount">…</span></button>
+        <button data-tab="library" aria-pressed="false">表情库<span class="count" id="libraryCount">…</span></button>
+        <button data-tab="discover" aria-pressed="false">发现素材</button>
+        <button data-tab="log" aria-pressed="false">发送记录</button>
+      </nav>
+      <button class="thin" id="refresh">刷新</button>
+    </div>
+    <section class="between" id="filters">
+      <b id="headline" role="status">读取中…</b>
+      <div class="row">
+        <select id="type" aria-label="按来源筛选"></select>
+        <select id="tag" aria-label="按用途筛选"></select>
+        <select id="role" aria-label="按角色筛选"></select>
+      </div>
+    </section>
+    <div id="error" class="error" role="alert" hidden></div>
+    <div id="notice" hidden></div>
+    <section id="importer" hidden>
+      <h2>查找网络表情</h2>
+      <p>目标角色为 <strong id="targetName"></strong>。请在上方切换角色。</p>
+      <p>粘贴哔哩哔哩公开图集地址。已整理的图集按校验清单查找，其他页面仅提取公开图片链接。选中后才下载到本机审核。</p>
+      <div class="row">
+        <input id="album" type="url" aria-label="图集地址" placeholder="https://www.bilibili.com/opus/…" maxlength="180">
+        <button id="scan" class="primary">查找图片</button>
+      </div>
+      <p>也可为所选角色上传已获许可的本地图片，支持 PNG、JPEG、静态 WebP 和 GIF 动图。</p>
+      <div class="row">
+        <input type="file" id="file" aria-label="选择本地图片" accept="image/jpeg,image/webp,image/png,image/gif">
+        <button id="upload">上传待审</button>
+      </div>
+    </section>
+    <section id="grid" aria-label="表情列表" tabindex="-1"></section>
+  </article>
+  <aside>
+    <details id="settings" class="panel">
+      <summary>发送设置<span id="status" class="pill">读取中</span></summary>
+      <div class="section">
+        <label class="switch"><b>启用表情互动</b><input id="enabled" type="checkbox"></label>
+        <label class="switch"><b>接受新素材</b><input id="learning" type="checkbox"></label>
+      </div>
+      <div class="section">
+        <label for="reaction_mode"><b>原消息互动</b></label>
+        <select id="reaction_mode" class="wide">
+          <option value="native">仅原生表态</option>
+          <option value="quote">引用回复一个表情</option>
+          <option value="off">关闭</option>
+        </select>
+        <p id="nativeHint" class="hint"></p>
+        <div id="sliders"></div>
+        <p id="probabilityHint" class="hint">普通回复和强情绪回复分别抽样。设为 100% 时，轻松聊天会尽量配图。遇到严肃话题、冲突、缺图、冷却或额度用完，仍会跳过。原因见「发送记录」。</p>
+        <button class="primary wide" id="save" disabled>保存设置</button>
+      </div>
+      <div class="section"><h3>防刷屏规则</h3><p id="limits" class="hint"></p></div>
+      <div class="section"><h3>本次运行</h3><div id="kpis"></div></div>
+      <div class="guide"><h3>自动配图与点名要图</h3>
+        <p class="hint">私聊和群聊发完文字后，模型结合最近对话和本轮回复选图。群聊先决定是否接话。和多名群友或其他机器人互动时，图片仍发在原群。</p>
+        <p class="hint">也可以在私聊里说「来张大笑的表情包」，或在群里单独 @ 机器人点图。群内投稿仅在原群使用。</p>
+      </div>
+      <div class="guide"><h3>群内收录</h3>
+        <p class="hint">群友附上自己的单图，提及机器人并发送 <b>/投稿表情 大笑</b>。管理员也可引用本群单图发送 <b>/收藏表情 大笑</b>。</p>
+        <p class="hint">图片通过审核才会使用。群内素材只在原群、原角色下生效，公开素材与本机上传按角色生效。</p>
+      </div>
+    </details>
+  </aside>
+</div>
+<dialog id="review" aria-labelledby="dlgtitle" aria-describedby="prompt">
+  <div class="between"><h2 id="dlgtitle"></h2><button id="close" class="thin" autofocus>关闭</button></div>
+  <img id="large" alt="表情大图">
+  <div id="meta" class="mini"></div>
+  <p id="prompt"></p>
+  <label id="agreement">
+    <input id="agree" type="checkbox">
+    <span>我已核对图中内容和来源，确认有权在对应范围使用，无真人隐私、危险或冒犯内容。</span>
+  </label>
+  <p id="dialogError" class="error" role="alert" hidden></p>
+  <button id="commit" class="wide primary"></button>
+</dialog>
+<div id="toast" role="status" hidden></div>

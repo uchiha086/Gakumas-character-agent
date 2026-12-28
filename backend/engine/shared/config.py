@@ -33,6 +33,7 @@ from backend.engine.shared.config_rag import (
     VoiceGuidanceConfig,
     WorldCanonRagConfig,
 )
+from backend.engine.shared.sticker_config import StickerConfig
 
 
 class PipelineTargetsConfig(BaseModel):
@@ -260,6 +261,7 @@ class WebSearchConfig(BaseModel):
     research_min_retry_seconds: float = Field(default=2.0, ge=0)
     trusted_domains: list[str] = Field(default_factory=list)
     topic_terms: dict[str, list[str]] = Field(default_factory=dict)
+    term_distinctions: dict[str, list[str]] = Field(default_factory=dict)
     enabled: bool = True
     provider: str = "public"  # "public" | "bing_rss" (keyless) or "api" (HTTPS JSON API)
     endpoint: str = ""
@@ -306,6 +308,8 @@ class VisualMatchConfig(BaseModel):
     enabled: bool = False
     min_similarity: float = Field(default=0.72, ge=0, le=1)
     min_margin: float = Field(default=0.04, ge=0, le=1)
+    assisted_min_similarity: float = Field(default=0.66, ge=0, le=1)
+    assisted_min_margin: float = Field(default=0.015, ge=0, le=1)
 
 
 class RelationshipGrowthConfig(BaseModel):
@@ -318,6 +322,10 @@ class RelationshipGrowthConfig(BaseModel):
 
 
 class ConversationConfig(BaseModel):
+    target_excerpt_chars: int = Field(default=30, ge=4, le=80)
+    echo_clause_chars: int = Field(default=8, ge=4)
+    echo_clause_ratio: float = Field(default=0.3, gt=0, le=1)
+    echo_min_chars: int = Field(default=4, ge=2, le=40)
     semantic_examples: dict[str, list[str]] = Field(default_factory=dict)
     semantic_min: float = Field(default=0.78, ge=0, le=1)
     semantic_margin: float = Field(default=0.04, ge=0, le=1)
@@ -333,6 +341,8 @@ class ConversationConfig(BaseModel):
 
 
 class UnderstandingConfig(BaseModel):
+    short_chat_bypass: bool = False
+    typed_evidence_filter: bool = False
     reject_topics: dict[str, list[str]] = Field(default_factory=dict)
     enabled: bool = True
     model: str = 'deepseek-flash'
@@ -342,12 +352,38 @@ class UnderstandingConfig(BaseModel):
     event_routes: bool = True
     web_planning: bool = True
     social_enabled: bool = True
+    group_social_enabled: bool = True
+    group_motives_enabled: bool = True
+    group_everyday_enabled: bool = True
+    group_banter_enabled: bool = True
+    group_image_enabled: bool = True
+    group_visual_field_chars: int = Field(default=120, ge=32, le=320)
+    image_candidate_limit: int = Field(default=2, ge=0, le=30)
+    banter_exchange_seconds: int = Field(default=15, ge=1, le=120)
+    everyday_max_chars: int = Field(default=48, ge=1, le=160)
+    everyday_candidate_limit: int = Field(default=2, ge=0, le=30)
+    group_continuation_enabled: bool = True
+    group_voice_filter_enabled: bool = True
+    social_window_seconds: int = Field(default=45, ge=1, le=600)
+    social_window_messages: int = Field(default=6, ge=1, le=60)
+    social_topic_seconds: int = Field(default=120, ge=1, le=600)
+    social_followup_seconds: int = Field(default=90, ge=1, le=600)
+    social_interruption_limit: int = Field(default=2, ge=0, le=10)
+    social_topic_limit: int = Field(default=2, ge=1, le=8)
+    social_candidate_limit: int = Field(default=3, ge=0, le=30)
+    social_audit_size: int = Field(default=256, ge=1, le=4096)
+    direct_burst_limit: int = Field(default=6, ge=1, le=100)
+    direct_burst_seconds: float = Field(default=15, gt=0, le=3600)
+    qq_receipt_window_hours: int = Field(default=24, ge=1, le=168)
+    qq_delivery_timeout_seconds: float = Field(default=15, gt=0, le=120)
+    qq_worker_idle_seconds: float = Field(default=60, gt=0, le=3600)
     consistency: bool = True
     visual_guard: bool = True
+    visual_titles: dict[str, list[str]] = Field(default_factory=dict)
     expression: bool = True
     telemetry: bool = True
-    history_size: int = Field(default=60, ge=1)
-    history_for_llm: int = Field(default=10, ge=1)
+    history_size: int = Field(default=200, ge=1)
+    history_for_llm: int = Field(default=32, ge=1)
     max_topics: int = Field(default=5, ge=1)
     topic_ttl: int = Field(default=600, ge=1)
     topic_messages: int = Field(default=12, ge=1)
@@ -364,7 +400,15 @@ class UnderstandingConfig(BaseModel):
     local_domains: list[str] = Field(default_factory=list)
 
 
+class TurnBudgetConfig(BaseModel):
+    total_seconds: float = Field(default=45, gt=0)
+    generation_reserve_seconds: float = Field(default=5, ge=0)
+
+
 class PipelineConfig(BaseModel):
+    turn_budget: TurnBudgetConfig = Field(default_factory=TurnBudgetConfig)
+    stickers: StickerConfig = Field(default_factory=StickerConfig)
+    vision_max_pixels: int = Field(default=24000000, ge=1, le=50000000)
     understanding: UnderstandingConfig = Field(default_factory=UnderstandingConfig)
     visual_match: VisualMatchConfig = Field(default_factory=VisualMatchConfig)
     relationship_growth: RelationshipGrowthConfig = Field(default_factory=RelationshipGrowthConfig)

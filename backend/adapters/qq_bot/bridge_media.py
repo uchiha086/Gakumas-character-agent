@@ -3,18 +3,28 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import os
 import re
 import time
 from collections import deque
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from backend.adapters.qq_bot.config import QQBotConfig
+from backend.adapters.qq_bot.message_content import (
+    ParsedQQMessage,
+    attachment_evidence,
+    format_model_user_input,
+)
+from backend.adapters.qq_bot.public_image_followup import resolve_public_image_followup
 from backend.adapters.qq_bot.session_router import (
     QQAliasStore,
     QQIncomingMessage,
+    build_session_id,
+    confirmed_member_route,
 )
 from backend.adapters.qq_bot.telemetry import QQTelemetryHub
 from backend.engine.shared.models import (
@@ -26,22 +36,26 @@ from backend.engine.shared.protocols import (
     EmbeddingProviderProtocol,
     MemoryStoreProtocol,
     SessionStoreProtocol,
+    TokenizerProtocol,
 )
+from backend.engine.shared.turn_budget import current_budget
+from backend.engine.shared.visual_text import split_caption
 
+if TYPE_CHECKING:
+    from backend.adapters.qq_bot.bridge import _QueuedMessage
+    from backend.adapters.qq_bot.safety_filter import QQPlatformSafetyFilter
+
+_INTERACTION_TAG = r"<@!?([A-Za-z0-9_-]{1,160})>"
+_INTERACTION_MEMBER = r"(?:<@!?(?P<oid>[A-Za-z0-9_-]{1,160})>|(?P<target>[^\s，。！？、,.!?@<>]{1,16}?))\s*"
 _GROUP_INTERACTION_PATTERNS = (
     re.compile(
-        r"(?:你|妳)\s*(?:(?:帮我|替我|麻烦)\s*)?(?:去\s*)?"
-        r"(?:和|跟|与|同|找)\s*(?P<target>[^\s，。！？、,.!?@<>]{1,16}?)\s*"
-        r"(?:聊|说|讲|问|打个?招呼|对话|互动)"
+        r"^(?:请|麻烦|能不能|可以)?\s*[你妳]?\s*(?:能不能|可以|能|帮我|替我|麻烦|快)?\s*"
+        r"(?:重新|再)?\s*(?:去\s*)?(?:和|跟|与|同|找|给|向)\s*"
+        rf"{_INTERACTION_MEMBER}(?:重新|再)?\s*(?:聊|说|讲|问好|问|打个?招呼|对话|互动)"
     ),
     re.compile(
-        r"^(?:帮我|替我|麻烦你|麻烦|快|去)?\s*"
-        r"(?:和|跟|与|同|找)\s*(?P<target>[^\s，。！？、,.!?@<>]{1,16}?)\s*"
-        r"(?:聊|说|讲|问|打个?招呼|对话|互动)"
-    ),
-    re.compile(
-        r"(?:让|叫)\s*(?P<target>[^\s，。！？、,.!?@<>]{1,16}?)\s*"
-        r"(?:来|过来)?\s*(?:跟你|和你|跟|和|陪)\s*(?:聊|说|讲|打个?招呼|对话|互动)"
+        r"^(?:请|麻烦)?\s*[你妳]?\s*(?:帮我|替我)?\s*(?:让|叫)\s*"
+        rf"{_INTERACTION_MEMBER}(?:来|过来)?\s*(?:跟|和|陪)你?\s*(?:聊|说|讲|打个?招呼|对话|互动)"
     ),
 )
 _FACT_CHECK_PATTERNS = re.compile(
@@ -63,6 +77,11 @@ _IMAGE_NAMED_SENDER_PATTERN = re.compile(
 )
 
 
+def quoted_reply_words(excerpt: str) -> list[str]:
+    """QQ adds the recipient to the start of a quoted, previously delivered reply."""
+    return re.sub(r"^\s*\[@[^\]\r\n]{1,80}\]\s*", "", excerpt).split()
+
+
 @dataclass
 class _RecentImage:
     image_id: str
@@ -82,13 +101,17 @@ class _RecentImage:
 class _BridgeMediaMixin:
     """Mixin holding media/vision indexing and group-mention parsing methods."""
 
+    _expiry: asyncio.TimerHandle | None = None
+
     if TYPE_CHECKING:
         config: QQBotConfig
         assets: AssetProviderProtocol
         store: SessionStoreProtocol
         memory_store: MemoryStoreProtocol | None
         embedding_provider: EmbeddingProviderProtocol | None
+        tokenizer: TokenizerProtocol | None
         aliases: QQAliasStore
+        safety_filter: QQPlatformSafetyFilter
         telemetry: QQTelemetryHub
         _vision_captioner: Any
         _vision_captioner_key: Any
@@ -98,6 +121,7 @@ class _BridgeMediaMixin:
         _known_entity_terms_cache: set[str] | None
         _self_bot_id: str
         _self_bot_name: str
+        _known_bot_openids: set[str]
         _bot_openids: set[str]
         _bot_names: set[str]
         _known_names: dict[str, str]
@@ -108,6 +132,7 @@ class _BridgeMediaMixin:
         ) -> bool: ...
         def _recent_image_index_active(self, group_openid: str) -> bool: ...
         def _group_rhythm_active(self, group_openid: str) -> bool: ...
+        def ticket_current(self, item: _QueuedMessage) -> bool: ...
 
     def _known_world_entity_terms(self) -> set[str]:
         if self._known_entity_terms_cache is not None:
@@ -149,7 +174,9 @@ class _BridgeMediaMixin:
         # Keep exclusion and sensitivity checks separate (patterns may carry inline flags).
         cap = VisionCaptioner(
             research_block_patterns=(cfg.gates.web_search_exclude, cfg.gates.web_search_sensitive,
-                                     cfg.gates.web_subjective, cfg.gates.web_personal_skip),            visual_index=visual_index,
+                                     cfg.gates.web_subjective, cfg.gates.web_personal_skip),
+            visual_root=getattr(self.assets, "root", Path.cwd()) if visual_config.enabled else None,
+            visual_index=visual_index, max_pixels=cfg.pipeline.vision_max_pixels,
             api_key=api_key,
             base_url=base_url,
             model=self.config.vision_model,
@@ -177,12 +204,24 @@ class _BridgeMediaMixin:
         if not dq:
             return []
         cutoff = time.monotonic() - float(self.config.recent_image_ttl_seconds)
-        while dq and dq[0].seen_at < cutoff:
+        while dq and dq[0].seen_at <= cutoff:
             dq.popleft()
-        return [img for img in dq if img.seen_at >= cutoff]
+        if not dq:
+            self._recent_images.pop(group_openid, None)
+        return [img for img in dq if img.seen_at > cutoff]
+
+    def _expire_images(self) -> None:
+        """Release signed URLs even if an inactive group never sends another message."""
+        self._expiry = None
+        for room in tuple(self._recent_images):
+            self._recent_images_for_group(room)
+        oldest = min((bucket[0].seen_at for bucket in self._recent_images.values() if bucket), default=None)
+        if oldest is not None:
+            delay = max(0.0, oldest + self.config.recent_image_ttl_seconds - time.monotonic())
+            self._expiry = asyncio.get_running_loop().call_later(delay, self._expire_images)
 
     def _extract_image_entities(self, text: str) -> list[str]:
-        haystack = text.lower()
+        haystack = split_caption(text).subject.lower()
         if not haystack:
             return []
         hits: list[str] = []
@@ -232,11 +271,16 @@ class _BridgeMediaMixin:
                 if existing.image_id == image_id:
                     existing.caption = caption or existing.caption
                     existing.entities = entry.entities or existing.entities
-                    existing.seen_at = now
                     replaced = True
                     break
             if not replaced:
                 dq.append(entry)
+        if self._expiry is None:
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                return
+            self._expiry = loop.call_later(self.config.recent_image_ttl_seconds, self._expire_images)
 
     def _merge_image_items(
         self, existing: list[GroupImageItem], newer: list[GroupImageItem]
@@ -248,7 +292,7 @@ class _BridgeMediaMixin:
 
     def _resolve_recent_images(
         self, group_openid: str, text: str, *, speaker: str = "", reference: str = "",
-        quote: str = "",
+        quote: str = "", quote_is_self: bool | None = None,
     ) -> list[_RecentImage]:
         images = self._recent_images_for_group(group_openid)
         if not images:
@@ -258,25 +302,31 @@ class _BridgeMediaMixin:
         direct = [img for img in images if reference and (reference in (img.msg_id, img.msg_idx) or reference in img.reply_ids)]
         if direct:
             return direct if len({im.msg_id for im in direct}) == 1 else []
-        if quote:
-            target = "".join(quote.split())
-            keys = {
-                m.message_id for m in self._group_history.get(group_openid, ())
-                if m.is_self and m.message_id and target and (
-                    target == "".join(m.content.split())
-                    or (len(target) >= 8 and target in "".join(m.content.split()))
-                )
-            }
-            if len(keys) == 1:
-                return [img for img in images if img.msg_id in keys or keys.intersection(img.reply_ids)]
-            return []
-        if reference:
-            return []
+        if quote or reference:
+            history = self._group_history.get(group_openid, ())
+            matches = [m for m in history if m.matches_reference(reference)]
+            if not matches:
+                if quote_is_self is False:
+                    return []
+                words = quoted_reply_words(quote)
+                if not words:
+                    return []
+                # Use a unique full reply, or the exact prefix clipped by parse_qq_message.
+                target = " ".join(words)
+                matches = [
+                    m for m in history if " ".join(m.content.split()) == target
+                    or (len(quote) == 120 and " ".join(m.content.split()).startswith(target))
+                ]
+            if len(matches) != 1 or not matches[0].is_self or matches[0].source != "delivered":
+                return []
+            key = matches[0].origin_id
+            linked = [im for im in images if key and (im.msg_id == key or key in im.reply_ids)]
+            return linked if len({im.msg_id for im in linked}) == 1 else []
         if not _IMAGE_REFERENCE_PATTERNS.search(text):
             if speaker and _IMAGE_HINT.search(text):
                 own = [img for img in images if img.speaker_id == speaker]
                 recent = self._group_history.get(group_openid, ())
-                last_bot = next((m.message_id for m in reversed(recent) if m.is_self), "")
+                last_bot = next((m.origin_id or m.message_id for m in reversed(recent) if m.is_self), "")
                 if own and own[-1].msg_id == images[-1].msg_id and (
                     not last_bot or last_bot == own[-1].msg_id or last_bot in own[-1].reply_ids
                 ):
@@ -301,6 +351,115 @@ class _BridgeMediaMixin:
             if images[-1].speaker_id != speaker:
                 return []
         return [img for img in images if img.msg_id == images[-1].msg_id]
+
+    def _resolve_public_image_followup(
+        self,
+        msg: QQIncomingMessage,
+        clean_text: str,
+        group_recent: list[GroupMessageItem],
+        char_id: str,
+    ) -> list[GroupImageItem]:
+        """Narrow fallback for an explicit-mention data question about the preceding public single image."""
+        text = clean_text.strip()
+        if (
+            not text
+            or not msg.group_openid
+            or not self.config.vision_enabled
+            or not self._recent_image_index_active(msg.group_openid)
+            or not group_recent
+        ):
+            return []
+        images = self._recent_images_for_group(msg.group_openid)
+        if not images:
+            return []
+        return resolve_public_image_followup(
+            text=text,
+            group_recent=group_recent,
+            recent_images=images,
+            char_id=char_id,
+            cfg=self.assets.get_config(),
+            safety_filter=self.safety_filter,
+            known_bot_openids=self._known_bot_openids,
+            tokenizer=self.tokenizer,
+        )
+
+    async def _recent_image_question(self, sid: str, turn: int) -> bool:
+        """Only pass the task category to vision. No previous message text leaves this session."""
+        if turn < 1:
+            return False
+        previous = await self.store.get_trace_by_turn(sid, turn)
+        if (not previous or previous.session_id != sid or previous.turn_index != turn
+                or previous.group_context or previous.aborted or previous.dry_run):
+            return False
+        cfg = self.assets.get_config()
+        age = (datetime.now(UTC) - previous.timestamp.astimezone(UTC)).total_seconds()
+        if not 0 <= age <= cfg.pipeline.understanding.topic_ttl:
+            return False
+        conv = previous.rag_retrieval.retrieval_status.get("conversation", {})
+        return bool((previous.has_image or conv.get("image_reference"))
+                    and re.search(cfg.gates.image_identify, previous.user_input.split("\n", 1)[0]))
+
+    async def _prepare_pending_image(
+        self, item: _QueuedMessage, char_id: str, turn: int, abort: asyncio.Event,
+    ) -> bool:
+        parsed = item.pending_image
+        if parsed is None:
+            return True
+        group = item.msg.channel_type == "group"
+        shared = bool(group and item.audit.social and item.audit.social.reason == "image_share")
+        recent = not group and not parsed.text and await self._recent_image_question(item.session_id, turn)
+        with item.audit.metrics.duration("vision"):
+            caps, statuses = await self._caption_images(parsed, char_id, recent=recent, group=group)
+        if abort.is_set() or not self.ticket_current(item):
+            item.audit.skip("cancelled")
+            return False
+        item.attachments = attachment_evidence(parsed, caps, statuses)
+        if shared:
+            if not any(im.origin == "current" and im.parts.subject and not im.research_status.startswith("unreadable")
+                       for im in item.attachments):
+                item.audit.skip("image_unreadable")
+                return False
+        if group:
+            self._remember_images(item.msg, parsed, caps, parsed.text)
+        item.clean_text = format_model_user_input(parsed, caps)
+        item.pending_image = None
+        return True
+
+    async def _caption_images(
+        self, parsed: ParsedQQMessage, char_id: str, *, recent: bool = False, group: bool = False,
+    ) -> tuple[list[str], list[str]]:
+        capper = self._get_vision_captioner() if self.config.vision_enabled else None
+        if capper is None:
+            return [], ["unreadable:disabled"] * len(parsed.images)
+        items = [("引用图片" if im.origin == "quote" else "随消息图片", im.url) for im in parsed.images]
+        try:
+            name = self.assets.get_character_card(char_id).name or char_id
+            hint = self._vision_context(name, parsed.image_text if group else parsed.text)
+            if group:
+                hint = "[群聊图片]\n" + hint
+            elif recent and not parsed.text:
+                hint = "[近期在辨认虚构角色]\n" + hint
+            with_status = getattr(capper, "describe_many_with_status", None)
+            limit = self.config.vision_max_images_per_turn
+            timeout = current_budget(self.assets.get_config().pipeline.turn_budget).require(
+                self.config.vision_total_timeout_seconds
+            )
+            try:
+                options: dict[str, Any] = {"max_images": limit, "context_hint": hint}
+                if group and with_status and "deadline" in inspect.signature(with_status).parameters:
+                    options["deadline"] = asyncio.get_running_loop().time() + timeout
+                task = (with_status or capper.describe_many)(items, **options)
+            except TypeError:
+                # Compatibility with old captioners that lack a context_hint keyword.
+                task = capper.describe_many(items, max_images=limit)
+                with_status = None
+            raw = (await asyncio.wait_for(task, timeout=timeout))[:len(items)]
+            if with_status:
+                return [str(c or "") for c, _ in raw], [status for _, status in raw]
+            return [str(c or "") for c in raw], []
+        except Exception as exc:
+            reason = "timeout" if isinstance(exc, TimeoutError) else "adapter"
+            return [], [f"unreadable:{reason}"] * len(items)
 
     def _vision_context(self, card_name: str, text: str) -> str:
         rules = self.assets.get_config().gates
@@ -327,8 +486,10 @@ class _BridgeMediaMixin:
         if capper is None or not hasattr(capper, "describe_many"):
             return
         image_items = [("近期群图片", img.url) for img in missing]
-        context_hint = self._vision_context(card_name, clean_text)
+        context_hint = "[群聊图片]\n[本轮禁止联网]\n" + self._vision_context(card_name, clean_text)
+        budget = current_budget(self.assets.get_config().pipeline.turn_budget)
         try:
+            timeout = budget.require(self.config.vision_total_timeout_seconds)
             try:
                 raw_caps = await asyncio.wait_for(
                     capper.describe_many(
@@ -336,7 +497,7 @@ class _BridgeMediaMixin:
                         max_images=min(len(missing), self.config.vision_max_images_per_turn),
                         context_hint=context_hint,
                     ),
-                    timeout=float(self.config.vision_total_timeout_seconds),
+                    timeout=timeout,
                 )
             except TypeError:
                 raw_caps = await asyncio.wait_for(
@@ -344,7 +505,7 @@ class _BridgeMediaMixin:
                         image_items,
                         max_images=min(len(missing), self.config.vision_max_images_per_turn),
                     ),
-                    timeout=float(self.config.vision_total_timeout_seconds),
+                    timeout=budget.seconds(timeout),
                 )
         except Exception:
             return
@@ -368,8 +529,10 @@ class _BridgeMediaMixin:
         """Prefer first non-self mention from structured mentions, then fall back to raw markup."""
         for m in msg.mentions:
             resolved = self._resolve_mention_name(m.openid, m.name)
-            if resolved and not self._is_self_mention(m.openid, resolved, self_name):
+            if resolved and not m.matches_self(self._self_bot_id, self._self_bot_name, self_name):
                 return resolved
+        if msg.mentions:
+            return ""
         return self._leading_other_mention(msg.content, self_name)
 
     def _resolve_mentioned_names(self, msg: QQIncomingMessage, self_name: str) -> list[str]:
@@ -382,7 +545,7 @@ class _BridgeMediaMixin:
             resolved = self._resolve_mention_name(m.openid, m.name)
             if (
                 resolved
-                and not self._is_self_mention(m.openid, resolved, self_name)
+                and not m.matches_self(self._self_bot_id, self._self_bot_name, self_name)
                 and resolved not in seen
             ):
                 seen.add(resolved)
@@ -417,27 +580,77 @@ class _BridgeMediaMixin:
                 return n
         return ""
 
+    def _inline_interaction_target(
+        self, msg: QQIncomingMessage, inline: str, self_name: str
+    ) -> tuple[str, str]:
+        """Resolve both '@me talk to @peer' and '@peer talk to @me' from one event."""
+        peers = []
+        selves = []
+        for member in msg.mentions:
+            if not member.openid:
+                return "", ""
+            if member.matches_self(self._self_bot_id, self._self_bot_name, self_name):
+                selves.append(member.openid)
+            else:
+                peers.append(member)
+        if len(peers) != 1 or len(selves) > 1:
+            return "", ""
+        peer = peers[0]
+        oid = peer.openid
+        if oid in (msg.actor_openid, self._self_bot_id, *selves):
+            return "", ""
+        tags = re.findall(_INTERACTION_TAG, msg.content)
+        if len(tags) != msg.content.count("<@") or not tags or tags[-1] != inline:
+            return "", ""
+        if inline == oid:
+            # Some events omit our own leading mention from the structured list.
+            if tags != [oid] and tags != [*selves, oid] and tags != [self._self_bot_id, oid]:
+                return "", ""
+        else:
+            # The parser removes the leading addressee. Recover it only if both
+            # tags are present and the inline self ID is verified, not guessed.
+            if (selves != [inline] or inline != msg.room_bot_id(self._self_bot_id)
+                    or tags != [oid, inline] or not re.match(rf"^\s*<@!?{re.escape(oid)}>", msg.content)):
+                return "", ""
+        name = self._resolve_mention_name(oid, peer.name)
+        return (" ".join(name.split()), oid) if name else ("", "")
+
     def _detect_group_interaction_target(
         self, msg: QQIncomingMessage, text: str, self_name: str
     ) -> tuple[str, str]:
         """Detect "你和X聊两句" style group interaction intent and resolve X to an openid.
 
-        Returns (display_name, openid). The openid is empty when X is ambiguous or unknown,
-        so the bridge only emits a real QQ @ when the target is uniquely identified.
+        The grammar suggests a candidate only. An unknown name stays in the user's
+        text. A confirmed but ambiguous name gets neither a real @ nor an excerpt.
         """
         if msg.channel_type != "group":
             return "", ""
-        match = None
+        text = (text or "").strip()
+        text = re.sub(r"^(?:宝宝|宝贝|饱饱)[，,\s]*(?=[你妳]|和|跟|给|向)", "", text)
+        # A bot name followed by a pause is an address, not reported speech.
+        self_names = {n for n in (self_name, self._self_bot_name) if n}
+        for name in self_names:
+            if text.startswith(name) and text[len(name):].startswith(("，", ",", " ")):
+                text = text[len(name):].lstrip("，, ")
+                break
         for pattern in _GROUP_INTERACTION_PATTERNS:
-            match = pattern.search(text or "")
+            match = pattern.match(text)
             if match:
                 break
-        if match is None:
+        else:
+            return "", ""
+        suffix = text[match.end():].lstrip()
+        if re.match(r"^(?:天|话)?(?:过|了|的|着|完|什么|得|吗|记录|时|怎么样)", suffix):
+            return "", ""
+        # An inline token alone is untrusted. Bind it to this event's structured
+        # mentions, never a guessed name, a different room or a quoted message.
+        if oid := match.group("oid"):
+            return self._inline_interaction_target(msg, oid, self_name)
+        if "<@" in text:
             return "", ""
         target = match.group("target").strip()
         if not target or target in {"我", "你", "妳", "自己", "大家", "各位", "我们", "你们"}:
             return "", ""
-        self_names = {n for n in (self_name, self._self_bot_name) if n}
         actor_names = {
             n
             for n in (msg.sender_name.strip(), self.aliases.get_member_name(msg.actor_openid))
@@ -446,19 +659,39 @@ class _BridgeMediaMixin:
         if target in self_names or target in actor_names:
             return "", ""
 
+        explicit = self._resolve_reply_to_speaker(msg, self_name)
+        if explicit and explicit != target:
+            return "", ""
         openids: set[str] = set()
         for mention in msg.mentions:
             resolved = self._resolve_mention_name(mention.openid, mention.name)
-            if resolved == target and not self._is_self_mention(
-                mention.openid, resolved, self_name
+            if mention.openid and resolved == target and not mention.matches_self(
+                self._self_bot_id, self._self_bot_name, self_name
             ):
                 openids.add(mention.openid)
-        for item in self._group_history.get(msg.group_openid, ()):
-            if item.speaker_name == target and not item.is_bot and item.speaker_id:
-                openids.add(item.speaker_id)
-        openids.update(self.aliases.find_member_openids_by_name(target))
+        if not openids:
+            for item in self._group_history.get(msg.group_openid, ()):
+                if not item.is_bot and item.speaker_id and target in (
+                    item.speaker_name, self.aliases.get_member_alias(item.speaker_id)
+                ):
+                    openids.add(item.speaker_id)
+            # The alias index spans DMs and other rooms. Only use a persisted
+            # nickname when the original event establishes this exact group route.
+            for oid in self.aliases.find_member_openids_by_name(target):
+                sid = build_session_id(msg.model_copy(update={"member_openid": oid}), "per_user")
+                meta = self.aliases.get_session_meta(sid)
+                if (
+                    meta and confirmed_member_route(sid, meta)
+                    and meta["group_openid"] == msg.group_openid
+                    and meta["actor_openid"] == oid
+                    and target in (meta.get("sender_name"), self.aliases.get_member_alias(oid))
+                ):
+                    openids.add(oid)
         openids.discard(self._self_bot_id)
+        openids.discard(msg.room_bot_id(self._self_bot_id))
         openids.discard(msg.actor_openid)
+        if not openids:
+            return "", ""
         openid = next(iter(openids)) if len(openids) == 1 else ""
         return target, openid
 

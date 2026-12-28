@@ -19,6 +19,11 @@ llm_provider:
   request_timeout_seconds: 15
   max_retries: 2
 
+vision_max_pixels: 24000000
+# 前台共享时限自 QQ 出队或 HTTP 回合开始，覆盖识图、理解、检索与所有生成尝试。
+turn_budget:
+  total_seconds: 45
+  generation_reserve_seconds: 5
 web_search:
   enabled: true
   provider: "public"            # "public"/"bing_rss" 免Key兜底 或 "api" HTTPS JSON API
@@ -41,7 +46,21 @@ web_search:
   research_max_rounds: 2
   research_min_retry_seconds: 2
   trusted_domains: ["idolmaster-official.jp", "bandainamcoent.co.jp", "bandainamcoent.com"]
+  term_distinctions:
+    本命: ["本名", "真名", "实名", "真实姓名"]
+    本名: ["本命"]
   topic_terms:
+    "见面会": ["ファンミーティング", "イベント"]
+    "签售会": ["サイン会"]
+    "演唱会": ["ライブ"]
+    "音乐会": ["コンサート"]
+    "签名": ["サイン", "宛名"]
+    "to签": ["宛名入りサイン", "宛名ルール"]
+    "票价": ["チケット料金", "特典"]
+    "合影": ["撮影会", "ツーショット"]
+    "合照": ["撮影会"]
+    "签名会": ["サイン会"]
+    "本命": ["推し"]
     "生放": ["生放送", "配信", "出演者"]
     "卡池": ["ガシャ", "開催期間"]
     "新卡": ["新登場", "ガシャ"]
@@ -166,8 +185,11 @@ temporal_hook:
 
 # Layer 2: 上下文预算、Block Eviction、三层记忆治理与混合 RAG
 context_budget:
-  protected_recent_messages: 4
-  max_total_tokens: 6000
+  protected_recent_messages: 12
+  max_total_tokens: 16384
+  enhanced_total_tokens: 24576
+  long_total_tokens: 32768
+  dynamic_enabled: true
   per_message_overhead_tokens: 4    # 每条 chat message framing 固定开销估算
   dialogue_few_shot_limit: 6        # 静态卡 few-shot 最大条数（防静态前缀膨胀）
   token_estimator: "cjk_0.85_en_0.35"    # Phase 0A Spike 实测 actual/est = 0.903（约 10% 安全保守裕度）
@@ -191,8 +213,8 @@ context_budget:
   protected_min_world_facts: 2          # 受保护世界事实底线（保底阶段不砍光原子事实，避免假命中）
   protected_min_canon_hits: 2           # 受保护剧情 RAG 底线（保住同章节对决+胜负两条摘要）
   protected_min_canon_scenes: 1         # 受保护场景证据底线（召回的场景不被预算裁光）
-  short_term_window_high_watermark: 16   # Block Eviction 高水位线（替代逐轮滑窗保缓存）
-  evict_batch_turns: 8                   # 触发时一次批量压入滚动摘要的轮数
+  short_term_window_high_watermark: 48   # Block Eviction 高水位线（替代逐轮滑窗保缓存）
+  evict_batch_turns: 24                  # 触发时一次批量压入滚动摘要的轮数（批量淘汰后留 24 轮）
   memory_scope_default: "session"        # session | character_global
   lorebook:
     max_entries: 5
@@ -391,6 +413,13 @@ context_budget:
     opener_excess_margin: 0.12
   # P2：按社交动作桶检索完整「触发→回应」对话对（区别于 G1 已关闭的 60 字碎片 BGE 检索）
   voice_anchor_rag:
+    # M2 仅私聊。edited 只换原条目的答句，reviewed 启用逐条审过的候选池。
+    private_library: base
+    private_selective: false
+    private_rhythm: false
+    private_temperature: null          # 仅 private_rhythm 实验短私聊，显式调试覆盖优先
+    private_attunement: false          # 仅 private_rhythm 实验，结合前文判断回应方式
+    opener_chars: 3
     enabled: true                      # 社交动作条件完整对话对锚点；与 A0 纯静态基线做 A/B 时用 false 关闭
     top_k: 2                           # 每次注入 2 个完整对话对（other + 完整 reply，不截断 60 字）
     contrast_limit: 6                  # 静态系统提示中「坏 AI 腔 vs 角色腔」同题对照组数上限
@@ -418,20 +447,20 @@ group_chat:
   cooldown_penalty: 0.40
   max_recent_group_messages: 12
   native_history_enabled: true          # P1：原生 user/assistant 多轮群聊历史替代尾部日志列表（A/B 可关）
-  native_history_max_messages: 24       # P1：原生 user/assistant 多轮群聊历史窗口
+  native_history_max_messages: 60       # P1：原生 user/assistant 多轮群聊历史窗口
   sampling:                             # P1：群闲聊独立短句采样（long_form 详细展开请求仍走长采样档）
     temperature: 1.05
     top_p: 0.9
     frequency_penalty: 0.1
     presence_penalty: 0.05
-    max_tokens: 160
+    max_tokens: 96
 
 # P2: 轻量群公共记忆（公开群聊事实，按 character x group 隔离；不含私聊/画像/关系推断）
 group_memory:
   enabled: true
   extraction_enabled: true             # 异步侧写：仅提取公开群聊事实，失败不影响回复
   max_items_per_group: 60
-  max_injected: 6
+  max_injected: 3
   min_confidence: 0.35
   min_inject_confidence: 0.25
   confidence_decay_per_day: 0.015
@@ -440,7 +469,7 @@ group_memory:
   extraction_max_candidates: 3
   extraction_recent_messages: 10
   max_content_chars: 120
-  ambient_limit: 2
+  ambient_limit: 0
   min_keyword_chars: 2
   injection_max_chars: 700
 
@@ -449,6 +478,8 @@ visual_match:
   enabled: true
   min_similarity: 0.72
   min_margin: 0.04
+  assisted_min_similarity: 0.66
+  assisted_min_margin: 0.015
 
 relationship_growth:
   enabled: true
@@ -459,6 +490,10 @@ relationship_growth:
   affection_caps: {casual: 0, gift_claim: 0, praise: 0.2, understanding: 0.3, support: 0.5, respect: 0.2, milestone: 1}
 
 conversation:
+  target_excerpt_chars: 30
+  echo_clause_chars: 8
+  echo_clause_ratio: 0.3
+  echo_min_chars: 4
   semantic_min: 0.60
   semantic_margin: 0.09
   semantic_examples:
@@ -564,6 +599,8 @@ async_post_processing:
 
 understanding:
   enabled: true
+  short_chat_bypass: false  # 仅限无图、无引用、无继承话题的短私聊，待实测后再启用
+  typed_evidence_filter: true
   model: "deepseek-flash"
   timeout_seconds: 2.0
   max_tokens: 256
@@ -571,12 +608,47 @@ understanding:
   event_routes: true
   web_planning: true
   social_enabled: true
+  # QQ 群内接话。沿用既有主动配额和冷却，候选额按 quota_window 独立限制。
+  group_social_enabled: true
+  group_motives_enabled: true
+  # 只在普通群聊中尝试。日常机会与原本的公开邀约、续接共用候选总额。
+  group_everyday_enabled: true
+  # 公开感叹、进度和接梗。沿用原日常判断配额，近邻问答额外让位。
+  group_banter_enabled: true
+  # 未点名的公开图片先占用群聊优先判断名额，再识图。关闭时仍可 @ 或引用机器人询问。
+  group_image_enabled: true
+  # 两种群图共用。主体和正文分别截取，避免长外观描述挤掉图表标题或梗图配字。
+  group_visual_field_chars: 120
+  image_candidate_limit: 2
+  banter_exchange_seconds: 15
+  everyday_max_chars: 48
+  everyday_candidate_limit: 2
+  group_continuation_enabled: true
+  group_voice_filter_enabled: true
+  social_window_seconds: 45
+  social_window_messages: 6
+  social_topic_seconds: 120
+  social_followup_seconds: 90
+  social_interruption_limit: 2
+  social_topic_limit: 2
+  social_candidate_limit: 3
+  social_audit_size: 256
+  direct_burst_limit: 6  # 每群每人明确提及的短时上限，独立于主动参与配额
+  direct_burst_seconds: 15
+  qq_worker_idle_seconds: 60
+  qq_receipt_window_hours: 24
+  qq_delivery_timeout_seconds: 15
   consistency: true
   visual_guard: true
+  # Only normalize printed work titles, never use a title to infer a pictured character.
+  visual_titles:
+    灰姑娘女孩: ["Cinderella Girls", "シンデレラガールズ"]
+    百万现场: ["Million Live", "ミリオンライブ"]
+    闪耀色彩: ["Shiny Colors", "シャイニーカラーズ"]
   expression: true
   telemetry: true
-  history_size: 60
-  history_for_llm: 10
+  history_size: 200
+  history_for_llm: 32
   max_topics: 5
   topic_ttl: 600
   topic_messages: 12
@@ -603,3 +675,31 @@ understanding:
   reject_topics:
     "H.I.F.": ["缺氧", "HIF Global", "hypoxia", "绿氢"]
     "新宿": ["儿童专场", "儿童活动", "亲子活动"]
+
+# R6 QQ group presentation only. Native reactions are capability-gated. No implicit quote.
+stickers:
+  enabled: true
+  learning: true
+  reaction_mode: native
+  reaction_probability: 0.05
+  append_probability: 0.12
+  strong_probability: 0.25
+  solo_probability: 0.05
+  group_cooldown: 15
+  speaker_cooldown: 60
+  reaction_hourly: 3
+  sticker_hourly: 6
+  repeat_seconds: 21600
+  max_light_chars: 18
+  max_input_chars: 64
+  max_reply_chars: 72
+  max_bytes: 4194304
+  max_pixels: 4194304
+  max_side: 512
+  max_pending: 40
+  max_items: 400
+  max_cache: 256
+  media_cache_seconds: 1800
+  timeout_seconds: 8.0
+  command_cooldown: 10
+  reference_seconds: 300

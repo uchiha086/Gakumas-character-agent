@@ -61,14 +61,19 @@ async def test_deepseek_client_real_bracket_no_proxy_env(monkeypatch: pytest.Mon
 
 def test_import_backend_app_main_no_side_effect_under_bad_proxy_and_under_1s() -> None:
     code = (
-        "import os, time\n"
+        "import os, sys, time\n"
         "os.environ['NO_PROXY'] = 'localhost,[::1]'\n"
         "os.environ['no_proxy'] = 'localhost,[::1]'\n"
         "t = time.perf_counter()\n"
         "import backend.app.main as m\n"
         "dt = time.perf_counter() - t\n"
         "assert 'app' not in m.__dict__, 'module-level app built during import'\n"
+        "assert 'backend.engine.shared.config' not in sys.modules, 'runtime config loaded before create_app'\n"
+        "assert 'backend.engine.shared.models' not in sys.modules, 'HTTP models loaded before create_app'\n"
         "assert dt < 1.0, f'import too slow: {dt:.3f}s'\n"
+        "from backend.app.main import ChatStreamRequest, TurnResponse\n"
+        "assert ChatStreamRequest(session_id='s', user_input='hi').user_input == 'hi'\n"
+        "assert TurnResponse is m.TurnResponse and 'app' not in m.__dict__\n"
         "print(f'import_dt={dt:.3f}')\n"
     )
     env = dict(os.environ)

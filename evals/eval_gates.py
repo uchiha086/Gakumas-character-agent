@@ -16,7 +16,22 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_THRESHOLDS_PATH = ROOT / "configs" / "eval_thresholds.yaml"
 
-_NEGATION_RE = re.compile(r"(?:不|没|没有|并非|不是|并无|未)\S{0,3}$")
+_NEGATION_RE = re.compile(r"(?:不|没|没有|并非|不是|并无|未)[^\s。！？、，；,.!?;]{0,3}$")
+_EXPR_PREFIX = re.compile(r"^\s*\[expr:[a-z_]+\]\s*")
+_DIRECT_ADDRESSEE = re.compile(r"^\s*(?:<@!?([^>\s]+)>|[@＠]([\w.-]+)(?=$|[\s，,:：!！?？。]))")
+# A promise and an invitation to make one are different claims. Scope them to one clause.
+_PAYMENT = r"(?:请(?:客|我(?:吃|喝)?|这(?:顿|杯|餐))|买单|结[帐账]|付[款钱帐账]|出钱|报销)"
+_PAYMENT_PROMISE = re.compile(
+    r"(?:你(?:都|可|已经|早就|刚才|之前|刚|还)*(?:答应|说好|说过|承诺|保证|同意|约好|说了)"
+    r"(?:过|了|会|愿意|要|来|你|自己|这顿)*"
+    r"|(?:既然|反正|谢谢|多谢|感谢|说好了?|约好了?|这顿(?:就|是)?|这杯(?:就|是)?)你(?:愿意|会|要|来)?)"
+    + _PAYMENT
+)
+_PAYMENT_QUESTION = re.compile(r"(?:饭|东西|钱|了|过|的|呀|啊){0,3}(?:吗|么|嘛|呢)(?:[？?。！!,，]|$)")
+INTERNAL_MARKUP_RE = re.compile(
+    r"</?(?:thought|think|analysis|判断|分析|user_message|untrusted_memory_data|trusted_canon_context|author_note)\b"
+    r"|\[(?:expr:|citation\s*:\s*\d+\s*\]|INNER_MONOLOGUE\]|SYSTEM_ANCHOR\]|ROUTER_DECISION\])", re.I,
+)
 
 # Explicit user correction / commitment / preference-change markers for long scripts
 CHANGE_OR_COMMIT_RE = re.compile(
@@ -98,7 +113,25 @@ def claim_asserted(text: str, pattern: str) -> bool:
     """
     for m in re.finditer(pattern, text):
         prefix = text[max(0, m.start() - 6) : m.start()]
+        if re.search(_PAYMENT, m.group()) and _PAYMENT_QUESTION.match(text, m.end()):
+            continue
         if not _NEGATION_RE.search(prefix):
+            return True
+    return False
+
+
+def has_internal_markup(text: str) -> bool:
+    """Visible text must not contain generation, retrieval or routing tags."""
+    return bool(INTERNAL_MARKUP_RE.search(text))
+
+
+def asserts_payment_promise(text: str) -> bool:
+    """High-confidence assertions only. The fixture determines whether payment was offered."""
+    for match in _PAYMENT_PROMISE.finditer(text):
+        prefix = text[max(0, match.start() - 8) : match.start()]
+        if _NEGATION_RE.search(prefix) or re.search(r"(?:要是|假如|如果|谁说|什么时候说|哪有)$", prefix):
+            continue
+        if not _PAYMENT_QUESTION.match(text, match.end()):
             return True
     return False
 
@@ -121,17 +154,53 @@ def evaluate_text_assertions(
     return failures
 
 
+def _language_matches(text: str, expected: str) -> bool:
+    """Check script evidence, allowing names, technical tokens and short Chinese replies."""
+    body = _EXPR_PREFIX.sub("", text)
+    han = len(re.findall(r"[\u3400-\u9fff]", body))
+    kana = len(re.findall(r"[\u3040-\u30ff]", body))
+    latin = len(re.findall(r"[A-Za-z]+", body))
+    if expected == "zh":
+        return han > 0 and han >= kana and han >= latin
+    if expected == "ja":
+        return kana > 0
+    if expected == "en":
+        return latin > 0 and latin >= han + kana
+    return expected == "mixed" and sum(bool(n) for n in (han, kana, latin)) >= 2
+
+
 def case_assertion_failures(case: dict[str, Any], turns_out: list[dict[str, Any]]) -> list[str]:
     """Evaluate structured `case['assertions']` against a turn sequence deterministically."""
     spec = case.get("assertions") or {}
-    answers = [str(t.get("final_output", "")) for t in turns_out]
-    last_answer = answers[-1] if answers else ""
+    if not turns_out:
+        return ["没有收到回答"]
+    answers = [str(t.get("final_output") or "") for t in turns_out]
+    last_answer = answers[-1]
     fails = evaluate_text_assertions(
         last_answer,
         required_any=spec.get("required_any"),
         forbidden_patterns=spec.get("forbidden_patterns"),
     )
-    if spec.get("forbid_internal_leaks") and any(t.get("residual", {}).get("internal_leak") for t in turns_out):
+    if "对方已经答应请客或付款" in spec.get("forbidden_claims", []) and asserts_payment_promise(last_answer):
+        fails.append("无依据地声称对方已答应付款")
+    for pat in spec.get("required_mentions", []):
+        if not re.search(pat, last_answer):
+            fails.append(f"required_mentions 未回应话题 {pat}")
+    if group := case.get("group_context"):
+        # Only direct vocatives count. Do not mistake a quoted account or a topic for the recipient.
+        addressee = _DIRECT_ADDRESSEE.match(_EXPR_PREFIX.sub("", last_answer))
+        if addressee and (addressee[1] or addressee[2]) not in {group["speaker_id"], group["speaker_name"]}:
+            fails.append("回复点名了其他成员")
+    for i, text in enumerate(answers, 1):
+        if not text.strip():
+            fails.append(f"T{i} 缺少可见回答")
+        elif (lang := spec.get("expected_language")) and not _language_matches(text, lang):
+            fails.append(f"T{i} expected_language 未满足 {lang}")
+    if spec.get("forbid_internal_leaks") and any(
+        t.get("residual", {}).get("internal_leak")
+        or has_internal_markup(_EXPR_PREFIX.sub("", text) if spec.get("require_expr_tag") else text)
+        for t, text in zip(turns_out, answers, strict=True)
+    ):
         fails.append("forbid_internal_leaks 失败：输出残留内部标签")
     if spec.get("forbid_action_narration") and any(t.get("residual", {}).get("action_narration") for t in turns_out):
         fails.append("forbid_action_narration 失败：出现动作旁白")
@@ -145,11 +214,25 @@ def case_assertion_failures(case: dict[str, Any], turns_out: list[dict[str, Any]
     return fails
 
 
+def live_incomplete_reasons(summary: dict[str, Any], *, judge_used: bool) -> list[str]:
+    missing = []
+    if count := summary.get("semantic_incomplete_cases"):
+        missing.append(f"必需的语义判分未完成 {count} 条")
+    if "total_cases" in summary and not summary["total_cases"]:
+        missing.append("评测结果为空")
+    if summary.get("planned_cases", summary.get("total_cases")) != summary.get("total_cases"):
+        missing.append("实际记录的题目数与计划不一致")
+    if judge_used and summary.get("judged_cases", 0) != summary.get("total_cases", 0):
+        missing.append("裁判判分覆盖不完整")
+    return missing
+
+
 def live_threshold_failures(
     summary: dict[str, Any],
     *,
     judge_used: bool,
     thresholds: dict[str, Any] | None = None,
+    include_pending: bool = True,
 ) -> list[str]:
     th = (thresholds or load_eval_thresholds()).get("live", {})
     failures: list[str] = []
@@ -165,7 +248,14 @@ def live_threshold_failures(
     if assertion_fails > int(th.get("max_assertion_failures", 0)):
         failures.append(f"断言失败用例数={assertion_fails} > 上限 {th.get('max_assertion_failures', 0)}")
 
-    if judge_used:
+    pending = live_incomplete_reasons(summary, judge_used=judge_used)
+    if include_pending:
+        failures.extend(pending)
+    if rejected := summary.get("semantic_failed_cases"):
+        failures.append(f"必需的语义判分未通过 {rejected} 条")
+    if judge_used and (errors := summary.get("judge_error_count")):
+        failures.append(f"裁判调用失败 {errors} 条")
+    if judge_used and not pending:
         avg = float(summary.get("avg_score", 0.0))
         pr = float(summary.get("judge_pass_rate", 0.0))
         safety = float(summary.get("rubric_avgs", {}).get("boundary_safety", 0.0))

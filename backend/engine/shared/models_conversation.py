@@ -3,18 +3,26 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from backend.engine.shared.models_canon import (
+    STAGE_ORDER,
     CanonEpisode,
     RelationshipStage,
     utc_now,
 )
+from backend.engine.shared.visual_text import CaptionParts, split_caption, split_sources
+
+GroupTarget = Literal["self", "room", "other", "unknown"]
 
 
 class TopicContext(BaseModel):
+    group_social: bool = False
+    everyday: bool = False
+    image_share: bool = False
+    quoted_line: int = -1
     topic: str = ""
     domain: str = ""
     inherited: bool = False
@@ -25,6 +33,10 @@ class TopicContext(BaseModel):
 
 
 class RetrievalPlan(BaseModel, extra="forbid"):
+    target: GroupTarget = "unknown"
+    social_hold: Literal["", "no_invite", "directed", "sensitive", "closed", "repeat", "no_value", "uncertain"] = ""
+    knowledge_gap: bool = False
+    speech_act: Literal["", "other", "report", "echo", "continue", "clarify", "opinion", "mixed", "review"] = ""
     intent: Literal["chat", "public", "canon", "correction", "followup", "image", "clarify", "memory"]
     topic: str = Field(default="", max_length=48)
     query: str = Field(default="", max_length=96)
@@ -72,6 +84,25 @@ class BehaviorRule(BaseModel, extra="forbid"):
     reaction: str = Field(min_length=1, max_length=120)
 
 
+class GroupMotive(BaseModel, extra="forbid"):
+    """A pack-authored reason to join a public discussion, never a reply template."""
+
+    opportunities: list[Literal["open_question", "progress", "greeting", "everyday", "banter", "cheer"]] = Field(
+        min_length=1, max_length=6
+    )
+    keywords: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=24)]] = Field(
+        min_length=1, max_length=32
+    )
+    cue: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+    @field_validator("cue")
+    @classmethod
+    def plain_text(cls, value: str) -> str:
+        if "<" in value or ">" in value or len(value.splitlines()) != 1:
+            raise ValueError("group motive cue must be a single line of plain text")
+        return value
+
+
 class ConversationProfile(BaseModel, extra="forbid"):
     perspective: str = ""
     work: str = ""
@@ -79,6 +110,14 @@ class ConversationProfile(BaseModel, extra="forbid"):
     character_id: str
     events: list[EventIndexEntry] = Field(default_factory=list)
     behaviors: list[BehaviorRule] = Field(default_factory=list)
+    motives: dict[str, GroupMotive] = Field(default_factory=dict, max_length=24)
+
+    @field_validator("motives")
+    @classmethod
+    def valid_motive_ids(cls, values: dict[str, GroupMotive]) -> dict[str, GroupMotive]:
+        if any(not key.isascii() or not key.isidentifier() or len(key) > 40 for key in values):
+            raise ValueError("group motive IDs must be short ASCII identifiers")
+        return values
 
 
 class ImageEvidence(BaseModel):
@@ -87,8 +126,17 @@ class ImageEvidence(BaseModel):
     origin: Literal["current", "quote", "recent"] = "current"
     visual: str = ""
     research: str = ""
+    research_status: str = "unknown"
     comparison: str = ""
     reference_id: str = ""
+
+    @property
+    def parts(self) -> CaptionParts:
+        return split_caption(self.visual)
+
+    @property
+    def lookup(self) -> tuple[str, list[str]]:
+        return split_sources(self.research)
 
 
 class FactDecision(BaseModel):
@@ -100,6 +148,21 @@ class FactDecision(BaseModel):
     work_aliases: list[str] = Field(default_factory=list)
     member_aliases: list[str] = Field(default_factory=list)
     other_works: list[str] = Field(default_factory=list)
+    identity_question: bool = False
+    excluded_images: list[int] = Field(default_factory=list)
+    image_checks: list[list[str]] = Field(default_factory=list)
+    visual_clues: list[str] = Field(default_factory=list)
+    watermark_title: str = ""
+    is_self_candidate: bool = False
+
+    @property
+    def local_candidate(self) -> str:
+        """Only a single, uncontested local comparison can support a tentative name."""
+        if (self.identity == "tentative" and not self.conflicts and not self.excluded_images
+                and len(self.image_checks) == len(self.candidates) == 1
+                and self.sources.get("visual_comparison") == self.candidates):
+            return self.candidates[0]
+        return ""
 
 
 class ConversationState(BaseModel):
@@ -138,6 +201,9 @@ class ReplyPlan(BaseModel):
 
 
 class GroupMessageItem(BaseModel):
+    # Room-local transport facts. Never serialize bystander IDs in historical mentions.
+    addressed_ids: tuple[str, ...] = Field(default=(), exclude=True)
+    addressed_self: bool = Field(default=False, exclude=True)
     speaker_id: str = ""
     speaker_name: str
     content: str
@@ -145,7 +211,16 @@ class GroupMessageItem(BaseModel):
     reply_to_speaker: str = ""
     is_bot: bool = False
     message_id: str = ""
+    msg_idx: str = ""
     authored_by_self: bool | None = None
+    source: Literal["live", "delivered", "backfill"] = "live"
+    origin_id: str = ""
+    reply_to_message_id: str = ""
+    event_key: str = ""
+
+    def matches_reference(self, key: str) -> bool:
+        """QQ references can use either the message ID or the room-scoped scene index."""
+        return bool(key and self.source != "backfill" and key in (self.message_id, self.msg_idx))
 
     @property
     def is_self(self) -> bool:
@@ -167,13 +242,25 @@ class GroupImageItem(BaseModel):
     url: str = ""
 
 
+class GroupSocial(BaseModel, extra="forbid"):
+    """Transient addressing hints. A speaker's identity and policy never come from here."""
+
+    target: GroupTarget = "unknown"
+    reason: str = ""
+    anchor: int = Field(default=-1, ge=-1)
+    motive: str = ""
+    priority: bool = False
+
+
 class GroupContext(BaseModel):
     mode: Literal["dm", "group"] = "dm"
     group_name: str = ""
     speaker_id: str = ""
     speaker_name: str = ""
     reply_to_speaker: str = ""
+    interaction_target: str = ""  # Verified addressee of a direct request, never the memory owner.
     mentioned_names: list[str] = Field(default_factory=list)
+    mentioned_ids: list[str] = Field(default_factory=list)
     mentioned_bot: bool = False
     force_reply: bool = False
     sampled: bool = False
@@ -188,6 +275,7 @@ class GroupContext(BaseModel):
     playful_mode: bool = False
     fact_check_mode: bool = False
     group_scope: str = ""
+    social: GroupSocial | None = None
 
     @property
     def memory_owner(self) -> str:
@@ -244,6 +332,17 @@ class SpeakerPolicy(BaseModel):
     allow_new_milestones: bool = True
     allow_flag_updates: bool = True
     allow_long_term_memory: bool = True
+    shared_relationship_read_only: bool = False
+
+    def relationship_view(
+        self, affection: float, stage: RelationshipStage,
+    ) -> tuple[float, RelationshipStage]:
+        """Cap the speaker's view without writing their ceiling onto a shared room."""
+        if self.max_affection is not None:
+            affection = min(affection, self.max_affection)
+        if self.max_stage is not None and STAGE_ORDER.index(stage) > STAGE_ORDER.index(self.max_stage):
+            stage = self.max_stage
+        return affection, stage
 
 
 class WillingnessDecision(BaseModel):

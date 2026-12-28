@@ -1,0 +1,204 @@
+/* Scoped to the debugger, group memory manager, operations and the trace dialog. */
+.ops-hub, #traceModalMask {
+  --ops-soft: color-mix(in srgb, var(--accent) 7%, var(--panel));
+  --ops-caution: color-mix(in srgb, var(--warn) 8%, var(--panel));
+  --ops-gap: clamp(14px, 1.4vw, 22px);
+  overflow-wrap: anywhere;
+  min-width: 0;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.ops-hub:not(.hidden) { display: flex; flex-direction: column; gap: var(--ops-gap); }
+.ops-hub :is(.card, .card-body, .row, .ops-grid, .ops-stack, .ops-sub, .ops-fold, .item, .form-grid, .meta, label),
+.ops-hub :is(.row, .form-grid, .ops-grid, .ops-checks, .meta) > * { min-width: 0; max-width: 100%; }
+.ops-hub [hidden], #traceModalMask:not([open]) { display: none !important; }
+.ops-hub .ops-sections {
+  display: flex;
+  gap: clamp(16px, 2vw, 30px);
+  padding-inline: 3px;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.ops-hub .ops-sections button {
+  background: transparent;
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 600;
+  flex: 0 0 auto;
+  min-height: 40px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  box-shadow: none;
+  white-space: nowrap;
+  padding: 8px 1px 12px;
+  outline-offset: -3px;
+}
+.ops-hub .ops-sections button:is([aria-pressed="true"], :hover) { color: var(--accent); }
+.ops-hub .ops-sections button[aria-pressed="true"] { border-bottom-color: var(--accent); }
+.ops-hub .ops-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ops-gap);
+  align-items: start;
+}
+.ops-hub .ops-monitor { grid-template-columns: minmax(0, .85fr) minmax(0, 1.35fr); }
+.ops-hub .ops-stack { display: flex; flex-direction: column; gap: 14px; }
+.ops-hub :is(.ops-notice, .ops-batch-result) { grid-column: 1 / -1; }
+.ops-hub .ops-notice {
+  margin: 0;
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 17%, var(--border));
+  background: var(--ops-soft);
+  font-size: 13px;
+}
+.ops-hub .ops-notice.caution {
+  background: var(--ops-caution);
+  border-color: color-mix(in srgb, var(--warn) 32%, var(--border));
+}
+.ops-hub .ops-target .card-body { display: grid; gap: 12px; }
+.ops-hub .ops-target .row > label:first-child { font-weight: 650; color: var(--text); }
+.ops-hub .ops-context { color: var(--muted); font-size: 13px; }
+.ops-hub #opsSessionManual { margin-left: auto; }
+.ops-hub #gmScopeNote { flex: 1 1 260px; }
+.ops-hub :is(#opsTargetBadge, #gmGroupBadge), .ops-hub .badge, #traceModalMask .badge {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ops-hub :is(#opsTargetBadge, #gmGroupBadge) {
+  font-family: ui-monospace, Consolas, monospace;
+  user-select: all;
+}
+.ops-hub .ops-sub, .ops-hub .ops-fold {
+  padding: 14px;
+  border: 1px solid var(--border);
+  background: var(--panel2);
+  border-radius: 12px;
+  margin: 0;
+}
+.ops-hub .ops-subtitle { font-size: 14px; }
+.ops-hub .ops-fold > summary { font-size: 14px; font-weight: 650; cursor: pointer; }
+.ops-hub .ops-fold[open] > summary { margin-bottom: 12px; }
+.ops-hub .ops-risk {
+  border-color: color-mix(in srgb, var(--danger) 30%, var(--border));
+  background: color-mix(in srgb, var(--danger) 5%, var(--panel));
+}
+.ops-hub .ops-risk > summary { color: var(--danger); }
+.ops-hub .ops-checks { display: flex; align-items: center; flex-wrap: wrap; gap: 9px 15px; }
+.ops-hub :is(.ops-checks label, .ops-context label) { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
+.ops-hub .ops-checks label { font-size: 13px; }
+.ops-hub #opsSwitchChecks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 198px), 1fr)); }
+.ops-hub .ops-label, .ops-hub .form-grid label { display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: var(--muted); }
+.ops-hub .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px 14px; }
+.ops-hub :is(.ops-input, .ops-select, .ops-ta) { min-width: 0; width: 100%; max-width: 100%; font-size: 14px; background: var(--panel); color: var(--text); }
+.ops-hub :is(.ops-input, .ops-select) { text-overflow: ellipsis; }
+.ops-hub .ops-ta { resize: vertical; line-height: 1.55; min-height: 70px; }
+.ops-hub .row > :is(.ops-select, .ops-input) { flex: 1 1 155px; }
+.ops-hub .row > :is(#opsSessionSelect, #gmGroupSelect) { flex-basis: 270px; }
+.ops-hub .row > :is(#opsSessionManual, #gmGroupManual) { flex: 0 1 240px; }
+.ops-hub .row > :is(#traceLookupId, #dryQuery, #backupLabel) { flex-basis: 220px; }
+.ops-hub .row > :is(#gmFilterKind, #gmFilterSpeaker, #gmFilterQuery) { flex: 1 1 155px; width: 155px; }
+.ops-hub :is(.ops-hint, .ops-annotation), #traceModalMask .ops-hint {
+  font-size: 13px;
+  line-height: 1.6;
+}
+.ops-hub .ops-hint, #traceModalMask .ops-hint, .ops-hub .ops-batch-result { margin: 0; color: var(--muted); }
+.ops-hub .ops-batch-result { font-size: 13px; }
+.ops-hub :is(.ops-hint, .ops-label, .ops-sub) input[type="checkbox"] { vertical-align: middle; }
+.ops-hub #opsSessionResult:empty, .ops-hub #scriptResultBox:empty, .ops-hub #sgTrialBox:empty { display: none; }
+.ops-hub :is(#scriptJson, .ops-ids code, .ops-pre), #traceModalMask :is(code, .ops-pre) { font: 13px/1.65 ui-monospace, Consolas, monospace; }
+.ops-hub #scriptJson { min-height: 260px !important; }
+.ops-hub #sandboxTranscript { min-height: 142px; background: var(--panel2); }
+.ops-hub #sandboxTranscript > .ops-hint:only-child { text-align: center; padding: 46px 8px; }
+.ops-hub .sandbox-bubble { padding: 10px 13px; border: 1px solid var(--border); border-radius: 13px; margin-bottom: 10px; background: var(--panel); max-width: 93%; width: fit-content; }
+.ops-hub .sandbox-bubble.user { margin-left: auto; background: var(--ops-soft); border-bottom-right-radius: 4px; }
+.ops-hub .sandbox-bubble.bot { border-bottom-left-radius: 4px; }
+.ops-hub .sandbox-bubble.err { border-color: var(--danger); }
+.ops-hub :is(#gmMembersBox, #gmItemsBox, #backupsBox, #asyncAuditBox, #opsFlagsBox, #canonBrowserBox, #tcListBox, #dryResultBox, #scriptResultBox, .scroll) {
+  display: block;
+  max-width: 100%;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.ops-hub .ops-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+.ops-hub .ops-table :is(th, td) { border-bottom: 1px solid var(--border); padding: 10px; text-align: left; vertical-align: top; }
+.ops-hub .ops-table th { position: sticky; top: 0; z-index: 1; color: var(--muted); background: var(--panel2); font-size: 12px; white-space: nowrap; }
+.ops-hub .ops-table tbody tr:hover { background: var(--ops-soft); }
+.ops-hub .ops-table tbody tr:last-child td { border-bottom: 0; }
+.ops-hub #gmItemsBox .ops-table { min-width: 720px; table-layout: fixed; }
+.ops-hub #gmItemsBox :is(td,th):nth-child(1) { width: 23%; }
+.ops-hub #gmItemsBox :is(td,th):nth-child(2) { width: 16%; }
+.ops-hub #gmItemsBox :is(td,th):last-child { width: 164px; }
+.ops-hub #gmMembersBox > div:has(:checked) { background: var(--ops-soft); }
+.ops-hub #gmMembersBox > div { padding: 9px 8px !important; }
+.ops-hub #auditTable { min-width: 560px; }
+.ops-hub #ops-recovery .card-body > .row > div { flex: 1 1 220px; }
+.ops-hub #ops-recovery .card-body > .row + .row { border-top: 1px solid var(--border); padding-top: 12px; }
+.ops-hub :is(#recoveryResultBox, #gmActionResult) .ops-pre { max-height: 220px; }
+.ops-hub .ops-pre, #traceModalMask .ops-pre {
+  background: var(--panel2);
+  color: var(--text);
+  padding: 12px;
+  margin: 9px 0 0;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 405px;
+  overflow: auto;
+}
+#traceModalMask {
+  position: fixed;
+  inset: 0;
+  width: min(1100px, 94vw);
+  max-width: 94vw;
+  max-height: 92vh;
+  max-height: 92dvh;
+  margin: auto;
+  padding: 0;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius, 15px);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+#traceModalMask::backdrop { background: rgb(9 25 19 / 54%); }
+body:has(#traceModalMask[open]) { overflow: hidden; }
+#traceModalMask .ops-modal { display: flex; flex-direction: column; max-height: 91vh; max-height: 91dvh; }
+#traceModalMask .card-head { flex: none; background: var(--panel); }
+#traceModalMask .ops-modal-body, .ops-hub #traceInspectorBox {
+  display: flex; flex-direction: column; gap: 13px; min-width: 0;
+}
+#traceModalMask .ops-modal-body { min-height: 0; padding: clamp(14px, 2vw, 24px); overflow: auto; overscroll-behavior: contain; }
+:is(#traceModalMask .ops-modal-body, .ops-hub #traceInspectorBox) > * { min-width: 0; max-width: 100%; flex-shrink: 0; }
+:is(#traceModalMask, .ops-hub #traceInspectorBox) details { padding: 11px 14px; border-radius: 10px; border: 1px solid var(--border); }
+:is(#traceModalMask, .ops-hub #traceInspectorBox) summary { color: var(--text); cursor: pointer; font-weight: 600; }
+:is(#traceModalMask, .ops-hub #traceInspectorBox) .ops-ids { user-select: all; font-size: 13px; }
+@media (max-width: 1080px) {
+  .ops-hub .ops-grid { grid-template-columns: minmax(0, 1fr); }
+  .ops-hub .ops-target .row > #opsSessionManual { margin-left: 0; }
+}
+@media (max-width: 760px) {
+  .ops-hub .ops-sections { gap: 18px; }
+  .ops-hub .ops-sections button { font-size: 14px; padding-bottom: 10px; }
+  .ops-hub .ops-target .row > :is(#gmGroupSelect, #opsSessionSelect) { width: 100%; flex-basis: 100%; }
+  .ops-hub .ops-target .row > :is(#gmGroupManual, #opsSessionManual) { flex-grow: 1; flex-basis: 190px; }
+  .ops-hub :is(.ops-sub, .ops-fold) { padding: 12px; }
+  .ops-hub .ops-table :is(td,th) { padding: 8px; }
+  .ops-hub .row > button, .ops-hub summary, #traceModalMask button { min-height: 38px; }
+  .ops-hub summary { display: list-item; align-content: center; }
+  #traceModalMask { width: 98vw; max-width: 98vw; border-radius: 12px; }
+  #traceModalMask .ops-modal-body { gap: 10px; }
+}
+@media (max-width: 540px) {
+  .ops-hub .form-grid, .ops-hub #opsSwitchChecks { grid-template-columns: minmax(0, 1fr); }
+  .ops-hub .ops-ta { min-height: 80px; }
+  .ops-hub .ops-target .row > :is(#gmGroupManual, #opsSessionManual) { flex-basis: 100%; }
+  .ops-hub .ops-stack { gap: 12px; }
+  .ops-hub :is(.ops-input, .ops-select, .ops-ta) { font-size: 16px; }
+  .ops-hub :is(#scriptJson, .ops-pre), #traceModalMask .ops-pre { font-size: 12px; }
+}

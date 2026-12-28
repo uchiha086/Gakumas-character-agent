@@ -9,7 +9,14 @@ from typing import Any
 
 from backend.adapters.qq_bot.bridge import QQBotBridge
 from backend.adapters.qq_bot.config import QQBotConfig
+from backend.adapters.qq_bot.formatter import group_text_payload
 from backend.adapters.qq_bot.session_router import QQIncomingMessage, QQMention
+from backend.adapters.qq_bot.sticker_transport import (
+    QQStickerTransport,
+    message_id,
+    rejected,
+    response_fields,
+)
 
 _LEADING_AT_RE = re.compile(r"^(?:<@!?\w+>|@\S+)")
 _RAW_GROUP_PAYLOADS: OrderedDict[str, dict[str, Any]] = OrderedDict()
@@ -54,16 +61,32 @@ def _raw_dict(raw_payload: dict[str, Any] | None, key: str) -> dict[str, Any]:
     return dict(val) if isinstance(val, dict) else {}
 
 
+def _scene_idx(payload: dict[str, Any] | None, key: str) -> str:
+    if not isinstance(payload, dict):
+        return ""
+    ext = _raw_dict(payload, "message_scene").get("ext")
+    if isinstance(ext, list):
+        for item in ext:
+            if isinstance(item, str) and item.startswith(key + "="):
+                return item.split("=", 1)[1].strip()
+            if isinstance(item, dict) and item.get(key):
+                return str(item[key]).strip()
+    return str(payload.get(key) or "").strip()
+
+
+def _raw_msg_idx(raw_payload: dict[str, Any] | None) -> str:
+    return _scene_idx(raw_payload, "msg_idx")
+
+
 def _raw_ref_msg_idx(raw_payload: dict[str, Any] | None) -> str:
-    if not isinstance(raw_payload, dict):
-        return ""
-    scene = raw_payload.get("message_scene")
-    if not isinstance(scene, dict):
-        return ""
-    for item in scene.get("ext") or []:
-        if isinstance(item, str) and item.startswith("ref_msg_idx="):
-            return item.split("=", 1)[1].strip()
-    return ""
+    return _scene_idx(raw_payload, "ref_msg_idx") or str(
+        _raw_dict(raw_payload, "message_reference").get("message_id") or ""
+    ).strip()
+
+
+def _author_is_bot(raw_payload: dict[str, Any] | None, author: Any) -> bool:
+    raw = _raw_dict(raw_payload, "author")
+    return any(raw.get(k) or getattr(author, k, False) for k in ("bot", "is_bot"))
 
 
 def _raw_sender_name(raw_payload: dict[str, Any] | None) -> str:
@@ -104,6 +127,7 @@ def extract_botpy_mentions(
         return []
     result: list[QQMention] = []
     for item in raw_mentions:
+        is_you: bool | None = None
         if isinstance(item, dict):
             openid = str(
                 item.get("id")
@@ -115,6 +139,8 @@ def extract_botpy_mentions(
             ).strip()
             name = str(item.get("username") or item.get("nick") or item.get("name") or "").strip()
             is_bot = bool(item.get("bot") if "bot" in item else item.get("is_bot", False))
+            if "is_you" in item:
+                is_you = item["is_you"] is True and item.get("bot") is True
         else:
             openid = str(
                 getattr(item, "id", None)
@@ -136,7 +162,7 @@ def extract_botpy_mentions(
                 else getattr(item, "is_bot", False)
             )
         if openid or name:
-            result.append(QQMention(openid=openid, name=name, is_bot=is_bot))
+            result.append(QQMention(openid=openid, name=name, is_bot=is_bot, is_you=is_you))
     return result
 
 
@@ -149,15 +175,12 @@ def group_content_mentions_bot(
     """Detect @-bot mentions in full-reception GROUP_MESSAGE_CREATE content.
 
     When structured ``mentions`` are present, only treat the message as mentioning
-    us if one entry matches ``bot_id`` or ``bot_name`` (never mistake @someone_else
+    us if one entry matches QQ's self flag or our identity (never mistake @someone_else
     for @bot). When ``mentions`` are absent, match explicit bot markup/@name when
     bot identity is known; only fall back to ``_LEADING_AT_RE`` if both are empty.
     """
     if mentions:
-        return any(
-            (bool(bot_id) and m.openid == bot_id) or (bool(bot_name) and m.name == bot_name)
-            for m in mentions
-        )
+        return any(m.matches_self(bot_id, bot_name) for m in mentions)
     text = content.strip()
     if bot_id and re.search(rf"<@!?{re.escape(bot_id)}>", text):
         return True
@@ -169,43 +192,40 @@ def group_content_mentions_bot(
 
 
 class BotpyReplySender:
-    """Sends group/C2C replies via official botpy API with optional auto-@ avoidance."""
+    """Send passive replies, applying the live mention switch to each group message."""
 
     def __init__(self, api: Any, config: QQBotConfig | None = None) -> None:
         self._api = api
         self._config = config
+        self.stickers = QQStickerTransport(api, config=config)
 
-    async def send_reply(self, msg: QQIncomingMessage, text: str, msg_seq: int) -> None:
+    async def send_reply(self, msg: QQIncomingMessage, text: str, msg_seq: int) -> str | None:
         if msg.channel_type == "c2c":
-            await self._api.post_c2c_message(
+            result = await self._api.post_c2c_message(
                 openid=msg.user_openid,
                 msg_type=0,
                 msg_id=msg.msg_id,
                 msg_seq=msg_seq,
                 content=text,
             )
-            return
-        avoid_at = bool(self._config.avoid_group_at_reply) if self._config is not None else False
-        if avoid_at:
-            try:
-                # Omit msg_id/msg_seq so QQ client does not force-prepend @sender.
-                await self._api.post_group_message(
-                    group_openid=msg.group_openid,
-                    msg_type=0,
-                    content=text,
-                )
-                return
-            except Exception as exc:
-                print(
-                    f"[QQBot] proactive group send failed ({exc}); falling back to passive reply"
-                )
-        await self._api.post_group_message(
+            return require_receipt(result, "c2c")
+        result = await self._api.post_group_message(
             group_openid=msg.group_openid,
-            msg_type=0,
             msg_id=msg.msg_id,
             msg_seq=msg_seq,
-            content=text,
+            **group_text_payload(text, msg.reply_mention_openid, self._config),
         )
+        return require_receipt(result, "group")
+
+
+def require_receipt(result: object, channel: str) -> str:
+    fields = response_fields(result)
+    if rejected(fields):
+        from backend.adapters.qq_bot.bridge_delivery import PlatformRejected
+        raise PlatformRejected(f"{channel} send rejected")
+    if value := message_id(fields):
+        return value
+    raise RuntimeError(f"{channel} send unconfirmed")
 
 
 def create_botpy_client(config: QQBotConfig, bridge: QQBotBridge) -> Any:
@@ -298,6 +318,7 @@ def create_botpy_client(config: QQBotConfig, bridge: QQBotBridge) -> Any:
                 content=str(getattr(message, "content", "") or ""),
                 group_openid=str(getattr(message, "group_openid", "") or ""),
                 member_openid=str(getattr(author, "member_openid", "") or ""),
+                author_is_bot=_author_is_bot(raw_d, author),
                 mentioned=mentioned,
                 mentions=extract_botpy_mentions(message, raw_payload=raw_d),
                 raw_mentions=_extract_raw_mentions(raw_d),
@@ -305,7 +326,7 @@ def create_botpy_client(config: QQBotConfig, bridge: QQBotBridge) -> Any:
                 msg_elements=_raw_dict_list(raw_d, "msg_elements"),
                 message_type=int(raw_d.get("message_type") or 0) if isinstance(raw_d, dict) else 0,
                 ark_data=_raw_dict(raw_d, "ark_data"),
-                msg_idx=str(raw_d.get("msg_idx") or "") if isinstance(raw_d, dict) else "",
+                msg_idx=_raw_msg_idx(raw_d),
                 ref_msg_idx=_raw_ref_msg_idx(raw_d),
                 sender_name=_raw_sender_name(raw_d),
             )
@@ -337,11 +358,12 @@ def create_botpy_client(config: QQBotConfig, bridge: QQBotBridge) -> Any:
                 msg_id=msg_id,
                 content=str(getattr(message, "content", "")),
                 user_openid=str(getattr(author, "user_openid", "") or ""),
+                author_is_bot=_author_is_bot(raw_d, author),
                 attachments=_raw_dict_list(raw_d, "attachments") or _obj_attachments_fallback(message),
                 msg_elements=_raw_dict_list(raw_d, "msg_elements"),
                 message_type=int(raw_d.get("message_type") or 0) if isinstance(raw_d, dict) else 0,
                 ark_data=_raw_dict(raw_d, "ark_data"),
-                msg_idx=str(raw_d.get("msg_idx") or "") if isinstance(raw_d, dict) else "",
+                msg_idx=_raw_msg_idx(raw_d),
                 ref_msg_idx=_raw_ref_msg_idx(raw_d),
                 sender_name=_raw_sender_name(raw_d),
             )

@@ -25,6 +25,7 @@
       "intimate": "{{亲密阶段称呼}}"
     },
     "response_length_guideline": "1~3句自然口语，禁止长篇大论",
+    "owner_private_register": "",
     "use_action_narration": false
   },
   "few_shot_examples": [

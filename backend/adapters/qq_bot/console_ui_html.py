@@ -1,267 +1,173 @@
 """Standalone HTML/CSS/JS asset for the QQ Bot debug console (B8b)."""
 
-CONSOLE_HTML = r"""<!doctype html>
-<html lang="zh-CN" class="dark">
+from backend.adapters.qq_bot.console_ui_silence import (
+    SILENCE_DECISIONS_JS,
+    SILENCE_LABELS_JS,
+)
+
+_CONSOLE_HTML_TEMPLATE = r"""<!doctype html>
+<html lang="zh-CN" class="light">
 <head>
-<meta charset="utf-8"/>
-<meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>QQ Bot 实时调试与群聊控制台 — Gakumas Agent</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QQ Bot 实时调试控制台</title>
 <style>
-  :root {
-    --bg: #0b1120; --panel: #111827; --panel2: #1e293b; --border: #263245;
-    --text: #e2e8f0; --muted: #94a3b8; --accent: #6366f1; --ok: #10b981;
-    --warn: #f59e0b; --danger: #ef4444; --chip: #1e293b; --pink: #ec4899;
-  }
-  html.light {
-    --bg: #f1f5f9; --panel: #ffffff; --panel2: #f8fafc; --border: #cbd5e1;
-    --text: #0f172a; --muted: #64748b; --chip: #e2e8f0;
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
-  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 18px; background: var(--panel); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 20; }
-  h1 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 8px; }
-  .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
-  .tab-btn { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel2); color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer; }
-  .tab-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
-  .badge { font-size: 11px; padding: 2px 7px; border-radius: 999px; background: var(--chip); color: var(--muted); font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
-  .badge.ok { background: rgba(16,185,129,.18); color: #34d399; }
-  .badge.warn { background: rgba(245,158,11,.18); color: #fbbf24; }
-  .badge.danger { background: rgba(239,68,68,.18); color: #f87171; }
-  .badge.info { background: rgba(99,102,241,.2); color: #a5b4fc; }
-  .badge.pink { background: rgba(236,72,153,.2); color: #f472b6; }
-  .badge.gold { background: rgba(245,158,11,.24); color: #fde68a; border: 1px solid rgba(245,158,11,.45); }
-  .lock-banner { background: rgba(245,158,11,.12); border: 1px solid rgba(245,158,11,.35); color: #fcd34d; border-radius: 8px; padding: 7px 10px; font-size: 11px; margin-top: 8px; }
-  .owner-banner { background: rgba(236,72,153,.12); border: 1px solid rgba(236,72,153,.35); color: #f9a8d4; border-radius: 8px; padding: 7px 10px; font-size: 11px; margin-top: 8px; }
-  .edit-box { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin-top: 8px; }
-  .edit-box.full { grid-column: 1 / -1; }
-  button.danger { background: rgba(239,68,68,.16); border-color: rgba(239,68,68,.4); color: #fca5a5; }
-  button.gold { background: rgba(245,158,11,.2); border-color: rgba(245,158,11,.5); color: #fde68a; font-weight: 600; }
-  .toast { position: fixed; right: 18px; bottom: 18px; background: var(--panel); border: 1px solid var(--accent); color: var(--text); padding: 9px 14px; border-radius: 10px; font-size: 12px; z-index: 99; box-shadow: 0 8px 24px rgba(0,0,0,.35); }
-  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  button, select, input, textarea { font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: 12px; }
-  button { cursor: pointer; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
-  button.sm { padding: 3px 8px; font-size: 11px; border-radius: 6px; }
-  button:hover { opacity: 0.92; }
-  main { padding: 14px 18px; display: flex; flex-direction: column; gap: 14px; max-width: 1560px; margin: 0 auto; }
-  .hidden { display: none !important; }
-  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
-  .kpi { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; }
-  .kpi .label { font-size: 11px; color: var(--muted); }
-  .kpi .val { font-size: 20px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
-  .kpi .sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
-  .grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(340px, 0.85fr); gap: 14px; align-items: start; }
-  .grid-even { display: grid; grid-template-columns: minmax(320px, 0.9fr) minmax(0, 1.3fr); gap: 14px; align-items: start; }
-  @media (max-width: 980px) { .grid, .grid-even { grid-template-columns: 1fr; } }
-  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
-  .card-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid var(--border); font-size: 13px; font-weight: 600; gap: 8px; flex-wrap: wrap; }
-  .card-body { padding: 12px 14px; }
-  .scroll { max-height: 620px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
-  .item { background: var(--panel2); border: 1px solid var(--border); border-radius: 10px; padding: 9px 11px; font-size: 12px; }
-  .item.alert { border-left: 3px solid var(--danger); }
-  .item.warn { border-left: 3px solid var(--warn); }
-  .item.ok { border-left: 3px solid var(--ok); }
-  .item.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-  .item.locked { opacity: 0.72; border-style: dashed; }
-  .meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; color: var(--muted); font-size: 11px; }
-  .txt { margin-top: 5px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
-  details { margin-top: 6px; font-size: 11px; color: var(--muted); }
-  details pre { background: var(--bg); padding: 8px; border-radius: 8px; overflow-x: auto; margin: 4px 0 0; color: var(--text); }
-  .grp-box { border: 1px solid var(--border); border-radius: 12px; background: var(--bg); padding: 10px; margin-bottom: 10px; }
-  .grp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; font-size: 12px; }
-  .member-card { background: var(--panel2); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; margin-bottom: 6px; cursor: pointer; font-size: 12px; }
-  .member-card:last-child { margin-bottom: 0; }
-  .member-card.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-  .bar { height: 6px; background: var(--bg); border-radius: 999px; overflow: hidden; margin-top: 4px; }
-  .bar > div { height: 100%; background: var(--ok); transition: width .2s; }
-  .bar.aff > div { background: linear-gradient(90deg, #ec4899, #f59e0b); }
-  .sim-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
-  .bubble { padding: 7px 10px; border-radius: 10px; font-size: 12px; max-width: 90%; line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
-  .bubble.user { background: rgba(99,102,241,.22); margin-left: auto; }
-  .bubble.assistant { background: var(--panel2); border: 1px solid var(--border); margin-right: auto; }
-  .section-title { font-size: 12px; font-weight: 700; margin: 10px 0 6px; display: flex; align-items: center; gap: 6px; }
-  .kb-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
-  .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .form-grid label { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--muted); }
+/*__CONSOLE_THEME__*/
+/*__DEBUG_CSS__*/
 </style>
 </head>
 <body>
-<header>
-  <h1>
-    <span>QQ Bot 实时调试控制台</span>
-    <span id="modeBadge" class="badge info">__MODE__</span>
-    <span id="connBadge" class="badge warn">connecting</span>
-  </h1>
-  <div class="tabs">
-    <button class="tab-btn active" id="tab-btn-live" onclick="switchTab('live')">实时调用与损耗</button>
-    <button class="tab-btn" id="tab-btn-groups" onclick="switchTab('groups')">群聊与成员状态</button>
-    <button class="tab-btn" id="tab-btn-kb" onclick="switchTab('kb')">知识库与记忆</button>
-    __DEBUG_NAV__
-  </div>
-  <div class="row">
-    <span id="ownerLockBadge" class="badge gold">制作人锁: -</span>
-    <span id="metaInfo" class="badge">scope: -</span>
-    <button class="sm" onclick="reloadSafety()">重载词表</button>
-    <button class="sm" onclick="document.documentElement.classList.toggle('light')">亮/暗</button>
+<header class="mast">
+  <div class="wrap mast-inner">
+    <div class="brand">
+      <svg viewBox="0 0 40 40" aria-hidden="true">
+        <path fill="#dafa85" d="M4 15Q4 4 15 4H26Q36 4 36 15V24L24 36H15Q4 36 4 25Z"/>
+        <path fill="#82a95d" d="M24 36V30Q24 24 30 24H36Z"/>
+        <path stroke="#203324" stroke-linecap="round" stroke-width="2.5" d="M13 14v3m12-3v3m-11 5q4 5 8 0" fill="none"/>
+      </svg>
+      <h1>QQ Bot 控制台</h1>
+      <span id="modeBadge" class="env">__MODE__</span>
+    </div>
+    <div class="mast-tools">
+      <span id="connBadge" role="status" class="connection waiting">正在连接</span>
+      <button id="themeToggle" class="mast-action" type="button" aria-label="切换深色模式" title="切换深色模式"></button>
+      <details id="systemMenu">
+        <summary class="mast-action" aria-label="服务信息" title="服务信息"><span data-icon="settings"></span><span class="system-label">服务信息</span></summary>
+        <div class="system-details">
+          <div class="row"><strong>服务信息</strong><span id="ownerLockBadge" class="badge">读取中</span></div>
+          <div id="metaInfo"></div>
+          <button onclick="reloadSafety()" class="sm"><span data-icon="reload"></span>重载敏感词表</button>
+        </div>
+      </details>
+    </div>
   </div>
 </header>
-
-<main>
-  <!-- TAB 1: LIVE CALLS -->
-  <div id="tab-live" style="display:flex;flex-direction:column;gap:14px;">
-    <section class="kpis" id="kpiGrid"></section>
-    <details class="card" id="v60Stats" hidden>
-      <summary class="card-head" id="v60Headline">主动接话与用量</summary>
+<div class="nav-surface">
+  <nav class="tabs wrap" aria-label="控制台导航">
+    <button class="tab-btn active" id="tab-btn-live" onclick="switchTab('live')">实时监控</button>
+    <a class="tab-btn" id="tab-btn-stickers" href="/stickers">表情工坊<span id="pendingCount" hidden></span></a>
+    <button class="tab-btn" id="tab-btn-groups" onclick="switchTab('groups')">群聊与成员</button>
+    <button class="tab-btn" id="tab-btn-kb" onclick="switchTab('kb')">知识库</button>
+    __DEBUG_NAV__
+  </nav>
+</div>
+<main class="wrap">
+  <div class="page-intro">
+    <div><h2 id="pageTitle">实时监控</h2><p id="pageNote"></p></div>
+    <div id="liveActions" class="row">
+      <span id="lastUpdate"></span>
+      <button id="refreshLive" class="sm" type="button" onclick="refreshOverview()"><span data-icon="reload"></span>刷新</button>
+    </div>
+  </div>
+  <div id="tab-stickers" class="hidden">
+    <div id="stickerLoading" class="empty-panel" role="status">
+      <span>正在打开表情工坊…</span><button type="button" id="retryWorkshop" hidden>重试</button>
+    </div>
+    <div id="stickerHost"></div>
+  </div>
+  <div id="tab-live" class="flow">
+    <section class="kpis" aria-label="运行概况" id="kpiGrid"></section>
+    <details class="summary-strip" id="v60Stats" hidden>
+      <summary id="v60Headline">主动接话与用量</summary>
       <div class="card-body" id="v60Report"></div>
     </details>
-    <div class="grid">
-      <section class="card">
-        <div class="card-head">
-          <span>实时调用与损耗流水</span>
-          <div class="row">
-            <button onclick="setFilter('all')" id="f-all" class="primary sm">全部</button>
-            <button onclick="setFilter('group')" id="f-group" class="sm">群聊</button>
-            <button onclick="setFilter('c2c')" id="f-c2c" class="sm">私聊</button>
-            <button onclick="setFilter('alert')" id="f-alert" class="sm">告警/溢出/风控</button>
-          </div>
-        </div>
-        <div class="card-body scroll" id="feedList"><div style="color:var(--muted);font-size:12px;">等待 QQ 事件或使用右侧模拟器测试…</div></div>
-      </section>
-      <div style="display:flex;flex-direction:column;gap:14px;">
-        <section class="card">
+    <div class="grid live-grid">
+      <div class="flow">
+        <section class="card feed">
           <div class="card-head">
-            <span>运行时开关与随机回复</span>
-            <span class="badge ok">即时生效 · 落盘保留</span>
+            <div class="panel-title"><span data-icon="lines"></span>消息记录<span class="badge" id="feedCount">0</span></div>
+            <div class="segments" role="group" aria-label="记录筛选">
+              <button onclick="setFilter('all')" id="f-all" class="primary sm" aria-pressed="true">全部</button>
+              <button onclick="setFilter('group')" id="f-group" class="sm">群聊</button>
+              <button onclick="setFilter('c2c')" id="f-c2c" class="sm">私聊</button>
+              <button onclick="setFilter('alert')" id="f-alert" class="sm">告警</button>
+            </div>
           </div>
-          <div class="card-body" style="display:flex;flex-direction:column;gap:10px;">
-            <div class="row" style="justify-content:space-between;">
-              <span style="font-size:12px;">拆分气泡回复</span>
-              <button id="btnSplitBubbles" class="sm" onclick="toggleRuntimeSetting('send_bubbles_separately')">-</button>
-            </div>
-            <div class="row" style="justify-content:space-between;">
-              <span style="font-size:12px;">群回复免 @（拒发自动降级）</span>
-              <button id="btnAvoidAt" class="sm" onclick="toggleRuntimeSetting('avoid_group_at_reply')">-</button>
-            </div>
-            <div class="row" style="justify-content:space-between;">
-              <span style="font-size:12px;">群聊回复开关（关闭=仅群静音）</span>
-              <button id="btnReplyEnabled" class="sm" onclick="toggleRuntimeSetting('reply_enabled')">-</button>
-            </div>
-            <div class="row" style="justify-content:space-between;">
-              <span style="font-size:12px;">群闲聊随机插话（读上下文）</span>
-              <button id="btnRandomReply" class="sm" onclick="toggleRuntimeSetting('random_reply_enabled')">-</button>
-            </div>
-            <div style="display:flex;flex-direction:column;gap:4px;font-size:12px;">
-              <div class="row" style="justify-content:space-between;">
-                <span>ambient 普通无关闲聊 / 随机插话（原随机回复概率）</span>
-                <div class="row" style="gap:4px;flex-wrap:nowrap;">
-                  <input id="randomProbInput" type="number" min="0" max="100" step="1" value="10" style="width:68px;padding:3px 6px;"
-                    oninput="syncRandomProbSlider(this.value)"
-                    onchange="saveRandomProb(this.value)"
-                    onkeydown="if(event.key==='Enter'){saveRandomProb(this.value);}"/>
-                  <span style="font-size:11px;color:var(--muted);">%</span>
-                  <button class="sm" onclick="saveRandomProb(document.getElementById('randomProbInput').value)">应用</button>
-                </div>
-              </div>
-              <input id="randomProbSlider" type="range" min="0" max="100" step="1" value="10" style="width:100%;padding:0;"
-                oninput="syncRandomProbInput(this.value)"
-                onchange="saveRandomProb(this.value)"/>
-            </div>
-            <div class="section-title" style="margin-top:4px;font-size:12px;">主动接话候选概率与防刷屏（滑条+输入·应用后即时生效）</div>
-            <div style="display:flex;flex-direction:column;gap:2px;font-size:12px;">
-              <div class="row" style="justify-content:space-between;">
-                <span>direct 明确叫琴音</span>
-                <div class="row" style="gap:4px;flex-wrap:nowrap;">
-                  <input id="ppDirectInput" type="number" min="0" max="100" step="1" style="width:64px;padding:3px 6px;" oninput="syncPp('Direct',this.value)"/>
-                  <span style="font-size:11px;color:var(--muted);">%</span>
-                </div>
-              </div>
-              <input id="ppDirectSlider" type="range" min="0" max="100" step="1" style="width:100%;padding:0;" oninput="syncPp('Direct',this.value)"/>
-            </div>
-            <div style="display:flex;flex-direction:column;gap:2px;font-size:12px;">
-              <div class="row" style="justify-content:space-between;">
-                <span>continuation 延续刚参与话题</span>
-                <div class="row" style="gap:4px;flex-wrap:nowrap;">
-                  <input id="ppContInput" type="number" min="0" max="100" step="1" style="width:64px;padding:3px 6px;" oninput="syncPp('Cont',this.value)"/>
-                  <span style="font-size:11px;color:var(--muted);">%</span>
-                </div>
-              </div>
-              <input id="ppContSlider" type="range" min="0" max="100" step="1" style="width:100%;padding:0;" oninput="syncPp('Cont',this.value)"/>
-            </div>
-            <div style="display:flex;flex-direction:column;gap:2px;font-size:12px;">
-              <div class="row" style="justify-content:space-between;">
-                <span>personal 角色相关重要事件</span>
-                <div class="row" style="gap:4px;flex-wrap:nowrap;">
-                  <input id="ppPersonalInput" type="number" min="0" max="100" step="1" style="width:64px;padding:3px 6px;" oninput="syncPp('Personal',this.value)"/>
-                  <span style="font-size:11px;color:var(--muted);">%</span>
-                </div>
-              </div>
-              <input id="ppPersonalSlider" type="range" min="0" max="100" step="1" style="width:100%;padding:0;" oninput="syncPp('Personal',this.value)"/>
-            </div>
-            <div style="display:flex;flex-direction:column;gap:2px;font-size:12px;">
-              <div class="row" style="justify-content:space-between;">
-                <span>familiar 熟悉人物相关</span>
-                <div class="row" style="gap:4px;flex-wrap:nowrap;">
-                  <input id="ppFamiliarInput" type="number" min="0" max="100" step="1" style="width:64px;padding:3px 6px;" oninput="syncPp('Familiar',this.value)"/>
-                  <span style="font-size:11px;color:var(--muted);">%</span>
-                </div>
-              </div>
-              <input id="ppFamiliarSlider" type="range" min="0" max="100" step="1" style="width:100%;padding:0;" oninput="syncPp('Familiar',this.value)"/>
-            </div>
-            <div style="display:flex;flex-direction:column;gap:2px;font-size:12px;">
-              <div class="row" style="justify-content:space-between;">
-                <span>meme 群聊玩梗</span>
-                <div class="row" style="gap:4px;flex-wrap:nowrap;">
-                  <input id="ppMemeInput" type="number" min="0" max="100" step="1" style="width:64px;padding:3px 6px;" oninput="syncPp('Meme',this.value)"/>
-                  <span style="font-size:11px;color:var(--muted);">%</span>
-                </div>
-              </div>
-              <input id="ppMemeSlider" type="range" min="0" max="100" step="1" style="width:100%;padding:0;" oninput="syncPp('Meme',this.value)"/>
-            </div>
-            <div style="display:flex;flex-direction:column;gap:2px;font-size:12px;">
-              <div class="row" style="justify-content:space-between;">
-                <span>open 开放式聊天</span>
-                <div class="row" style="gap:4px;flex-wrap:nowrap;">
-                  <input id="ppOpenInput" type="number" min="0" max="100" step="1" style="width:64px;padding:3px 6px;" oninput="syncPp('Open',this.value)"/>
-                  <span style="font-size:11px;color:var(--muted);">%</span>
-                </div>
-              </div>
-              <input id="ppOpenSlider" type="range" min="0" max="100" step="1" style="width:100%;padding:0;" oninput="syncPp('Open',this.value)"/>
-            </div>
-            <div style="display:flex;flex-direction:column;gap:2px;font-size:12px;">
-              <div class="row" style="justify-content:space-between;">
-                <span>passive_baseline 被动基线</span>
-                <div class="row" style="gap:4px;flex-wrap:nowrap;">
-                  <input id="ppBaselineInput" type="number" min="0" max="100" step="1" style="width:64px;padding:3px 6px;" oninput="syncPp('Baseline',this.value)"/>
-                  <span style="font-size:11px;color:var(--muted);">%</span>
-                </div>
-              </div>
-              <input id="ppBaselineSlider" type="range" min="0" max="100" step="1" style="width:100%;padding:0;" oninput="syncPp('Baseline',this.value)"/>
-            </div>
-            <div class="row" style="justify-content:space-between;font-size:12px;">
-              <span>cooldown_seconds 主动间隔秒</span>
-              <input id="ppCooldown" type="number" min="1" step="1" style="width:72px;padding:3px 6px;"/>
-            </div>
-            <div class="row" style="justify-content:space-between;font-size:12px;">
-              <span>quota_limit 每窗口最多次数</span>
-              <input id="ppQuota" type="number" min="1" step="1" style="width:72px;padding:3px 6px;"/>
-            </div>
-            <div class="row" style="justify-content:space-between;font-size:12px;">
-              <span>quota_window 配额窗口秒</span>
-              <input id="ppWindow" type="number" min="1" step="1" style="width:72px;padding:3px 6px;"/>
-            </div>
-            <div class="row"><button class="primary sm" onclick="saveProactiveParams()">应用主动接话参数</button></div>
-          </div>
+          <div class="scroll" id="feedList"><div class="empty-panel">正在读取记录…</div></div>
         </section>
         <section class="card">
-          <div class="card-head"><span>交互模拟器（免 QQ 凭据联调群聊/队列/风控）</span></div>
+          <div class="card-head">
+            <div class="panel-title"><span data-icon="queue"></span>活跃会话</div>
+            <button class="sm quiet" onclick="switchTab('groups')">查看全部<span data-icon="arrow"></span></button>
+          </div>
+          <div class="card-body" id="liveSessionList">暂无活跃会话</div>
+        </section>
+      </div>
+      <aside class="flow" aria-label="群聊控制">
+        <section class="card quick-card">
+          <div class="card-head">
+            <div class="panel-title"><span data-icon="sliders"></span>回复设置</div>
+            <span class="badge ok">即时生效</span>
+          </div>
+          <div class="card-body toggles">
+            <div class="toggle-line">
+              <div><b>群聊回复</b><small>关闭后仍可接收私聊</small></div>
+              <button type="button" id="btnReplyEnabled" role="switch" aria-label="群聊回复" disabled onclick="toggleRuntimeSetting('reply_enabled')"></button>
+            </div>
+            <div class="toggle-line">
+              <div><b>分条回复</b><small>将长消息拆成多个气泡</small></div>
+              <button type="button" id="btnSplitBubbles" role="switch" aria-label="分条回复" disabled onclick="toggleRuntimeSetting('send_bubbles_separately')"></button>
+            </div>
+            <div class="toggle-line">
+              <div><b>回复时 @ 对方</b><small>默认 @ 发言人，指定对象时改为 @ 对方</small></div>
+              <button type="button" id="btnMentionSender" role="switch" aria-label="回复时 @ 对方" disabled onclick="toggleRuntimeSetting('avoid_group_at_reply')"></button>
+            </div>
+          </div>
+        </section>
+        <section class="card" id="participationTools" aria-labelledby="replyTitle">
+          <div class="card-head">
+            <span class="panel-title" id="replyTitle"><span data-icon="chat"></span>主动接话</span>
+            <button type="button" id="btnRandomReply" role="switch" aria-labelledby="replyTitle" aria-describedby="replyNote" disabled onclick="toggleRuntimeSetting('random_reply_enabled')"></button>
+          </div>
+          <form class="card-body" id="replyForm" onsubmit="event.preventDefault(); saveReplySettings()">
+            <p id="replyNote" role="status">正在读取接话设置…</p>
+            <button class="sm" id="retrySettings" type="button" hidden onclick="loadSettings()">重新加载</button>
+            <fieldset id="replyFields" disabled hidden>
+              <div class="scene-rate">
+                <div><label for="conversationRate">叫名字或接着聊</label><small id="conversationHint"></small></div>
+                <span class="percent"><input id="conversationRate" type="number" inputmode="decimal" min="0" max="100" step="any" aria-label="叫名字或接着聊（%）" aria-describedby="conversationHint"/><span>%</span></span>
+              </div>
+              <div class="scene-rate">
+                <div><label for="relatedRate">角色相关</label><small id="relatedHint"></small></div>
+                <span class="percent"><input id="relatedRate" type="number" inputmode="decimal" min="0" max="100" step="any" aria-label="角色相关（%）" aria-describedby="relatedHint"/><span>%</span></span>
+              </div>
+              <div class="scene-rate">
+                <div><label for="casualRate" id="casualLabel">日常闲聊</label><small id="casualHint"></small></div>
+                <span class="percent"><input id="casualRate" type="number" inputmode="decimal" min="0" max="100" step="any" aria-label="日常闲聊（%）" aria-describedby="casualHint"/><span>%</span></span>
+              </div>
+              <p id="mixedNote" hidden>「分项」沿用原值。填入百分比可统一该组。</p>
+              <details id="replyLimits">
+                <summary>
+                  <span data-icon="timer"></span>
+                  <span>每群频率限制<small id="limitSummary" aria-live="polite"></small></span>
+                </summary>
+                <div class="limit-line">
+                  <label for="ppCooldown">最短间隔</label>
+                  <span><input id="ppCooldown" name="cooldown_seconds" type="number" inputmode="numeric" min="1" required aria-label="最短间隔（秒）"/> 秒</span>
+                </div>
+                <div class="limit-line">
+                  <label for="ppWindow">每 <input id="ppWindow" name="quota_window" type="number" inputmode="numeric" min="1" required aria-label="统计时长（秒）"/> 秒</label>
+                  <label for="ppQuota">最多 <input id="ppQuota" name="quota_limit" type="number" inputmode="numeric" min="1" required aria-label="每群接话次数上限"/> 次</label>
+                </div>
+              </details>
+              <div class="reply-actions">
+                <button type="button" class="sm" id="discardReply" hidden onclick="resetReplyForm()">撤销修改</button>
+                <button type="submit" class="primary sm" id="applyReply" disabled>保存接话设置</button>
+              </div>
+            </fieldset>
+          </form>
+        </section>
+        <details class="card tools-fold" id="simulationTools">
+          <summary class="card-head"><span class="panel-title"><span data-icon="lab"></span>交互模拟器</span></summary>
           <div class="card-body">
+            <p class="help">仅模拟输入，不发往 QQ。正式环境下可能调用模型并写入会话。</p>
             <div class="sim-grid">
               <select id="simChannel">
                 <option value="group">群聊 @机器人</option>
                 <option value="c2c">私聊 C2C</option>
               </select>
-              <input id="simGroup" value="grp_demo_001" placeholder="group_openid"/>
-              <input id="simActor" value="usr_demo_001" placeholder="user/member openid"/>
+              <input id="simGroup" value="grp_demo_001" placeholder="群 OpenID"/>
+              <input id="simActor" value="usr_demo_001" placeholder="成员 OpenID"/>
               <select id="simQuick" onchange="if(this.value){document.getElementById('simText').value=this.value;this.value='';}">
                 <option value="">快捷测试指令…</option>
                 <option value="早安呀，今天便利店早班累不累？">日常寒暄 (fast_path)</option>
@@ -274,30 +180,23 @@ CONSOLE_HTML = r"""<!doctype html>
             </div>
             <textarea id="simText" rows="2" style="width:100%;margin-bottom:8px;" placeholder="输入消息…">早安呀！</textarea>
             <div class="row">
-              <button class="primary" onclick="simulate(1)">发送 1 条</button>
-              <button onclick="simulate(4)">连发 4 条（压测串行队列+溢出）</button>
+              <button class="primary" onclick="simulate(1)">模拟 1 条</button>
+              <button onclick="simulate(4)">连发 4 条</button>
             </div>
           </div>
-        </section>
-        <section class="card">
-          <div class="card-head">
-            <span>活跃会话队列</span>
-            <button class="sm" onclick="switchTab('groups')">查看全部群聊与好感度 →</button>
-          </div>
-          <div class="card-body" id="liveSessionList"><div style="color:var(--muted);font-size:12px;">暂无活跃会话</div></div>
-        </section>
-      </div>
+        </details>
+      </aside>
     </div>
   </div>
 
-  <!-- TAB 2: GROUPS & MEMBER STATE -->
   <div id="tab-groups" class="hidden">
     <div class="grid-even">
       <section class="card">
         <div class="card-head">
-          <span>QQ 群聊与私聊列表（含 SQLite 历史）</span>
+          <span class="panel-title"><span data-icon="groups"></span>会话列表</span>
           <button class="sm" onclick="loadGroups()">刷新</button>
         </div>
+        <div class="member-search"><input id="groupSearch" type="search" autocomplete="off" placeholder="搜索群名、成员、备注或 ID" aria-label="筛选会话" oninput="filterSessionCards()"></div>
         <div class="card-body scroll" id="groupsTree"><div style="color:var(--muted);font-size:12px;">加载中…</div></div>
       </section>
       <section class="card">
@@ -306,7 +205,7 @@ CONSOLE_HTML = r"""<!doctype html>
           <div class="row" id="memberDetailActions"></div>
         </div>
         <div class="card-body scroll" id="memberDetailBody" style="max-height:720px;">
-          <div style="color:var(--muted);font-size:12px;">点击左侧任意群成员或私聊用户查看好感度、状态、最近对话和知识库解锁情况。</div>
+          <div style="color:var(--muted);font-size:12px;">选择会话查看成员状态、近期对话和已解锁的知识。</div>
         </div>
       </section>
     </div>
@@ -314,15 +213,15 @@ CONSOLE_HTML = r"""<!doctype html>
 
   <!-- TAB 3: KNOWLEDGE BASE & MEMORIES -->
   <div id="tab-kb" class="hidden">
-    <section class="card" style="margin-bottom:14px;">
+    <section class="card kb-tools" style="margin-bottom:16px;">
       <div class="card-head">
         <div class="row">
-          <span>当前检视成员：</span>
-          <select id="kbSessionSelect" onchange="selectMember(this.value, true)" style="min-width:240px;"></select>
+          <label for="kbSessionSelect">当前成员</label>
+          <select id="kbSessionSelect" tabindex="0" role="button" onchange="selectMember(this.value, true)" aria-label="切换成员"></select>
           <span id="kbStageBadge" class="badge info">-</span>
         </div>
         <div class="row">
-          <input id="kbSearch" placeholder="搜索关系 / 原作剧情 / 风格样例 / 关键词…" style="width:240px;" onkeydown="if(event.key==='Enter')loadMemberDetail(selectedSid)"/>
+          <input id="kbSearch" type="search" placeholder="检索关系、剧情、样例或关键词" aria-label="知识库检索" onkeydown="if(event.key==='Enter')loadMemberDetail(selectedSid)"/>
           <button class="primary sm" onclick="loadMemberDetail(selectedSid)">检索</button>
         </div>
       </div>
@@ -331,11 +230,13 @@ CONSOLE_HTML = r"""<!doctype html>
       <div style="color:var(--muted);font-size:12px;">请先选择或触发一个会话。</div>
     </div>
   </div>
+  <!--__DEBUG_TABS__-->
 </main>
 
 <script>
 let records = [], liveSessions = {}, stats = {}, extra = {characters: []}, filterMode = 'all';
 let groupsData = {groups: [], c2c: []}, selectedSid = '', memberDetail = null, activeTab = 'live';
+/*__SILENCE_LABELS_JS__*/
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -346,44 +247,36 @@ function shortId(id) {
   return id.length > 14 ? id.slice(0, 8) + '…' + id.slice(-4) : id;
 }
 
-function switchTab(t) {
-  activeTab = t;
-  ['live','groups','kb','gmem','lab','ops'].forEach(k => {
-    document.getElementById('tab-' + k).classList.toggle('hidden', k !== t);
-    document.getElementById('tab-btn-' + k).classList.toggle('active', k === t);
-  });
-  if (t === 'gmem') initGroupMemTab();
-  if (t === 'lab') initLabTab();
-  if (t === 'ops') initOpsTab();
-  if (t === 'groups' || t === 'kb') {
-    loadGroups().then(() => {
-      if (selectedSid) loadMemberDetail(selectedSid);
-    });
-  }
-}
-
 function setFilter(f) {
   filterMode = f;
-  ['all','group','c2c','alert'].forEach(k => document.getElementById('f-'+k).className = k === f ? 'primary sm' : 'sm');
+  ['all','group','c2c','alert'].forEach(k => {
+    const button = document.getElementById('f-'+k);
+    button.className = k === f ? 'primary sm' : 'sm';
+    button.setAttribute('aria-pressed', String(k === f));
+  });
   renderFeed();
 }
 
 function renderKPIs() {
-  const hitPct = ((stats.cache_hit_rate || 0) * 100).toFixed(1);
+  const num = n => Number(n || 0).toLocaleString('zh-CN',{maximumFractionDigits:1});
+  const hitPct = Math.max(0, Math.min(100, (stats.cache_hit_rate||0)*100));
   const items = [
-    ['总调用 (群 / 私)', `${stats.total_calls || 0}`, `群 ${stats.group_calls || 0} · 私 ${stats.c2c_calls || 0} · 指令 ${stats.command_calls || 0}`],
-    ['运行中 / 排队中', `${stats.in_flight_sessions || 0} / ${stats.queued_messages || 0}`, `溢出 ${stats.overflow_count || 0} · 超时 ${stats.expired_count || 0}`],
-    ['Prefix Cache 命中率', `${hitPct}%`, `${stats.prompt_cache_hit_tokens || 0} / ${stats.prompt_tokens || 0} tok`],
-    ['输出 Token 损耗', `${stats.completion_tokens || 0}`, `Miss ${stats.prompt_cache_miss_tokens || 0} tok`],
-    ['平均 / P95 耗时', `${stats.avg_total_ms || 0} ms`, `P95 ${stats.p95_total_ms || 0} ms`],
-    ['排队等待 / TTFT', `${stats.avg_queue_wait_ms || 0} ms`, `TTFT ${stats.avg_visible_ttft_ms || 0} ms`],
-    ['门禁/风控拦截', `${(stats.safety_block_count||0)+(stats.pre_gate_deflect_count||0)}`, `重试 ${stats.gate_retry_count||0} · 替换 ${stats.post_flush_replace_count||0} · 错 ${stats.error_count||0}`],
+    ['chat','累计调用',num(stats.total_calls),'',
+      '群聊 '+num(stats.group_calls)+' · 私聊 '+num(stats.c2c_calls)+' · 指令 '+num(stats.command_calls)],
+    ['timer','平均响应',num(stats.avg_total_ms),'ms',
+      'P95 '+num(stats.p95_total_ms)+' ms · 首字 '+num(stats.avg_visible_ttft_ms)+' ms'],
+    ['sheets','缓存命中',hitPct.toFixed(1),'%',
+      '命中 '+num(stats.prompt_cache_hit_tokens)+' / '+num(stats.prompt_tokens)+' 输入 Token'],
+    ['token','输出用量',num(stats.completion_tokens),'Token',
+      '未命中缓存 '+num(stats.prompt_cache_miss_tokens)+' Token'],
   ];
-  document.getElementById('kpiGrid').innerHTML = items.map(([l,v,s]) =>
-    `<div class="kpi"><div class="label">${esc(l)}</div><div class="val">${esc(v)}</div><div class="sub">${esc(s)}</div>` +
-    (l === 'Prefix Cache 命中率' ? `<div class="bar"><div style="width:${Math.min(100, Number(hitPct))}%"></div></div>` : '') +
-    `</div>`
+  byId('kpiGrid').innerHTML = items.map(([icon,label,val,unit,detail]) =>
+    '<article class="kpi"><div class="kpi-name">'+esc(label)+'</div><span class="kpi-icon">'+uiIcon(icon)+'</span>'+
+    '<div class="kpi-value">'+esc(val)+'<small>'+esc(unit)+'</small></div><div class="kpi-detail">'+esc(detail)+'</div></article>'
   ).join('');
+  const updated = new Date().toLocaleTimeString('zh-CN', {hour12:false});
+  byId('lastUpdate').textContent = '更新于 '+updated;
+  renderV60(extra.v60);
 }
 
 function isAlert(r) {
@@ -398,61 +291,99 @@ function renderFeed() {
     if (filterMode === 'alert') return isAlert(r);
     return true;
   });
-  const el = document.getElementById('feedList');
-  if (!list.length) { el.innerHTML = '<div style="color:var(--muted);font-size:12px;">当前筛选下暂无记录</div>'; return; }
+  const el = byId('feedList');
+  const expanded = new Set(Array.from(el.querySelectorAll('details[open]'), row => row.dataset.event));
+  byId('feedCount').textContent = list.length;
+  if (!list.length) {
+    const all = filterMode === 'all';
+    const clear = '<button class="sm" type="button" onclick="setFilter(&quot;all&quot;)">显示全部</button>';
+    el.innerHTML = '<div class="empty-panel feed-empty"><div class="inbox-art">'+uiIcon('inbox')+
+      '</div><strong>'+(all?'等待新的消息':'当前筛选没有匹配的记录')+'</strong><p>'+
+      (all?'收到群聊、私聊或模拟输入后，这里会显示回复和耗时。':'可切换筛选条件，或等待下一条记录。')+
+      '</p>'+(all?'<button class="sm" onclick="openSimulator()">打开模拟器</button>':clear)+'</div>';
+    return;
+  }
   el.innerHTML = list.map(r => {
     const cls = (r.kind === 'error' || r.qq_safety_blocked || r.kind === 'expired') ? 'alert'
       : (r.kind === 'overflow' || r.pre_gate_deflected || r.gate_retries > 0 || r.post_flush_replaced) ? 'warn' : 'ok';
-    const hit = r.prompt_tokens > 0 ? ((r.prompt_cache_hit_tokens / r.prompt_tokens) * 100).toFixed(1) + '%' : '-';
+    const hit = r.prompt_tokens > 0 ? ((r.prompt_cache_hit_tokens / r.prompt_tokens) * 100).toFixed(1) + '%' : '—';
+    const timestamp = new Date(r.timestamp);
+    const when = isNaN(timestamp) ? '' : timestamp.toLocaleTimeString('zh-CN',{hour12:false});
+    const outcome = {
+      confirmed:'平台已接受', partial:'仅部分送达', unknown:'平台结果未知', rejected:'平台拒绝',
+      silent:'策略静默', unconfirmed:'未收到确认', stale_before_send:'会话已变更，未发送',
+    }[r.delivery_result];
+    const timing = r.timings_ms || {};
+    const milestones = Object.entries({
+      '识图':timing.vision, '理解':timing.understanding, '检索':timing.retrieval, '联网':timing.search,
+      '生成':timing.generation, '复核':timing.review, '首段确认':timing.first_ack, '末段确认':timing.last_ack,
+      '选图':timing.sticker_picker, '图片确认':timing.media_ack,
+    }).filter(([,ms])=>ms!=null).map(([name,ms])=>name+' '+esc(ms)+' ms').join(' · ');
+    const kind = r.group_skipped ? '旁听' : {reply:'回复',command:'指令',overflow:'队列已满',expired:'已过期',error:'错误',cancelled:'取消'}[r.kind] || r.kind;
+    const channel = r.channel_type === 'group' ? '群聊' : '私聊';
+    const role = (extra.characters||[]).find(c => c.id === r.character_id)?.name;
     const badges = [
-      `<span class="badge info">${esc(r.channel_type)}</span>`,
-      `<span class="badge">${esc(r.kind)}</span>`,
-      r.execution_path ? `<span class="badge">${esc(r.execution_path)}</span>` : '',
-      r.expression ? `<span class="badge">expr:${esc(r.expression)}</span>` : '',
-      r.thought_stripped ? `<span class="badge info">已剥thought(${r.thought_chars}字)</span>` : '',
+      `<span class="badge ${r.channel_type==='group'?'ok':'info'}">${channel}</span>`,
+      role ? `<b>${esc(role)}</b>` : '',
+      outcome ? `<span class="badge ${r.delivery_result==='confirmed'?'ok':r.group_skipped?'':'warn'}">${esc(outcome)}</span>` : '',
+      `<span class="badge ${cls==='alert'?'danger':(cls==='warn'?'warn':'')}">${esc(kind)}</span>`,
+      r.group_skipped && r.group_decision?.silence_reason
+        ? `<span class="badge" title="${esc(r.group_decision.silence_reason)}">${esc(SILENCE_REASON_LABELS[r.group_decision.silence_reason] || r.group_decision.silence_reason)}</span>`
+        : '',
+      r.execution_path ? `<span class="route-code">${esc(r.execution_path)}</span>` : '',
+      r.expression ? `<span class="badge">${esc(r.expression)}</span>` : '',
+      r.thought_stripped ? `<span class="badge info">已移除思考文本 · ${esc(r.thought_chars)} 字</span>` : '',
       r.search_status && r.search_status !== 'not_requested'
         ? (r.search_status === 'ok'
-          ? `<span class="badge ok">联网:ok(${(r.search_sources||[]).length})</span>`
-          : (['skipped','timeout','unavailable','client_error','disabled'].includes(r.search_status)
-            ? `<span class="badge warn">联网:${esc(r.search_status)}</span>`
-            : `<span class="badge info">联网:${esc(r.search_status)}</span>`))
+          ? `<span class="badge ok">联网 · ${(r.search_sources||[]).length} 个来源</span>`
+          : `<span class="badge warn">联网 · ${esc(r.search_status)}</span>`)
         : '',
-      r.pre_gate_deflected ? `<span class="badge warn">越狱偏转</span>` : '',
-      r.gate_retries > 0 ? `<span class="badge warn">重试x${r.gate_retries}</span>` : '',
-      r.post_flush_replaced ? `<span class="badge warn">Stage3替换</span>` : '',
-      r.qq_safety_blocked ? `<span class="badge danger">QQ风控:${esc(r.qq_safety_rule)}</span>` : '',
-      r.reply_segments_count > 1 ? `<span class="badge info">分段x${r.reply_segments_count}</span>` : '',
+      r.pre_gate_deflected ? '<span class="badge warn">越狱偏转</span>' : '',
+      r.gate_retries > 0 ? `<span class="badge warn">重试 ${esc(r.gate_retries)} 次</span>` : '',
+      r.review_decision === 'repair' ? '<span class="badge warn">局部修正</span>'
+        : r.review_decision === 'replace' ? '<span class="badge warn">整段替换</span>'
+        : r.review_decision === 'hard' ? '<span class="badge warn">硬拦截</span>'
+        : r.post_flush_replaced ? '<span class="badge warn">已更新</span>'
+        : r.review_decision === 'observe' ? '<span class="badge">仅记录</span>' : '',
+      r.qq_safety_blocked ? `<span class="badge danger">QQ 风控 · ${esc(r.qq_safety_rule)}</span>` : '',
+      r.reply_segments_count > 1 ? `<span class="badge info">${esc(r.reply_segments_count)} 条气泡</span>` : '',
       r.is_owner ? '<span class="badge gold">制作人</span>' : '',
       r.speaker_role_label && !r.is_owner ? `<span class="badge">${esc(r.speaker_role_label)}</span>` : '',
-    ].join(' ');
-    return `<div class="item ${cls}">
+    ].join('');
+    const cnt = r.injected_context_counts || {};
+    const inject = Object.entries({世界书:cnt.lorebook,剧情:cnt.canon,世界事实:cnt.world_facts,关系:cnt.world_relations,记忆:cnt.episodic})
+      .filter(([,n])=>n).map(([k,n])=>k+' '+esc(n)).join(' · ');
+    return `<article class="item feed-entry ${cls}">
       <div class="meta">
-        <div class="row">${badges}</div>
-        <span>#${r.event_id} · 排队 ${r.queue_wait_ms}ms · 总 ${r.total_ms}ms · Cache ${hit}</span>
+        <div class="row">${badges}</div><time>${esc(when)}</time>
       </div>
-      <div class="txt"><b>入：</b>${esc(r.user_input)}</div>
-      <div class="txt"><b>出：</b>${esc(r.reply_preview || r.error || '')}</div>
-      ${(r.injected_context_counts && Object.keys(r.injected_context_counts).length) ? `<div class="txt" style="color:#34d399;font-size:12px;"><b>实际注入：</b>世界书${r.injected_context_counts.lorebook||0} · 剧情${r.injected_context_counts.canon||0} · 世界事实${r.injected_context_counts.world_facts||0} · 关系${r.injected_context_counts.world_relations||0} · 记忆${r.injected_context_counts.episodic||0}${r.search_reason ? ' · 联网判定='+esc(r.search_reason) : ''}</div>` : ''}
-      ${(r.trimmed_items && r.trimmed_items.length) ? `<div class="txt" style="color:#f59e0b;font-size:12px;"><b>预算裁剪删掉：</b>${esc(r.trimmed_items.join(', '))}</div>` : ''}
-      <div class="row" style="margin-top:4px;"><button class="sm" onclick="openTraceModal('${esc(r.session_id)}','${esc(r.trace_id||'')}')">TurnTrace / 组装与缓存对比</button></div>
-      <details>
-        <summary>详情（session / token / lorebook / msg_id）</summary>
+      ${r.body_hidden?'<div class="context-line">诊断正文已关闭</div>':`<div class="exchange"><span>收到</span><div class="txt">${esc(r.user_input||'（无文本）')}</div></div>`}
+      ${r.body_hidden&&!r.error&&!r.group_skipped?'':`<div class="exchange reply"><span>${r.group_skipped?'原因':'回复'}</span><div class="txt">${esc(r.reply_preview || r.error || '—')}</div></div>`}
+      ${milestones?`<div class="context-line">${milestones}</div>`:''}
+      ${inject||r.search_reason?`<div class="context-line">${inject?'引用 '+inject:''}${r.search_reason?' · 联网判定='+esc(r.search_reason):''}</div>`:''}
+      ${r.trimmed_items?.length?`<div class="context-line warn">已裁剪 ${esc(r.trimmed_items.join('、'))}</div>`:''}
+      <div class="trace-row"><span>#${esc(r.event_id)} · 排队 ${esc(r.queue_wait_ms)} ms · 总耗时 ${esc(r.total_ms)} ms · 缓存 ${hit}</span>
+      ${r.group_skipped?'<span>未生成回复</span>':`<button class="sm quiet" data-session="${esc(r.session_id)}" data-trace="${esc(r.trace_id||'')}" onclick="openTraceModal(this.dataset.session,this.dataset.trace)">查看调用链 ${uiIcon('arrow')}</button>`}</div>
+      <details data-event="${esc(r.event_id)}" ${expanded.has(String(r.event_id))?'open':''}>
+        <summary>原始记录与用量</summary>
         <pre>${esc(JSON.stringify({
           session_id: r.session_id, group_openid: r.group_openid, actor_openid: r.actor_openid,
           msg_id: r.msg_id, character_id: r.character_id,
           tokens: {prompt: r.prompt_tokens, cache_hit: r.prompt_cache_hit_tokens, cache_miss: r.prompt_cache_miss_tokens, completion: r.completion_tokens},
           visible_ttft_ms: r.visible_ttft_ms, lorebook_hits: r.lorebook_hits,
+          delivery_result: r.delivery_result, timings_ms: r.timings_ms,
           search_status: r.search_status, search_reason: r.search_reason, search_sources: r.search_sources,
           injected_context_counts: r.injected_context_counts,
           injected_canon_ids: r.injected_canon_ids,
           injected_world_fact_ids: r.injected_world_fact_ids,
           trimmed_items: r.trimmed_items,
           reply_segments_count: r.reply_segments_count,
+          group_decision: r.group_decision?.event ? r.group_decision : undefined,
           raw_content: r.raw_content, raw_mentions: r.raw_mentions,
           error: r.error
         }, null, 2))}</pre>
       </details>
-    </div>`;
+    </article>`;
   }).join('');
 }
 
@@ -462,7 +393,7 @@ function renderLiveSessions() {
   if (!arr.length) { el.innerHTML = '<div style="color:var(--muted);font-size:12px;">暂无活跃会话</div>'; return; }
   el.innerHTML = arr.slice(0, 8).map(s => {
     const hit = s.prompt_tokens > 0 ? ((s.cache_hit_tokens / s.prompt_tokens) * 100).toFixed(1) + '%' : '-';
-    return `<div class="item" style="margin-bottom:6px;cursor:pointer;" onclick="selectMember('${esc(s.session_id)}', false); switchTab('groups');">
+    return `<div class="item" style="margin-bottom:6px;cursor:pointer;" tabindex="0" role="button" data-session="${esc(s.session_id)}" onclick="selectMember(this.dataset.session, false); switchTab('groups');">
       <div class="meta">
         <b style="color:var(--text)">${esc(shortId(s.session_id))}</b>
         <span class="badge ${s.in_flight?'warn':'ok'}">${s.in_flight?'思考中':'空闲'} · 队 ${s.queue_depth}</span>
@@ -480,6 +411,7 @@ function toast(msg, isErr) {
   const el = document.createElement('div');
   el.id = 'qqToast';
   el.className = 'toast';
+  el.setAttribute('role', isErr ? 'alert' : 'status');
   el.style.borderColor = isErr ? 'var(--danger)' : 'var(--ok)';
   el.textContent = msg;
   document.body.appendChild(el);
@@ -496,13 +428,13 @@ function memberCardHtml(m) {
   const affPct = Math.max(0, Math.min(100, aff / 37 * 100));
   const sel = m.session_id === selectedSid ? 'sel' : '';
   const roleTitle = extra.owner_role_title || '制作人';
-  const roleBadge = m.is_owner
+  const roleBadge = m.shared_read_only ? '<span class="badge warn">共享群会话 · 关系只读</span>' : m.is_owner
     ? `<span class="badge gold">★ 唯一${esc(roleTitle)}</span>`
     : (m.relationship_locked ? `<span class="badge">🔒 仅聊天</span>` : '');
-  return `<div class="member-card ${sel}" onclick="selectMember('${esc(m.session_id)}', true)">
+  return `<div class="member-card ${sel}" tabindex="0" role="button" aria-pressed="${!!sel}" data-session="${esc(m.session_id)}" onclick="selectMember(this.dataset.session, true)">
     <div class="meta">
       <div class="row">
-        <b style="color:var(--text)">${esc(name)}</b>
+        <b style="color:var(--text)">${m.shared_read_only ? '全群' : esc(name)}</b>
         ${roleBadge}
         <span class="badge pink">亲爱度 Lv.${aff.toFixed(1)}</span>
         <span class="badge info">${esc(m.relationship_stage)}</span>
@@ -520,7 +452,12 @@ function memberCardHtml(m) {
 
 function renderGroupsTree() {
   const el = document.getElementById('groupsTree');
+  const focused = el.contains(document.activeElement) ? document.activeElement.dataset.session : '';
   const allEntries = [];
+  if (!selectedSid) {
+    selectedSid = groupsData.groups?.find(g => g.members.length)?.members[0].session_id ||
+                  groupsData.c2c?.[0]?.session_id || '';
+  }
   let html = '';
   for (const g of (groupsData.groups || [])) {
     const gTitle = g.group_alias || shortId(g.group_openid);
@@ -533,7 +470,7 @@ function renderGroupsTree() {
         </div>
         <div class="row">
           <span class="badge">${g.member_count} 人 · ${g.total_calls} 次</span>
-          <button class="sm" onclick="editAlias('group','${esc(g.group_openid)}','${esc(g.group_alias)}')">备注</button>
+          <button class="sm" data-group="${esc(g.group_openid)}" data-alias="${esc(g.group_alias)}" onclick="editAlias('group',this.dataset.group,this.dataset.alias)">备注</button>
         </div>
       </div>
       ${g.members.map(memberCardHtml).join('')}
@@ -547,15 +484,16 @@ function renderGroupsTree() {
     </div>`;
   }
   if (!html) {
-    html = '<div style="color:var(--muted);font-size:12px;">暂无 QQ 群或私聊记录，可在「实时调用」Tab 用模拟器发消息测试。</div>';
+    html = '<div style="color:var(--muted);font-size:12px;">还没有可显示的群聊或私聊。</div>';
   }
   el.innerHTML = html;
+  filterSessionCards();
 
   const sel = document.getElementById('kbSessionSelect');
   sel.innerHTML = allEntries.map(e => `<option value="${esc(e.sid)}" ${e.sid===selectedSid?'selected':''}>${esc(e.label)}</option>`).join('');
-  if (!selectedSid && allEntries.length) {
-    selectedSid = allEntries[0].sid;
-    sel.value = selectedSid;
+  if (focused) {
+    Array.from(el.querySelectorAll('.member-card')).find(item =>
+      item.dataset.session === focused && !item.hidden)?.focus({preventScroll: true});
   }
 }
 
@@ -569,23 +507,24 @@ function renderMemberDetail() {
   const mName = d.member_alias || d.sender_name || (d.actor_openid ? '群友' + d.actor_openid.slice(-4) : shortId(d.session_id));
   const gName = d.group_openid ? (d.group_alias || '群' + d.group_openid.slice(-4)) : '私聊';
   const roleTitle = d.owner_role_title || extra.owner_role_title || '制作人';
-  const isOwner = !!d.is_owner;
+  const shared = !!d.shared_read_only;
+  const isOwner = !shared && !!d.is_owner;
   const locked = !!d.relationship_locked;
-  titleEl.textContent = `${gName} / ${mName}`;
+  titleEl.textContent = `${gName} / ${shared ? '共享群会话' : mName}`;
   const charOpts = (extra.characters || []).map(c =>
     `<option value="${esc(c.id)}" ${c.id===d.character.id?'selected':''}>${esc(c.name)}</option>`).join('');
   const ownerBtn = d.actor_openid
     ? (isOwner
-      ? `<button class="sm" onclick="toggleOwner('${esc(d.actor_openid)}', false, '${esc(d.session_id)}')">取消${esc(roleTitle)}</button>`
-      : `<button class="gold sm" onclick="toggleOwner('${esc(d.actor_openid)}', true, '${esc(d.session_id)}')">★ 设为唯一${esc(roleTitle)}</button>`)
+      ? `<button class="sm" data-actor="${esc(d.actor_openid)}" data-session="${esc(d.session_id)}" onclick="toggleOwner(this.dataset.actor, false, this.dataset.session)">取消${esc(roleTitle)}</button>`
+      : `<button class="gold sm" data-actor="${esc(d.actor_openid)}" data-session="${esc(d.session_id)}" onclick="toggleOwner(this.dataset.actor, true, this.dataset.session)">★ 设为唯一${esc(roleTitle)}</button>`)
     : '';
-  actEl.innerHTML = `
+  actEl.innerHTML = shared ? '<span class="badge warn">共享群会话 · 关系只读</span>' : `
     ${ownerBtn}
-    <select onchange="switchChar('${esc(d.session_id)}', this.value)">${charOpts}</select>
-    <button class="sm" onclick="editAlias('member','${esc(d.actor_openid)}','${esc(d.member_alias)}')">备注成员</button>
+    <select data-session="${esc(d.session_id)}" onchange="switchChar(this.dataset.session, this.value)">${charOpts}</select>
+    <button class="sm" data-actor="${esc(d.actor_openid)}" data-alias="${esc(d.member_alias)}" onclick="editAlias('member',this.dataset.actor,this.dataset.alias)">备注成员</button>
     <button class="sm" onclick="switchTab('kb')">编辑知识库/记忆</button>
-    <button class="sm" onclick="copyText('${esc(d.actor_openid || '')}')">复制 openid</button>
-    <button class="sm" onclick="resetSess('${esc(d.session_id)}')">重置</button>
+    <button class="sm" data-actor="${esc(d.actor_openid)}" onclick="copyText(this.dataset.actor)">复制 openid</button>
+    <button class="sm" data-session="${esc(d.session_id)}" onclick="resetSess(this.dataset.session)">重置</button>
   `;
 
   const st = d.state;
@@ -596,7 +535,8 @@ function renderMemberDetail() {
     support:'支持', respect:'尊重边界', milestone:'里程碑', deception:'欺骗', legacy:'未分类'};
   const gateReasons = {level_limit:'等级边界',repeat:'重复互动',interaction_cap:'互动限额',
     cooldown:'冷却中',hourly_positive_cap:'小时上限',low_info:'低信息跳过',
-    analysis_unavailable:'未分析',speaker_relationship_capped:'身份上限',speaker_relationship_locked:'关系锁定'};
+    analysis_unavailable:'未分析',speaker_relationship_capped:'身份上限',speaker_relationship_locked:'关系锁定',
+    shared_relationship_read_only:'共享群会话的关系只读'};
   const historyRows = (d.relationship_history || []).map(row => {
     const g = row.gate || {};
     const fmt = n => n == null ? '—' : Number(n).toFixed(1);
@@ -614,7 +554,9 @@ function renderMemberDetail() {
     ? d.recent_messages.map(m => `<div class="bubble ${esc(m.role)}"><b>${m.role==='user'?'Ta':esc(d.character.name)}：</b>${esc(m.content)}</div>`).join('')
     : '<div style="color:var(--muted);font-size:12px;">暂无聊天记录</div>';
 
-  const identityBanner = isOwner
+  const identityBanner = shared
+    ? '<div class="lock-banner">共享群会话保留聊天功能。下方关系记录属于全群，暂不能手动修改、重置或切换角色。</div>'
+    : isOwner
     ? `<div class="owner-banner">★ 已锁定为 <b>${esc(d.character.name)}</b> 的唯一${esc(roleTitle)}（Owner: <code>${esc(d.actor_openid)}</code>），可正常发展好感、关系阶段与里程碑。</div>`
     : `<div class="lock-banner">普通群友模式：好感按《学园偶像大师》亲爱度 Lv 1~37 成长，最高到 <b>close</b>（Lv.20 / N.I.A 顶点），可积累友情里程碑；严禁称呼 Ta 为「${esc(roleTitle)}」或确立恋爱/专属搭档关系。</div>`;
 
@@ -637,7 +579,7 @@ function renderMemberDetail() {
       <div style="overflow:auto"><table style="width:100%;font-size:12px;text-align:left">
       <thead><tr><th>轮次</th><th>互动</th><th>好感提议 → 实际</th><th>信任</th><th>心情</th><th>图片</th><th>依据与限制</th></tr></thead>
       <tbody>${historyRows}</tbody></table></div>
-      <div class="edit-box">
+      <div class="edit-box" ${shared ? 'hidden' : ''}>
         <div class="section-title" style="margin-top:0;">直接修改成员好感度与关系状态</div>
         <div class="form-grid">
           <label>亲爱度 Lv (0-37${!isOwner ? '，群友常规上限20' : ''})
@@ -660,7 +602,7 @@ function renderMemberDetail() {
           </label>
           <div class="row">
             <span id="ovMsg" style="font-size:11px;color:var(--muted);"></span>
-            <button class="primary sm" onclick="saveOverride('${esc(d.session_id)}')">保存状态并刷新解锁</button>
+            <button class="primary sm" data-session="${esc(d.session_id)}" onclick="saveOverride(this.dataset.session)">保存状态并刷新解锁</button>
           </div>
         </div>
       </div>
@@ -682,18 +624,18 @@ function renderKB() {
   const el = document.getElementById('kbContainer');
   if (!d) { el.innerHTML = '<div style="color:var(--muted);font-size:12px;">请先选择或触发一个会话。</div>'; return; }
   const roleTitle = d.owner_role_title || extra.owner_role_title || '制作人';
-  const locked = !!d.relationship_locked;
+  const locked = !d.shared_read_only && !!d.relationship_locked;
   document.getElementById('kbStageBadge').textContent =
-    `${d.character.name} · ${d.is_owner?'★ 唯一'+roleTitle:'群友(最高close)'} · 亲爱度 Lv.${Number(d.state.affection).toFixed(1)} · ${d.state.relationship_stage} · 世界书 ${d.lorebook.unlocked_count}/${d.lorebook.total_count}`;
+    `${d.character.name} · ${d.shared_read_only?'共享群会话 · 关系只读':d.is_owner?'★ 唯一'+roleTitle:'群友(最高close)'} · 亲爱度 Lv.${Number(d.state.affection).toFixed(1)} · ${d.state.relationship_stage} · 世界书 ${d.lorebook.unlocked_count}/${d.lorebook.total_count}`;
 
   const slotsHtml = d.memories.profile_slots.length
     ? d.memories.profile_slots.map((s,i) => `<div class="item ok">
         <div class="meta">
           <span>${s.pinned ? '<span class="badge gold">置顶</span> ' : ''}<b>${esc(s.key)}</b>：${esc(s.value)} <span class="badge">conf ${s.confidence}</span></span>
           <div class="row">
-            <button class="sm" onclick="opsMemoryPin('profile','${esc(s.key)}', ${s.pinned ? 'false' : 'true'})">${s.pinned ? '取消置顶' : '置顶'}</button>
+            <button class="sm" data-key="${esc(s.key)}" onclick="opsMemoryPin('profile',this.dataset.key, ${s.pinned ? 'false' : 'true'})">${s.pinned ? '取消置顶' : '置顶'}</button>
             <button class="sm" onclick="prefillProfile(${i})">编辑</button>
-            <button class="danger sm" onclick="delProfile('${esc(s.key)}')">删</button>
+            <button class="danger sm" data-key="${esc(s.key)}" onclick="delProfile(this.dataset.key)">删</button>
           </div>
         </div>
       </div>`).join('')
@@ -701,7 +643,7 @@ function renderKB() {
 
   const msHtml = d.memories.milestones.length
     ? d.memories.milestones.map(m => `<div class="item ok">
-        <div class="meta"><b>${m.pinned ? '📌 ' : ''}${esc(m.title)}</b><div class="row"><button class="sm" onclick="opsMemoryPin('milestone','${esc(m.id)}', ${m.pinned ? 'false' : 'true'})">${m.pinned ? '取消置顶' : '置顶'}</button><button class="danger sm" onclick="delMilestone('${esc(m.id)}')">删</button></div></div>
+        <div class="meta"><b>${m.pinned ? '📌 ' : ''}${esc(m.title)}</b><div class="row"><button class="sm" data-id="${esc(m.id)}" onclick="opsMemoryPin('milestone',this.dataset.id, ${m.pinned ? 'false' : 'true'})">${m.pinned ? '取消置顶' : '置顶'}</button><button class="danger sm" data-id="${esc(m.id)}" onclick="delMilestone(this.dataset.id)">删</button></div></div>
         <div class="txt">${esc(m.summary)}</div>
       </div>`).join('')
     : '<div style="color:var(--muted);font-size:12px;">暂无羁绊里程碑</div>';
@@ -711,9 +653,9 @@ function renderKB() {
         <div class="meta">
           <div class="row"><span class="badge">${esc(e.category)}</span><span>${esc(e.event_date||'-')} · imp ${e.importance} · ${esc(e.status)}${e.speaker_id && e.speaker_id!=='default' ? ' · 归属 '+esc(shortId(e.speaker_id)) : ''}</span></div>
           <div class="row">
-            <button class="sm" onclick="opsMemoryEnable('${esc(e.id)}', ${e.status==='active' ? 'false' : 'true'})">${e.status==='active' ? '停用召回' : '恢复召回'}</button>
+            <button class="sm" data-id="${esc(e.id)}" onclick="opsMemoryEnable(this.dataset.id, ${e.status==='active' ? 'false' : 'true'})">${e.status==='active' ? '停用召回' : '恢复召回'}</button>
             <button class="sm" onclick="prefillEpisodic(${i})">编辑</button>
-            <button class="danger sm" onclick="delEpisodic('${esc(e.id)}')">删</button>
+            <button class="danger sm" data-id="${esc(e.id)}" onclick="delEpisodic(this.dataset.id)">删</button>
           </div>
         </div>
         <div class="txt">${esc(e.content)}</div>
@@ -726,7 +668,7 @@ function renderKB() {
         <div class="row">
           <span class="badge ${l.unlocked?'ok':'warn'}">${l.unlocked?'已解锁':'未解锁: '+esc(l.lock_reason)}</span>
           <button class="sm" onclick="prefillLore(${i})">编辑</button>
-          <button class="danger sm" onclick="delLore('${esc(l.id)}')">删</button>
+          <button class="danger sm" data-id="${esc(l.id)}" onclick="delLore(this.dataset.id)">删</button>
         </div>
       </div>
       <div class="txt">${esc(l.content)}</div>
@@ -739,7 +681,7 @@ function renderKB() {
         <div><b>${esc(r.target_name)}</b> <span style="color:var(--muted);font-size:10px;">(${esc(r.id)})</span> <span class="badge info">${esc(r.relation_type)}</span></div>
         <div class="row">
           <button class="sm" onclick="prefillRel(${i})">编辑</button>
-          <button class="danger sm" onclick="delRel('${esc(r.id)}')">删</button>
+          <button class="danger sm" data-id="${esc(r.id)}" onclick="delRel(this.dataset.id)">删</button>
         </div>
       </div>
       <div class="txt" style="font-size:11px;">${esc(r.attitude_and_vibe)}</div>
@@ -761,9 +703,10 @@ function renderKB() {
 
   el.innerHTML = `
     <section class="card">
-      <div class="card-head"><span>该成员三层记忆（私有 · 可增删改）</span></div>
+      <div class="card-head"><span>${d.shared_read_only?'共享群会话记忆（只读）':'该成员三层记忆（私有 · 可增删改）'}</span></div>
       <div class="card-body scroll" style="max-height:760px;">
         ${ragHits}
+        ${d.shared_read_only ? '<fieldset disabled style="border:0;margin:0;padding:0;min-width:0">' : ''}
         <div class="section-title">用户画像槽位 (${d.memories.profile_slots.length})</div>
         <div class="edit-box" style="margin-bottom:8px;">
           <div class="form-grid">
@@ -778,7 +721,7 @@ function renderKB() {
 
         <div class="section-title">羁绊里程碑 (${d.memories.milestones.length})</div>
         <div class="edit-box" style="margin-bottom:8px;">
-          ${locked ? `<div style="font-size:10px;color:#fcd34d;margin-bottom:4px;">🔒 非${esc(roleTitle)}默认禁止新增里程碑</div>` : ''}
+          ${locked ? `<div style="font-size:10px;color:var(--warn);margin-bottom:4px;">🔒 非${esc(roleTitle)}默认禁止新增里程碑</div>` : ''}
           <div class="form-grid">
             <label>标题<input id="msTitle" placeholder="里程碑标题"/></label>
             <label>摘要<input id="msSum" placeholder="简短记录"/></label>
@@ -804,6 +747,7 @@ function renderKB() {
           </div>
         </div>
         ${epHtml}
+        ${d.shared_read_only ? '</fieldset>' : ''}
       </div>
     </section>
 
@@ -866,46 +810,84 @@ function renderKB() {
   `;
 }
 
+/*__SILENCE_DECISIONS_JS__*/
+
 function renderV60(v) {
-  const panel = document.getElementById('v60Stats');
-  if (!panel || !v) return;
+  const panel = byId('v60Stats');
+  if (!panel) return;
+  if (v) extra.v60 = v;
+  const reportEl = document.getElementById('v60Report');
+  const openPanels = new Set(Array.from(reportEl.querySelectorAll('details[open][data-v60-panel]'), d => d.dataset.v60Panel));
+  const a = v?.social || {}, u = v?.usage || {};
+  const value = x => esc(x ?? 0);
+  const alerts = (stats.safety_block_count||0)+(stats.pre_gate_deflect_count||0);
   panel.hidden = false;
-  const a = v.social || {}, u = v.usage || {};
-  document.getElementById('v60Headline').textContent =
-    'V6.0 · 本次启动　观察 ' + (a.observed||0) + '　候选 ' + (a.candidates||0) +
-    '　理解成功 ' + (a.analyzed||0) + '　主动回复 ' + (a.sent||0) +
-    '　今日已记录用量折算 ¥' + (u.low??'—') + ' ～ ' + (u.high??'—');
-  const kinds = {understanding:'前置理解',dialogue:'角色生成',research:'联网研究',
+  byId('v60Headline').innerHTML =
+    '<span>'+uiIcon('live')+'运行概况</span><span>处理中 <b>'+value(stats.in_flight_sessions)+'</b></span>'+
+    '<span>排队 <b>'+value(stats.queued_messages)+'</b></span><span>主动接话 <b>'+value(a.sent)+'</b></span>'+
+    '<span>拦截 <b>'+value(alerts)+'</b></span><span>错误 <b>'+value(stats.error_count)+'</b></span>'+
+    (u.low != null ? '<span class="cost">今日估算 <b>¥'+esc(u.low)+' – '+esc(u.high??'—')+'</b></span>' : '')+
+    '<span class="strip-toggle">详情</span>';
+  const performance = v?.performance || {}, limits = v?.priority_limits || {};
+  const counts = performance.outcomes || {}, receiptStats = v?.delivery || {};
+  const stages = performance.stages || {};
+  const kinds = {understanding:'前置理解',dialogue:'角色生成',research:'联网研究',sticker_picker:'选图',
                  vision:'图像识别',analysis_json:'异步及结构化分析',text:'其他文本'};
   const rows = Object.entries(u.stages || {}).map(([key,c])=>{
     const [stage,model] = key.split('/');
     return '<tr>'+[kinds[stage]||stage,model,c.calls,c.prompt_tokens,c.prompt_cache_hit_tokens,c.completion_tokens]
       .map(x=>'<td>'+esc(x)+'</td>').join('')+'</tr>';
   }).join('');
-  document.getElementById('v60Report').innerHTML =
-    '<div>冷却 '+esc(v.cooldown)+' 秒 · 每个窗口最多 '+esc(v.limit)+' 次主动参与 · 冷却拦截 '+
+  reportEl.innerHTML =
+    '<div>观察 '+value(a.observed)+' · 候选 '+value(a.candidates)+' · 理解成功 '+value(a.analyzed)+
+    ' · 平均排队 '+value(stats.avg_queue_wait_ms)+' ms · 溢出 '+value(stats.overflow_count)+' · 超时 '+value(stats.expired_count)+
+    ' · 重试 '+value(stats.gate_retry_count)+' · 替换 '+value(stats.post_flush_replace_count)+'</div>'+
+    '<div>'+(v?.quota_window ? '每群'+esc(replyLimitText(v.cooldown,v.quota_window,v.limit))+' · ' : '')+'冷却拦截 '+
     esc(a.cooldown||0)+' · 配额或并发拦截 '+esc(a.quota||0)+'</div>'+
+    '<div>优先判断总额 '+value(limits.all)+' · 日常最多 '+value(limits.everyday)+' · 公开图最多 '+value(limits.image)+'</div>'+
+    '<div>投递账本 · 待结算 '+value(receiptStats.pending)+'（处理中 '+value(receiptStats.processing)+'）'+
+    ' · 暂停会话 '+value(receiptStats.paused)+'</div>'+
+    '<div>最近 '+value(performance.n)+' 条非模拟入站 · 已确认 '+value(counts.confirmed)+' · 部分 '+value(counts.partial)+
+    ' · 未知 '+value(counts.unknown)+' · 拒绝 '+value(counts.rejected)+' · 静默 '+value(counts.silent)+
+    ' · 限频 '+value(counts.human_burst_limit)+' · 容量不足 '+value(counts.queue_full)+'</div>'+
+    '<div>优先 '+value(stages.priority)+' · 入选 '+value(stages.selected)+' · 建议回应 '+value(stages.proposed)+
+    ' · 生成 '+value(stages.generated)+' · 尝试发送 '+value(stages.attempted)+'</div>'+
+    '<div>首段确认 P95 '+esc(performance.timings?.first_ack?.p95??'—')+' ms · 末段确认 P95 '+
+    esc(performance.timings?.last_ack?.p95??'—')+' ms · 图片确认 P95 '+esc(performance.timings?.media_ack?.p95??'—')+' ms</div>'+
+    '<div>有用量回报 '+value(performance.usage_rows)+' 条 · 每完整任务前台估算 ¥'+esc(performance.per_confirmed??'—')+
+    ' · 未完整任务前台总计 ¥'+esc(performance.noncomplete_cost??'—')+'</div>'+
+    '<small>平台接受耗时从入站开始计。缺少回报的阶段留空，费用不含未上报请求和后台任务。</small>'+
+    '<details data-v60-panel="timings"><summary>分阶段耗时及媒体结果</summary><pre>'+esc(JSON.stringify({timings:performance.timings,media:performance.media,reasons:performance.reasons},null,2))+'</pre></details>'+
     '<table><thead><tr><th>模块</th><th>模型</th><th>调用</th><th>输入</th><th>命中缓存</th><th>输出</th></tr></thead><tbody>'+
     rows+'</tbody></table><small>仅本进程今日收到的 usage，统一按 Flash 费率区间折算。重启后重新计数，实际费用以账单为准。</small>'+
-    '<details><summary>抽样与沉默原因</summary><pre>'+esc(JSON.stringify(a,null,2))+'</pre></details>';
+    '<details data-v60-panel="social_stats"><summary>抽样与沉默原因</summary><pre>'+esc(JSON.stringify(a,null,2))+'</pre></details>'+
+    renderRecentDecisionsSection(v?.recent_decisions);
+  for (const name of openPanels) {
+    const el = reportEl.querySelector(`details[data-v60-panel="${name}"]`);
+    if (el) el.open = true;
+  }
 }
 async function loadSnapshot() {
-  const data = await (await fetch('/api/qq/snapshot')).json();
+  const res = await fetch('/api/qq/snapshot', {cache:'no-store'});
+  if (!res.ok) throw new Error('snapshot');
+  const data = await res.json();
   stats = data.stats || {};
   records = data.records || [];
   liveSessions = {};
   (data.sessions || []).forEach(s => liveSessions[s.session_id] = s);
   extra = data.extra || extra;
-  renderV60(extra.v60);
   const ownerBadge = document.getElementById('ownerLockBadge');
   if (ownerBadge) {
     const cnt = (extra.owner_openids || []).length;
     const t = extra.owner_role_title || '制作人';
-    ownerBadge.textContent = extra.owner_lock_enabled ? `${t}锁: ON (${cnt} 位)` : `${t}锁: OFF`;
+    ownerBadge.textContent = extra.owner_lock_enabled ? `${t}锁已开启 · ${cnt} 位` : `${t}锁已关闭`;
     ownerBadge.className = extra.owner_lock_enabled ? 'badge gold' : 'badge';
   }
-  document.getElementById('metaInfo').textContent =
-    `scope: ${extra.group_session_scope} | max_queue: ${extra.max_queue_depth} | ttl: ${extra.passive_reply_ttl_seconds}s | safety: ${extra.safety_rule_count}`;
+  const scope = {shared_group:'群内共享',per_user:'成员独立'}[extra.group_session_scope] || extra.group_session_scope;
+  byId('metaInfo').innerHTML = [
+    ['会话范围',scope], ['队列深度',extra.max_queue_depth],
+    ['回复有效期',extra.passive_reply_ttl_seconds+' 秒'], ['敏感词规则',extra.safety_rule_count+' 条']
+  ].map(([key,v])=>'<div><span>'+key+'</span><b>'+esc(v??'—')+'</b></div>').join('');
   renderKPIs(); renderFeed(); renderLiveSessions();
 }
 
@@ -919,7 +901,9 @@ async function loadMemberDetail(sid) {
   const q = encodeURIComponent(document.getElementById('kbSearch')?.value || '');
   const resp = await fetch(`/api/qq/sessions/${encodeURIComponent(sid)}/detail?q=${q}`);
   if (!resp.ok) return;
-  memberDetail = await resp.json();
+  const detail = await resp.json();
+  if (selectedSid !== sid) return;
+  memberDetail = detail;
   renderMemberDetail();
   renderKB();
 }
@@ -1017,6 +1001,7 @@ async function delProfile(key) {
   if (!selectedSid) return;
   const r = await fetch(`/api/qq/sessions/${encodeURIComponent(selectedSid)}/memories/profile/${encodeURIComponent(key)}`, {method:'DELETE'});
   if (r.ok) { toast('画像已删除'); await loadMemberDetail(selectedSid); }
+  else { toast((await r.json().catch(()=>({}))).detail || '删除失败', true); }
 }
 
 async function saveMilestone() {
@@ -1037,6 +1022,7 @@ async function delMilestone(id) {
   if (!selectedSid) return;
   const r = await fetch(`/api/qq/sessions/${encodeURIComponent(selectedSid)}/memories/milestones/${encodeURIComponent(id)}`, {method:'DELETE'});
   if (r.ok) { toast('里程碑已删除'); await loadMemberDetail(selectedSid); }
+  else { toast((await r.json().catch(()=>({}))).detail || '删除失败', true); }
 }
 
 function prefillEpisodic(idx) {
@@ -1075,6 +1061,7 @@ async function delEpisodic(id) {
   if (!selectedSid) return;
   const r = await fetch(`/api/qq/sessions/${encodeURIComponent(selectedSid)}/memories/episodic/${encodeURIComponent(id)}`, {method:'DELETE'});
   if (r.ok) { toast('情景记忆已删除'); await loadMemberDetail(selectedSid); }
+  else { toast((await r.json().catch(()=>({}))).detail || '删除失败', true); }
 }
 
 function prefillLore(idx) {
@@ -1175,7 +1162,7 @@ async function delRel(id) {
 }
 
 async function simulate(burst) {
-  await fetch('/api/qq/simulate', {
+  const r = await fetch('/api/qq/simulate', {
     method: 'POST', headers: {'Content-Type':'application/json'},
     body: JSON.stringify({
       channel_type: document.getElementById('simChannel').value,
@@ -1185,19 +1172,27 @@ async function simulate(burst) {
       burst
     })
   });
+  if (!r.ok) toast((await r.json()).detail || '模拟未受理');
 }
 
 async function resetSess(sid) {
-  await fetch(`/api/qq/sessions/${encodeURIComponent(sid)}/reset`, {method:'POST'});
+  if (!confirm('确定重置当前会话？请先确认需要保留的数据已备份。')) return;
+  const r = await fetch(`/api/qq/sessions/${encodeURIComponent(sid)}/reset`, {method:'POST'});
+  if (!r.ok) { toast((await r.json().catch(()=>({}))).detail || '重置失败', true); return; }
   await loadSnapshot();
   await loadGroups();
   if (selectedSid === sid) await loadMemberDetail(sid);
 }
 
 async function switchChar(sid, cid) {
-  await fetch(`/api/qq/sessions/${encodeURIComponent(sid)}/switch`, {
+  const r = await fetch(`/api/qq/sessions/${encodeURIComponent(sid)}/switch`, {
     method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({character_id: cid})
   });
+  if (!r.ok) {
+    if (selectedSid === sid) renderMemberDetail();
+    toast((await r.json().catch(()=>({}))).detail || '切换失败', true);
+    return;
+  }
   await loadSnapshot();
   await loadGroups();
   if (selectedSid === sid) await loadMemberDetail(sid);
@@ -1205,185 +1200,217 @@ async function switchChar(sid, cid) {
 
 async function reloadSafety() {
   const r = await (await fetch('/api/qq/safety/reload', {method:'POST'})).json();
-  alert('已重载敏感词规则，共 ' + r.rule_count + ' 条');
+  toast('已重载敏感词规则，共 ' + r.rule_count + ' 条');
   await loadSnapshot();
 }
 
 function connectSSE() {
-  const es = new EventSource('/api/qq/stream');
+  if (consoleStream) return;
+  const es = consoleStream = new EventSource('/api/qq/stream');
   const cb = document.getElementById('connBadge');
-  es.onopen = () => { cb.textContent = 'SSE live'; cb.className = 'badge ok'; };
-  es.onerror = () => { cb.textContent = 'reconnecting'; cb.className = 'badge warn'; };
+  es.onopen = () => { cb.textContent = '已连接'; cb.className = 'connection ready'; };
+  es.onerror = () => { cb.textContent = '重新连接中'; cb.className = 'connection waiting'; };
   es.onmessage = (e) => {
     const p = JSON.parse(e.data);
+    if (p.type === 'diagnostic_expired') {
+      records.length = 0;
+      renderFeed();
+      loadSnapshot();
+      return;
+    }
     if (p.type === 'invocation') {
       records.unshift(p.record);
       if (records.length > 200) records.pop();
       stats = p.stats;
       liveSessions[p.session.session_id] = p.session;
-      renderKPIs(); renderFeed(); renderLiveSessions();
-      if (activeTab !== 'live') {
+      if (activeTab === 'live') { renderKPIs(); renderFeed(); renderLiveSessions(); }
+      if (activeTab === 'groups' || activeTab === 'kb') {
         loadGroups();
         if (selectedSid === p.session.session_id) loadMemberDetail(selectedSid);
       }
     } else if (p.type === 'session_update') {
       liveSessions[p.session.session_id] = p.session;
-      renderLiveSessions();
+      if (activeTab === 'live') renderLiveSessions();
     }
   };
 }
 
-let proactiveParams = null;
-let runtimeSettings = {
-  send_bubbles_separately: true,
-  reply_enabled: true,
-  random_reply_enabled: false,
-  random_reply_probability: 0.1,
-  avoid_group_at_reply: true
+let runtimeSettings = null;
+let sceneSampling = true;
+let inheritedRates = {};
+let quietGroup = false;
+const controlKeys = {
+  btnSplitBubbles:'send_bubbles_separately', btnMentionSender:'avoid_group_at_reply',
+  btnReplyEnabled:'reply_enabled', btnRandomReply:'random_reply_enabled',
+};
+const replyScenes = {
+  conversation: {direct:'叫名字或引用', continuation:'接着聊'},
+  related: {personal:'重要事件', familiar:'熟悉人物'},
+  casual: {ambient:'闲聊', meme:'玩梗', open:'开放提问'},
 };
 
-function renderRuntimeSettings() {
-  const bSplit = document.getElementById('btnSplitBubbles');
-  const bAvoidAt = document.getElementById('btnAvoidAt');
-  const bReply = document.getElementById('btnReplyEnabled');
-  const bRand = document.getElementById('btnRandomReply');
-  const slider = document.getElementById('randomProbSlider');
-  const numInput = document.getElementById('randomProbInput');
-  if (bSplit) {
-    const on = !!runtimeSettings.send_bubbles_separately;
-    bSplit.textContent = on ? '已开启' : '已关闭';
-    bSplit.className = on ? 'primary sm' : 'sm';
-  }
-  if (bAvoidAt) {
-    const on = !!runtimeSettings.avoid_group_at_reply;
-    bAvoidAt.textContent = on ? '已开启' : '已关闭';
-    bAvoidAt.className = on ? 'primary sm' : 'sm';
-  }
-  if (bReply) {
-    const on = !!runtimeSettings.reply_enabled;
-    bReply.textContent = on ? '已开启' : '群已静音';
-    bReply.className = on ? 'primary sm' : 'danger sm';
-  }
-  if (bRand) {
-    const on = !!runtimeSettings.random_reply_enabled;
-    bRand.textContent = on ? '已开启' : '已关闭';
-    bRand.className = on ? 'primary sm' : 'sm';
-  }
-  const amb = (proactiveParams && proactiveParams.probabilities && proactiveParams.probabilities.ambient != null)
-    ? proactiveParams.probabilities.ambient : (runtimeSettings.random_reply_probability ?? 0.1);
-  const pct = Math.round(Number(amb) * 1000) / 10;
-  if (slider) slider.value = String(Math.round(pct));
-  if (numInput) numInput.value = String(pct);
+function renderReplyNote() {
+  if (!runtimeSettings) return;
+  byId('replyNote').textContent = !runtimeSettings.reply_enabled ? '群聊回复已关闭。可先保存设置，开启群聊回复后生效。'
+    : !runtimeSettings.random_reply_enabled ? '主动接话已关闭。群里仍可 @ 机器人。'
+    : !sceneSampling ? '当前未启用场景判断，所有未 @ 的消息共用一个概率。'
+    : quietGroup ? '安静模式下，未 @ 时只考虑叫名字或引用机器人的消息。'
+    : '未 @ 时按场景接话，明确邀约等单独判断。';
 }
 
-async function loadSettings() {
-  const r = await fetch('/api/qq/settings');
-  if (!r.ok) return;
-  runtimeSettings = await r.json();
-  renderRuntimeSettings();
-}
-
-async function patchSettings(patch) {
-  const r = await fetch('/api/qq/settings', {
-    method: 'PATCH', headers: {'Content-Type':'application/json'},
-    body: JSON.stringify(patch)
-  });
-  if (r.ok) {
-    runtimeSettings = await r.json();
-    renderRuntimeSettings();
-    toast('设置已保存并即时生效');
-  } else {
-    const err = await r.json().catch(() => ({detail: r.status}));
-    toast('设置保存失败: ' + (err.detail || r.status), true);
+function renderRuntimeSettings(settings) {
+  runtimeSettings = settings;
+  for (const [id, key] of Object.entries(controlKeys)) {
+    const btn = byId(id);
+    btn.disabled = false;
+    const enabled = key === 'avoid_group_at_reply' ? !settings[key] : settings[key];
+    btn.setAttribute('aria-checked',String(enabled));
+    btn.title = enabled ? '已开启，点击立即关闭' : '已关闭，点击立即开启';
   }
+  renderReplyNote();
 }
 
 async function toggleRuntimeSetting(key) {
-  await patchSettings({[key]: !runtimeSettings[key]});
+  const id = Object.keys(controlKeys).find(k => controlKeys[k] === key);
+  if (!id || byId(id).disabled) return;
+  byId(id).disabled = true;
+  try {
+    const r = await fetch('/api/qq/settings', {
+      method:'PATCH', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({[key]: !runtimeSettings[key]})
+    });
+    if (!r.ok) throw new Error('settings');
+    renderRuntimeSettings(await r.json());
+    toast('开关已即时生效');
+  } catch {
+    toast('未能保存开关，请检查本机服务',true);
+  } finally { byId(id).disabled = false; }
 }
 
-function syncRandomProbInput(val) {
-  const numInput = document.getElementById('randomProbInput');
-  if (numInput) numInput.value = String(val);
+function percentText(probability) {
+  return String(Number((probability * 100).toFixed(10)));
 }
 
-function syncRandomProbSlider(val) {
-  const parsed = Number(val);
-  if (!Number.isFinite(parsed)) return;
-  const clamped = Math.max(0, Math.min(100, parsed));
-  const slider = document.getElementById('randomProbSlider');
-  if (slider) slider.value = String(Math.round(clamped));
-}
-
-function syncPp(key, val) {
-  const parsed = Number(val);
-  if (!Number.isFinite(parsed)) return;
-  const clamped = Math.max(0, Math.min(100, parsed));
-  const sl = document.getElementById('pp' + key + 'Slider');
-  const nu = document.getElementById('pp' + key + 'Input');
-  if (sl) sl.value = String(Math.round(clamped));
-  if (nu) nu.value = String(Math.round(clamped));
-}
-function ppVal(key) {
-  const el = document.getElementById('pp' + key + 'Input');
-  const v = el ? Number(el.value) : 0;
-  return Math.max(0, Math.min(100, Number.isFinite(v) ? v : 0)) / 100;
-}
-async function loadProactiveParams() {
-  const r = await fetch('/api/qq/ops/group-params');
-  if (!r.ok) return;
-  const data = await r.json();
-  proactiveParams = data.understanding || null;
-  if (!proactiveParams) return;
-  const pb = proactiveParams.probabilities || {};
-  const map = {Direct: pb.direct, Cont: pb.continuation, Personal: pb.personal, Familiar: pb.familiar, Meme: pb.meme, Open: pb.open, Baseline: proactiveParams.passive_baseline};
-  for (const [k, v] of Object.entries(map)) syncPp(k, Math.round(Number(v ?? 0) * 100));
-  const amb = Math.round(Number(pb.ambient ?? 0.01) * 100);
-  syncRandomProbInput(amb); syncRandomProbSlider(amb);
-  const cd = document.getElementById('ppCooldown'); if (cd) cd.value = proactiveParams.cooldown_seconds ?? 45;
-  const ql = document.getElementById('ppQuota'); if (ql) ql.value = proactiveParams.quota_limit ?? 3;
-  const qw = document.getElementById('ppWindow'); if (qw) qw.value = proactiveParams.quota_window ?? 600;
-  renderRuntimeSettings();
-}
-async function saveProactiveParams() {
-  const ambient = Number(document.getElementById('randomProbInput').value) / 100;
-  const probabilities = {
-    direct: ppVal('Direct'), continuation: ppVal('Cont'), personal: ppVal('Personal'),
-    familiar: ppVal('Familiar'), meme: ppVal('Meme'), open: ppVal('Open'),
-    ambient: Math.max(0, Math.min(1, Number.isFinite(ambient) ? ambient : 0.01)),
-  };
-  const body = {understanding: {
-    probabilities,
-    passive_baseline: ppVal('Baseline'),
-    cooldown_seconds: parseInt(document.getElementById('ppCooldown').value, 10) || 45,
-    quota_limit: parseInt(document.getElementById('ppQuota').value, 10) || 3,
-    quota_window: parseInt(document.getElementById('ppWindow').value, 10) || 600,
-  }};
-  const r = await fetch('/api/qq/ops/group-params', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({data: body})});
-  if (!r.ok) { toast('主动接话参数保存失败', true); return; }
-  await patchSettings({random_reply_probability: probabilities.ambient});
-  await loadProactiveParams();
-  toast('主动接话参数已即时生效并落盘保留');
-}
-async function saveRandomProb(pctVal) {
-  const parsed = Number(pctVal);
-  if (!Number.isFinite(parsed)) {
-    toast('请输入 0~100 之间的数字', true);
-    renderRuntimeSettings();
-    return;
+function renderReplySettings(data) {
+  const {participation, understanding, runtime_settings} = data;
+  sceneSampling = participation.enabled && participation.social_enabled;
+  quietGroup = data.group_chat.mode === 'quiet';
+  const rates = understanding.probabilities;
+  const ambient = rates.ambient ?? understanding.passive_baseline;
+  // Sparse legacy tables inherit the casual rate. Keep other scenes at their
+  // previous effective rate if the user changes only the casual group.
+  inheritedRates = {};
+  const form = byId('replyForm');
+  let hasMixed = false;
+  for (const [group, scenes] of Object.entries(replyScenes)) {
+    const input = byId(group+'Rate');
+    const visible = sceneSampling || group === 'casual';
+    input.closest('.scene-rate').hidden = input.disabled = !visible;
+    if (!visible) continue;
+    const entries = Object.entries(scenes);
+    if (sceneSampling && group !== 'casual') {
+      for (const [key] of entries) if (rates[key] == null) inheritedRates[key] = ambient;
+    }
+    const values = sceneSampling ? entries.map(([key]) => rates[key] ?? ambient)
+      : [runtime_settings.random_reply_probability];
+    const mixed = new Set(values).size > 1;
+    hasMixed ||= mixed;
+    // A mixed group has no single editable value until the user supplies one.
+    input.required = !mixed;
+    input.placeholder = mixed ? '分项' : '';
+    input.defaultValue = mixed ? '' : percentText(values[0]);
+    const hint = byId(group+'Hint');
+    if (!sceneSampling) hint.textContent = '';
+    else if (mixed) {
+      const parts = entries.map(([,name], i) => name+'\u00a0'+percentText(values[i])+'%');
+      hint.textContent = parts.join(' · ');
+    } else {
+      hint.textContent = group === 'conversation' ? '包括引用机器人的消息' : Object.values(scenes).join('、');
+    }
   }
-  const clamped = Math.max(0, Math.min(100, parsed));
-  syncRandomProbInput(clamped);
-  syncRandomProbSlider(clamped);
-  await patchSettings({random_reply_probability: clamped / 100});
-  const probs = Object.assign({}, (proactiveParams && proactiveParams.probabilities) || {}, {ambient: clamped / 100});
-  await fetch('/api/qq/ops/group-params', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({data: {understanding: {probabilities: probs}}})});
-  await loadProactiveParams();
+  byId('casualLabel').textContent = sceneSampling ? '日常闲聊' : '接话概率';
+  byId('casualRate').setAttribute('aria-label', byId('casualLabel').textContent+'（%）');
+  byId('mixedNote').hidden = !hasMixed;
+  byId('replyLimits').hidden = !sceneSampling;
+  for (const input of form.querySelectorAll('#replyLimits input')) {
+    input.disabled = !sceneSampling;
+    input.defaultValue = understanding[input.name];
+  }
+  byId('replyFields').hidden = byId('replyFields').disabled = false;
+  resetReplyForm();
+  renderReplyNote();
 }
 
-loadSnapshot().then(() => { loadSettings(); loadProactiveParams(); loadGroups(); connectSSE(); });
+function resetReplyForm() {
+  byId('replyForm').reset();
+  updateReplyForm();
+}
+
+function replyChanges() {
+  const probabilities = {}, understanding = {};
+  for (const [group, scenes] of Object.entries(replyScenes)) {
+    const input = byId(group+'Rate');
+    if (input.disabled || !input.value || input.value === input.defaultValue) continue;
+    const rate = input.valueAsNumber / 100;
+    if (!sceneSampling) return {runtime_settings:{random_reply_probability:rate}};
+    for (const key of Object.keys(scenes)) probabilities[key] = rate;
+  }
+  if (Object.keys(probabilities).length) {
+    understanding.probabilities = 'ambient' in probabilities ? {...inheritedRates, ...probabilities} : probabilities;
+  }
+  for (const input of byId('replyLimits').querySelectorAll('input')) {
+    if (!input.disabled && input.value !== input.defaultValue) understanding[input.name] = input.valueAsNumber;
+  }
+  return {understanding};
+}
+
+function replyLimitText(seconds, windowSeconds, limit) {
+  const duration = windowSeconds % 60 ? windowSeconds+' 秒' : (windowSeconds/60)+' 分钟';
+  return '至少间隔 '+seconds+' 秒，'+duration+'内最多 '+limit+' 次';
+}
+
+function updateReplyForm() {
+  const form = byId('replyForm');
+  const dirty = [...form.querySelectorAll('input')].some(input =>
+    !input.disabled && (input.value !== input.defaultValue || input.validity.badInput));
+  byId('discardReply').hidden = !dirty;
+  byId('applyReply').disabled = !dirty;
+  if (!sceneSampling) return;
+  const limits = byId('replyLimits');
+  byId('limitSummary').textContent = limits.querySelector(':invalid') ? '时间和次数都需要填写正整数'
+    : replyLimitText(byId('ppCooldown').valueAsNumber, byId('ppWindow').valueAsNumber, byId('ppQuota').valueAsNumber);
+}
+
+async function loadSettings() {
+  byId('retrySettings').hidden = true;
+  try {
+    const data = await opsApi('/group-params');
+    renderRuntimeSettings(data.runtime_settings);
+    renderReplySettings(data);
+  } catch {
+    byId('replyNote').textContent = '无法读取回复设置，请检查本机服务。';
+    byId('retrySettings').hidden = false;
+  }
+}
+
+async function saveReplySettings() {
+  const fields = byId('replyFields');
+  if (fields.disabled || byId('applyReply').disabled) return;
+  const data = replyChanges();
+  fields.disabled = true;
+  try {
+    const saved = await opsApi('/group-params', 'POST', {data});
+    renderReplySettings(saved);
+    toast('接话设置已保存并生效');
+  } catch {
+    toast('接话设置未保存，请检查输入或连接后重试',true);
+  } finally { fields.disabled = false; }
+}
+
+/*__DEBUG_JS__*/
+/*__CONSOLE_SHELL__*/
 setInterval(async () => {
-  if (document.hidden || document.getElementById('tab-live')?.style.display === 'none') return;
+  if (document.hidden || activeTab !== 'live') return;
   try {
     const s=await (await fetch('/api/qq/snapshot?limit=1')).json();
     renderV60((s.extra||{}).v60);
@@ -1392,5 +1419,9 @@ setInterval(async () => {
 </script>
 </body>
 </html>"""
+
+CONSOLE_HTML = _CONSOLE_HTML_TEMPLATE.replace(
+    "/*__SILENCE_LABELS_JS__*/", SILENCE_LABELS_JS, 1
+).replace("/*__SILENCE_DECISIONS_JS__*/", SILENCE_DECISIONS_JS, 1)
 
 

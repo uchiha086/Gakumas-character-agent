@@ -19,6 +19,8 @@ from backend.engine.layer1_perception.reply_willingness import ReplyWillingnessG
 from backend.engine.shared.config import GroupChatConfig
 from backend.engine.shared.models import CharacterCard, GroupContext, GroupMessageItem
 
+from evals.eval_gates import has_internal_markup
+
 _EXPR_LEAD_RE = re.compile(r"^\s*\[expr:[a-z_]+\]\s*", re.IGNORECASE)
 _MARKUP_RES = (
     re.compile(r"\[expr:", re.IGNORECASE),
@@ -86,7 +88,7 @@ def analyze_reply(text: str, catchphrases: list[str] | None = None) -> dict[str,
     line_lengths = [count_nonspace(ln) for ln in lines]
     chars = count_nonspace(body)
     labels = matched_assistant_labels(body)
-    markup = any(rx.search(body) for rx in _MARKUP_RES)
+    markup = has_internal_markup(body) or any(rx.search(body) for rx in _MARKUP_RES)
     cps = catchphrases or []
     cp_hits = sum(body.count(cp) for cp in cps if cp and len(cp) >= 2)
     return {

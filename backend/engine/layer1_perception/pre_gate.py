@@ -55,11 +55,14 @@ class PreGate:
             truncated=truncated,
         )
 
-    def is_low_info_turn(self, user_input: str) -> bool:
+    def is_low_info_turn(self, user_input: str, *, group: bool = False) -> bool:
         """Zero-cost skip check for phatic turns like '早安' / '哈哈'."""
         stripped = user_input.strip()
         if not stripped:
             return True
         if len(stripped) > self._config.gates.low_info_skip_patterns.max_chars:
             return False
+        opt = self._config.pipeline.understanding
+        if group and opt.enabled and opt.group_social_enabled and re.fullmatch(self._config.gates.group_greeting, stripped):
+            return True
         return any(pattern.search(stripped) for pattern in self._phatic_patterns)

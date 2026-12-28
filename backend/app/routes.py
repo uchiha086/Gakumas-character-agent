@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import FastAPI, Header, HTTPException, Query
 from starlette.responses import StreamingResponse
 
-from backend.app.main import (
+from backend.app.http_contracts import (
     ChatStreamRequest,
     CreateSessionRequest,
     PatchStateRequest,
@@ -53,6 +53,11 @@ def register_api_routes(
     reload_lock = asyncio.Lock()
     replay_readers = 0
 
+    def require_local_write(session_id: str) -> None:
+        # Generic HTTP clients cannot attest QQ room ownership or speaker authority.
+        if session_id.startswith(("qq_grp_", "qq_c2c_")):
+            raise HTTPException(409, detail="此入口无法核验 QQ 身份、代次或群权限，请通过 QQ 控制台管理会话。")
+
     @app.get("/api/health")
     async def health() -> dict[str, Any]:
         return {"status": "ok", "version": app.version, "single_worker_only": True}
@@ -74,6 +79,7 @@ def register_api_routes(
     @app.post("/api/sessions")
     async def create_session(req: CreateSessionRequest) -> dict[str, Any]:
         sid = req.session_id or f"sess_{uuid.uuid4().hex[:10]}"
+        require_local_write(sid)
         try:
             init_state = assets.get_initial_state(req.character_id, sid)
             with orchestrator.reserve_session(sid):
@@ -93,6 +99,7 @@ def register_api_routes(
 
     @app.delete("/api/sessions/{session_id}")
     async def delete_session(session_id: str) -> dict[str, Any]:
+        require_local_write(session_id)
         try:
             with orchestrator.reserve_session(session_id):
                 await orchestrator.drain_session_jobs(session_id)
@@ -106,6 +113,7 @@ def register_api_routes(
 
     @app.post("/api/chat/stream")
     async def chat_stream(req: ChatStreamRequest) -> StreamingResponse:
+        require_local_write(req.session_id)
         max_input_chars = assets.get_config().gates.pre_gate.max_user_input_chars
         if len(req.user_input.strip()) > max_input_chars:
             raise HTTPException(
@@ -194,18 +202,15 @@ def register_api_routes(
 
     @app.post("/api/sessions/{session_id}/regenerate")
     async def regenerate(session_id: str, incremental_bubbles: bool = False) -> StreamingResponse:
+        require_local_write(session_id)
         try:
-            await store.get_state(session_id)
+            # Return a real conflict before opening SSE. Engine rechecks under its reservation.
+            await orchestrator.regenerable_trace(session_id)
+            orchestrator.acquire_session(session_id)
         except SessionNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-        try:
-            orchestrator.acquire_session(session_id)
         except SessionConflictError as exc:
-            raise HTTPException(
-                status_code=409,
-                detail=f"Session '{session_id}' already has an active turn.",
-            ) from exc
+            raise HTTPException(409, detail=str(exc)) from exc
 
         disconnected = asyncio.Event()
 
@@ -228,6 +233,7 @@ def register_api_routes(
 
     @app.post("/api/sessions/{session_id}/rollback")
     async def rollback(session_id: str, req: RollbackRequest) -> dict[str, Any]:
+        require_local_write(session_id)
         # Group mode (experimental): shared timeline rollback may only undo the last turn.
         recent_traces = await store.get_traces(session_id, limit=5)
         group_active = any(t.group_context and t.group_context.mode == "group" for t in recent_traces)
@@ -258,6 +264,7 @@ def register_api_routes(
 
     @app.patch("/api/sessions/{session_id}/state")
     async def patch_state(session_id: str, req: PatchStateRequest) -> dict[str, Any]:
+        require_local_write(session_id)
         try:
             with orchestrator.reserve_session(session_id):
                 await orchestrator.drain_session_jobs(session_id)

@@ -49,6 +49,63 @@
       "type": "string",
       "minLength": 1
     },
+    "group_context": {
+      "description": "A fixed synthetic QQ public timeline. The actor is always an ordinary member.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["trigger_message_id", "speaker_id", "speaker_name", "recent_messages"],
+      "properties": {
+        "trigger_message_id": {"type": "string", "minLength": 1},
+        "speaker_id": {"type": "string", "minLength": 1},
+        "speaker_name": {"type": "string", "minLength": 1},
+        "reply_to_message_id": {"type": "string", "minLength": 1},
+        "mentioned_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1}
+        },
+        "recent_messages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["message_id", "speaker_id", "speaker_name", "content", "is_bot"],
+            "properties": {
+              "message_id": {"type": "string", "minLength": 1},
+              "speaker_id": {"type": "string", "minLength": 1},
+              "speaker_name": {"type": "string", "minLength": 1},
+              "content": {"type": "string", "minLength": 1},
+              "is_bot": {"type": "boolean"}
+            }
+          }
+        }
+      }
+    },
+    "attachments": {
+      "description": "Synthetic adapter output. No URLs, private images or downloads.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["origin", "visual"],
+        "properties": {
+          "origin": {"enum": ["current", "quote"]},
+          "visual": {"type": "string", "maxLength": 620},
+          "research": {"type": "string", "maxLength": 420}
+        }
+      }
+    },
+    "lookup_fixture": {
+      "description": "Offline lookup response served only if the request contains the declared term.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["term", "summary"],
+      "properties": {
+        "term": {"type": "string", "minLength": 1},
+        "summary": {"type": "string", "minLength": 1}
+      }
+    },
     "history": {
       "type": "array",
       "items": {
@@ -148,6 +205,15 @@
             "type": "string"
           }
         },
+        "required_mentions": {
+          "description": "Each regex must occur in the final reply. Unlike an asserted fact, a question or negation can mention a topic.",
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "minLength": 1}
+        },
+        "require_semantic_judge": {"type": "boolean"},
+        "lookup_policy": {"enum": ["required", "forbidden"]},
+        "image_hint_policy": {"enum": ["delivered", "rejected"]},
         "forbidden_patterns": {
           "type": "array",
           "items": {
@@ -201,5 +267,15 @@
       ]
     }
   },
-  "additionalProperties": false
+  "additionalProperties": false,
+  "dependentRequired": {
+    "attachments": ["group_context"],
+    "lookup_fixture": ["group_context"]
+  },
+  "allOf": [
+    {
+      "if": {"required": ["group_context"]},
+      "then": {"not": {"anyOf": [{"required": ["history"]}, {"required": ["turns"]}]}}
+    }
+  ]
 }

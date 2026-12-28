@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-@@SCRIPT_HASH@@'; style-src 'sha256-@@STYLE_HASH@@'; base-uri 'none'; form-action 'none'">
+<title>琴音私聊 · 我的四选结果</title>
+<style>
+@@BALLOT_STYLE@@
+main.wrap {padding-bottom:40px}
+input {display:block; color:var(--muted); font:inherit; max-width:100%; margin:10px 0}
+input::file-selector-button {font:inherit; font-weight:600; color:white; background:var(--ink); border:0; border-radius:9px; padding:10px 18px; cursor:pointer; margin-right:12px}
+.alert {color:var(--accent); font-weight:600}
+#result {display:grid; gap:16px}
+#scores {display:grid; grid-template-columns:repeat(4,1fr); gap:10px}
+#scores article {display:grid; gap:3px; border:1px solid var(--line); background:white; padding:14px 16px; border-radius:12px}
+#scores strong {font-size:24px; color:var(--green); font-variant-numeric:tabular-nums}
+#scores progress {margin:3px 0}
+#items {display:grid; gap:10px}
+#items details {background:white; border:1px solid var(--line); padding:12px 16px; border-radius:12px}
+#items summary {width:100%; font-size:14px; color:var(--ink); overflow-wrap:anywhere}
+#items summary strong {color:var(--green); padding-right:10px}
+#items p {white-space:pre-wrap; overflow-wrap:anywhere; margin-top:8px; padding:9px 12px; background:var(--bg); border-radius:8px}
+#items p.chosen {background:var(--mint)}
+#items b {display:block; margin-bottom:3px; font-size:13px; color:var(--muted)}
+#items p.chosen b {color:var(--green)}
+@media(max-width:760px){#scores {grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<header><div class="wrap bar">
+  <div><div class="kicker">私聊　/　投票后揭晓</div><h1>我的四选结果</h1></div>
+  <span class="status">仅在本机</span>
+</div></header>
+<noscript><p class="wrap">请用启用 JavaScript 的本地浏览器打开。</p></noscript>
+<main class="wrap">
+  <section class="scene">
+    <div>
+      <h2><label for="file">选取四选页下载的原始 CSV</label></h2>
+      <p class="note">选最新的一份即可。每次只看一张选票，换文件会替换结果。文件仅在本页读取，不会上传或保存。</p>
+      <input id="file" type="file" accept=".csv,text/csv">
+      <p class="alert">本页含答案分组，仅供本人投完后或组织者使用。请勿随盲评页分发。</p>
+    </div>
+    <p id="message" role="status" aria-live="polite"></p>
+  </section>
+  <section id="result" hidden>
+    <div id="scores"></div>
+    <p class="note">一题一票，并列均分，都不合适计零。占比按全部题目计算，所以合计可能低于 100%。本次偏好仅作开发反馈，不换算为两两胜率。</p>
+    <h2>逐题回看</h2>
+    <p class="note">点击题目展开全部回答，已选项用“已选”标明。题号与匿名页一致。</p>
+    <div id="items"></div>
+  </section>
+</main>
+<script type="application/json" id="score-data">@@PANEL_DATA@@</script>
+<script>
+"use strict";
+// Read only the exact quoted format emitted by the anonymous panel. Embedded newlines
+// and quotes in the history and replies are matched literally, not split into rows.
+function readPanel(source, data) {
+  const csv = cells => cells.map(s => '"' + s.replace(/"/g,'""') + '"').join(",");
+  let offset = 0;
+  function expect(text) {
+    if (!source.startsWith(text, offset)) throw new Error("mismatch");
+    offset += text.length;
+  }
+  expect(csv(data.columns) + "\r\n");
+  const units = {A:0,B:0,C:0,D:0}, choices = [];
+  let ties = 0, rejected = 0;
+  data.entries.forEach((row, i) => {
+    expect(csv(row) + ',"');
+    const vote = /^(None|[1-4](?:\|[1-4]){0,3})"\r\n/.exec(source.slice(offset, offset+10));
+    if (!vote) throw new Error("choice");
+    offset += vote[0].length;
+    const selected = vote[1] === "None" ? [] : vote[1].split("|").map(x => Number(x)-1);
+    if (selected.some((v,j) => j && selected[j-1]>=v)) throw new Error("order");
+    if (!selected.length) rejected++;
+    if (selected.length>1) ties++;
+    // Twelfths keep all four ways to share a point exact until presentation.
+    for (const position of selected) units[data.orders[i][position]] += 12 / selected.length;
+    choices.push(selected);
+  });
+  if (offset !== source.length) throw new Error("trailing");
+  return {units, choices, ties, rejected};
+}
+(() => {
+  const el = id => document.getElementById(id);
+  const data = JSON.parse(el("score-data").textContent);
+  const labels = {A:"现行基线",B:"移除动态示范",C:"制作人私聊提示",D:"替换静态问答"};
+  const add = (root, tag, text = "") => {
+    const item = document.createElement(tag);
+    item.textContent = text;
+    root.append(item);
+    return item;
+  };
+  const shown = s => s.replace(/^'(?=\s*[=+@-])/, "");
+  const n = data.entries.length;
+  const intro = data.simulated ? "模拟测试，不计真实得票。 " : "";
+  const waiting = intro + "等待载入本批 " + n + " 题的四选票。两两票请用项目计分命令。";
+  const message = el("message");
+  message.textContent = waiting;
+  function display({units, choices, ties, rejected}) {
+    message.textContent = intro + "已核对 " + n + " 题，单选 " + (n-ties-rejected) + " 题，并列 " + ties + " 题，都不合适 " + rejected + " 题。";
+    for (const [arm, name] of Object.entries(labels)) {
+      const card = add(el("scores"), "article"), points = units[arm]/12;
+      add(card, "b", arm + " · " + name);
+      add(card, "strong", Number(points.toFixed(2)) + " 票");
+      const bar = add(card, "progress");
+      bar.max = n;
+      bar.value = points;
+      bar.setAttribute("aria-label", name);
+      add(card, "span", "占全部 " + (100*points/n).toFixed(1) + "%").className = "note";
+    }
+    data.entries.forEach(([, , user, prior, question, ...replies], i) => {
+      const panel = add(el("items"), "details"), order = data.orders[i], picked = choices[i];
+      const title = add(panel, "summary");
+      const version = picked.map(pos => order[pos]).join("、") || "都不合适";
+      add(title,"strong", (i+1) + "　" + version);
+      add(title,"span", shown(question));
+      if (user || prior) add(panel,"p",shown(user)+"\n"+shown(prior)).className = "note";
+      replies.forEach((reply,pos) => {
+        const line = add(panel, "p"), arm = order[pos], selected = picked.includes(pos);
+        if (selected) line.className = "chosen";
+        add(line, "b", (selected ? "✓ 已选　" : "") + "回复 " + (pos+1) + "　" + arm + " · " + labels[arm]);
+        add(line,"span",shown(reply));
+      });
+    });
+    el("result").hidden = false;
+  }
+  let revision = 0;
+  el("file").addEventListener("change", async event => {
+    const current = ++revision, file = event.target.files[0];
+    el("result").hidden = true;
+    el("scores").replaceChildren();
+    el("items").replaceChildren();
+    message.className = "";
+    message.textContent = waiting;
+    if (!file) return;
+    try {
+      if (file.size > 1024*1024) throw new Error("size");
+      const bytes = await file.arrayBuffer();
+      if (current !== revision) return;
+      const source = new TextDecoder("utf-8",{fatal:true}).decode(bytes);
+      display(readPanel(source, data));
+    } catch {
+      if (current !== revision) return;
+      message.className = "alert";
+      message.textContent = "这张票未通过核对。请选择同批四选页直接下载的完整 CSV，不要用表格工具另存或排序。";
+    }
+  });
+})();
+</script>
+</body>
+</html>

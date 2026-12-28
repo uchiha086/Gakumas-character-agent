@@ -3,10 +3,20 @@
 from __future__ import annotations
 
 import re
+from html import escape
+from typing import Any
+
+from backend.adapters.qq_bot.config import QQBotConfig
 
 _AT_TAG_RE = re.compile(r"^(?:\s*<@!?[A-Za-z0-9_]+>\s*)+")
 _AT_TEXT_RE = re.compile(r"^(?:\s*@[^\s]+\s*)+")
-_ANY_AT_TAG_RE = re.compile(r"<@!?[A-Za-z0-9_]+>")
+_ANY_AT_TAG_RE = re.compile(
+    r"<@!?[A-Za-z0-9_-]+>|<\s*/?\s*qqbot-at-(?:user|everyone)\b[^>]*>"
+    r"|(?<![a-z0-9_.])@everyone(?![a-z0-9_])",
+    re.IGNORECASE,
+)
+_MARKDOWN_SPECIAL_RE = re.compile(r"[\\*_`\[\]~]|^[#+-](?=\s)", re.MULTILINE)
+_MARKDOWN_LIST_RE = re.compile(r"^(\d+)\.(?=\s)", re.MULTILINE)
 _LINE_LEADING_AT_TEXT_RE = re.compile(r"(?m)^(?:[ \t]*@[^\s@]+[ \t]*)+")
 _THOUGHT_RE = re.compile(r"<thought>.*?</thought>", flags=re.DOTALL | re.IGNORECASE)
 _UNCLOSED_THOUGHT_RE = re.compile(r"<thought>.*$", flags=re.DOTALL | re.IGNORECASE)
@@ -20,6 +30,27 @@ _INTERNAL_TAGS_RE = re.compile(
     flags=re.IGNORECASE,
 )
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[。！？!?；;\n])")
+_BARE_EXPR_TAGS = frozenset({
+    "neutral", "happy", "sad", "angry", "shy", "surprised", "cute", "smug",
+    "worried", "excited", "proud", "panic", "embarrassed", "confused", "tired",
+    "smile", "laugh", "cry", "blush", "serious", "thinking", "pout", "tease",
+    "wink", "flustered", "cheerful", "nervous", "relieved", "shocked", "sleepy",
+})
+
+
+def _strip_bare_expr_tags(text: str) -> str:
+    parts, pos, end = [], 0, len(text)
+    while (start := text.find("[", pos)) != -1 and (close := text.find("]", start + 1)) != -1:
+        if text[start + 1 : close].strip().lower() in _BARE_EXPR_TAGS:
+            parts.append(text[pos:start])
+            pos = close + 1
+            while pos < end and text[pos] in " \t":
+                pos += 1
+        else:
+            parts.append(text[pos : start + 1])
+            pos = start + 1
+    parts.append(text[pos:])
+    return "".join(parts)
 
 
 def strip_qq_at_prefix(raw_text: str) -> str:
@@ -30,7 +61,7 @@ def strip_qq_at_prefix(raw_text: str) -> str:
 
 
 def strip_reply_mentions(text: str) -> str:
-    """Deterministically strip QQ <@!id> tags anywhere and leading @name prefixes per line."""
+    """Strip legacy and native QQ mention tags and leading @name prefixes per line."""
     out = _ANY_AT_TAG_RE.sub("", text)
     out = _LINE_LEADING_AT_TEXT_RE.sub("", out)
     cleaned_lines: list[str] = []
@@ -40,12 +71,34 @@ def strip_reply_mentions(text: str) -> str:
     return "\n".join(cleaned_lines)
 
 
+def group_reply_text(text: str, member_openid: str, config: QQBotConfig | None) -> str:
+    """Only an adapter-verified member ID may supply a QQ notification target."""
+    body = strip_reply_mentions(text)
+    if config is None or config.avoid_group_at_reply:
+        return body
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,160}", member_openid):
+        raise ValueError("Missing or invalid QQ group mention target")
+    # Keep generated dialogue literal when switching from plain text to Markdown.
+    body = _MARKDOWN_SPECIAL_RE.sub(r"\\\g<0>", escape(body, quote=False))
+    body = _MARKDOWN_LIST_RE.sub(r"\1\\.", body)
+    return f'<qqbot-at-user id="{member_openid}" /> {body}'
+
+
+def group_text_payload(text: str, member_openid: str, config: QQBotConfig | None) -> dict[str, Any]:
+    """QQ group @user is supported only in Markdown, independently of msg_id."""
+    body = group_reply_text(text, member_openid, config)
+    if config is not None and not config.avoid_group_at_reply:
+        return {"msg_type": 2, "markdown": {"content": body}}
+    return {"msg_type": 0, "content": body}
+
+
 def sanitize_for_qq(text: str) -> str:
     """Strip any internal metadata, <thought>, [expr:...], or @-mentions before sending to QQ."""
     out = _THOUGHT_RE.sub("", text)
     out = _UNCLOSED_THOUGHT_RE.sub("", out)
     out = _UNTRUSTED_BLOCK_RE.sub("", out)
     out = _EXPR_TAG_RE.sub("", out)
+    out = _strip_bare_expr_tags(out)
     out = _INTERNAL_TAGS_RE.sub("", out)
     out = strip_reply_mentions(out)
     # Collapse excessive blank lines while keeping single newlines readable

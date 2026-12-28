@@ -36,8 +36,26 @@
             "items": { "type": "string" }
           },
           "story_id": { "type": "string" },
+          "audience": { "enum": ["legacy", "public", "private", "owner_private"] },
+          "direction": { "enum": ["neutral", "to_character", "to_speaker", "mutual"] },
+          "intent": { "type": "string", "minLength": 1 },
+          "review": { "enum": ["keep", "rewrite", "disable", "restrict", "new"] },
+          "source_kind": { "enum": ["authored", "train_adaptation", "legacy"] },
+          "source_id": { "type": "string", "minLength": 1 },
+          "source_ref": { "type": "string", "minLength": 1 },
+          "episode_id": { "type": "string", "minLength": 1 },
+          "speaker": { "type": "string", "minLength": 1 },
+          "start_line": { "type": "integer", "minimum": 0 },
+          "end_line": { "type": "integer", "minimum": 0 },
           "enabled": { "type": "boolean" }
-        }
+        },
+        "allOf": [{
+          "if": {"required": ["source_kind"], "properties": {"source_kind": {"const": "train_adaptation"}}},
+          "then": {
+            "required": ["story_id", "source_id", "source_ref", "episode_id", "speaker", "start_line", "end_line"],
+            "properties": {"story_id": {"minLength": 1}}
+          }
+        }]
       }
     }
   }

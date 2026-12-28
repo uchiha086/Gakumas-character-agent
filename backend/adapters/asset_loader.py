@@ -26,6 +26,7 @@ from backend.engine.shared.models import (
     VoiceModelPack,
     WorldCanonPack,
 )
+from backend.engine.shared.private_profile import PrivateVoiceProfile
 
 
 def load_dotenv_file(root: Path) -> Path | None:
@@ -119,6 +120,12 @@ class FileSystemAssetProvider:
         pipeline_raw = load_config_yaml(self.root / "configs" / "pipeline.config.yaml")
         for section, vals in self._pipeline_overrides.items():
             if isinstance(vals, dict) and isinstance(pipeline_raw.get(section), dict):
+                if section == "context_budget" and "max_total_tokens" in vals and not (
+                    {"dynamic_enabled", "enhanced_total_tokens", "long_total_tokens"} & vals.keys()
+                ):
+                    # Legacy callers supply a single cap. It applies to every tier.
+                    vals = dict(vals, dynamic_enabled=False, enhanced_total_tokens=vals["max_total_tokens"],
+                                long_total_tokens=vals["max_total_tokens"])
                 pipeline_raw[section] = {**pipeline_raw[section], **vals}
             else:
                 pipeline_raw[section] = vals
@@ -216,6 +223,22 @@ class FileSystemAssetProvider:
                     anchor_packs[card.id] = VoiceAnchorsPack.model_validate(_load_json(anchor_path))
                 else:
                     anchor_packs[card.id] = VoiceAnchorsPack(character_id=card.id)
+                private_path = entry / "private_voice_anchors.json"
+                anchors = anchor_packs[card.id]
+                if anchors.character_id != card.id or anchors.private_pairs:
+                    raise ConfigValidationError(f"Invalid anchor pack identity or embedded private pairs in {anchor_path}")
+                if private_path.exists():
+                    private = VoiceAnchorsPack.model_validate(_load_json(private_path))
+                    if (private.character_id != card.id or private.private_pairs
+                            or len({row.id for row in private.pairs}) != len(private.pairs)):
+                        raise ConfigValidationError(f"Invalid private voice pack in {private_path}")
+                    anchors.private_pairs = private.pairs
+                overlay = entry / "private_voice_profile.json"
+                if overlay.exists():
+                    try:
+                        PrivateVoiceProfile.model_validate(_load_json(overlay)).bind(card, anchors)
+                    except ValueError as exc:
+                        raise ConfigValidationError(f"Invalid private voice profile: {overlay}") from exc
                 kv_path = entry / "knowledge_view.json"
                 if kv_path.exists():
                     views[card.id] = CharacterKnowledgeView.model_validate(_load_json(kv_path))

@@ -1,12 +1,4 @@
-"""Real-time 3-Tab Web Observability & Debug Console for QQ Bot.
-
-Tabs:
-  1. 实时调用与损耗 — KPI bar, live SSE invocation feed, token/cache/queue/safety stats, simulator
-  2. 群聊与成员状态 — Grouped QQ groups & C2C sessions (SQLite + live), member affection bars,
-     readable aliases, recent chat bubbles, and collapsible debug state override
-  3. 知识库与记忆   — Per-member 3-tier memories (Profile/Milestones/Episodic), unlocked/locked
-     Lorebook, and searchable character knowledge base (relationships / canon / style exemplars)
-"""
+"""QQ Bot console routes for live telemetry, sessions, knowledge and review."""
 
 from __future__ import annotations
 
@@ -16,23 +8,18 @@ import uuid
 from collections.abc import AsyncIterator
 from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from backend.adapters.qq_bot.bridge import QQBotBridge
-from backend.adapters.qq_bot.console_debug_ui import (
-    DEBUG_CSS,
-    DEBUG_JS,
-    DEBUG_MODAL_HTML,
-    DEBUG_NAV_BUTTONS,
-    DEBUG_TABS_HTML,
-)
+from backend.adapters.qq_bot.console_page import console_page
 from backend.adapters.qq_bot.console_routes import register_debug_routes
 from backend.adapters.qq_bot.console_ui_html import CONSOLE_HTML as _CONSOLE_HTML
 from backend.adapters.qq_bot.session_router import QQIncomingMessage
+from backend.adapters.qq_bot.sticker_console import register_sticker_routes
 from backend.adapters.qq_bot.telemetry import QQTelemetryHub
-from backend.engine.shared.errors import SessionNotFoundError
+from backend.engine.shared.errors import SessionConflictError, SessionNotFoundError
 
 
 class SimulateRequest(BaseModel):
@@ -108,28 +95,28 @@ def create_qq_console_app(
     bridge: QQBotBridge,
     telemetry: QQTelemetryHub,
     mode_label: str = "mock",
+    stream_shutdown: asyncio.Future[None] | None = None,
 ) -> FastAPI:
     app = FastAPI(title="anime-character-agent QQ Bot Console", version="2.3.0")
     ops = bridge.ops
     register_debug_routes(app, bridge, ops)
+    register_sticker_routes(app, bridge, mode_label=mode_label)
     app.router.on_shutdown.append(ops.close_sandbox)
 
+    @app.exception_handler(SessionConflictError)
+    async def conflict(request: Request, exc: SessionConflictError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=409)
+
     @app.get("/", response_class=HTMLResponse)
-    async def index() -> str:
-        html = (
-            _CONSOLE_HTML.replace("__MODE__", mode_label)
-            .replace("__DEBUG_NAV__", DEBUG_NAV_BUTTONS)
-            .replace("</style>", DEBUG_CSS + "\n</style>")
-            .replace("</main>", DEBUG_TABS_HTML + "\n" + DEBUG_MODAL_HTML + "\n</main>")
-            .replace("</script>", DEBUG_JS + "\n</script>")
-        )
-        return html
+    def index() -> HTMLResponse:
+        return console_page(mode_label, _CONSOLE_HTML)
 
     @app.get("/api/qq/snapshot")
     async def snapshot(limit: int = 200) -> dict[str, Any]:
         snap = telemetry.get_snapshot(limit=max(1, min(200, limit)))
         snap["mode"] = mode_label
         snap["extra"] = bridge.get_extra_info()
+        snap["extra"]["v60"]["delivery"] = bridge.delivery.summary()
         return snap
 
     @app.get("/api/qq/settings")
@@ -302,25 +289,34 @@ def create_qq_console_app(
 
     @app.get("/api/qq/stream")
     async def stream_events() -> StreamingResponse:
-        sub = telemetry.subscribe()
-
         async def _gen() -> AsyncIterator[str]:
+            sub = telemetry.subscribe()
+            # Finish the SSE response before Uvicorn waits for open HTTP requests.
+            closing = stream_shutdown or asyncio.get_running_loop().create_future()
+            event = asyncio.create_task(sub.get())
             try:
-                while True:
-                    try:
-                        payload = await asyncio.wait_for(sub.get(), timeout=15.0)
-                        yield _sse_pack(payload)
-                    except TimeoutError:
+                while not closing.done():
+                    await asyncio.wait((event, closing), timeout=15.0, return_when=asyncio.FIRST_COMPLETED)
+                    if closing.done():
+                        break
+                    if event.done():
+                        yield _sse_pack(event.result())
+                        event = asyncio.create_task(sub.get())
+                    else:
                         yield ": keepalive\n\n"
             except asyncio.CancelledError:
                 return
             finally:
                 telemetry.unsubscribe(sub)
+                event.cancel()
+                await asyncio.gather(event, return_exceptions=True)
 
         return StreamingResponse(_gen(), media_type="text/event-stream")
 
     @app.post("/api/qq/simulate")
     async def simulate(req: SimulateRequest) -> dict[str, Any]:
+        if mode_label != "mock" or getattr(bridge.store, "db_file_path", None) is not None:
+            raise HTTPException(409, "模拟只允许使用独立的内存会话，请在另一个端口启动 --mock。")
         msg_ids: list[str] = []
         for idx in range(req.burst):
             mid = f"sim_{uuid.uuid4().hex[:8]}_{idx + 1}"
@@ -348,6 +344,8 @@ def create_qq_console_app(
     async def switch_character(session_id: str, req: SwitchCharacterRequest) -> dict[str, Any]:
         try:
             await bridge.switch_session_character(session_id, req.character_id)
+        except SessionConflictError:
+            raise
         except Exception as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return {"switched": True, "session_id": session_id, "character_id": req.character_id}

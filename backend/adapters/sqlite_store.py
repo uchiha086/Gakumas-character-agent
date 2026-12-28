@@ -16,15 +16,24 @@ from typing import Any
 import aiosqlite
 import numpy as np
 
+from backend.adapters.sqlite_familiarity import SPEAKER_TOTALS
+from backend.adapters.sqlite_group_sources import (
+    blocked,
+    hide_quote,
+    hide_turn,
+    reapply_suppression,
+    rollback_sources,
+)
+from backend.adapters.sqlite_preview import preview_session, replace_turn
 from backend.adapters.sqlite_store_reads import _SQLiteReadMixin
 from backend.adapters.sqlite_store_writes import _SQLiteWriteMixin
 from backend.engine.layer2_context_rag.web_retriever import without_image_research
+from backend.engine.shared.delivery import check_authorization
 from backend.engine.shared.errors import SessionConflictError, SessionNotFoundError
 from backend.engine.shared.models import (
     AffectionGateMeta,
     CharacterState,
     EpisodicMemory,
-    GroupPublicMemory,
     SceneState,
     SessionSummary,
     TurnTrace,
@@ -419,6 +428,18 @@ def _row_to_episodic(row: aiosqlite.Row) -> EpisodicMemory:
 
 
 class SQLiteSessionStore(_SQLiteReadMixin, _SQLiteWriteMixin):
+    preview_session = preview_session
+    replace_turn = replace_turn
+
+    async def speaker_turn_count(self, session_id: str, speaker_id: str) -> int:
+        async with self._lock_for(session_id):
+            async with self._require_conn().execute(
+                "SELECT total FROM speaker_totals WHERE session_id=? AND speaker_id=?",
+                (session_id, speaker_id),
+            ) as cur:
+                row = await cur.fetchone()
+                return int(row[0]) if row else 0
+
     def __init__(
         self,
         db_path: str | Path,
@@ -500,6 +521,7 @@ class SQLiteSessionStore(_SQLiteReadMixin, _SQLiteWriteMixin):
             self._batch_session = session_id
             try:
                 yield
+                check_authorization()
                 await conn.commit()
             finally:
                 self._batch_owner = None
@@ -508,6 +530,7 @@ class SQLiteSessionStore(_SQLiteReadMixin, _SQLiteWriteMixin):
 
     async def _maybe_commit(self, session_id: str) -> None:
         if self._batch_owner is not asyncio.current_task():
+            check_authorization()
             await self._require_conn().commit()
 
     @asynccontextmanager
@@ -565,6 +588,7 @@ class SQLiteSessionStore(_SQLiteReadMixin, _SQLiteWriteMixin):
             await conn.close()
             raise
         await conn.executescript(_journal_schema())
+        await conn.executescript(SPEAKER_TOTALS)
         self._vec_cache.clear()
         await conn.commit()
         self._conn = conn
@@ -804,6 +828,15 @@ class SQLiteSessionStore(_SQLiteReadMixin, _SQLiteWriteMixin):
                                         trace.group_context.memory_owner if trace.group_context else "default")
             await self._write_state(trace.session_id, fields)
             await self._insert_trace(trace)
+            context = trace.group_context
+            if context and context.mode == "group":
+                revoked = await blocked(conn, trace.character_id, context.group_scope, [
+                    context.trigger_message_id, context.reply_to_message_id,
+                ])
+                if context.trigger_message_id in revoked:
+                    await hide_turn(conn, trace.session_id, trace.turn_index)
+                elif context.reply_to_message_id in revoked:
+                    await hide_quote(conn, trace.session_id, trace.turn_index)
             await self._save_state_checkpoint_row(conn, trace.session_id, trace.turn_index)
             await self._maybe_commit(trace.session_id)
 
@@ -823,6 +856,15 @@ class SQLiteSessionStore(_SQLiteReadMixin, _SQLiteWriteMixin):
             "VALUES (?, ?, ?, ?)",
             (session_id, turn_index, st.model_dump_json(), utc_now().isoformat()),
         )
+
+    async def finish_delivery(self, session_id: str, turn_index: int, key: str) -> None:
+        async with self._lock_for(session_id):
+            await self._require_conn().execute(
+                """UPDATE turn_traces SET trace_json=json_set(trace_json, '$.delivery_phases', json('["finished"]'))
+                   WHERE session_id=? AND turn_index=? AND json_extract(trace_json,'$.delivery_key')=?""",
+                (session_id, turn_index, key),
+            )
+            await self._maybe_commit(session_id)
 
     async def record_gate(self, session_id: str, turn_index: int, gate: dict[str, Any]) -> None:
         """Join the existing analysis batch. Do not replace other trace fields."""
@@ -948,7 +990,9 @@ class SQLiteSessionStore(_SQLiteReadMixin, _SQLiteWriteMixin):
             current = await self.get_state(session_id)
             if not 0 <= target_turn <= current.turn_count:
                 raise ValueError("目标轮次超出当前会话范围")
+            await rollback_sources(conn, session_id, target_turn)
             await self._undo_memory(session_id, target_turn)
+            await reapply_suppression(conn, session_id)
             await conn.execute(
                 "DELETE FROM messages WHERE session_id = ? AND turn_index > ?",
                 (session_id, target_turn),
@@ -1092,28 +1136,6 @@ class SQLiteSessionStore(_SQLiteReadMixin, _SQLiteWriteMixin):
                 character_id, text, filter_stopwords=filter_stopwords
             )
         return [tok.strip().lower() for tok in text.split() if tok.strip()]
-
-    @staticmethod
-    def _group_public_memory_from_row(row: aiosqlite.Row) -> GroupPublicMemory:
-        return GroupPublicMemory(
-            id=row["id"],
-            character_id=row["character_id"],
-            group_scope=row["group_scope"],
-            content=row["content"],
-            category=row["category"],
-            confidence=float(row["confidence"]),
-            keywords=list(json.loads(row["keywords_json"] or "[]")),
-            source_message_ids=list(json.loads(row["source_message_ids_json"] or "[]")),
-            source_speaker_ids=list(json.loads(row["source_speaker_ids_json"] or "[]")),
-            mention_count=int(row["mention_count"]),
-            active=bool(row["active"]),
-            created_at=datetime.fromisoformat(row["created_at"]),
-            updated_at=datetime.fromisoformat(row["updated_at"]),
-            expires_at=(
-                datetime.fromisoformat(row["expires_at"]) if row["expires_at"] else None
-            ),
-            dedup_key=row["dedup_key"],
-        )
 
     async def create_online_backup(self, label: str = "manual") -> Path:
         db_path = self.db_file_path

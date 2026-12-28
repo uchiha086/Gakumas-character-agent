@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-@@SCRIPT_HASH@@'; style-src 'sha256-@@STYLE_HASH@@'; base-uri 'none'; form-action 'none'">
+<title>琴音回复盲选</title>
+<style>
+@@BALLOT_STYLE@@
+.check {border-radius:5px}
+#reject {grid-column:1/-1; padding-block:12px}
+#reject .check {border-radius:50%}
+#prompt + p {margin-top:4px}
+#notice {margin:0}
+#position {scroll-margin:15px}
+@media(max-width:640px) {.option.primary {grid-column:1/-1} .option {gap:4px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap bar">
+    <div><div class="kicker">私聊　/　匿名评审</div><h1>琴音回复盲选</h1></div>
+    <span class="status">仅在本机</span>
+  </div>
+</header>
+<noscript><p class="wrap">请用启用 JavaScript 的本地浏览器打开文件。无需联网。</p></noscript>
+<main class="wrap">
+  <section id="position" aria-label="投票进度">
+    <div class="bar"><span class="counter" id="counter" aria-live="polite"></span><b id="progress-text"></b></div>
+    <progress id="progress" value="0" max="1" aria-label="已选题数"></progress>
+    <details id="navigation"><summary>查看题号，返回改选</summary><nav id="jump" aria-label="题目列表"></nav></details>
+  </section>
+  <section class="scene" aria-label="聊天内容">
+    <div id="history" class="lines">
+      <div class="line"><b>上文</b><p class="text" id="user"></p></div>
+      <div class="line"><b>琴音</b><p class="text" id="prior"></p></div>
+    </div>
+    <div class="line current"><b>本轮</b><blockquote id="question" class="text"></blockquote></div>
+  </section>
+  <section>
+    <h2 id="prompt">哪条回复最像琴音，也接得住这句话？</h2>
+    <p class="note">可多选并列最佳，再点一次取消。每题的回复顺序都重新打乱。</p>
+    <div id="choices" class="choices" role="group" aria-labelledby="prompt"></div>
+    <p class="instructions">按 1–4 选择或取消，按 0 表示都不合适。按 ← → 翻题。</p>
+  </section>
+  <section id="ready" hidden>
+    <h2>已全部选完</h2>
+    <p>请下载选票并交给评审组织者。修改后请重新下载，以最新文件为准。</p>
+  </section>
+</main>
+<footer>
+  <div class="wrap">
+    <div class="bar" id="actions">
+      <div class="cluster"><button id="previous" disabled>上一题</button><button id="next" disabled>下一题</button></div>
+      <span id="feedback" role="status"></span>
+      <button id="download" disabled>下载选票 CSV</button>
+    </div>
+    <p id="notice">选择只保留在当前页面，刷新或关闭会清空。全部选完后即可下载，页面不会上传任何内容。</p>
+  </div>
+</footer>
+<script type="application/json" id="panel-data">@@PANEL_DATA@@</script>
+<script>
+"use strict";
+(() => {
+  const get = id => document.getElementById(id);
+  const {columns, entries} = JSON.parse(get("panel-data").textContent);
+  const votes = entries.map(() => new Set());
+  const shown = s => s.replace(/^'(?=\s*[=+@-])/, "");
+  let index = 0;
+  let edited = false;
+  function element(tag, cls, text = "") {
+    const node = document.createElement(tag);
+    node.className = cls;
+    node.textContent = text;
+    return node;
+  }
+  const buttons = [1,2,3,4,0].map(n => {
+    const button = element("button", "option primary");
+    button.id = n ? "reply-" + n : "reject";
+    const title = element("span", "option-head");
+    title.append(element("span", "check"), n ? "回复 " + n : "都不合适", element("kbd", "", n));
+    button.append(title);
+    if (n) button.append(element("span", "text reply"));
+    button.addEventListener("click", () => toggle(n));
+    get("choices").append(button);
+    return button;
+  });
+  const jumps = entries.map((_, i) => {
+    const jump = element("button", "");
+    jump.addEventListener("click", () => go(i));
+    get("jump").append(jump);
+    return jump;
+  });
+  function destination() {
+    return index < entries.length - 1 ? index + 1 : votes.findIndex(v => !v.size);
+  }
+  function update() {
+    const count = votes.filter(v => v.size).length;
+    const end = count === entries.length;
+    const next = destination();
+    get("counter").textContent = "第 " + (index+1) + " / " + entries.length + " 题";
+    get("progress-text").textContent = "已选 " + count + " 题";
+    get("progress").max = entries.length;
+    get("progress").value = count;
+    get("ready").hidden = !end;
+    get("download").disabled = !end;
+    get("previous").disabled = index === 0;
+    get("next").disabled = next < 0 || next === index;
+    get("next").textContent = next >= 0 && next < index ? "去未选题" : "下一题";
+    buttons.forEach((b,i) => b.setAttribute("aria-pressed", String(votes[index].has((i+1)%5))));
+    jumps.forEach((b,i) => {
+      b.textContent = (i+1) + (votes[i].size ? " ✓" : "");
+      b.className = votes[i].size ? "done" : "";
+      b.setAttribute("aria-current", i === index ? "step" : "false");
+      b.setAttribute("aria-label", "第 " + (i+1) + " 题，" + (votes[i].size ? "已选" : "未选"));
+    });
+    const selected = votes[index];
+    const message = !selected.size ? "本题未选" : selected.has(0) ? "都不合适" : "已选 " + [...selected].sort().join("、");
+    get("feedback").textContent = message + (edited ? "，请重新下载" : "");
+  }
+  function go(i) {
+    if (i < 0 || i >= entries.length) return;
+    index = i;
+    const [, , user, prior, question, ...replies] = entries[i];
+    get("history").hidden = !user && !prior;
+    get("user").textContent = shown(user);
+    get("prior").textContent = shown(prior);
+    get("question").textContent = shown(question);
+    replies.forEach((text, n) => {buttons[n].lastElementChild.textContent = shown(text);});
+    get("navigation").open = false;
+    update();
+  }
+  function move(i) {
+    go(i);
+    get("position").scrollIntoView({block:"nearest"});
+  }
+  function toggle(n) {
+    const selection = votes[index];
+    if (selection.has(n)) selection.delete(n);
+    else {
+      if (!n || selection.has(0)) selection.clear();
+      selection.add(n);
+    }
+    if (downloaded) edited = true;
+    update();
+  }
+  let downloaded = false;
+  get("previous").addEventListener("click", () => move(index-1));
+  get("next").addEventListener("click", () => move(destination()));
+  document.addEventListener("keydown", e => {
+    if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.isComposing || e.repeat) return;
+    if (/^[0-4]$/.test(e.key)) toggle(Number(e.key));
+    else if (e.key === "ArrowLeft") get("previous").click();
+    else if (e.key === "ArrowRight") get("next").click();
+    else return;
+    e.preventDefault();
+  });
+
+  const csv = cells => cells.map(s => '"' + s.replace(/"/g, '""') + '"').join(",");
+  get("download").addEventListener("click", () => {
+    if (votes.some(v => !v.size)) return;
+    const lines = entries.map((row, i) => csv([...row, votes[i].has(0) ? "None" : [...votes[i]].sort().join("|")]));
+    const file = new Blob(["\ufeff",csv(columns),"\r\n",lines.join("\r\n"),"\r\n"], {type:"text/csv;charset=utf-8"});
+    const url = URL.createObjectURL(file);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "panel_votes_" + entries[0][0] + ".csv";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    edited = false;
+    downloaded = true;
+    get("feedback").textContent = "已请求下载，请检查下载目录";
+  });
+  go(0);
+})();
+</script>
+</body>
+</html>

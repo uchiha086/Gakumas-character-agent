@@ -78,7 +78,10 @@ async def test_image_then_hint_then_invitation() -> None:
         assert "闪耀色彩" not in (await store.get_messages("v5", from_turn=0))[0].content
         assert first.post_gate.evidence_gate_triggered and hint.post_gate.evidence_gate_triggered
         assert hint.rag_retrieval.retrieval_status["conversation"]["mode"] == "recheck"
-        assert hint.image_research_used and not hint.image_ids
+        assert hint.image_research_available and not hint.image_ids
+        assert hint.image_research_drop_reason == "conflict"
+        assert not hint.image_research_delivered and not hint.image_research_used
+        assert "image_research" not in hint.evidence_sources and "image_research_used=false" in hint.ephemeral_tail
         assert invite.rag_retrieval.retrieval_status["conversation"]["focus"] == ["仓本千奈"]
         assert "邀请" in invite.ephemeral_tail and invite.post_gate.evidence_gate_triggered
         assert "转个身" not in invite.output_bubbles[0].text

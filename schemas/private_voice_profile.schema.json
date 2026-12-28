@@ -1,0 +1,161 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Example": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[^<>\\r\\n]+$",
+          "title": "Id",
+          "type": "string"
+        },
+        "other": {
+          "maxLength": 160,
+          "minLength": 1,
+          "pattern": "^[^<>]+$",
+          "title": "Other",
+          "type": "string"
+        },
+        "reply": {
+          "maxLength": 160,
+          "minLength": 1,
+          "pattern": "^[^<>]+$",
+          "title": "Reply",
+          "type": "string"
+        },
+        "trigger_keywords": {
+          "items": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[^<>\\r\\n]+$",
+            "type": "string"
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "title": "Trigger Keywords",
+          "type": "array"
+        },
+        "audience": {
+          "enum": [
+            "owner_private",
+            "private"
+          ],
+          "title": "Audience",
+          "type": "string"
+        },
+        "social_act": {
+          "enum": [
+            "casual_banter",
+            "banter_tease",
+            "tired_care",
+            "praise_fluster",
+            "sweet_affection",
+            "daily_food_money"
+          ],
+          "title": "Social Act",
+          "type": "string"
+        },
+        "intent": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[^<>\\r\\n]+$",
+          "title": "Intent",
+          "type": "string"
+        },
+        "direction": {
+          "enum": [
+            "neutral",
+            "to_character",
+            "to_speaker",
+            "mutual"
+          ],
+          "title": "Direction",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "other",
+        "reply",
+        "trigger_keywords",
+        "audience",
+        "social_act",
+        "intent",
+        "direction"
+      ],
+      "title": "Example",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "maxLength": 64,
+      "minLength": 1,
+      "pattern": "^[^<>\\r\\n]+$",
+      "title": "Version",
+      "type": "string"
+    },
+    "character_id": {
+      "maxLength": 64,
+      "minLength": 1,
+      "pattern": "^[^<>\\r\\n]+$",
+      "title": "Character Id",
+      "type": "string"
+    },
+    "split_policy": {
+      "const": "train_only",
+      "title": "Split Policy",
+      "type": "string"
+    },
+    "private": {
+      "maxLength": 240,
+      "minLength": 1,
+      "pattern": "^[^<>\\r\\n]+$",
+      "title": "Private",
+      "type": "string"
+    },
+    "owner_private": {
+      "maxLength": 240,
+      "minLength": 1,
+      "pattern": "^[^<>\\r\\n]+$",
+      "title": "Owner Private",
+      "type": "string"
+    },
+    "edits": {
+      "patternProperties": {
+        "^[^<>\\r\\n]+$": {
+          "maxLength": 160,
+          "minLength": 1,
+          "pattern": "^[^<>]+$",
+          "type": "string"
+        }
+      },
+      "propertyNames": {
+        "maxLength": 64,
+        "minLength": 1
+      },
+      "title": "Edits",
+      "type": "object"
+    },
+    "examples": {
+      "items": {
+        "$ref": "#/$defs/Example"
+      },
+      "maxItems": 64,
+      "title": "Examples",
+      "type": "array"
+    }
+  },
+  "required": [
+    "version",
+    "character_id",
+    "split_policy",
+    "private",
+    "owner_private"
+  ],
+  "title": "PrivateVoiceProfile",
+  "type": "object"
+}

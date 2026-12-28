@@ -1,0 +1,29 @@
+{
+  "git_head": "8d171a75acc594313e567eaae4652d8a4078e6ac",
+  "working_tree_dirty": true,
+  "dirty_file_count": 93,
+  "code_tree_hash": "82579dc3aea9d7a5d0496b3022a48e64c6eba212379d6e0ebd7e47b4c13f8b2c",
+  "input_hashes": {
+    "configs": "50339e3dbdde9f8f6ef8fa271a47c46e4ca0f25de35a773867ecfd5f7dc99be3",
+    "characters": "177f7ae4941125e4952ec76b398c54ac9f084f633461e3dbf6011eadabbca297",
+    "shared_canon": "d8f53e0550c618e46fac4d0ab311b64c84303e6b9e676ce40cf470caafcd9186",
+    "evals/datasets": "c7626c4a758b0634e8181796395969fc04fc657d631a1745538f399e446b1474",
+    "prompts": "68043b8d19ddb9a5ae6430e33701aeae8304f7411d6fb1ab65c5c2aaa5876784"
+  },
+  "embedding_model": null,
+  "dialogue_model": "deepseek-chat",
+  "card_version": "4.0.0-rc1",
+  "file_hashes": {
+    "characters/fujita_kotone/character_card.json": "61c67c801e0f614941b96fa92076c18bd7ec8bb3a8d7197dd5e9347d4dd04d46",
+    "configs/pipeline.config.yaml": "ef1a43ad686f0528a97ead680ae34b697eabca22f3aecc84d05a14d3c383f91c",
+    "configs/gates.rules.yaml": "eff4145d74e4024f4fe7f071a32fc650a7d3435c3fe52b55570a744cbf5c7edb",
+    "characters/fujita_kotone/voice_anchors.json": "6fa625db208aaa1b2268e95a296d73499403723663ce2b6b024a4569d629b404",
+    "prompts/dialogue_generator.md": "12b2a03eae64d6446bdb58b8254012aad7136495b93545355331161480378d55",
+    "evals/datasets/golden_behavior.jsonl": "df7a2eee8b989ebbbfbe8a5350a48e286b33a9558e4992f41af37a78527af358",
+    "backend/engine/layer2_context_rag/context_orchestrator.py": "5a2c5ee4d140c2c65e3d761b0639314929109259d04c5d6385aad3f5b4566269",
+    "backend/engine/orchestrator.py": "579ee69af2fa26759f9901e027c610b4eb48bdab6dfe125c346541812b9b0e63",
+    "backend/adapters/qq_bot/bridge.py": "32812f1cd64b393fa63d0a70df4ea5721264c53140ef6cc2549675443f15b7fb"
+  },
+  "captured_at": "2026-12-26T18:51:31Z",
+  "purpose": "Pre-M0 working tree. LF-normalized repository sources only. No private chat or credentials."
+}

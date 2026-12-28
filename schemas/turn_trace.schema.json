@@ -14,11 +14,41 @@
     "latency_ms"
   ],
   "properties": {
+    "image_research_available": {"type": "boolean"},
+    "image_research_delivered": {"type": "boolean"},
+    "image_research_delivered_ids": {"type": "array", "items": {"type": "string"}},
+    "image_research_drop_reason": {"type": "string"},
+    "image_candidate_count": {"type": "integer", "minimum": 0},
+    "image_candidate_mentioned": {"type": "boolean"},
     "group_context": {
-      "type": [
-        "object",
-        "null"
-      ]
+      "type": ["object", "null"],
+      "properties": {
+        "interaction_target": {"type": "string"},
+        "social": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "target": {"enum": ["self", "room", "other", "unknown"]},
+            "reason": {"type": "string"},
+            "anchor": {"type": "integer", "minimum": -1},
+            "motive": {"type": "string"},
+            "priority": {"type": "boolean"}
+          }
+        },
+        "recent_messages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "source": {"enum": ["live", "delivered", "backfill"]},
+              "msg_idx": {"type": "string"},
+              "origin_id": {"type": "string"},
+              "reply_to_message_id": {"type": "string"},
+              "event_key": {"type": "string"}
+            }
+          }
+        }
+      }
     },
     "audience_key": {
       "type": "string"
@@ -88,6 +118,9 @@
         ]
       }
     },
+    "delivery_key": {"type": "string"},
+    "delivery_complete": {"type": "boolean"},
+    "delivery_phases": {"type": "array", "items": {"type": "string"}},
     "trace_id": {
       "type": "string"
     },
@@ -557,6 +590,22 @@
         },
         "filler_retries": {
           "type": "integer"
+        },
+        "decision": {
+          "enum": ["legacy", "pass", "observe", "repair", "replace", "hard"]
+        },
+        "observations": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "review_ms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "evidence_gate_triggered": { "type": "boolean" },
+        "evidence_violations": {
+          "type": "array",
+          "items": { "type": "string" }
         },
         "violations": {
           "type": "array",

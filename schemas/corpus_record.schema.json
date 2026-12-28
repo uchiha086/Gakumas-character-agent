@@ -81,6 +81,8 @@
             "official_manga",
             "official_music",
             "official_pv",
+            "cast_interview",
+            "platform_feature",
             "wiki_reference"
           ]
         },
@@ -96,6 +98,8 @@
           "enum": [
             "primary_official",
             "extracted_game_data",
+            "cast_commentary",
+            "published_feature",
             "secondary_wiki",
             "tooling_blocked"
           ]

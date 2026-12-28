@@ -19,6 +19,7 @@ if __package__ in (None, ""):
 from backend.adapters.asset_loader import load_config_yaml
 from backend.engine.shared.config import GatesConfig, PipelineConfig
 from backend.engine.shared.errors import ConfigValidationError
+from backend.engine.shared.models import CharacterCard, ConversationProfile
 
 from scripts.asset_provenance import validate_provenance
 from scripts.world_summary import summary_errors
@@ -112,7 +113,12 @@ def validate_templates_and_characters(
         lore_path: Path,
     ) -> None:
         if card_val and card_path.exists():
-            _validate_instance(_load_json(card_path), card_val, f"{label}/{card_path.name}", errors)
+            card = _load_json(card_path)
+            _validate_instance(card, card_val, f"{label}/{card_path.name}", errors)
+            try:
+                CharacterCard.model_validate(card)
+            except ValueError as exc:
+                errors.append(f"{label}/{card_path.name}: runtime card validation failed ({exc})")
         else:
             errors.append(f"Missing {card_path.relative_to(ROOT)}")
 
@@ -211,6 +217,11 @@ def validate_templates_and_characters(
                         profile, validators["conversation_profile.schema.json"],
                         f"characters/{entry.name}/conversation_profile.json", errors,
                     )
+                    # Runtime constraints include safe motive IDs and plain-text cues.
+                    try:
+                        ConversationProfile.model_validate(profile)
+                    except ValidationError as exc:
+                        errors.append(f"{profile_path}: {exc}")
                     train_ids = {
                         ep["id"] for ep in _load_json(canon_path)["episodes"] if ep.get("split") == "train"
                     } if canon_path.exists() else set()
@@ -220,15 +231,14 @@ def validate_templates_and_characters(
                         for ref in (event.get("outcome"), event.get("cause"), *event.get("process", [])):
                             if ref not in train_ids:
                                 errors.append(f"{profile_path}: missing or non-train source {ref}")
-                va_path = entry / "voice_anchors.json"
+                private_voice = entry / "private_voice_profile.json"
+                schema = validators.get("private_voice_profile.schema.json")
+                if private_voice.exists() and schema:
+                    _validate_instance(_load_json(private_voice), schema, str(private_voice.relative_to(ROOT)), errors)
                 va_val = validators.get("voice_anchors.schema.json")
-                if va_val and va_path.exists():
-                    _validate_instance(
-                        _load_json(va_path),
-                        va_val,
-                        f"characters/{entry.name}/voice_anchors.json",
-                        errors,
-                    )
+                for va_path in (entry / "voice_anchors.json", entry / "private_voice_anchors.json"):
+                    if va_val and va_path.exists():
+                        _validate_instance(_load_json(va_path), va_val, f"characters/{entry.name}/{va_path.name}", errors)
     print(f"[INFO] Checked templates + {char_packs} character pack(s)")
 
 
@@ -322,6 +332,12 @@ def validate_configs(errors: list[str]) -> None:
         "fast_path_escalation_triggers.emotional_event_patterns",
     )
     compiled_count = 0
+    for intent, pattern in gates.get("private_voice", {}).items():
+        try:
+            re.compile(pattern)
+            compiled_count += 1
+        except re.error as exc:
+            errors.append(f"gates.rules.yaml: invalid regex private_voice.{intent}: {exc}")
     for field in regex_list_fields:
         patterns = _get_nested(gates, field)
         if not isinstance(patterns, list) or not patterns:
@@ -716,7 +732,8 @@ def validate_voice_bench_leakage(errors: list[str]) -> int:
     for r in canon_rows:
         queries.append((str(r.get("id")), str(r.get("prompt", ""))))
 
-    voice_names = ("character_card.json", "voice_anchors.json", "style_exemplars.json", "voice_model.json")
+    voice_names = ("character_card.json", "voice_anchors.json", "private_voice_anchors.json",
+                   "private_voice_profile.json", "style_exemplars.json", "voice_model.json")
     asset_texts: list[tuple[str, str]] = []
     for pack_file in sorted(CHARACTERS_DIR.glob("*/*.json")):
         if pack_file.name not in voice_names:

@@ -19,7 +19,6 @@ Endpoints (Phase 1A):
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import os
@@ -28,30 +27,17 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel, Field, model_validator
-from starlette.responses import StreamingResponse
-from starlette.types import Receive, Scope, Send
-
-from backend.engine.shared.models import (
-    STAGE_ORDER,
-    GroupContext,
-    RelationshipStage,
-    SceneState,
-)
-from backend.engine.shared.protocols import (
-    EmbeddingProviderProtocol,
-    ExternalResearchProtocol,
-    LLMClientProtocol,
-    WebSearchProtocol,
-)
-
 if TYPE_CHECKING:
     from fastapi import FastAPI
 
     from backend.adapters.asset_loader import FileSystemAssetProvider
     from backend.adapters.jieba_tokenizer import PerCharacterJiebaTokenizer
-
-_STAGE_RANK = {stage: idx for idx, stage in enumerate(STAGE_ORDER)}
+    from backend.engine.shared.protocols import (
+        EmbeddingProviderProtocol,
+        ExternalResearchProtocol,
+        LLMClientProtocol,
+        WebSearchProtocol,
+    )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
@@ -60,77 +46,6 @@ def _format_sse(event: str, data: dict[str, Any], *, event_id: int | None = None
     prefix = f"id: {event_id}\n" if event_id is not None else ""
     payload = json.dumps(data, ensure_ascii=False)
     return f"{prefix}event: {event}\ndata: {payload}\n\n"
-
-
-class TurnResponse(StreamingResponse):
-    """Cancel the upstream iterator on disconnect, not the pending SQLite commit."""
-
-    def __init__(self, events: AsyncIterator[str], disconnected: asyncio.Event) -> None:
-        super().__init__(events, media_type="text/event-stream")
-        self.disconnected = disconnected
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        async def watch() -> None:
-            await self.listen_for_disconnect(receive)
-            self.disconnected.set()
-
-        async def deliver(message: Any) -> None:
-            if not self.disconnected.is_set():
-                try:
-                    await send(message)
-                except OSError:
-                    self.disconnected.set()
-
-        watcher = asyncio.create_task(watch())
-        try:
-            await self.stream_response(deliver)
-        finally:
-            watcher.cancel()
-            await asyncio.gather(watcher, return_exceptions=True)
-
-
-class CreateSessionRequest(BaseModel):
-    character_id: str
-    session_id: str | None = None
-
-
-class ChatStreamRequest(BaseModel):
-    incremental_bubbles: bool = False
-    session_id: str
-    user_input: str = Field(min_length=1)
-    group_context: GroupContext | None = None
-
-
-class RollbackRequest(BaseModel, strict=True):
-    target_turn: int = Field(ge=0)
-
-
-class DebugScene(SceneState, extra="forbid", strict=True):
-    pass
-
-
-class DebugUpdates(BaseModel, extra="forbid", strict=True):
-    mood: str | None = None
-    expression: str | None = None
-    affection: float | None = Field(default=None, ge=0, le=100)
-    relationship_stage: RelationshipStage | None = None
-    scene: DebugScene | None = None
-    next_turn_anchor: str | None = None
-    custom_flags: dict[str, bool] | None = None
-    rolling_summary: str | None = None
-    last_interaction_at: None = None
-
-    @model_validator(mode="after")
-    def valid_update(self) -> DebugUpdates:
-        if not self.model_fields_set or any(
-            getattr(self, k) is None for k in self.model_fields_set - {"last_interaction_at"}
-        ):
-            raise ValueError("状态更新不能为空")
-        return self
-
-
-class PatchStateRequest(BaseModel, extra="forbid"):
-    updates: DebugUpdates
 
 
 def _load_all_jieba_terms(
@@ -204,8 +119,10 @@ def create_app(
     from backend.adapters.sqlite_store import SQLiteSessionStore
     from backend.adapters.style_store import InMemoryStyleStore
     from backend.adapters.voice_model_store import InMemoryVoiceModelStore
+    from backend.app.http_contracts import TurnResponse
     from backend.app.routes import register_api_routes
     from backend.engine.orchestrator import TurnOrchestrator
+    from backend.engine.shared.models import STAGE_ORDER
 
     load_dotenv_file(root)
     normalize_no_proxy_env()
@@ -264,40 +181,15 @@ def create_app(
         else (False if llm_client is not None else None)
     )
 
+    from backend.adapters.search_factory import build_external_research, build_web_search
+
     resolved_web_search = web_search
-    if resolved_web_search is None and llm_client is None:
-        from backend.adapters.web_search import ApiSearchProvider, PublicSearch
-
-        if cfg.pipeline.web_search.provider == "api":
-            fallback = (
-                PublicSearch(cfg.pipeline.web_search.timeout_seconds)
-                if cfg.pipeline.web_search.fallback_to_public
-                else None
-            )
-            resolved_web_search = ApiSearchProvider(cfg.pipeline.web_search, fallback=fallback)
-        else:
-            resolved_web_search = PublicSearch(cfg.pipeline.web_search.timeout_seconds)
-
     resolved_external_research = external_research
-    if (
-        resolved_external_research is None
-        and llm_client is None
-        and cfg.pipeline.web_search.auto_knowledge_lookup
-    ):
-        api_key = os.environ.get(cfg.pipeline.llm_provider.api_key_env, "").strip()
-        if api_key and not api_key.startswith("sk-replace"):
-            from backend.adapters.deepseek_research import DeepSeekResearchClient
-
-            ws = cfg.pipeline.web_search
-            resolved_external_research = DeepSeekResearchClient(
-                api_key=api_key,
-                base_url=os.environ.get("DEEPSEEK_BASE_URL") or cfg.pipeline.llm_provider.base_url,
-                model=ws.research_model,
-                timeout_seconds=ws.research_timeout_seconds,
-                max_tokens=ws.research_max_tokens,
-                brief_max_chars=ws.research_brief_max_chars,
-                cache_ttl_seconds=ws.research_cache_ttl_seconds,
-            )
+    if llm_client is None:
+        if resolved_web_search is None:
+            resolved_web_search = build_web_search(cfg.pipeline.web_search)
+        if resolved_external_research is None:
+            resolved_external_research = build_external_research(cfg.pipeline)
 
     orchestrator = TurnOrchestrator(
         assets=assets,
@@ -366,7 +258,7 @@ def create_app(
         load_jieba_terms_fn=_load_all_jieba_terms,
         format_sse_fn=_format_sse,
         turn_response_cls=TurnResponse,
-        stage_rank=_STAGE_RANK,
+        stage_rank={stage: idx for idx, stage in enumerate(STAGE_ORDER)},
     )
 
     dist_dir = root / "frontend" / "dist"
@@ -378,6 +270,15 @@ def create_app(
 
 def __getattr__(name: str) -> Any:
     """Lazily build the default ASGI app for uvicorn without side effects on module import."""
+    # Keep the original request/response imports available without paying for
+    # Starlette and the full Pydantic model graph on a plain module import.
+    if name in {
+        "TurnResponse", "CreateSessionRequest", "ChatStreamRequest", "RollbackRequest",
+        "DebugScene", "DebugUpdates", "PatchStateRequest",
+    }:
+        from backend.app import http_contracts
+
+        return getattr(http_contracts, name)
     if name == "app":
         instance = create_app()
         globals()["app"] = instance

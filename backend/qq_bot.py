@@ -9,16 +9,18 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import errno
 import http.client
 import json
 import os
-import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 import webbrowser
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -33,14 +35,18 @@ from backend.adapters.qq_bot.botpy_client import run_botpy_client
 from backend.adapters.qq_bot.bridge import NoopReplySender, QQBotBridge
 from backend.adapters.qq_bot.config import QQBotConfig, load_qq_bot_config
 from backend.adapters.qq_bot.console import create_qq_console_app
+from backend.adapters.qq_bot.console_lease import ConsoleLease
+from backend.adapters.qq_bot.writer_lease import WriterConflict, writer_lease
+from backend.adapters.search_factory import build_external_research, build_web_search
 from backend.adapters.sqlite_store import SQLiteSessionStore
 from backend.adapters.style_store import InMemoryStyleStore
-from backend.adapters.web_search import PublicSearch
 from backend.app.main import _load_all_jieba_terms
 from backend.cli import MockLLMClient
 from backend.engine.orchestrator import TurnOrchestrator
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+_LEASE_DIR = REPO_ROOT / "data" / ".qq-console"
+_WRITER_DIR = Path.home() / ".qqbot" / "writers"
 
 
 def _configure_utf8() -> None:
@@ -76,7 +82,7 @@ def build_live_orchestrator(
         embedding_provider=embed,
         canon_store=canon_store,
         style_store=style_store,
-        web_search=PublicSearch(),
+        web_search=build_web_search(assets.get_config().pipeline.web_search),
         external_research=external_research,
     )
 
@@ -161,72 +167,85 @@ def _port_listener_pids(port: int) -> set[int]:
     return pids
 
 
-def _terminate_pids(pids: set[int]) -> None:
-    """Terminate given process trees so they release the console port."""
-    for pid in sorted(pids):
-        if pid <= 0 or pid == os.getpid():
-            continue
-        try:
-            if os.name == "nt":
-                subprocess.run(
-                    ["taskkill", "/F", "/T", "/PID", str(pid)],
-                    capture_output=True,
-                    timeout=15,
-                    check=False,
-                )
-            else:
-                os.kill(pid, signal.SIGTERM)
-        except (OSError, subprocess.SubprocessError):
-            pass
-
-
 def _bind_console_listener(host: str, port: int) -> socket.socket:
     return socket.create_server(
         (host, port), family=socket.AF_INET6 if ":" in host else socket.AF_INET
     )
 
 
+async def _verified_console_owner(
+    host: str, port: int, local_host: str, pids: set[int], *, expected_mode: str | None = None,
+) -> ConsoleLease | None:
+    """Check the project lease and recheck listener ownership after the HTTP probe."""
+    if len(pids) != 1:
+        return None
+    pid = next(iter(pids))
+    if pid <= 0 or pid == os.getpid():
+        return None
+    owner = ConsoleLease.read(_LEASE_DIR, host, port, pid)
+    if owner is None or owner.stop_file.exists():
+        return None
+    mode = await asyncio.to_thread(_existing_console_mode, local_host, port)
+    if not mode or (expected_mode is not None and mode != expected_mode):
+        return None
+    if await asyncio.to_thread(_port_listener_pids, port) != pids or not owner.is_current():
+        return None
+    return owner if not owner.stop_file.exists() else None
+
+
+async def _request_console_handoff(
+    host: str, port: int, local_host: str, pids: set[int], *, expected_mode: str | None = None,
+) -> bool:
+    """Never send an OS signal. Only an opted-in local instance can shut itself down."""
+    owner = await _verified_console_owner(host, port, local_host, pids, expected_mode=expected_mode)
+    if owner is None:
+        return False
+    try:
+        owner.stop_file.touch(exist_ok=False)
+    except OSError:
+        return False
+    try:
+        print("[QQConsole] 已通知本项目的旧实例退出，正在等待消息处理和数据保存完成。")
+        # Allow the HTTP server to drain, then the bridge and post-turn jobs (15s each).
+        async with asyncio.timeout(40.0):
+            while owner.marker.exists():
+                await asyncio.sleep(0.25)
+    except TimeoutError:
+        print("[QQConsole] 等待旧实例退出超时。请关闭旧控制台页面，确认旧实例停止后重试。", file=sys.stderr)
+        return False
+    finally:
+        with suppress(OSError):
+            owner.stop_file.unlink(missing_ok=True)
+    return True
+
+
 async def _claim_console_listener(
-    host: str, port: int, local_host: str
+    host: str, port: int, local_host: str, *, replace: bool = False,
+    mode: str = "live",
 ) -> socket.socket | None:
-    """Bind the console port; if occupied, stop existing listener process(es) and rebind."""
+    """Hand off a verified local instance before starting a new bot. Cross-mode is opt-in."""
     url = _console_url(local_host, port)
     try:
         return _bind_console_listener(host, port)
     except OSError as exc:
-        mode = await asyncio.to_thread(_existing_console_mode, local_host, port)
-        pids = await asyncio.to_thread(_port_listener_pids, port)
-        owner_label = f"QQ 机器人旧实例（{mode} 模式）" if mode else "其他进程"
-        if not pids:
-            print(
-                f"[QQConsole] 无法监听 {url}（{exc}）。检测到被占用但未能找到可关闭的监听 PID，"
-                "请检查占用程序或更换 --console-port。",
-                file=sys.stderr,
-            )
-            return None
-        print(
-            f"[QQConsole] {url} 被{owner_label}占用（PID={sorted(pids)}），"
-            "正在关闭旧进程并重启机器人..."
-        )
-        await asyncio.to_thread(_terminate_pids, pids)
-
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + 20.0
-    while True:
-        await asyncio.sleep(0.3)
-        try:
-            listener = _bind_console_listener(host, port)
-            print(f"[QQConsole] 旧进程已关闭，{url} 端口已释放。")
-            return listener
-        except OSError:
-            if loop.time() >= deadline:
-                remaining = await asyncio.to_thread(_port_listener_pids, port)
-                print(
-                    f"[QQConsole] 等待 20s 后仍无法监听 {url}（剩余占用 PID={sorted(remaining)}）。"
-                    "请手动结束该进程后再启动。",
-                    file=sys.stderr,
+        if exc.errno in (errno.EADDRINUSE, 10048):
+            pids = await asyncio.to_thread(_port_listener_pids, port)
+            if not pids or (
+                local_host in {"127.0.0.1", "::1", "localhost"}
+                and await _request_console_handoff(
+                    host, port, local_host, pids, expected_mode=None if replace else mode,
                 )
-                return None
+            ):
+                try:
+                    return _bind_console_listener(host, port)
+                except OSError as retry:
+                    exc = retry
+        print(
+            f"[QQConsole] 无法监听 {url}（{exc}）。请检查端口占用和运行模式。"
+            "切换正式与模拟模式可加 --replace-console，另开模拟器可用 --mock --console-port 8089。",
+            file=sys.stderr,
+        )
+        return None
 
 
 async def _main_async(args: argparse.Namespace) -> int:
@@ -247,18 +266,49 @@ async def _main_async(args: argparse.Namespace) -> int:
     host, port = qq_cfg.console_host, qq_cfg.console_port
     local_host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(host, host)
     url = _console_url(local_host, port)
-    # Keep ownership through warmup and pass this exact socket to Uvicorn.
-    listener = await _claim_console_listener(host, port, local_host)
+    # Keep ownership from warmup until the database is closed.
+    listener = await _claim_console_listener(
+        host, port, local_host, replace=getattr(args, "replace_console", False),
+        mode="mock" if args.mock else "live",
+    )
     if listener is None:
         return 1
     with listener:
         return await _run_bot(args, qq_cfg, listener, url)
 
 
+async def _serve_console(server: uvicorn.Server, listener: socket.socket) -> None:
+    # Uvicorn closes its socket before workers finish draining. Keep the launcher's
+    # descriptor bound so a third launch cannot slip in during that interval.
+    with listener.dup() as serving:
+        await server.serve(sockets=[serving])
+
+
 async def _run_bot(
     args: argparse.Namespace, qq_cfg: QQBotConfig, listener: socket.socket | None, console_url: str,
 ) -> int:
     assets = FileSystemAssetProvider(REPO_ROOT)
+    if args.mock:
+        # Local simulations must not overwrite the real session generations or ACL.
+        with tempfile.TemporaryDirectory(prefix="qqbot-mock-") as root:
+            isolated = qq_cfg.model_copy(update={
+                "bindings_file": "", "aliases_file": "", "sticker_dir": str(Path(root) / "shelf"),
+                "runtime_settings_file": str(Path(root) / "settings.json"),
+            })
+            return await _start_locked(args, isolated, listener, console_url, assets)
+    db_path = str(REPO_ROOT / assets.get_config().pipeline.storage.sqlite_path)
+    try:
+        with writer_lease(_WRITER_DIR, qq_cfg.appid, db_path):
+            return await _start_locked(args, qq_cfg, listener, console_url, assets)
+    except WriterConflict as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+
+async def _start_locked(
+    args: argparse.Namespace, qq_cfg: QQBotConfig, listener: socket.socket | None, console_url: str,
+    assets: FileSystemAssetProvider,
+) -> int:
     pipe_cfg = assets.get_config().pipeline
     tokenizer = PerCharacterJiebaTokenizer()
     _load_all_jieba_terms(assets, tokenizer)
@@ -309,19 +359,7 @@ async def _run_bot(
         except Exception as exc:
             print(f"[QQBot] WARNING: Embedding/RAG warmup failed (continuing degraded): {exc}")
         mode_label = "live"
-        ws = pipe_cfg.web_search
-        if ws.enabled:
-            from backend.adapters.deepseek_research import DeepSeekResearchClient
-
-            research_client = DeepSeekResearchClient(
-                api_key=api_key,
-                base_url=base_url,
-                model=ws.research_model,
-                timeout_seconds=ws.research_timeout_seconds,
-                max_tokens=ws.research_max_tokens,
-                brief_max_chars=ws.research_brief_max_chars,
-                cache_ttl_seconds=ws.research_cache_ttl_seconds,
-            )
+        research_client = build_external_research(pipe_cfg)
         orchestrator = build_live_orchestrator(
             assets, store, llm, embed, canon_store, style_store,
             external_research=research_client,
@@ -335,24 +373,33 @@ async def _run_bot(
         memory_store=store,
         orchestrator=orchestrator,
         sender=sender,
+        sticker_llm=None if args.mock else llm,
         embedding_provider=embed_provider,
         tokenizer=tokenizer,
     )
 
     tasks: list[asyncio.Task[Any]] = []
     uvicorn_server: uvicorn.Server | None = None
+    stream_shutdown: asyncio.Future[None] = asyncio.get_running_loop().create_future()
     server_task: asyncio.Task[None] | None = None
     browser_task: asyncio.Task[None] | None = None
+    lease: ConsoleLease | None = None
     try:
+        for sid in bridge.bindings.pending_sessions():
+            await bridge.sessions.reconcile(sid)
+        await bridge.delivery.recover_all(bridge)
         if listener is not None:
             console_app = create_qq_console_app(
-                bridge=bridge, telemetry=bridge.telemetry, mode_label=mode_label
+                bridge=bridge, telemetry=bridge.telemetry, mode_label=mode_label,
+                stream_shutdown=stream_shutdown,
             )
             uv_cfg = uvicorn.Config(
                 console_app,
                 host=qq_cfg.console_host,
                 port=qq_cfg.console_port,
                 log_level="warning",
+                # Long-lived console event streams must not stall the next launcher.
+                timeout_graceful_shutdown=3,
             )
             uvicorn_server = uvicorn.Server(uv_cfg)
             print(
@@ -360,8 +407,16 @@ async def _run_bot(
                 f"(mode={mode_label}, scope={qq_cfg.group_session_scope}, "
                 f"max_queue={qq_cfg.max_queue_depth}, sandbox={qq_cfg.sandbox})"
             )
-            server_task = asyncio.create_task(uvicorn_server.serve(sockets=[listener]))
+            server_task = asyncio.create_task(_serve_console(uvicorn_server, listener))
             tasks.append(server_task)
+            lease = ConsoleLease.new(_LEASE_DIR, qq_cfg.console_host, qq_cfg.console_port, os.getpid())
+            try:
+                lease.publish()
+            except OSError as exc:
+                print(f"[QQConsole] 无法登记本地实例，已停用协作替换（{exc}）。", file=sys.stderr)
+                lease = None
+            else:
+                tasks.append(asyncio.create_task(lease.wait_for_stop()))
             if args.open_browser:
                 browser_task = asyncio.create_task(_open_browser_when_ready(console_url))
 
@@ -379,6 +434,7 @@ async def _run_bot(
         pass
     finally:
         if uvicorn_server is not None:
+            stream_shutdown.set_result(None)
             uvicorn_server.should_exit = True
         if browser_task is not None:
             tasks.append(browser_task)
@@ -386,14 +442,24 @@ async def _run_bot(
             if task is not server_task:
                 task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        await bridge.shutdown()
-        await orchestrator.shutdown()
+        try:
+            await bridge.shutdown()
+            await orchestrator.shutdown()
+        finally:
+            bridge.delivery.close()
         if research_client is not None and hasattr(research_client, "aclose"):
             await research_client.aclose()
         ws_client = getattr(orchestrator, "_web_search", None)
         if ws_client is not None and hasattr(ws_client, "aclose"):
             await ws_client.aclose()
         await store.close()
+        if listener is not None:
+            listener.close()
+        if lease is not None:
+            try:
+                lease.release()
+            except OSError as exc:
+                print(f"[QQConsole] 未能移除本地实例登记（{exc}）。", file=sys.stderr)
     return 0
 
 
@@ -405,6 +471,10 @@ def main() -> int:
     parser.add_argument("--mock", action="store_true", help="Run offline without QQ/DeepSeek keys.")
     parser.add_argument("--no-console", action="store_true", help="Disable live Web debug console.")
     parser.add_argument("--console-port", type=int, default=0, help="Override console port.")
+    parser.add_argument(
+        "--replace-console", action="store_true",
+        help="Also replace a verified local console in the other mode (live/mock).",
+    )
     parser.add_argument(
         "--open-browser",
         action="store_true",

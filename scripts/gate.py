@@ -187,6 +187,7 @@ def main() -> int:
     results: list[CheckResult] = [
         _run_step("Architecture Check", [sys.executable, "scripts/check_architecture.py"]),
         _run_step("Asset & Invariant Validation", [sys.executable, "scripts/validate_assets.py"]),
+        _run_step("Offline QQ Stickers", [sys.executable, "-m", "evals.run_qq_stickers"]),
         _run_step("Hygiene & Doc Links", [sys.executable, "scripts/check_hygiene.py"]),
         _run_step(
             "Eval Scaffold Validation",

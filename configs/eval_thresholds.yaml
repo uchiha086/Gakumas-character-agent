@@ -1,6 +1,36 @@
 # 评测门禁阈值 SSOT（R4-1）：离线 RAG 指标与在线裁判/硬门禁通过线。
 # gate.py 的离线步骤与 run_eval.py --mode offline/live 均读取本文件；不达标即非零退出。
 
+v4_private_voice:
+  fixed_cases: 168
+  owner_register: 42
+  owner_leaks: 0
+  selector_mismatch: 0
+  scripted_turns: 192
+  paired_checkpoints: 24
+
+v4_release:
+  nonweb_p50_increase_ms: 150
+  hot_p50_ms: 650
+  hot_p95_ms: 1200
+  hot_mean_tokens: 3184
+  bypass_p90_gain_min: 0.20
+  bypass_accuracy_loss_max: 0.02
+  web_per_kind: 100
+  web_periods_min: 3
+  preference_per_topic: 10
+  preference_min: 0.65
+  anonymous_strict_min: 0.50
+  voice_pairs: 30
+  group_per_topic: 20
+  repeat_review_fraction: 0.20
+  bootstrap_samples: 2000
+  independent_overlap_max: 0.65
+  trial_per_channel: 30
+  trial_group_members: 2
+  trial_acceptance_min: 0.95
+  experience_weights: {task: 0.35, natural: 0.25, wait: 0.20, recovery: 0.20}
+
 offline:
   episodic_recall_min: 0.80        # 当前 core 92.9% / legacy_blind_merged 100%，下限 80%
   episodic_casual_fp_max: 0.12     # 当前 core 0% / merged 4%

@@ -11,6 +11,7 @@ from typing import Any
 from backend.engine.shared.config import PipelineConfig
 from backend.engine.shared.models import CharacterCard, LlmChunk
 from backend.engine.shared.protocols import LLMClientProtocol
+from backend.engine.shared.turn_budget import TurnDeadline, timed_chunks
 
 
 async def close_async_resource(resource: Any) -> None:
@@ -84,6 +85,7 @@ class DialogueRunner:
         long_form: bool = False,
         is_group: bool = False,
         temperature_override: float | None = None,
+        deadline: TurnDeadline | None = None,
     ) -> AsyncIterator[LlmChunk]:
         sampling = self.build_sampling_params(
             pipeline=pipeline, card=card, long_form=long_form, is_group=is_group
@@ -92,6 +94,8 @@ class DialogueRunner:
             sampling["temperature"] = float(temperature_override)
         model = pipeline.models.dialogue_generator
         timeout = pipeline.llm_provider.request_timeout_seconds
+        if deadline:
+            timeout = deadline.require(timeout, generating=True)
         stream = self._llm.stream_chat(
             messages=messages,
             model=model,
@@ -100,7 +104,7 @@ class DialogueRunner:
         )
         upstream = until_disconnect(stream, disconnected)
         try:
-            async for chunk in upstream:
+            async for chunk in timed_chunks(upstream, deadline):
                 if isinstance(chunk, LlmChunk):
                     yield chunk
                 else:

@@ -160,6 +160,10 @@ def _validate_spec_group(
 
 
 def run_scaffold(layer: str) -> int:
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from evals.behavior_fixture import validate_case
+
     specs = _selected_specs(layer)
     blind_specs = [
         spec
@@ -182,6 +186,14 @@ def run_scaffold(layer: str) -> int:
         loaded=loaded,
         all_errors=all_errors,
     )
+
+    for spec in [*specs, *blind_specs]:
+        if spec.layer == "b":
+            for case in loaded.get(spec.name, []):
+                try:
+                    validate_case(case)
+                except ValueError as exc:
+                    all_errors.append(f"{spec.dataset_file} [{case['id']}] {exc}")
 
     # Referential integrity check: core & blind rag_retrieval -> rag_corpus
     for corpus_key, ret_key, label in (

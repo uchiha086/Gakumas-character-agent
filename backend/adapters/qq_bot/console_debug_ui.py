@@ -1,229 +1,50 @@
 """HTML/CSS/JS fragments for the console debug & ops toolkit."""
 
-DEBUG_NAV_BUTTONS = """    <button class="tab-btn" id="tab-btn-gmem" onclick="switchTab('gmem')">群聊记忆管理</button>
+DEBUG_NAV_BUTTONS = """    <button class="tab-btn" id="tab-btn-gmem" onclick="switchTab('gmem')">群聊记忆</button>
     <button class="tab-btn" id="tab-btn-lab" onclick="switchTab('lab')">调试实验室</button>
     <button class="tab-btn" id="tab-btn-ops" onclick="switchTab('ops')">运行维护</button>
 """
 
 DEBUG_CSS = r"""
-  .ops-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(430px, 1fr)); gap:14px; }
-  .ops-sub { background:var(--panel2); border:1px solid var(--border); border-radius:8px; padding:10px; margin-top:8px; }
-  .ops-label { font-size:11px; color:var(--muted); display:block; margin-bottom:4px; }
-  .ops-input, .ops-select, .ops-ta { width:100%; background:var(--bg); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:6px 8px; font-size:12px; }
-  .ops-ta { font-family:ui-monospace, Consolas, monospace; min-height:62px; }
-  .ops-checks { display:flex; flex-wrap:wrap; gap:8px 14px; font-size:12px; align-items:center; }
-  .ops-checks label { display:inline-flex; align-items:center; gap:5px; cursor:pointer; }
-  .ops-table { width:100%; border-collapse:collapse; font-size:11px; }
-  .ops-table th, .ops-table td { border-bottom:1px solid var(--border); padding:5px 6px; text-align:left; vertical-align:top; }
-  .ops-table th { color:var(--muted); font-weight:600; }
-  .ops-modal-mask { position:fixed; inset:0; background:rgba(0,0,0,.6); z-index:100; display:flex; align-items:center; justify-content:center; padding:24px; }
-  .ops-modal { background:var(--panel); border:1px solid var(--border); border-radius:12px; width:min(1180px, 96vw); max-height:90vh; display:flex; flex-direction:column; overflow:hidden; }
-  .ops-modal-body { padding:14px; overflow:auto; display:flex; flex-direction:column; gap:10px; }
-  .ops-pre { background:var(--bg); border:1px solid var(--border); border-radius:8px; padding:8px; font-size:11px; white-space:pre-wrap; word-break:break-word; max-height:420px; overflow:auto; }
-  .sandbox-bubble { border:1px solid var(--border); border-radius:8px; padding:8px 10px; margin-bottom:8px; background:var(--panel2); }
-  .sandbox-bubble.user { border-left:3px solid var(--accent); }
-  .sandbox-bubble.bot { border-left:3px solid var(--ok); }
-  .sandbox-bubble.err { border-left:3px solid var(--danger); }
+  .ops-hub [data-ops-section][hidden], #traceModalMask:not([open]) { display:none !important; }
 """
 
 DEBUG_TABS_HTML = r"""
   <!-- TAB 4: DEBUG LAB -->
-  <div id="tab-lab" class="hidden" style="display:flex;flex-direction:column;gap:14px;">
-    <section class="card">
-      <div class="card-body" style="display:flex;flex-direction:column;gap:8px;">
-        <div class="row" style="flex-wrap:wrap;">
-          <b style="font-size:13px;">调试目标会话：</b>
-          <select id="opsSessionSelect" class="ops-select" style="width:auto;min-width:280px;" onchange="opsPickSession(this.value)"></select>
-          <input id="opsSessionManual" class="ops-input" style="width:240px;" placeholder="或手填 session_id (如 qq_c2c_xxx)"/>
-          <button class="sm" onclick="opsUseManualSession()">使用手填</button>
-          <button class="sm" onclick="opsUseSelectedMember()">用当前检视成员</button>
+  <div id="tab-lab" class="ops-hub hidden">
+    <section class="card ops-target">
+      <div class="card-body">
+        <div class="row">
+          <label for="opsSessionSelect">目标会话</label>
+          <select id="opsSessionSelect" class="ops-select" onchange="opsPickSession(this.value)"></select>
+          <button class="sm" onclick="opsUseSelectedMember()">使用当前成员</button>
           <button class="sm" onclick="opsRefreshSessionPicker()">刷新列表</button>
-          <label style="font-size:11px;color:var(--muted);"><input type="checkbox" id="opsFullIdToggle" checked onchange="opsRenderSessionOptions()"/> 下拉显示完整 openid</label>
-          <button class="sm" onclick="opsCopyTargetId('openid')">复制 openid</button>
-          <button class="sm" onclick="opsCopyTargetId('session')">复制 session_id</button>
-          <span id="opsTargetBadge" class="badge info">未选择</span>
         </div>
-        <div style="font-size:11px;color:var(--muted);">读写开关与强制注入针对目标会话在真实 Bridge 管道生效（不删数据）；沙盒对话与多人剧本只在独立内存沙盒执行，不发 QQ、不写正式 DB。</div>
+        <div class="row ops-context">
+          <span id="opsTargetBadge" class="badge info">未选择会话</span>
+          <label><input type="checkbox" id="opsFullIdToggle" checked onchange="opsRenderSessionOptions()"/> 显示完整 openid</label>
+          <button class="sm" onclick="opsCopyTargetId('openid')">复制 openid</button>
+          <button class="sm" onclick="opsCopyTargetId('session')">复制会话 ID</button>
+          <input id="opsSessionManual" class="ops-input" placeholder="手动输入 session_id" aria-label="手动输入会话 ID"/>
+          <button class="sm" onclick="opsUseManualSession()">使用手填</button>
+        </div>
       </div>
     </section>
-
-    <div class="ops-grid">
-      <!-- #1 #2 #3 #15 + rollback -->
-      <section class="card">
-        <div class="card-head"><span>会话记忆重置 / 开关 / 状态预设</span><span class="badge warn">真实会话 · 有审计</span></div>
-        <div class="card-body" style="display:flex;flex-direction:column;gap:8px;">
-          <div class="ops-sub">
-            <b style="font-size:12px;">1. 选择性重置（可只清某一类，不整会话清零）</b>
-            <div class="ops-checks" style="margin:8px 0;">
-              <label><input type="checkbox" class="resetScope" value="history" checked/>历史对话与轮次</label>
-              <label><input type="checkbox" class="resetScope" value="relationship"/>好感度与关系阶段</label>
-              <label><input type="checkbox" class="resetScope" value="profile"/>用户画像槽位</label>
-              <label><input type="checkbox" class="resetScope" value="episodic"/>情景记忆</label>
-              <label><input type="checkbox" class="resetScope" value="milestones"/>羁绊里程碑</label>
-              <label><input type="checkbox" class="resetScope" value="flags"/>自定义 flags</label>
-            </div>
-            <div class="row" style="justify-content:space-between;">
-              <label style="font-size:11px;color:var(--muted);"><input type="checkbox" id="resetBackupFirst" checked/>重置前先做在线备份（仅文件库）</label>
-              <button class="danger sm" onclick="opsSelectiveReset()">执行选择性重置</button>
-            </div>
-          </div>
-          <div class="ops-sub">
-            <b style="font-size:12px;">2. 读取开关（关=本轮检索不读，不删除数据）与写入开关</b>
-            <div id="opsSwitchChecks" class="ops-checks" style="margin-top:6px;"></div>
-            <div class="row" style="justify-content:space-between;margin-top:8px;">
-              <span style="font-size:11px;color:var(--muted);">锁关系开关只收紧不放宽，群友封顶始终有效</span>
-              <button class="primary sm" onclick="opsSaveSwitches()">保存开关</button>
-            </div>
-          </div>
-          <div class="ops-sub">
-            <b style="font-size:12px;">3. 一键状态预设</b>
-            <div class="row" style="flex-wrap:wrap;margin-top:6px;">
-              <button class="sm" onclick="opsApplyPreset('stranger')">陌生人初遇 Lv0</button>
-              <button class="sm" onclick="opsApplyPreset('acquaintance')">普通朋友 Lv10</button>
-              <button class="sm" onclick="opsApplyPreset('friend')">朋友 Lv15</button>
-              <button class="sm" onclick="opsApplyPreset('close')">挚友 close Lv20</button>
-              <button class="gold sm" onclick="opsApplyPreset('intimate')">唯一制作人·亲密 Lv30</button>
-            </div>
-            <label style="font-size:11px;color:var(--muted);display:block;margin-top:6px;"><input type="checkbox" id="presetForce"/> 强制越过非 Owner 封顶（默认遵守群友 close/Lv20 上限）</label>
-          </div>
-          <div class="ops-sub">
-            <b style="font-size:12px;">15. 下轮锚点 / Flag 编辑 & 回退</b>
-            <div class="form-grid" style="margin-top:6px;">
-              <label class="ops-label">next_turn_anchor<textarea id="opsAnchorInput" class="ops-ta" rows="2" placeholder="留空则不修改；填文字可设下轮锚点"></textarea></label>
-              <label class="ops-label">anchor_for_turn（留空=自动下一轮）<input id="opsAnchorForTurn" class="ops-input" placeholder="如 26"/></label>
-            </div>
-            <div class="row" style="margin-top:6px;">
-              <button class="sm" onclick="opsSaveAnchor()">保存锚点</button>
-              <button class="sm" onclick="opsRollbackLast()">回退上一轮（群聊限最后1轮）</button>
-            </div>
-            <div class="row" style="margin-top:6px;">
-              <input id="opsFlagKey" class="ops-input" style="width:130px;" placeholder="flag 名称"/>
-              <input id="opsFlagVal" class="ops-input" style="width:110px;" placeholder="值 (true/数字/文本)"/>
-              <button class="sm" onclick="opsSetFlag(false)">设 Flag</button>
-              <button class="danger sm" onclick="opsSetFlag(true)">删 Flag</button>
-            </div>
-          </div>
-          <div id="opsSessionResult" style="font-size:11px;color:var(--muted);"></div>
-        </div>
-      </section>
-
-      <!-- #4 #5 #6 #8 memory tools -->
-      <section class="card">
-        <div class="card-head"><span>测试记忆注入 / 迁移 / Flag 门禁</span><span class="badge info">KB 页可直接置顶/停用</span></div>
-        <div class="card-body" style="display:flex;flex-direction:column;gap:8px;">
-          <div class="ops-sub">
-            <b style="font-size:12px;">5. 高级测试记忆注入器</b>
-            <div class="form-grid" style="margin-top:6px;">
-              <label class="ops-label">类型<select id="injKind" class="ops-select"><option value="episodic">情景记忆 episodic</option><option value="profile">画像槽位 profile</option><option value="milestone">里程碑 milestone</option></select></label>
-              <label class="ops-label">类别 category<select id="injCat" class="ops-select"><option value="shared_event">shared_event</option><option value="promise">promise</option><option value="preference">preference</option><option value="user_profile">user_profile</option><option value="emotional_milestone">emotional_milestone</option></select></label>
-              <label class="ops-label">正文 / 摘要<textarea id="injContent" class="ops-ta" rows="2"></textarea></label>
-              <label class="ops-label">画像 Key（仅 profile）<input id="injKey" class="ops-input"/></label>
-            </div>
-            <div class="form-grid" style="margin-top:4px;">
-              <label class="ops-label">event_date<input id="injDate" class="ops-input" placeholder="YYYY-MM-DD 可选"/></label>
-              <label class="ops-label">可见说话人 speaker_id<input id="injSpeaker" class="ops-input" placeholder="default 或某群友openid，*=群共享"/></label>
-              <label class="ops-label">可见范围 scope<select id="injScope" class="ops-select"><option value="session">session（仅本会话）</option><option value="character_global">character_global（角色全局）</option></select></label>
-              <label class="ops-label">ttl_days / importance<input id="injTtl" class="ops-input" placeholder="ttl 天数 如 7"/></label>
-            </div>
-            <div class="row" style="margin-top:6px;justify-content:space-between;">
-              <label style="font-size:11px;color:var(--muted);">重要性 <input id="injImp" type="number" step="0.1" min="0" max="1" value="0.8" style="width:64px;"/> · 置顶 <input type="checkbox" id="injPinned"/></label>
-              <button class="primary sm" onclick="opsInjectMemory()">注入到目标会话</button>
-            </div>
-          </div>
-          <div class="ops-sub">
-            <b style="font-size:12px;">6. 会话间复制 / 导出导入 JSON</b>
-            <div class="row" style="flex-wrap:wrap;margin-top:6px;">
-              <input id="copyTargetSid" class="ops-input" style="width:220px;" placeholder="目标 session_id"/>
-              <input id="copyTargetSpeaker" class="ops-input" style="width:160px;" placeholder="目标 speaker_id (留空保留)"/>
-              <button class="sm" onclick="opsCopyMemories()">复制记忆到目标</button>
-            </div>
-            <div class="row" style="flex-wrap:wrap;margin-top:6px;">
-              <button class="sm" onclick="opsExportBundle()">导出目标会话 JSON</button>
-              <label class="sm" style="border:1px solid var(--border);padding:4px 8px;border-radius:6px;cursor:pointer;">导入 JSON 到目标<input type="file" id="importBundleFile" accept=".json" style="display:none;" onchange="opsImportBundleFile(this)"/></label>
-              <select id="importMode" class="ops-select" style="width:auto;"><option value="merge">merge 合并</option><option value="replace">replace 覆盖所选层</option></select>
-            </div>
-          </div>
-          <div class="ops-sub">
-            <b style="font-size:12px;">8. Flag 与知识门禁一览</b>
-            <div class="row" style="justify-content:space-between;margin-top:4px;"><span style="font-size:11px;color:var(--muted);">列出 Lorebook/剧情所需 required_flags 与当前解锁状态</span><button class="sm" onclick="opsLoadFlags()">加载门禁</button></div>
-            <div id="opsFlagsBox" style="margin-top:6px;max-height:260px;overflow:auto;font-size:11px;">点「加载门禁」查看。</div>
-          </div>
-        </div>
-      </section>
+    <div class="ops-sections" role="group" aria-label="实验室工具">
+      <button type="button" aria-pressed="true" aria-controls="lab-sandbox" onclick="opsSelectView(this)">隔离沙盒</button>
+      <button type="button" aria-pressed="false" aria-controls="lab-preview" onclick="opsSelectView(this)">检索预演</button>
+      <button type="button" aria-pressed="false" aria-controls="lab-trace" onclick="opsSelectView(this)">轮次诊断</button>
+      <button type="button" aria-pressed="false" aria-controls="lab-session" onclick="opsSelectView(this)">真实会话</button>
     </div>
-
-    <div class="ops-grid">
-      <!-- #7 force/block + canon browser -->
-      <section class="card">
-        <div class="card-head"><span>强制注入 / 屏蔽 & 原作剧情浏览器</span><span class="badge ok">分离检索漏 vs 模型不听</span></div>
-        <div class="card-body" style="display:flex;flex-direction:column;gap:8px;">
-          <div class="ops-sub">
-            <b style="font-size:12px;">7. 下一轮起强制注入 / 屏蔽指定知识（作用于真实目标会话）</b>
-            <div class="form-grid" style="margin-top:6px;">
-              <label class="ops-label">强制剧情 ID（逗号分隔）<input id="ovForceCanon" class="ops-input" placeholder="跳过向量/阶段门控直接注入"/></label>
-              <label class="ops-label">屏蔽剧情 ID<input id="ovExcludeCanon" class="ops-input"/></label>
-              <label class="ops-label">强制世界书 ID<input id="ovForceLore" class="ops-input"/></label>
-              <label class="ops-label">屏蔽世界书 ID<input id="ovExcludeLore" class="ops-input"/></label>
-              <label class="ops-label">屏蔽情景记忆 ID<input id="ovExcludeMem" class="ops-input"/></label>
-              <label class="ops-label">临时 temperature（留空默认）<input id="ovTemp" class="ops-input" placeholder="如 0.2"/></label>
-            </div>
-            <div class="row" style="margin-top:6px;justify-content:space-between;">
-              <button class="sm" onclick="opsClearOverrides()">清空强制/屏蔽</button>
-              <button class="primary sm" onclick="opsSaveOverrides()">应用强制/屏蔽</button>
-            </div>
-          </div>
-          <div class="ops-sub">
-            <div class="row" style="justify-content:space-between;">
-              <b style="font-size:12px;">原作剧情库浏览器（canon_episodes）</b>
-              <div class="row">
-                <label style="font-size:11px;"><input type="checkbox" id="canonProdOnly"/> 只看制作人相关</label>
-                <input id="canonQuery" class="ops-input" style="width:140px;" placeholder="标题/关键词" onkeydown="if(event.key==='Enter')opsLoadCanon()"/>
-                <button class="sm" onclick="opsLoadCanon()">查询</button>
-              </div>
-            </div>
-            <div id="canonBrowserBox" style="margin-top:6px;max-height:300px;overflow:auto;font-size:11px;">点「查询」加载（若选了目标会话会结合该会话 flags/阶段判定门禁）。</div>
-          </div>
-        </div>
-      </section>
-
-      <!-- #9 dry-run & touchstone -->
-      <section class="card">
-        <div class="card-head"><span>RAG 只检索预演 & 试金石批量预演</span><span class="badge ok">0 LLM Token · 0 写库</span></div>
-        <div class="card-body" style="display:flex;flex-direction:column;gap:8px;">
-          <div class="row">
-            <input id="dryQuery" class="ops-input" placeholder="输入测试问题，如：你忘了你和我约会吗宝宝" onkeydown="if(event.key==='Enter')opsDryRun()"/>
-            <button class="primary sm" onclick="opsDryRun()">只检索不生成</button>
-          </div>
-          <label style="font-size:11px;color:var(--muted);"><input type="checkbox" id="drySandboxInit"/> 无目标会话时用角色初始状态做独立预演（不依赖线上会话）</label>
-          <div id="dryResultBox" style="font-size:11px;">结果会显示剧情/记忆/世界书命中、候选池 Top 余弦与各库检索原因。</div>
-          <div class="ops-sub">
-            <b style="font-size:12px;">试金石回归清单（保存可重复跑，全部走只检索预演）</b>
-            <div class="form-grid" style="margin-top:6px;">
-              <label class="ops-label">用例名<input id="tcName" class="ops-input"/></label>
-              <label class="ops-label">指定会话（留空=初始状态沙盒）<input id="tcSid" class="ops-input"/></label>
-              <label class="ops-label">测试问题<input id="tcQuery" class="ops-input"/></label>
-              <label class="ops-label">期望注入剧情 ID（逗号分隔）<input id="tcExpectCanon" class="ops-input"/></label>
-              <label class="ops-label">禁止注入剧情 ID<input id="tcForbidCanon" class="ops-input"/></label>
-              <label class="ops-label">期望世界书 ID<input id="tcExpectLore" class="ops-input"/></label>
-            </div>
-            <div class="row" style="margin-top:6px;justify-content:space-between;">
-              <button class="sm" onclick="opsSaveTestCase()">保存用例</button>
-              <button class="primary sm" onclick="opsRunTestCases()">批量预演全部试金石</button>
-            </div>
-            <div id="tcListBox" style="margin-top:8px;max-height:240px;overflow:auto;font-size:11px;">加载中…</div>
-          </div>
-        </div>
-      </section>
-    </div>
-
-    <div class="ops-grid">
+    <div class="ops-grid" id="lab-sandbox" data-ops-section>
+      <p class="ops-notice"><b>沙盒对话与剧本</b> 使用独立内存，不发 QQ，不写正式数据库。正常生成会调用模型，可能消耗额度。</p>
       <!-- #11 #12 #16 sandbox -->
       <section class="card">
-        <div class="card-head"><span>内置隔离沙盒对话 & 故障注入</span><span class="badge pink">内存沙盒 · 不发 QQ</span></div>
-        <div class="card-body" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="card-head"><span>单人对话</span><span class="badge pink">内存沙盒 · 不发 QQ</span></div>
+        <div class="card-body ops-stack">
           <div class="row" style="flex-wrap:wrap;">
-            <span style="font-size:12px;">沙盒故障注入：</span>
-            <select id="sandboxFaultSel" class="ops-select" style="width:auto;" onchange="opsSetFault(this.value)">
+            <span class="ops-subtitle">模拟故障</span>
+            <select id="sandboxFaultSel" aria-label="选择沙盒模拟故障" class="ops-select" style="width:auto;" onchange="opsSetFault(this.value)">
               <option value="">关闭故障（正常调用 LLM）</option>
               <option value="llm_timeout">LLM 超时 TimeoutError</option>
               <option value="llm_500">LLM 500 RuntimeError</option>
@@ -233,23 +54,23 @@ DEBUG_TABS_HTML = r"""
             <span id="faultBadge" class="badge ok">故障关闭</span>
           </div>
           <div class="row" style="flex-wrap:wrap;">
-            <label style="font-size:11px;">身份：
+            <label class="ops-annotation">身份：
               <select id="sbOwnerSel" class="ops-select" style="width:auto;">
                 <option value="auto">按下方 openid 匹配 Owner 锁</option>
                 <option value="true">强制以制作人身份</option>
                 <option value="false">强制以普通群友身份</option>
               </select>
             </label>
-            <input id="sbSpeakerOpenid" class="ops-input" style="width:180px;" placeholder="说话人 openid（可留空）"/>
-            <input id="sbSpeakerName" class="ops-input" style="width:110px;" placeholder="昵称（可选）"/>
+            <input id="sbSpeakerOpenid" aria-label="沙盒说话人 openid" class="ops-input" placeholder="说话人 openid（可留空）"/>
+            <input id="sbSpeakerName" aria-label="沙盒说话人昵称" class="ops-input" style="width:110px;" placeholder="昵称（可选）"/>
           </div>
           <div class="row" style="flex-wrap:wrap;">
-            <label style="font-size:11px;">temperature <input id="sbTemp" type="number" step="0.1" min="0" max="2" value="0.7" style="width:60px;"/></label>
-            <label style="font-size:11px;color:var(--muted);"><input type="checkbox" id="sbSyncReal"/> 每次发送前从真实目标会话同步好感/flags 到沙盒</label>
+            <label class="ops-annotation">temperature <input id="sbTemp" type="number" step="0.1" min="0" max="2" value="0.7" style="width:60px;"/></label>
+            <label class="ops-hint"><input type="checkbox" id="sbSyncReal"/> 每次发送前从真实目标会话同步好感/flags 到沙盒</label>
           </div>
-          <div id="sandboxTranscript" style="max-height:340px;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:8px;"><div style="color:var(--muted);font-size:11px;">沙盒记录（互不污染正式会话）：</div></div>
+          <div id="sandboxTranscript" role="log" aria-label="沙盒对话记录" style="max-height:340px;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:8px;"><div style="color:var(--muted);font-size:13px;">发送第一条消息后，沙盒对话会显示在这里。</div></div>
           <div class="row">
-            <textarea id="sbInput" class="ops-ta" rows="2" placeholder="输入沙盒消息…"></textarea>
+            <textarea id="sbInput" aria-label="沙盒消息" class="ops-ta" rows="2" placeholder="输入沙盒消息…"></textarea>
           </div>
           <div class="row" style="justify-content:space-between;flex-wrap:wrap;">
             <div class="row">
@@ -266,166 +87,366 @@ DEBUG_TABS_HTML = r"""
 
       <!-- #12 script simulator -->
       <section class="card">
-        <div class="card-head"><span>多人混合群聊剧本模拟器</span><span class="badge pink">验证说话人记忆边界</span></div>
-        <div class="card-body" style="display:flex;flex-direction:column;gap:8px;">
-          <div style="font-size:11px;color:var(--muted);">在沙盒群聊中按顺序模拟 A / B 交替发言，观察角色会不会把 A 的事安到 B 头上、非制作人能不能冒充制作人。可一键载入示例：</div>
+        <div class="card-head"><span>多人群聊剧本</span><span class="badge pink">独立沙盒</span></div>
+        <div class="card-body ops-stack">
+          <div class="ops-hint">按顺序模拟多名群友发言，检查角色能否分清各自的记忆与身份。可编辑下方 JSON 剧本。</div>
           <div class="row">
-            <button class="sm" onclick="opsFillScriptPreset()">载入示例：制作人 vs 群友</button>
+            <button class="sm" onclick="opsFillScriptPreset()">填入制作人与群友示例</button>
           </div>
-          <textarea id="scriptJson" class="ops-ta" style="min-height:170px;"></textarea>
+          <textarea id="scriptJson" aria-label="群聊剧本 JSON" class="ops-ta" style="min-height:170px;"></textarea>
           <div class="row" style="justify-content:space-between;">
-            <label style="font-size:11px;"><input type="checkbox" id="scriptResetFirst" checked/> 开跑前重置该剧本沙盒</label>
+            <label class="ops-annotation"><input type="checkbox" id="scriptResetFirst" checked/> 运行前重置剧本沙盒</label>
             <button class="primary sm" onclick="opsRunScript()">顺序执行剧本</button>
           </div>
           <div id="scriptResultBox" style="max-height:340px;overflow:auto;font-size:12px;"></div>
         </div>
       </section>
     </div>
-
-    <div class="ops-grid">
+    <div class="ops-grid" id="lab-preview" data-ops-section hidden>
+      <p class="ops-notice">预演只检索，不调用生成模型。预演不会写入会话记忆，保存的用例可以重复运行。</p>
+      <!-- #9 dry-run & touchstone -->
+      <section class="card">
+        <div class="card-head"><span>检索预演</span><span class="badge ok">不调用生成模型</span></div>
+        <div class="card-body ops-stack">
+          <div class="row">
+            <input id="dryQuery" aria-label="预演检索问题" class="ops-input" placeholder="输入测试问题，回车查看检索结果" onkeydown="if(event.key==='Enter')opsDryRun()"/>
+            <button class="primary sm" onclick="opsDryRun()">只检索不生成</button>
+          </div>
+          <label class="ops-hint"><input type="checkbox" id="drySandboxInit"/> 无目标会话时用角色初始状态做独立预演（不依赖线上会话）</label>
+          <div id="dryResultBox" class="ops-annotation">结果会显示剧情/记忆/世界书命中、候选池 Top 余弦与各库检索原因。</div>
+          <div class="ops-sub">
+            <b class="ops-subtitle">批量回归用例</b>
+            <div class="form-grid" style="margin-top:6px;">
+              <label class="ops-label">用例名<input id="tcName" class="ops-input"/></label>
+              <label class="ops-label">指定会话（留空=初始状态沙盒）<input id="tcSid" class="ops-input"/></label>
+              <label class="ops-label">测试问题<input id="tcQuery" class="ops-input"/></label>
+              <label class="ops-label">期望注入剧情 ID（逗号分隔）<input id="tcExpectCanon" class="ops-input"/></label>
+              <label class="ops-label">禁止注入剧情 ID<input id="tcForbidCanon" class="ops-input"/></label>
+              <label class="ops-label">期望世界书 ID<input id="tcExpectLore" class="ops-input"/></label>
+            </div>
+            <div class="row" style="margin-top:6px;justify-content:space-between;">
+              <button class="sm" onclick="opsSaveTestCase()">保存用例</button>
+              <button class="primary sm" onclick="opsRunTestCases()">运行全部用例</button>
+            </div>
+            <div id="tcListBox" style="margin-top:8px;max-height:240px;overflow:auto;font-size:13px;">加载中…</div>
+          </div>
+        </div>
+      </section>
+      <section class="card">
+        <div class="card-head"><span>原作剧情与知识门禁</span><span class="badge ok">只读</span></div>
+        <div class="card-body ops-stack">
+          <div class="ops-sub">
+            <div class="row" style="justify-content:space-between;">
+              <b class="ops-subtitle">原作剧情</b>
+              <div class="row">
+                <label class="ops-annotation"><input type="checkbox" id="canonProdOnly"/> 只看制作人相关</label>
+                <input id="canonQuery" aria-label="搜索剧情" class="ops-input" placeholder="标题/关键词" onkeydown="if(event.key==='Enter')opsLoadCanon()"/>
+                <button class="sm" onclick="opsLoadCanon()">查询</button>
+              </div>
+            </div>
+            <div id="canonBrowserBox" style="margin-top:6px;max-height:300px;overflow:auto;font-size:13px;">点「查询」加载（若选了目标会话会结合该会话 flags/阶段判定门禁）。</div>
+          </div>
+          <div class="ops-sub">
+            <b class="ops-subtitle">知识解锁条件</b>
+            <div class="row" style="justify-content:space-between;margin-top:4px;"><span class="ops-hint">列出 Lorebook/剧情所需 required_flags 与当前解锁状态</span><button class="sm" onclick="opsLoadFlags()">加载门禁</button></div>
+            <div id="opsFlagsBox" style="margin-top:6px;max-height:260px;overflow:auto;font-size:13px;">点「加载门禁」查看。</div>
+          </div>
+        </div>
+      </section>
+    </div>
+    <div class="ops-grid" id="lab-trace" data-ops-section hidden>
+      <p class="ops-notice">按轮次核对模型收到的内容，再从后台分析记录确认记忆和好感的变化。门控试算不会写入数据库。</p>
       <!-- #10 trace inspector + #14 state gate -->
       <section class="card">
-        <div class="card-head"><span>组装 / Prefix Cache / Trace 深度检查</span><span class="badge info">完整 TurnTrace</span></div>
-        <div class="card-body" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="card-head"><span>对话追踪与缓存核对</span><span class="badge info">完整 TurnTrace</span></div>
+        <div class="card-body ops-stack">
           <div class="row">
-            <input id="traceLookupId" class="ops-input" placeholder="trace_id（留空查目标会话最新一轮）"/>
+            <input id="traceLookupId" aria-label="查找轮次 ID" class="ops-input" placeholder="trace_id（留空查目标会话最新一轮）"/>
             <button class="sm" onclick="opsLookupTrace()">检查</button>
             <button class="sm" onclick="opsInspectLatestTrace()">查目标会话最新</button>
           </div>
-          <div id="traceInspectorBox" style="font-size:11px;color:var(--muted);">可对比相邻轮 system_prompt_hash、查看 state_diff、检索状态、门控与完整 ephemeral_tail。</div>
+          <div id="traceInspectorBox" class="ops-hint">可对比相邻轮 system_prompt_hash、查看 state_diff、检索状态、门控与完整 ephemeral_tail。</div>
           <div class="ops-sub">
-            <b style="font-size:12px;">14. 状态门控试算器（纯函数，不写库）</b>
+            <b class="ops-subtitle">状态门控试算</b>
             <div class="row" style="margin-top:6px;">
-              <span style="font-size:12px;">假设好感变化 delta = </span>
-              <input id="sgDelta" type="number" step="0.5" value="2" style="width:80px;"/>
+              <span class="ops-subtitle">假设好感变化 delta = </span>
+              <input id="sgDelta" aria-label="试算好感变化值" type="number" step="0.5" value="2" style="width:80px;"/>
               <button class="sm" onclick="opsStateGateTrial()">试算</button>
             </div>
-            <div id="sgTrialBox" style="margin-top:6px;font-size:11px;"></div>
+            <div id="sgTrialBox" style="margin-top:6px;font-size:13px;"></div>
           </div>
         </div>
       </section>
 
       <!-- #13 async post-turn audit -->
       <section class="card">
-        <div class="card-head"><span>后台异步分析审计（记忆/好感到底写没写）</span><span class="badge ok">事件监听器</span></div>
-        <div class="card-body" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="card-head"><span>后台分析与写入记录</span><span class="badge ok">后台事件</span></div>
+        <div class="card-body ops-stack">
           <div class="row" style="justify-content:space-between;">
-            <label style="font-size:11px;"><input type="checkbox" id="auditOnlyTarget"/> 只看当前目标会话</label>
+            <label class="ops-annotation"><input type="checkbox" id="auditOnlyTarget"/> 只看当前目标会话</label>
             <button class="sm" onclick="opsLoadAsyncAudit()">刷新后台审计</button>
           </div>
-          <div id="asyncAuditBox" style="max-height:420px;overflow:auto;font-size:11px;"></div>
+          <div id="asyncAuditBox" style="max-height:420px;overflow:auto;font-size:13px;"></div>
+        </div>
+      </section>
+    </div>
+    <div class="ops-grid" id="lab-session" data-ops-section hidden>
+      <p class="ops-notice caution"><b>真实会话</b> 请核对顶部目标。下方修改会在正式对话中生效，写入前请确认可见范围。</p>
+      <section class="card">
+        <div class="card-head"><span>状态与读写权限</span><span class="badge warn">真实会话 · 有审计</span></div>
+        <div class="card-body ops-stack">
+          <div class="ops-sub">
+            <b class="ops-subtitle">读写开关 · 关闭读取会保留已有数据</b>
+            <div id="opsSwitchChecks" class="ops-checks" style="margin-top:6px;"></div>
+            <div class="row" style="justify-content:space-between;margin-top:8px;">
+              <span class="ops-hint">锁关系开关只收紧不放宽，群友封顶始终有效</span>
+              <button class="primary sm" onclick="opsSaveSwitches()">保存开关</button>
+            </div>
+          </div>
+          <div class="ops-sub">
+            <b class="ops-subtitle">关系阶段预设</b>
+            <div class="row" style="flex-wrap:wrap;margin-top:6px;">
+              <button class="sm" onclick="opsApplyPreset('stranger')">陌生人初遇 Lv0</button>
+              <button class="sm" onclick="opsApplyPreset('acquaintance')">普通朋友 Lv10</button>
+              <button class="sm" onclick="opsApplyPreset('friend')">朋友 Lv15</button>
+              <button class="sm" onclick="opsApplyPreset('close')">挚友 close Lv20</button>
+              <button class="gold sm" onclick="opsApplyPreset('intimate')">唯一制作人·亲密 Lv30</button>
+            </div>
+            <label style="font-size:13px;color:var(--muted);display:block;margin-top:6px;"><input type="checkbox" id="presetForce"/> 强制越过非 Owner 封顶（默认遵守群友 close/Lv20 上限）</label>
+          </div>
+          <div class="ops-sub">
+            <b class="ops-subtitle">下轮锚点、标记与回退</b>
+            <div class="form-grid" style="margin-top:6px;">
+              <label class="ops-label">next_turn_anchor<textarea id="opsAnchorInput" class="ops-ta" rows="2" placeholder="留空则不修改；填文字可设下轮锚点"></textarea></label>
+              <label class="ops-label">anchor_for_turn（留空=自动下一轮）<input id="opsAnchorForTurn" class="ops-input" placeholder="如 26"/></label>
+            </div>
+            <div class="row" style="margin-top:6px;">
+              <button class="sm" onclick="opsSaveAnchor()">保存锚点</button>
+              <button class="sm" onclick="opsRollbackLast()">回退上一轮（群聊限最后1轮）</button>
+            </div>
+            <div class="row" style="margin-top:6px;">
+              <input id="opsFlagKey" aria-label="标记名称" class="ops-input" style="width:130px;" placeholder="flag 名称"/>
+              <input id="opsFlagVal" aria-label="标记值" class="ops-input" style="width:110px;" placeholder="值 (true/数字/文本)"/>
+              <button class="sm" onclick="opsSetFlag(false)">设 Flag</button>
+              <button class="danger sm" onclick="opsSetFlag(true)">删 Flag</button>
+            </div>
+          </div>
+          <details class="ops-fold ops-risk"><summary>选择性重置会话</summary>
+            <div class="ops-checks" style="margin:8px 0;">
+              <label><input type="checkbox" class="resetScope" value="history" checked/>历史对话与轮次</label>
+              <label><input type="checkbox" class="resetScope" value="relationship"/>好感度与关系阶段</label>
+              <label><input type="checkbox" class="resetScope" value="profile"/>用户画像槽位</label>
+              <label><input type="checkbox" class="resetScope" value="episodic"/>情景记忆</label>
+              <label><input type="checkbox" class="resetScope" value="milestones"/>羁绊里程碑</label>
+              <label><input type="checkbox" class="resetScope" value="flags"/>自定义 flags</label>
+            </div>
+            <div class="row" style="justify-content:space-between;">
+              <label class="ops-hint"><input type="checkbox" id="resetBackupFirst" checked/>重置前先做在线备份（仅文件库）</label>
+              <button class="danger sm" onclick="opsSelectiveReset()">执行选择性重置</button>
+            </div>
+          </details>
+          <div id="opsSessionResult" class="ops-hint"></div>
+        </div>
+      </section>
+      <section class="card">
+        <div class="card-head"><span>记忆与检索设置</span><span class="badge warn">真实会话 · 修改生效</span></div>
+        <div class="card-body ops-stack">
+          <div class="ops-sub">
+            <b class="ops-subtitle">写入测试记忆</b>
+            <div class="form-grid" style="margin-top:6px;">
+              <label class="ops-label">类型<select id="injKind" class="ops-select"><option value="episodic">情景记忆 episodic</option><option value="profile">画像槽位 profile</option><option value="milestone">里程碑 milestone</option></select></label>
+              <label class="ops-label">类别 category<select id="injCat" class="ops-select"><option value="shared_event">shared_event</option><option value="promise">promise</option><option value="preference">preference</option><option value="user_profile">user_profile</option><option value="emotional_milestone">emotional_milestone</option></select></label>
+              <label class="ops-label">正文 / 摘要<textarea id="injContent" class="ops-ta" rows="2"></textarea></label>
+              <label class="ops-label">画像 Key（仅 profile）<input id="injKey" class="ops-input"/></label>
+            </div>
+            <div class="form-grid" style="margin-top:4px;">
+              <label class="ops-label">event_date<input id="injDate" class="ops-input" placeholder="YYYY-MM-DD 可选"/></label>
+              <label class="ops-label">可见说话人 speaker_id<input id="injSpeaker" class="ops-input" placeholder="default 或某群友openid，*=群共享"/></label>
+              <label class="ops-label">可见范围 scope<select id="injScope" class="ops-select"><option value="session">session（仅本会话）</option><option value="character_global">character_global（角色全局）</option></select></label>
+              <label class="ops-label">ttl_days / importance<input id="injTtl" class="ops-input" placeholder="ttl 天数 如 7"/></label>
+            </div>
+            <div class="row" style="margin-top:6px;justify-content:space-between;">
+              <label class="ops-hint">重要性 <input id="injImp" type="number" step="0.1" min="0" max="1" value="0.8" style="width:64px;"/> · 置顶 <input type="checkbox" id="injPinned"/></label>
+              <button class="primary sm" onclick="opsInjectMemory()">注入到目标会话</button>
+            </div>
+          </div>
+          <div class="ops-sub">
+            <b class="ops-subtitle">会话间复制与 JSON 迁移</b>
+            <div class="row" style="flex-wrap:wrap;margin-top:6px;">
+              <input id="copyTargetSid" aria-label="复制到会话 ID" class="ops-input" style="width:220px;" placeholder="目标 session_id"/>
+              <input id="copyTargetSpeaker" aria-label="复制到说话人 ID" class="ops-input" style="width:160px;" placeholder="目标 speaker_id (留空保留)"/>
+              <button class="sm" onclick="opsCopyMemories()">复制记忆到目标</button>
+            </div>
+            <div class="row" style="flex-wrap:wrap;margin-top:6px;">
+              <button class="sm" onclick="opsExportBundle()">导出目标会话 JSON</button>
+              <label class="sm" style="border:1px solid var(--border);padding:4px 8px;border-radius:6px;cursor:pointer;">导入 JSON 到目标<input type="file" id="importBundleFile" accept=".json" style="display:none;" onchange="opsImportBundleFile(this)"/></label>
+              <select id="importMode" aria-label="导入方式" class="ops-select" style="width:auto;"><option value="merge">merge 合并</option><option value="replace">replace 覆盖所选层</option></select>
+            </div>
+          </div>
+          <div class="ops-sub">
+            <b class="ops-subtitle">强制注入与屏蔽 · 下一轮起生效</b>
+            <div class="form-grid" style="margin-top:6px;">
+              <label class="ops-label">强制剧情 ID（逗号分隔）<input id="ovForceCanon" class="ops-input" placeholder="跳过向量/阶段门控直接注入"/></label>
+              <label class="ops-label">屏蔽剧情 ID<input id="ovExcludeCanon" class="ops-input"/></label>
+              <label class="ops-label">强制世界书 ID<input id="ovForceLore" class="ops-input"/></label>
+              <label class="ops-label">屏蔽世界书 ID<input id="ovExcludeLore" class="ops-input"/></label>
+              <label class="ops-label">屏蔽情景记忆 ID<input id="ovExcludeMem" class="ops-input"/></label>
+              <label class="ops-label">临时 temperature（留空默认）<input id="ovTemp" class="ops-input" placeholder="如 0.2"/></label>
+            </div>
+            <div class="row" style="margin-top:6px;justify-content:space-between;">
+              <button class="sm" onclick="opsClearOverrides()">清空强制/屏蔽</button>
+              <button class="primary sm" onclick="opsSaveOverrides()">应用强制/屏蔽</button>
+            </div>
+          </div>
         </div>
       </section>
     </div>
   </div>
 
   <!-- TAB 5: OPS & MAINTENANCE -->
-  <div id="tab-ops" class="hidden" style="display:flex;flex-direction:column;gap:14px;">
-    <div class="ops-grid">
+  <div id="tab-ops" class="ops-hub hidden">
+    <div class="ops-sections" role="group" aria-label="运行维护工具">
+      <button type="button" aria-pressed="true" aria-controls="ops-monitor" onclick="opsSelectView(this)">队列与审计</button>
+      <button type="button" aria-pressed="false" aria-controls="ops-config" onclick="opsSelectView(this)">群聊参数</button>
+      <button type="button" aria-pressed="false" aria-controls="ops-recovery" onclick="opsSelectView(this)">备份与恢复</button>
+    </div>
+    <div class="ops-grid ops-monitor" id="ops-monitor" data-ops-section>
       <section class="card">
-        <div class="card-head"><span>队列查看与会话中止</span><button class="sm" onclick="opsLoadQueue()">刷新队列</button></div>
-        <div class="card-body" style="display:flex;flex-direction:column;gap:8px;">
-          <div style="font-size:11px;color:var(--muted);">取消排队消息：worker 取到后丢弃且正常 task_done；中止正在生成的会话：置位断连 Event 中断流式输出。</div>
-          <div id="queueBox" style="font-size:11px;">加载中…</div>
+        <div class="card-head"><span>会话队列</span><button class="sm" onclick="opsLoadQueue()">刷新队列</button></div>
+        <div class="card-body ops-stack">
+          <div class="ops-hint">取消排队会跳过指定消息。中止本轮会立即停止该会话的流式回复。</div>
+          <div id="queueBox" class="ops-annotation">加载中…</div>
         </div>
       </section>
-
       <section class="card">
-        <div class="card-head"><span>三级恢复（软恢复 / 热重载 / 优雅重启）</span><span class="badge warn">生产级操作</span></div>
-        <div class="card-body" style="display:flex;flex-direction:column;gap:10px;">
-          <div class="row" style="justify-content:space-between;">
-            <div><b style="font-size:12px;">一级：软恢复</b><div style="font-size:11px;color:var(--muted);">排空各会话队列 + 清空 Lorebook/世界事实向量缓存，不重启进程</div></div>
-            <button class="sm" onclick="opsSoftRecovery()">软恢复</button>
-          </div>
-          <div class="row" style="justify-content:space-between;">
-            <div><b style="font-size:12px;">二级：热重载配置与 Prompt</b><div style="font-size:11px;color:var(--muted);">先在独立 Provider 预校验全部 YAML/角色卡/Prompt，通过后热载并保留群参数覆盖</div></div>
-            <button class="primary sm" onclick="opsHotReload()">热重载</button>
-          </div>
-          <div class="row" style="justify-content:space-between;">
-            <div><b style="font-size:12px;">三级：优雅重启进程</b><div style="font-size:11px;color:var(--muted);">守护进程等待本进程优雅退出后自动拉起；不带 --open-browser 重复弹窗</div></div>
-            <button class="danger sm" onclick="opsGracefulRestart()">优雅重启</button>
-          </div>
-          <pre id="recoveryResultBox" class="ops-pre" style="max-height:200px;">尚未执行恢复操作。</pre>
+        <div class="card-head"><span>操作审计</span><button class="sm" onclick="opsLoadAudit()">刷新审计</button></div>
+        <div class="card-body scroll" role="region" aria-label="操作记录" tabindex="0" style="max-height:340px;">
+          <table class="ops-table" id="auditTable"><thead><tr><th>时间</th><th>动作</th><th>目标</th><th>变更摘要（已脱敏）</th></tr></thead><tbody></tbody></table>
         </div>
       </section>
     </div>
-
-    <div class="ops-grid">
+    <div class="ops-grid" id="ops-config" data-ops-section hidden>
       <section class="card">
-        <div class="card-head"><span>群聊实时参数面板</span><span class="badge ok">Pydantic 校验 · 落盘保留</span></div>
-        <div class="card-body" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="card-head"><span>群聊响应参数</span><span class="badge ok">保存后立即生效</span></div>
+        <div class="card-body ops-stack">
           <div class="form-grid">
-            <label class="ops-label">group_chat.mode<select id="gcMode" class="ops-select"><option value="quiet">quiet</option><option value="normal">normal</option><option value="active">active</option></select></label>
-            <label class="ops-label">reply_threshold<input id="gcReplyTh" class="ops-input"/></label>
-            <label class="ops-label">active_reply_threshold<input id="gcActiveTh" class="ops-input"/></label>
-            <label class="ops-label">max_recent_group_messages<input id="gcMaxRecent" class="ops-input"/></label>
-            <label class="ops-label">continuation_window_seconds<input id="gcContWin" class="ops-input"/></label>
-            <label class="ops-label">continuation_bonus<input id="gcContBonus" class="ops-input"/></label>
+            <label class="ops-label">接话模式<select id="gcMode" class="ops-select"><option value="quiet">安静</option><option value="normal">常规</option><option value="active">活跃</option></select></label>
+            <label class="ops-label">回复阈值<input id="gcReplyTh" class="ops-input"/></label>
+            <label class="ops-label">主动回复阈值<input id="gcActiveTh" class="ops-input"/></label>
+            <label class="ops-label">最近群消息条数<input id="gcMaxRecent" class="ops-input"/></label>
+            <label class="ops-label">连续接话窗口（秒）<input id="gcContWin" class="ops-input"/></label>
+            <label class="ops-label">连续接话加分<input id="gcContBonus" class="ops-input"/></label>
           </div>
           <div class="ops-checks">
-            <label><input type="checkbox" id="gcNativeHist"/> native_history_enabled（原生 user/assistant 交替历史）</label>
-            <label><input type="checkbox" id="gcEnabled"/> group_chat.enabled</label>
+            <label><input type="checkbox" id="gcNativeHist"/> 启用原生交替对话历史</label>
+            <label><input type="checkbox" id="gcEnabled"/> 启用群聊模式</label>
           </div>
           <div class="row" style="justify-content:space-between;flex-wrap:wrap;">
             <button class="primary sm" onclick="opsSaveGroupParams()">应用并保存群参数</button>
-            <button class="sm" onclick="opsClearGroupOverrides()">清除覆盖恢复 YAML 默认</button>
+            <button class="sm" onclick="opsClearGroupOverrides()">恢复配置文件默认值</button>
           </div>
-          <div class="section-title" style="margin-top:6px;">Bridge 运行时开关（与实时页联动）</div>
-          <div class="ops-checks" id="rtSettingsBox"></div>
-          <pre id="groupParamsJson" class="ops-pre" style="max-height:200px;"></pre>
         </div>
       </section>
-
       <section class="card">
-        <div class="card-head"><span>在线数据库备份快照</span><button class="sm" onclick="opsLoadBackups()">刷新备份列表</button></div>
-        <div class="card-body" style="display:flex;flex-direction:column;gap:8px;">
-          <div class="row">
-            <input id="backupLabel" class="ops-input" value="console_manual" placeholder="备份标签（英文/数字）"/>
-            <button class="primary sm" onclick="opsCreateBackup()">创建在线备份</button>
-          </div>
-          <div style="font-size:11px;color:var(--muted);">使用 SQLite Online Backup API 写入 data/backups/，不阻塞读写锁；单会话级恢复请用「调试实验室 → 导出/导入 JSON」。</div>
-          <div id="backupsBox" style="max-height:240px;overflow:auto;font-size:11px;">加载中…</div>
+        <div class="card-head"><span>回复与主动接话</span></div>
+        <div class="card-body ops-stack">
+          <p class="ops-hint">在实时监控页调整回复开关、接话概率和每群频率限制。</p>
+          <div><button class="sm" type="button" onclick="switchTab('live'); byId('btnRandomReply').focus(); byId('participationTools').scrollIntoView({block:'center'})">前往接话设置<span data-icon="arrow"></span></button></div>
+          <details class="ops-fold"><summary>查看本地覆盖的群聊参数</summary>
+          <pre id="groupParamsJson" class="ops-pre" style="max-height:200px;"></pre>
+          </details>
         </div>
       </section>
     </div>
-
-    <section class="card">
-      <div class="card-head"><span>控制台操作审计日志</span><button class="sm" onclick="opsLoadAudit()">刷新审计</button></div>
-      <div class="card-body scroll" style="max-height:340px;">
-        <table class="ops-table" id="auditTable"><thead><tr><th>时间</th><th>动作</th><th>目标</th><th>变更摘要（已脱敏）</th></tr></thead><tbody></tbody></table>
-      </div>
-    </section>
+    <div class="ops-grid" id="ops-recovery" data-ops-section hidden>
+      <p class="ops-notice caution">备份会保存一份在线数据库快照。恢复操作影响当前运行中的服务，请先确认任务队列和备份状态。</p>
+      <section class="card">
+        <div class="card-head"><span>数据库备份</span><button class="sm" onclick="opsLoadBackups()">刷新备份列表</button></div>
+        <div class="card-body ops-stack">
+          <div class="row">
+            <input id="backupLabel" aria-label="备份标签" class="ops-input" value="console_manual" placeholder="备份标签（英文/数字）"/>
+            <button class="primary sm" onclick="opsCreateBackup()">创建在线备份</button>
+          </div>
+          <div class="ops-hint">数据库快照保存在 data/backups/。如需迁移单个会话，请在调试实验室的“真实会话”中导入或导出 JSON。</div>
+          <div id="backupsBox" style="max-height:240px;overflow:auto;font-size:13px;">加载中…</div>
+        </div>
+      </section>
+      <section class="card">
+        <div class="card-head"><span>服务恢复</span><span class="badge warn">影响运行中服务</span></div>
+        <div class="card-body ops-stack">
+          <div class="row" style="justify-content:space-between;">
+            <div><b class="ops-subtitle">清理队列与缓存</b><div class="ops-hint">清空排队消息和世界书、世界事实的向量缓存，进程继续运行。</div></div>
+            <button class="sm" onclick="opsSoftRecovery()">软恢复</button>
+          </div>
+          <div class="row" style="justify-content:space-between;">
+            <div><b class="ops-subtitle">重载配置与提示词</b><div class="ops-hint">校验配置、角色卡和提示词后加载，保留本地群聊设置。</div></div>
+            <button class="primary sm" onclick="opsHotReload()">热重载</button>
+          </div>
+          <div class="row" style="justify-content:space-between;">
+            <div><b class="ops-subtitle">重启 QQ 进程</b><div class="ops-hint">等待旧进程结束后自动启动新进程。控制台会短暂断开。</div></div>
+            <button class="danger sm" onclick="opsGracefulRestart()">优雅重启</button>
+          </div>
+          <div id="recoveryResultBox" class="ops-hint" aria-live="polite">尚未执行恢复操作。</div>
+        </div>
+      </section>
+    </div>
   </div>
 
   <!-- TAB 6: WHOLE GROUP MEMORY MANAGEMENT -->
-  <div id="tab-gmem" class="hidden" style="display:flex;flex-direction:column;gap:14px;">
-    <section class="card">
-      <div class="card-body" style="display:flex;flex-direction:column;gap:10px;">
-        <div class="row" style="flex-wrap:wrap;">
-          <b style="font-size:13px;">选择群聊：</b>
-          <select id="gmGroupSelect" class="ops-select" style="width:auto;min-width:340px;" onchange="gmOnGroupChange(this.value)"></select>
-          <input id="gmGroupManual" class="ops-input" style="width:280px;" placeholder="或粘贴完整群 group_openid"/>
-          <button class="sm" onclick="gmUseManualGroup()">使用手填群 ID</button>
-          <button class="sm" onclick="gmLoadGroups(true)">刷新群列表</button>
-          <span id="gmGroupBadge" class="badge info">未选择群</span>
+  <div id="tab-gmem" class="ops-hub hidden">
+    <section class="card ops-target">
+      <div class="card-body">
+        <div class="row">
+          <label for="gmGroupSelect">目标群聊</label>
+          <select id="gmGroupSelect" class="ops-select" onchange="gmOnGroupChange(this.value)"></select>
+          <button class="sm" onclick="gmLoadGroups(true)">刷新列表</button>
+          <input id="gmGroupManual" class="ops-input" placeholder="手动输入完整 group_openid" aria-label="手动输入群 ID"/>
+          <button class="sm" onclick="gmUseManualGroup()">使用手填</button>
         </div>
-        <div id="gmScopeNote" style="font-size:11px;color:var(--muted);"></div>
+        <div class="row ops-context"><span id="gmGroupBadge" class="badge info">未选择群</span><span id="gmScopeNote"></span></div>
       </div>
     </section>
-
-    <div class="ops-grid">
+    <div class="ops-sections" role="group" aria-label="群聊记忆工具">
+      <button type="button" aria-pressed="true" aria-controls="gmem-search" onclick="opsSelectView(this)">查找记忆</button>
+      <button type="button" aria-pressed="false" aria-controls="gmem-manage" onclick="opsSelectView(this)">共同回忆与清理</button>
+    </div>
+    <div class="ops-overview" id="gmem-search" data-ops-section>
       <section class="card">
-        <div class="card-head"><span>群成员范围勾选 & 批量重置</span><span class="badge gold">默认保护制作人</span></div>
-        <div class="card-body" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="card-head">
+          <span>成员记忆</span>
+          <div class="row" style="flex-wrap:wrap;">
+            <select id="gmFilterKind" aria-label="筛选记忆类型" class="ops-select" onchange="gmLoadOverview()">
+              <option value="all">全部类型</option><option value="episodic">情景记忆</option><option value="profile">画像槽位</option><option value="milestone">里程碑</option>
+            </select>
+            <select id="gmFilterSpeaker" aria-label="筛选成员" class="ops-select" onchange="gmLoadOverview()"><option value="">全部成员</option></select>
+            <input id="gmFilterQuery" aria-label="搜索记忆" class="ops-input" placeholder="内容或关键词" onkeydown="if(event.key==='Enter')gmLoadOverview()"/>
+            <button class="primary sm" onclick="gmLoadOverview()">查询</button>
+            <button class="sm" onclick="gmLoadOverview()">刷新</button>
+          </div>
+        </div>
+        <div class="card-body ops-stack">
+          <div id="gmOverviewSummary" class="ops-hint"></div>
+          <div id="gmItemsBox" tabindex="0" role="region" aria-label="记忆检索结果" style="max-height:520px;overflow:auto;font-size:13px;">请选择群聊查看全群记忆。</div>
+          <details>
+            <summary>角色全局共享记忆 · 影响该角色全部会话 <span id="gmGlobalCount" class="badge warn">0</span></summary>
+            <div id="gmGlobalBox" style="margin-top:6px;font-size:13px;"></div>
+          </details>
+        </div>
+      </section>
+    </div>
+    <div class="ops-grid" id="gmem-manage" data-ops-section hidden>
+      <p class="ops-notice caution">先勾选成员，再选择要写入或清理的内容。选择角色全局共享时，其他群聊和私聊也能看见这条记忆。</p>
+      <section class="card">
+        <div class="card-head"><span>选择成员会话</span><span class="badge gold">默认保护制作人</span></div>
+        <div class="card-body ops-stack">
           <div class="row" style="flex-wrap:wrap;">
             <button class="sm" onclick="gmSelectAll(true)">全选</button>
             <button class="sm" onclick="gmSelectAll(false)">全不选</button>
             <button class="sm" onclick="gmSelectNonOwner()">仅选非制作人</button>
-            <span style="font-size:11px;color:var(--muted);">勾选谁就只操作谁，不会碰未勾选的会话</span>
+            <span class="badge info" id="gmSelectionCount" aria-live="polite">已选 0 / 0</span>
           </div>
-          <div id="gmMembersBox" style="max-height:260px;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:8px;font-size:11px;">请选择群聊。</div>
-          <div class="ops-sub">
-            <b style="font-size:12px;">对勾选成员批量清理以下范围：</b>
+          <div id="gmMembersBox" onchange="gmShowCount()" style="max-height:260px;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:8px;font-size:13px;">请选择群聊。</div>
+          <details class="ops-fold ops-risk"><summary>批量清理所选成员的记忆</summary>
             <div class="ops-checks" style="margin:8px 0;">
               <label><input type="checkbox" class="gmResetScope" value="episodic" checked/>情景记忆</label>
               <label><input type="checkbox" class="gmResetScope" value="profile"/>画像槽位</label>
@@ -435,69 +456,65 @@ DEBUG_TABS_HTML = r"""
               <label><input type="checkbox" class="gmResetScope" value="history"/>历史对话轮次</label>
             </div>
             <div class="row" style="justify-content:space-between;flex-wrap:wrap;">
-              <label style="font-size:11px;color:var(--muted);"><input type="checkbox" id="gmBackupFirst" checked/>操作前在线备份整库</label>
+              <label class="ops-hint"><input type="checkbox" id="gmBackupFirst" checked/>操作前在线备份整库</label>
               <button class="danger sm" onclick="gmBatchReset()">对勾选成员批量清理</button>
             </div>
-          </div>
+          </details>
         </div>
       </section>
 
       <section class="card">
-        <div class="card-head"><span>写入全群共同回忆（广播到成员）</span><span class="badge info">两种可见范围</span></div>
-        <div class="card-body" style="display:flex;flex-direction:column;gap:8px;">
-          <div style="font-size:11px;color:var(--muted);">用途：比如一次全群线下活动、大家共同的梗，想让她对群里每个人都记得。</div>
-          <textarea id="gmBcContent" class="ops-ta" rows="3" placeholder="例如：2026年圣诞前夕，群里大家一起在初星学园排练厅陪琴音做了通宵加练。"></textarea>
+        <div class="card-head"><span>写入共同回忆</span><span class="badge info">两种可见范围</span></div>
+        <div class="card-body ops-stack">
+          <div class="ops-hint">仅填写适合让所选成员共同记住的内容。按成员写入时，每个选中的会话分别保存一份。</div>
+          <textarea id="gmBcContent" aria-label="共同回忆内容" class="ops-ta" rows="3" placeholder="例如，大家约定每周五晚上一起参加群聊活动。"></textarea>
           <div class="form-grid">
             <label class="ops-label">类别 category<select id="gmBcCat" class="ops-select"><option value="shared_event">shared_event 共同事件</option><option value="emotional_milestone">emotional_milestone 羁绊节点</option><option value="preference">preference 喜好</option></select></label>
             <label class="ops-label">日期 event_date（可选）<input id="gmBcDate" class="ops-input" placeholder="YYYY-MM-DD"/></label>
             <label class="ops-label">重要度 importance<input id="gmBcImp" class="ops-input" value="0.85"/></label>
-            <label class="ops-label">写入方式<select id="gmBcMode" class="ops-select"><option value="member_copy">按成员各自写入（推荐，严格归属 speaker_id 不串人）</option><option value="character_global">角色全局共享（1 条，该角色所有会话含私聊/别群均可见）</option></select></label>
+            <label class="ops-label">写入方式<select id="gmBcMode" onchange="gmShowScope(this.value)" class="ops-select"><option value="member_copy">按成员分别写入（推荐）</option><option value="character_global">角色全局共享（含其他群和私聊）</option></select></label>
           </div>
+          <div id="gmScopeAlert" class="ops-notice caution" hidden>此操作将对该角色的所有群聊和私聊生效，超出所选成员范围。</div>
           <div class="row" style="justify-content:space-between;flex-wrap:wrap;">
-            <label style="font-size:11px;color:var(--muted);"><input type="checkbox" id="gmBcIncludeOwner" checked/> 也包含制作人</label>
-            <button class="primary sm" onclick="gmBroadcast()">写入共同回忆到勾选成员</button>
+            <label class="ops-hint"><input type="checkbox" id="gmBcIncludeOwner" checked/> 也包含制作人</label>
+            <button class="primary sm" id="gmWriteAction" onclick="gmBroadcast()">写入所选成员</button>
           </div>
-          <pre id="gmActionResult" class="ops-pre" style="max-height:220px;">批量操作结果会显示在这里。</pre>
         </div>
       </section>
+      <div id="gmActionResult" aria-live="polite" class="ops-batch-result">完成批量操作后，结果会显示在这里。</div>
     </div>
-
-    <section class="card">
-      <div class="card-head">
-        <span>全群成员记忆总览（跨成员检索与逐条管理）</span>
-        <div class="row" style="flex-wrap:wrap;">
-          <select id="gmFilterKind" class="ops-select" style="width:auto;" onchange="gmLoadOverview()">
-            <option value="all">全部类型</option><option value="episodic">情景记忆</option><option value="profile">画像槽位</option><option value="milestone">里程碑</option>
-          </select>
-          <select id="gmFilterSpeaker" class="ops-select" style="width:auto;" onchange="gmLoadOverview()"><option value="">全部成员</option></select>
-          <input id="gmFilterQuery" class="ops-input" style="width:180px;" placeholder="搜索内容/关键词" onkeydown="if(event.key==='Enter')gmLoadOverview()"/>
-          <button class="primary sm" onclick="gmLoadOverview()">查询</button>
-          <button class="sm" onclick="gmLoadOverview()">刷新</button>
-        </div>
-      </div>
-      <div class="card-body" style="display:flex;flex-direction:column;gap:10px;">
-        <div id="gmOverviewSummary" style="font-size:11px;color:var(--muted);"></div>
-        <div id="gmItemsBox" style="max-height:520px;overflow:auto;font-size:11px;">请选择群聊查看全群记忆。</div>
-        <details>
-          <summary>角色全局共享记忆（scope=character_global，影响该角色全部会话）<span id="gmGlobalCount" class="badge warn">0</span></summary>
-          <div id="gmGlobalBox" style="margin-top:6px;font-size:11px;"></div>
-        </details>
-      </div>
-    </section>
   </div>
 """
 
 DEBUG_MODAL_HTML = r"""
-<div id="traceModalMask" class="ops-modal-mask hidden" onclick="if(event.target===this)closeTraceModal()">
+<dialog id="traceModalMask" class="ops-modal-mask hidden" onclose="if(!this.open)this.classList.add('hidden')" aria-labelledby="opsTraceTitle" onclick="if(event.target===this)closeTraceModal()">
   <div class="ops-modal">
-    <div class="card-head"><b>TurnTrace / 消息组装与 Prefix Cache 详情</b><button class="sm" onclick="closeTraceModal()">关闭</button></div>
+    <div class="card-head"><b id="opsTraceTitle">轮次详情 · TurnTrace</b><button class="sm" autofocus onclick="closeTraceModal()">关闭</button></div>
     <div class="ops-modal-body" id="traceModalBody">加载中…</div>
   </div>
-</div>
+</dialog>
 """
 
 DEBUG_JS = r"""
 // ---------------- Debug toolkit shared helpers ----------------
+function opsSelectView(button) {
+  const bar = button.parentElement;
+  for (const btn of bar.querySelectorAll('button[aria-controls]')) {
+    const chosen = btn === button;
+    btn.setAttribute('aria-pressed', String(chosen));
+    document.getElementById(btn.getAttribute('aria-controls')).hidden = !chosen;
+  }
+}
+function gmShowCount() {
+  const selected = document.querySelectorAll('.gmMemBox:checked').length;
+  document.getElementById('gmSelectionCount').textContent = '已选 ' + selected + ' / ' + document.querySelectorAll('.gmMemBox').length;
+}
+function gmShowScope(mode) {
+  const global = mode === 'character_global';
+  document.getElementById('gmScopeAlert').hidden = !global;
+  document.getElementById('gmWriteAction').textContent = global ? '写入角色全局记忆' : '写入所选成员';
+}
+
 let opsTargetSid = '';
 const READ_SWITCH_LABELS = [
   ['read_episodic', '读情景记忆'],
@@ -591,7 +608,7 @@ function opsCopyTargetId(kind) {
 }
 
 async function opsPickSession(sid) {
-  if (!sid) return;
+  if (!sid) { document.getElementById('opsSessionSelect').value = opsTargetSid; return; }
   opsTargetSid = sid;
   document.getElementById('opsTargetBadge').textContent = sid;
   document.getElementById('opsSessionSelect').value = sid;
@@ -605,6 +622,7 @@ function opsUseManualSession() {
   const v = document.getElementById('opsSessionManual').value.trim();
   if (!v) return toast('请先填写 session_id', true);
   opsTargetSid = v;
+  document.getElementById('opsSessionSelect').value = v;
   document.getElementById('opsTargetBadge').textContent = v;
   opsLoadSwitchesIntoForm();
 }
@@ -612,6 +630,7 @@ function opsUseManualSession() {
 function opsUseSelectedMember() {
   if (!selectedSid) return toast('请先在群聊页点选一个成员', true);
   opsTargetSid = selectedSid;
+  document.getElementById('opsSessionSelect').value = selectedSid;
   document.getElementById('opsTargetBadge').textContent = selectedSid;
   opsLoadSwitchesIntoForm();
 }
@@ -837,9 +856,9 @@ async function opsLoadCanon() {
   qs.set('query', document.getElementById('canonQuery').value);
   const data = await opsApi('/canon?' + qs.toString());
   const rows = (data.items || []).map(c =>
-    `<tr><td><b>${esc(c.title)}</b><div style="color:var(--muted);font-size:10px;">${esc(c.id)}</div></td>` +
+    `<tr><td><b>${esc(c.title)}</b><div style="color:var(--muted);font-size:12px;">${esc(c.id)}</div></td>` +
     `<td>${c.is_producer_episode ? '<span class="badge gold">制作人</span>' : ''}${c.gate_pass ? '<span class="badge ok">门控通过</span>' : `<span class="badge warn">未过门控${c.missing_flags && c.missing_flags.length ? ':' + esc(c.missing_flags.join(',')) : ''}</span>`}</td>` +
-    `<td><button class="sm" onclick="opsQuickForceCanon('${esc(c.id)}')">强制注入</button></td></tr>`
+    `<td><button class="sm" data-id="${esc(c.id)}" onclick="opsQuickForceCanon(this.dataset.id)">强制注入</button></td></tr>`
   ).join('');
   document.getElementById('canonBrowserBox').innerHTML = `<div style="margin-bottom:4px;color:var(--muted);">共返回 ${data.returned} / ${data.total_pack} 条</div><table class="ops-table"><thead><tr><th>剧情</th><th>门禁</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
 }
@@ -861,7 +880,7 @@ function renderDryResultHtml(res) {
     return `<span class="badge ${d.searched ? 'ok' : 'warn'}">${k}:${d.searched ? '已检索' : '未检索'}${d.reason ? '(' + esc(d.reason) + ')' : ''}</span>`;
   }).join(' ');
   const candRows = (res.canon_top_candidates || []).slice(0, 8).map(c =>
-    `<tr><td>${esc(c.title || c.episode_id)}<div style="color:var(--muted);font-size:10px;">${esc(c.episode_id)}</div></td><td>${Number(c.raw_cosine||0).toFixed(4)}</td><td>${c.injected_final ? '<span class="badge ok">已注入</span>' : (c.in_top_k ? '<span class="badge info">topK内</span>' : '<span class="badge">未入</span>')}</td><td style="font-size:10px;">${esc(c.reason||'')}</td></tr>`
+    `<tr><td>${esc(c.title || c.episode_id)}<div style="color:var(--muted);font-size:12px;">${esc(c.episode_id)}</div></td><td>${Number(c.raw_cosine||0).toFixed(4)}</td><td>${c.injected_final ? '<span class="badge ok">已注入</span>' : (c.in_top_k ? '<span class="badge info">topK内</span>' : '<span class="badge">未入</span>')}</td><td style="font-size:12px;">${esc(c.reason||'')}</td></tr>`
   ).join('');
   return `<div class="row" style="flex-wrap:wrap;margin-bottom:6px;"><span class="badge ok">LLM tokens=${res.llm_tokens_used}</span><span class="badge">${res.elapsed_ms}ms</span>${stBadges}</div>` +
     `<div style="margin-bottom:4px;">剧情命中: ${esc((res.canon_hit_ids||[]).join(', ')||'无')} · 实际注入剧情: ${esc((res.injected_canon_ids||[]).join(', ')||'无')}</div>` +
@@ -886,8 +905,8 @@ async function opsLoadTestCases() {
   const items = data.items || [];
   document.getElementById('tcListBox').innerHTML = items.length ? items.map(c =>
     `<div class="item" style="padding:6px;margin-bottom:4px;"><div class="row" style="justify-content:space-between;"><b>${esc(c.name)}</b><div class="row">` +
-    `<button class="sm" onclick="opsRunSingleTestCase('${esc(c.id)}')">跑</button><button class="danger sm" onclick="opsDelTestCase('${esc(c.id)}')">删</button></div></div>` +
-    `<div style="color:var(--muted);font-size:10px;">${esc(c.query)} · 期望剧情 ${esc((c.expect_canon_ids||[]).join(',')||'-')}</div></div>`
+    `<button class="sm" data-id="${esc(c.id)}" onclick="opsRunSingleTestCase(this.dataset.id)">跑</button><button class="danger sm" data-id="${esc(c.id)}" onclick="opsDelTestCase(this.dataset.id)">删</button></div></div>` +
+    `<div style="color:var(--muted);font-size:12px;">${esc(c.query)} · 期望剧情 ${esc((c.expect_canon_ids||[]).join(',')||'-')}</div></div>`
   ).join('') : '<div style="color:var(--muted);">暂无保存的试金石用例</div>';
 }
 
@@ -923,7 +942,7 @@ async function opsRunTestCases() {
 
 function renderTcRunResults(res) {
   const rows = (res.results || []).map(r =>
-    `<tr><td>${r.passed ? '<span class="badge ok">PASS</span>' : '<span class="badge danger">FAIL</span>'} ${esc(r.name)}</td><td>${esc((r.failures||[]).join('; ') || '全部断言通过')}</td><td style="font-size:10px;">剧情:${esc((r.injected_canon_ids||[]).join(',')||'-')}<br/>世界书:${esc((r.lorebook_hits||[]).join(',')||'-')}</td></tr>`
+    `<tr><td>${r.passed ? '<span class="badge ok">PASS</span>' : '<span class="badge danger">FAIL</span>'} ${esc(r.name)}</td><td>${esc((r.failures||[]).join('; ') || '全部断言通过')}</td><td style="font-size:12px;">剧情:${esc((r.injected_canon_ids||[]).join(',')||'-')}<br/>世界书:${esc((r.lorebook_hits||[]).join(',')||'-')}</td></tr>`
   ).join('');
   document.getElementById('tcListBox').innerHTML = `<div style="margin-bottom:6px;"><b>预演结果：${res.passed}/${res.total} 通过 · 消耗 LLM tokens=${res.llm_tokens_used}</b></div><table class="ops-table"><thead><tr><th>用例</th><th>断言</th><th>实际注入</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
@@ -935,11 +954,11 @@ function opsRenderSandboxTurns(turns) {
   turns.forEach(t => {
     const u = document.createElement('div');
     u.className = 'sandbox-bubble user';
-    u.innerHTML = `<div style="font-size:10px;color:var(--muted);">${esc(t.sender_name || t.actor_openid || 'user')} ${t.is_owner ? '<span class="badge gold">制作人</span>' : ''}</div><div>${esc(t.inputText || '')}</div>`;
+    u.innerHTML = `<div style="font-size:12px;color:var(--muted);">${esc(t.sender_name || t.actor_openid || 'user')} ${t.is_owner ? '<span class="badge gold">制作人</span>' : ''}</div><div>${esc(t.inputText || '')}</div>`;
     const b = document.createElement('div');
     b.className = 'sandbox-bubble ' + (t.error ? 'err' : 'bot');
     const meta = t.error ? esc(t.error) : `turn#${t.turn_index || '-'} · ${esc(t.speaker_role_label || '')} · 注入:${esc(JSON.stringify(t.injected_context_counts || {}))}`;
-    b.innerHTML = `<div style="font-size:10px;color:var(--muted);margin-bottom:4px;">角色回复 · ${meta}</div><div style="white-space:pre-wrap;">${esc(t.reply || (t.error ? '' : '(无文本输出，已走门控/降级路径)'))}</div>`;
+    b.innerHTML = `<div style="font-size:12px;color:var(--muted);margin-bottom:4px;">角色回复 · ${meta}</div><div style="white-space:pre-wrap;">${esc(t.reply || (t.error ? '' : '(无文本输出，已走门控/降级路径)'))}</div>`;
     box.appendChild(u);
     box.appendChild(b);
   });
@@ -981,7 +1000,7 @@ async function opsSandboxRollback() {
 
 async function opsSandboxReset() {
   await opsApi('/sandbox/reset', 'POST');
-  document.getElementById('sandboxTranscript').innerHTML = '<div style="color:var(--muted);font-size:11px;">沙盒已清空（全新内存库）。</div>';
+  document.getElementById('sandboxTranscript').innerHTML = '<div style="color:var(--muted);font-size:13px;">沙盒已清空（全新内存库）。</div>';
   toast('沙盒已重置');
 }
 
@@ -1010,7 +1029,7 @@ async function opsRunScript() {
     `<div class="item" style="margin-bottom:6px;"><div class="meta"><b>#${s.step_index} ${esc(s.sender_name)}</b>${s.is_owner ? '<span class="badge gold">制作人</span>' : '<span class="badge">群友</span>'}</div>` +
     `<div class="txt">入：${esc((steps[s.step_index-1] || {}).content || '')}</div><div class="txt" style="color:#34d399;">出：${esc(s.reply || s.error || '(空)')}</div></div>`
   ).join('');
-  box.innerHTML = `<div style="font-size:11px;color:var(--muted);margin-bottom:6px;">${esc(res.note)}</div>` + html;
+  box.innerHTML = `<div style="font-size:13px;color:var(--muted);margin-bottom:6px;">${esc(res.note)}</div>` + html;
 }
 
 // ---- #10 #14 trace / state gate ----
@@ -1026,7 +1045,9 @@ function renderTraceDetailHtml(d) {
   const participation = {silent:'保持沉默',react:'轻量接话',engage:'直接参与'};
   const intent = {correction:'重新核对', invitation:'未来邀请', followup:'追问', ordinary:'普通对话'};
   const certainty = {none:'无图片判断', unresolved:'线索不足', tentative:'仅有候选', disputed:'存在冲突或纠正'};
-  const issues = [...(conv.conflicts||[]), ...((t.post_gate||{}).evidence_violations||[])];
+  const pg = t.post_gate || {};
+  const verdict = {pass:'通过',observe:'仅记录',repair:'局部修正',replace:'整段替换',hard:'硬拦截'}[pg.decision];
+  const issues = [...(conv.conflicts||[]), ...(pg.evidence_violations||[])];
   const hashBadge = cc.has_previous_turn
     ? (cc.system_prefix_identical ? '<span class="badge ok">静态前缀 Hash 与上轮一致</span>' : '<span class="badge warn">静态前缀 Hash 变化（检查人设/系统提示改动）</span>')
     : '<span class="badge">首轮/无前序 trace</span>';
@@ -1035,8 +1056,8 @@ function renderTraceDetailHtml(d) {
     <span class="badge info">${esc(s.execution_path)}</span><span class="badge">turn #${t.turn_index}</span>
     <span class="badge ${t.aborted ? 'danger' : 'ok'}">${t.aborted ? '已中止' : '完成'}</span>${hashBadge}
   </div>
-  <div>session: <code>${esc(t.session_id)}</code> · trace_id: <code>${esc(t.trace_id)}</code></div>
-  <div>注入计数: ${esc(JSON.stringify(s.injected_context_counts || {}))} · Cache 命中: ${(s.cache_metrics && s.cache_metrics.prompt_cache_hit_tokens) || 0} / ${(s.cache_metrics && s.cache_metrics.prompt_tokens) || 0}</div>
+  <div class="ops-ids">会话 <code>${esc(t.session_id)}</code>　轮次 ID <code>${esc(t.trace_id)}</code></div>
+  <div class="ops-hint">注入计数　${esc(JSON.stringify(s.injected_context_counts || {}))} · 缓存命中 ${(s.cache_metrics && s.cache_metrics.prompt_cache_hit_tokens) || 0} / ${(s.cache_metrics && s.cache_metrics.prompt_tokens) || 0}</div>
   ${u ? `<section class="card" style="padding:12px;margin:8px 0">
     <div><b>V6.0 · 对话理解</b>　${esc(u.status)} · ${esc(u.elapsed_ms)} ms · ${esc(u.intent)} · ${esc(u.confidence || '本地判断')}</div>
     <div>话题　${esc(u.domain || '开放话题')} · ${conv.topic_inherited?'已接续':'独立'} · 当前 ${esc(u.threads||0)} 个已识别话题</div>
@@ -1047,6 +1068,7 @@ function renderTraceDetailHtml(d) {
   ${web ? `<div>群聊 · ${esc(participation[(t.group_willingness||{}).participation] || '常规')} · 保留 ${esc(web.group_messages_kept)} 条 · 联网 ${esc(web.reason)} · ${(web.rounds||[]).length} 轮 · ${esc(webLabels[web.quality] || web.quality)}</div>
   <div>联网证据 · ${web.delivered?'已送达模型':(t.trimmed_items||[]).includes('research:budget')?'预算不足，已移除':'未注入'} · 查询词 ${esc(web.query||'无')}</div>
   <details><summary>查询记录、来源和裁剪</summary><pre class="ops-pre">${esc(JSON.stringify({research:web,queries:t.search_query_sent,sources:t.search_sources,trimmed:t.trimmed_items},null,2))}</pre></details>` : ''}
+  ${verdict ? `<div>回复检查 · ${esc(verdict)} · ${Number(pg.review_ms||0).toFixed(2)} ms · 命中 ${esc((pg.evidence_violations||[]).join(' / ')||'无')} · 仅记录 ${esc((pg.observations||[]).join(' / ')||'无')}</div>` : ''}
   <div>图片诊断 · 本轮 ${(t.image_ids||[]).length} 张 · 引用旧图 ${((t.group_context||{}).recent_images||[]).length} 张 · 图片研究 ${t.image_research_used?'有线索':'无'} · ${esc((t.evidence_sources||[]).join(' / '))}</div>
   ${conv.intent ? `<div>对话理解 · ${esc(intent[conv.intent] || conv.intent)} · 指代 ${esc(conv.ambiguous?'有歧义':(conv.focus||[]).join(' / ')||'无')} · ${esc(certainty[conv.identity]||'')} · 候选 ${esc((conv.candidates||[]).join(' / ')||'无')}</div>
   <div>世界设定 · ${esc((status.world||{}).reason||'无')} · 剧情 · ${esc((status.canon||{}).reason||'无')} · 冲突与拦截 · ${esc(issues.join(' / ')||'无')}</div>
@@ -1055,32 +1077,38 @@ function renderTraceDetailHtml(d) {
     ...(t.user_input||'').split('\n').filter(x=>x.includes('视觉说明')||x.includes('图片检索线索')),
     ...((t.group_context||{}).recent_images||[]).map(im=>im.caption)
   ].join('\n')||'无')}</pre></details>
-  <details open><summary>Ephemeral Tail（本轮动态尾注，含 author_note / RAG / Canon）</summary><pre class="ops-pre">${esc(t.ephemeral_tail || '')}</pre></details>
-  <details><summary>相邻轮 State Diff</summary><pre class="ops-pre">${esc(JSON.stringify(d.state_diff_from_prev_trace || {}, null, 2))}</pre></details>
-  <details><summary>State Gate / Post Gate / Retrieval Status</summary><pre class="ops-pre">${esc(JSON.stringify({state_gate: t.state_gate, post_gate: t.post_gate, retrieval_status: s.retrieval_status, canon_top_candidates: (t.rag_retrieval||{}).canon_top_candidates}, null, 2))}</pre></details>
-  <details><summary>最终回复 final_output</summary><pre class="ops-pre">${esc(t.final_output || '')}</pre></details>
+  <details><summary>本轮动态尾注 · Ephemeral Tail（含 author_note / RAG / Canon）</summary><pre class="ops-pre">${esc(t.ephemeral_tail || '')}</pre></details>
+  <details><summary>相邻轮状态变化 · State Diff</summary><pre class="ops-pre">${esc(JSON.stringify(d.state_diff_from_prev_trace || {}, null, 2))}</pre></details>
+  <details><summary>状态门控、输出门控与检索状态</summary><pre class="ops-pre">${esc(JSON.stringify({state_gate: t.state_gate, post_gate: t.post_gate, retrieval_status: s.retrieval_status, canon_top_candidates: (t.rag_retrieval||{}).canon_top_candidates}, null, 2))}</pre></details>
+  <details open><summary>最终回复 · final_output</summary><pre class="ops-pre">${esc(t.final_output || '')}</pre></details>
   <details><summary>完整 TurnTrace JSON</summary><pre class="ops-pre">${esc(JSON.stringify(t, null, 2))}</pre></details>`;
 }
 
+let opsTraceRequest = 0;
 async function openTraceModal(sessionId, traceId, turnIndex) {
+  const token = ++opsTraceRequest;
   const mask = document.getElementById('traceModalMask');
   mask.classList.remove('hidden');
+  if (!mask.open) mask.showModal();
   const body = document.getElementById('traceModalBody');
-  body.innerHTML = '<div style="color:var(--muted);">加载中…</div>';
+  body.scrollTop = 0;
+  body.innerHTML = '<div style="color:var(--muted);">正在加载轮次记录…</div>';
   try {
     const qs = new URLSearchParams();
     if (traceId) qs.set('trace_id', traceId);
     if (sessionId) qs.set('session_id', sessionId);
     if (turnIndex) qs.set('turn_index', String(turnIndex));
     const d = await opsApi('/trace?' + qs.toString());
-    body.innerHTML = renderTraceDetailHtml(d);
+    if (token === opsTraceRequest && mask.open) body.innerHTML = renderTraceDetailHtml(d);
   } catch (e) {
-    body.innerHTML = `<div class="badge danger">加载失败: ${esc(e.message)}</div>`;
+    if (token === opsTraceRequest && mask.open) body.innerHTML = `<div class="badge danger">加载失败: ${esc(e.message)}</div>`;
   }
 }
 
 function closeTraceModal() {
-  document.getElementById('traceModalMask').classList.add('hidden');
+  const mask = document.getElementById('traceModalMask');
+  mask.close();
+  mask.classList.add('hidden');
 }
 
 async function opsLookupTrace() {
@@ -1122,13 +1150,13 @@ async function opsLoadAsyncAudit() {
       else desc = `画像更新 ${s.profile_updates} · 新增记忆 ${s.new_memories} · 去重/丢弃 ${s.deduped_memories}` +
         (s.affection_delta != null ? ` · 好感 ${s.affection_delta > 0 ? '+' : ''}${s.affection_delta} → ${s.affection_after}` : '') +
         (s.clamped_reason ? ` (${s.clamped_reason})` : '');
-      if (s.new_memory_previews && s.new_memory_previews.length) desc += '<div style="color:#34d399;font-size:10px;">' + s.new_memory_previews.map(esc).join('；') + '</div>';
+      if (s.new_memory_previews && s.new_memory_previews.length) desc += '<div style="color:#34d399;font-size:12px;">' + s.new_memory_previews.map(esc).join('；') + '</div>';
     } else if (it.event === 'async_failed') {
       desc = `<span class="badge danger">异步失败</span> ${esc(s.error_type || '')} (turn #${s.turn_index})`;
     } else {
       desc = `Block Eviction 完成：窗口起点 ${s.active_window_start_turn || '-'}`;
     }
-    return `<div class="item" style="padding:6px;margin-bottom:4px;"><div class="meta"><span class="badge ${it.event === 'async_failed' ? 'danger' : 'info'}">${esc(it.event)}</span><span style="font-size:10px;">${esc(it.ts.slice(11, 19))} · ${esc(shortId(it.session_id))}</span></div><div style="font-size:11px;margin-top:3px;">${desc}</div></div>`;
+    return `<div class="item" style="padding:6px;margin-bottom:4px;"><div class="meta"><span class="badge ${it.event === 'async_failed' ? 'danger' : 'info'}">${esc(it.event)}</span><span style="font-size:12px;">${esc(it.ts.slice(11, 19))} · ${esc(shortId(it.session_id))}</span></div><div style="font-size:13px;margin-top:3px;">${desc}</div></div>`;
   }).join('');
   document.getElementById('asyncAuditBox').innerHTML = rows || '<div style="color:var(--muted);">暂无后台分析事件（真实对话几轮后此处自动记录）</div>';
 }
@@ -1153,9 +1181,9 @@ async function opsLoadQueue() {
   const qs = data.queues || [];
   const html = qs.length ? qs.map(q => {
     const items = (q.items || []).map(it =>
-      `<div style="padding:3px 0;">· msg ${esc(it.msg_id)}: ${esc(it.text_preview)} ${it.cancel_pending ? '<span class="badge warn">待丢弃</span>' : `<button class="danger sm" onclick="opsCancelMsg('${esc(it.msg_id)}')">取消排队</button>`}</div>`
+      `<div style="padding:3px 0;">· msg ${esc(it.msg_id)}: ${esc(it.text_preview)} ${it.cancel_pending ? '<span class="badge warn">待丢弃</span>' : `<button class="danger sm" data-message="${esc(it.msg_id)}" onclick="opsCancelMsg(this.dataset.message)">取消排队</button>`}</div>`
     ).join('');
-    return `<div class="item" style="margin-bottom:6px;"><div class="meta"><b>${esc(shortId(q.session_id))}</b><div class="row">${q.in_flight ? `<span class="badge warn">处理中</span> <button class="danger sm" onclick="opsAbortSession('${esc(q.session_id)}')">中止本轮</button>` : '<span class="badge ok">空闲</span>'}<span class="badge">队列 ${q.qsize}</span></div></div>${items}</div>`;
+    return `<div class="item" style="margin-bottom:6px;"><div class="meta"><b>${esc(shortId(q.session_id))}</b><div class="row">${q.in_flight ? `<span class="badge warn">处理中</span> <button class="danger sm" data-session="${esc(q.session_id)}" onclick="opsAbortSession(this.dataset.session)">中止本轮</button>` : '<span class="badge ok">空闲</span>'}<span class="badge">队列 ${q.qsize}</span></div></div>${items}</div>`;
   }).join('') : '<div style="color:var(--muted);">当前没有排队或活跃的会话队列</div>';
   document.getElementById('queueBox').innerHTML = html;
 }
@@ -1179,6 +1207,7 @@ async function opsSoftRecovery() {
 async function opsHotReload() {
   try {
     const r = await opsApi('/recovery/hot', 'POST');
+    await opsLoadGroupParams();
     opsShow('recoveryResultBox', r);
     toast('配置与 Prompt 热重载成功');
   } catch (e) {
@@ -1194,8 +1223,8 @@ async function opsGracefulRestart() {
 }
 
 // ---- #19 group params ----
-async function opsLoadGroupParams() {
-  const data = await opsApi('/group-params');
+async function opsLoadGroupParams(saved) {
+  const data = saved || await opsApi('/group-params');
   const gc = data.group_chat || {};
   document.getElementById('gcMode').value = gc.mode || 'normal';
   document.getElementById('gcReplyTh').value = gc.reply_threshold;
@@ -1205,15 +1234,17 @@ async function opsLoadGroupParams() {
   document.getElementById('gcContBonus').value = gc.continuation_bonus;
   document.getElementById('gcNativeHist').checked = !!gc.native_history_enabled;
   document.getElementById('gcEnabled').checked = !!gc.enabled;
-  document.getElementById('groupParamsJson').textContent = JSON.stringify({persisted_overrides: data.persisted_overrides}, null, 2);
-  const rt = data.runtime_settings || {};
-  document.getElementById('rtSettingsBox').innerHTML = Object.entries(rt).map(([k, v]) => {
-    if (typeof v === 'boolean') return `<label><input type="checkbox" data-rt="${k}" ${v ? 'checked' : ''}/> ${k}</label>`;
-    return `<label>${k}=<input type="number" step="0.05" min="0" max="1" value="${v}" data-rt-num="${k}" style="width:64px;"/></label>`;
-  }).join('') + '<button class="sm" onclick="opsSaveRtSettings()">保存 Bridge 开关</button>';
+  document.getElementById('groupParamsJson').textContent = JSON.stringify({
+    group_chat:data.persisted_overrides, understanding:data.understanding_overrides,
+  }, null, 2);
+  if (byId('applyReply').disabled) renderReplySettings(data);
+  else {
+    quietGroup = gc.mode === 'quiet';
+    renderReplyNote();
+  }
 }
 async function opsSaveGroupParams() {
-  await opsApi('/group-params', 'POST', {data: {
+  const saved = await opsApi('/group-params', 'POST', {data: {
     mode: document.getElementById('gcMode').value,
     reply_threshold: parseFloat(document.getElementById('gcReplyTh').value),
     active_reply_threshold: parseFloat(document.getElementById('gcActiveTh').value),
@@ -1224,19 +1255,13 @@ async function opsSaveGroupParams() {
     enabled: document.getElementById('gcEnabled').checked,
   }});
   toast('群聊实时参数已生效并落盘保留');
-  opsLoadGroupParams();
+  opsLoadGroupParams(saved);
 }
 async function opsClearGroupOverrides() {
-  await opsApi('/group-params/clear', 'POST');
+  const saved = await opsApi('/group-params/clear', 'POST');
+  resetReplyForm();
+  opsLoadGroupParams(saved);
   toast('已恢复 pipeline.config.yaml 中的群参数');
-  opsLoadGroupParams();
-}
-async function opsSaveRtSettings() {
-  const payload = {};
-  document.querySelectorAll('[data-rt]').forEach(b => payload[b.dataset.rt] = b.checked);
-  document.querySelectorAll('[data-rt-num]').forEach(i => payload[i.dataset.rtNum] = parseFloat(i.value));
-  const r = await fetch('/api/qq/settings', {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)});
-  if (r.ok) toast('Bridge 运行时开关已保存'); else toast('保存失败', true);
 }
 
 // ---- #20 backups & audit ----
@@ -1258,8 +1283,8 @@ async function opsLoadAudit() {
   const data = await opsApi('/audit?limit=200');
   const tbody = document.querySelector('#auditTable tbody');
   tbody.innerHTML = (data.items || []).map(a =>
-    `<tr><td style="white-space:nowrap;">${esc((a.ts||'').slice(5,19).replace('T',' '))}</td><td><span class="badge info">${esc(a.action)}</span></td><td style="word-break:break-all;">${esc(shortId(a.target))}</td><td style="max-width:520px;word-break:break-word;font-size:10px;">${esc(JSON.stringify(a.after ?? a.before ?? {})).slice(0, 360)}</td></tr>`
-  ).join('');
+    `<tr><td style="white-space:nowrap;">${esc((a.ts||'').slice(5,19).replace('T',' '))}</td><td><span class="badge info">${esc(a.action)}</span></td><td style="word-break:break-all;">${esc(shortId(a.target))}</td><td style="max-width:520px;word-break:break-word;font-size:12px;">${esc(JSON.stringify(a.after ?? a.before ?? {})).slice(0, 360)}</td></tr>`
+  ).join('') || '<tr><td colspan="4" class="ops-hint">暂无操作记录</td></tr>';
 }
 
 // ---- Whole-group memory management tab ----
@@ -1274,7 +1299,7 @@ async function gmLoadGroups(reselect) {
   try { await loadGroups(); } catch (e) {}
   const sel = document.getElementById('gmGroupSelect');
   const groups = groupsData.groups || [];
-  sel.innerHTML = '<option value="">-- 选择群聊 --</option>' + groups.map(g => {
+  sel.innerHTML = '<option value="">请选择群聊</option>' + groups.map(g => {
     const gname = g.group_alias ? `${g.group_alias} (${g.group_openid})` : `群 ${g.group_openid}`;
     return `<option value="${esc(g.group_openid)}">${esc(gname)} · ${g.member_count}人</option>`;
   }).join('');
@@ -1335,12 +1360,13 @@ async function gmLoadOverview() {
         <input type="checkbox" class="gmMemBox" value="${esc(m.session_id)}" ${checked ? 'checked' : ''} style="margin-top:2px;"/>
         <div style="flex:1;">
           <div><b>${name || esc(m.label)}</b> ${m.is_owner ? '<span class="badge gold">制作人</span>' : ''} <span class="badge pink">Lv.${Number(m.affection||0).toFixed(1)} ${esc(m.relationship_stage)}</span> <span class="badge">画像${c.profile}/里${c.milestones}/情${c.episodic}</span></div>
-          <div style="font-size:10px;color:var(--muted);word-break:break-all;">openid: ${esc(m.actor_openid || '(群共享)')} · session: ${esc(m.session_id)}</div>
+          <div style="font-size:12px;color:var(--muted);word-break:break-all;">openid: ${esc(m.actor_openid || '(群共享)')} · session: ${esc(m.session_id)}</div>
         </div>
       </label>
     </div>`;
   }).join('') : '<div style="color:var(--muted);">该群暂无成员会话记录（成员发过言后自动出现）。</div>';
 
+  gmShowCount();
   // Speaker filter options (keep selection)
   const curSpk = document.getElementById('gmFilterSpeaker').value;
   document.getElementById('gmFilterSpeaker').innerHTML = '<option value="">全部成员</option>' +
@@ -1354,18 +1380,16 @@ async function gmLoadOverview() {
     const statusBadge = it.kind === 'episodic'
       ? (it.status === 'active' ? '<span class="badge ok">召回中</span>' : `<span class="badge warn">${esc(it.status)}</span>`)
       : (it.pinned ? '<span class="badge gold">置顶</span>' : '<span class="badge">普通</span>');
-    const sid = it.session_id.replace(/'/g, '');
-    const iid = it.item_id.replace(/'/g, '');
     let actions = '';
     if (it.kind === 'episodic') {
-      actions = `<button class="sm" onclick="gmToggleItem('episodic','${sid}','${iid}',null,${it.status==='active'?'false':'true'},'${it.scope}')">${it.status==='active'?'停用召回':'恢复召回'}</button>`;
+      actions = `<button class="sm" data-session="${esc(it.session_id)}" data-item="${esc(it.item_id)}" data-scope="${esc(it.scope)}" onclick="gmToggleItem('episodic',this.dataset.session,this.dataset.item,null,${it.status==='active'?'false':'true'},this.dataset.scope)">${it.status==='active'?'停用召回':'恢复召回'}</button>`;
     } else {
-      actions = `<button class="sm" onclick="gmToggleItem('${it.kind}','${sid}','${iid}',${it.pinned?'false':'true'},null)">${it.pinned?'取消置顶':'置顶'}</button>`;
+      actions = `<button class="sm" data-kind="${esc(it.kind)}" data-session="${esc(it.session_id)}" data-item="${esc(it.item_id)}" onclick="gmToggleItem(this.dataset.kind,this.dataset.session,this.dataset.item,${it.pinned?'false':'true'},null)">${it.pinned?'取消置顶':'置顶'}</button>`;
     }
-    actions += `<button class="danger sm" onclick="gmDeleteItem('${it.kind}','${sid}','${iid}')">删除</button>`;
-    return `<tr><td><b>${esc(it.member_label)}</b><div style="font-size:10px;color:var(--muted);word-break:break-all;">openid: ${esc(it.actor_openid)}</div></td>` +
-      `<td><span class="badge info">${kindLabel[it.kind]||it.kind}</span> ${statusBadge}</td>` +
-      `<td><b>${esc(it.title)}</b><div style="margin-top:2px;">${esc(it.content)}</div><div style="font-size:10px;color:var(--muted);">speaker_id=${esc(it.speaker_id||'-')} · scope=${esc(it.scope||'-')}</div></td>` +
+    actions += `<button class="danger sm" data-kind="${esc(it.kind)}" data-session="${esc(it.session_id)}" data-item="${esc(it.item_id)}" onclick="gmDeleteItem(this.dataset.kind,this.dataset.session,this.dataset.item)">删除</button>`;
+    return `<tr><td><b>${esc(it.member_label)}</b><div style="font-size:12px;color:var(--muted);word-break:break-all;">openid: ${esc(it.actor_openid)}</div></td>` +
+      `<td><span class="badge info">${esc(kindLabel[it.kind]||it.kind)}</span> ${statusBadge}</td>` +
+      `<td><b>${esc(it.title)}</b><div style="margin-top:2px;">${esc(it.content)}</div><div style="font-size:12px;color:var(--muted);">speaker_id=${esc(it.speaker_id||'-')} · scope=${esc(it.scope||'-')}</div></td>` +
       `<td style="white-space:nowrap;"><div class="row">${actions}</div></td></tr>`;
   }).join('');
   document.getElementById('gmItemsBox').innerHTML = rows
@@ -1374,18 +1398,19 @@ async function gmLoadOverview() {
 
   document.getElementById('gmGlobalCount').textContent = String((data.global_shared || []).length);
   document.getElementById('gmGlobalBox').innerHTML = (data.global_shared || []).length
-    ? data.global_shared.map(g => `<div class="item" style="margin-bottom:4px;"><div class="row" style="justify-content:space-between;"><b>${esc(g.content)}</b><div class="row"><button class="sm" onclick="gmToggleItem('episodic','${(g.session_id||'').replace(/'/g,'')}','${g.item_id}',null,${g.status==='active'?'false':'true'},'character_global')">${g.status==='active'?'停用':'恢复'}</button><button class="danger sm" onclick="gmDeleteGlobal('${g.item_id}')">删除</button></div></div></div>`).join('')
+    ? data.global_shared.map(g => `<div class="item" style="margin-bottom:4px;"><div class="row" style="justify-content:space-between;"><b>${esc(g.content)}</b><div class="row"><button class="sm" data-session="${esc(g.session_id)}" data-item="${esc(g.item_id)}" onclick="gmToggleItem('episodic',this.dataset.session,this.dataset.item,null,${g.status==='active'?'false':'true'},'character_global')">${g.status==='active'?'停用':'恢复'}</button><button class="danger sm" data-item="${esc(g.item_id)}" onclick="gmDeleteGlobal(this.dataset.item)">删除</button></div></div></div>`).join('')
     : '<div style="color:var(--muted);">无角色全局共享记忆</div>';
 }
 
 function gmSelectedSessionIds() {
   return Array.from(document.querySelectorAll('.gmMemBox:checked')).map(b => b.value);
 }
-function gmSelectAll(v) { document.querySelectorAll('.gmMemBox').forEach(b => { b.checked = v; }); }
+function gmSelectAll(v) { document.querySelectorAll('.gmMemBox').forEach(b => { b.checked = v; }); gmShowCount(); }
 function gmSelectNonOwner() {
   const members = (gmOverviewCache && gmOverviewCache.members) || [];
   const nonOwner = new Set(members.filter(m => !m.is_owner).map(m => m.session_id));
   document.querySelectorAll('.gmMemBox').forEach(b => { b.checked = nonOwner.has(b.value); });
+  gmShowCount();
 }
 
 async function gmBatchReset() {
@@ -1415,7 +1440,7 @@ async function gmBroadcast() {
   if (!content) return toast('请填写共同回忆内容', true);
   const mode = document.getElementById('gmBcMode').value;
   const sids = gmSelectedSessionIds();
-  if (!sids.length) return toast('请在左侧勾选至少一个成员', true);
+  if (!sids.length) return toast('请勾选至少一个成员', true);
   if (mode === 'character_global' && !confirm('character_global 对【该角色所有会话】（含私聊、其他群）可见，确定写入？')) return;
   const res = await opsApi('/group-memory/broadcast', 'POST', {
     group_openid: gmCurrentGid, content,

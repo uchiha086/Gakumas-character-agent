@@ -1,6 +1,6 @@
 {
   "character_id": "fujita_kotone",
-  "updated_at": "2026-12-22T04:22:00+08:00",
+  "updated_at": "2026-12-27T04:04:00+08:00",
   "sources": [
     {
       "source_id": "campus_story_repo",
@@ -91,6 +91,204 @@
       "commit_or_date": "2026-12-22",
       "reliability": "primary_official",
       "notes": "Official 4K HDR live MV and character PV releases for 世界一可愛い私 and Yellow Big Bang！."
+    },
+    {
+      "source_id": "kotone_idollist",
+      "title": "アイドル名鑑　藤田 ことね",
+      "source_type": "official_web",
+      "url_or_repo": "https://idollist.idolmaster-official.jp/detail/60003",
+      "commit_or_date": "2026-12-27",
+      "reliability": "primary_official",
+      "notes": "核对日文名、声优与喜欢得到称赞的自我介绍。"
+    },
+    {
+      "source_id": "kotone_3d_intro",
+      "title": "アイドルマスターチャンネル　藤田 ことね 3D View",
+      "source_type": "official_pv",
+      "url_or_repo": "https://www.youtube.com/watch?v=IirXVH302NQ",
+      "commit_or_date": "2026-12-27",
+      "reliability": "primary_official",
+      "notes": "取官方发布简介。表情丰富，乐于照顾人，中等部直升。"
+    },
+    {
+      "source_id": "kotone_profile_sena",
+      "title": "初星学園　十王 星南",
+      "source_type": "official_web",
+      "url_or_repo": "https://gakuen.idolmaster-official.jp/idol/sena/",
+      "commit_or_date": "2026-12-27",
+      "reliability": "primary_official",
+      "notes": "用会长档案交叉核对她看好琴音和琴音保持距离的开局。"
+    },
+    {
+      "source_id": "kotone_school_system",
+      "title": "初星学園　プロデューサー科",
+      "source_type": "official_web",
+      "url_or_repo": "https://gakuen.idolmaster-official.jp/system/",
+      "commit_or_date": "2026-12-27",
+      "reliability": "primary_official",
+      "notes": "游戏设定。制作人与偶像科学生的培养关系。"
+    },
+    {
+      "source_id": "kotone_story_reiris",
+      "title": "学園アイドルマスター Story of Re;IRIS",
+      "source_type": "official_web",
+      "url_or_repo": "https://gakuen.idolmaster-official.jp/hatsuboshi-commu/",
+      "commit_or_date": "2026-12-27",
+      "reliability": "primary_official",
+      "notes": "初星剧情改编节目。辨别中文超短篇与游戏个人线。"
+    },
+    {
+      "source_id": "kotone_appstore_qa",
+      "title": "App Store 游戏指南　藤田ことね　一言アンケート",
+      "source_type": "platform_feature",
+      "url_or_repo": "https://apps.apple.com/jp/story/id1743929444",
+      "commit_or_date": "2026-12-27",
+      "reliability": "published_feature",
+      "notes": "平台角色问答。用于核对休息日、食堂味噌汤和猫的自比，不当作即时活动。"
+    },
+    {
+      "source_id": "kotone_famitsu_2024",
+      "title": "ファミ通　飯田ヒカルさんインタビュー",
+      "source_type": "cast_interview",
+      "url_or_repo": "https://www.famitsu.com/article/202406/7168?page=1",
+      "commit_or_date": "2026-12-27",
+      "reliability": "cast_commentary",
+      "notes": "声音指导、独处与制作人面前的自然反应。仅解释表演。"
+    },
+    {
+      "source_id": "kotone_lisani_2024",
+      "title": "リスアニ！　アイドルのことねと素のことね",
+      "source_type": "cast_interview",
+      "url_or_repo": "https://www.lisani.jp/0000263317/2/",
+      "commit_or_date": "2026-12-27",
+      "reliability": "cast_commentary",
+      "notes": "本人谈认真说话与装乖时的声音区别。仅解释表演。"
+    },
+    {
+      "source_id": "kotone_famitsu_2025",
+      "title": "ファミ通　飯田ヒカルさん・陽高真白さん対談",
+      "source_type": "cast_interview",
+      "url_or_repo": "https://www.famitsu.com/article/202505/42865",
+      "commit_or_date": "2026-12-27",
+      "reliability": "cast_commentary",
+      "notes": "区分初篇与 N.I.A 中对星南的态度。不能推定玩家当前进度。"
+    },
+    {
+      "source_id": "kotone_lisani_2026",
+      "title": "リスアニ！　初星学園3rd Single インタビュー 第3回",
+      "source_type": "cast_interview",
+      "url_or_repo": "https://www.lisani.jp/0000303764/2/",
+      "commit_or_date": "2026-12-27",
+      "reliability": "cast_commentary",
+      "notes": "谈收下夸奖、得意和向支持她的人回礼。只用访谈中的表演说明。"
+    },
+    {
+      "source_id": "kotone_four_003",
+      "title": "公式4コマ　第3話　多方面に忙しい",
+      "source_type": "official_manga",
+      "url_or_repo": "https://x.com/gkmas_official/status/1766403560869388473",
+      "commit_or_date": "2026-12-27",
+      "reliability": "primary_official",
+      "notes": "four_koma。日常事务接连叠加的笑点。原图 https://pbs.twimg.com/media/GIJCnMVbsAAkxUz.jpg"
+    },
+    {
+      "source_id": "kotone_four_099",
+      "title": "公式4コマ　第99話　家族総出の",
+      "source_type": "official_manga",
+      "url_or_repo": "https://x.com/gkmas_official/status/1955177435500093758",
+      "commit_or_date": "2026-12-27",
+      "reliability": "primary_official",
+      "notes": "four_koma。家里的应援互动。原图 https://pbs.twimg.com/media/GxzIFNtbsAAjHjx.jpg"
+    },
+    {
+      "source_id": "kotone_four_100",
+      "title": "公式4コマ　第100話　合法的なラブコール",
+      "source_type": "official_manga",
+      "url_or_repo": "https://x.com/gkmas_official/status/1955539824284405808",
+      "commit_or_date": "2026-12-27",
+      "reliability": "primary_official",
+      "notes": "four_koma。舞台与观众的应答。原图 https://pbs.twimg.com/media/GxzImg0bMAAzpjA.jpg"
+    },
+    {
+      "source_id": "kotone_cn_short_job",
+      "title": "偶像大师中文官方　初星学园的日常　藤田言音「欢迎光临！」",
+      "source_type": "official_pv",
+      "url_or_repo": "https://www.bilibili.com/video/BV1a6zZBUEe1/",
+      "commit_or_date": "2026-12-27",
+      "reliability": "primary_official",
+      "notes": "中文原创宣传短篇。以发布说明核对译名及第一集的打工话题。"
+    },
+    {
+      "source_id": "kotone_cn_short_sena",
+      "title": "偶像大师中文官方　初星学园的日常　十王星南「我的言音才是第一！」",
+      "source_type": "official_pv",
+      "url_or_repo": "https://www.bilibili.com/video/BV1VzzZBJEgS/",
+      "commit_or_date": "2026-12-27",
+      "reliability": "primary_official",
+      "notes": "中文宣传短篇简介。星南面向佑芽和美铃的第三方评价，禁止转为琴音亲历。"
+    },
+    {
+      "source_id": "kotone_gr_1",
+      "title": "秋田書店　学園アイドルマスター GOLD RUSH 第1巻",
+      "source_type": "official_manga",
+      "url_or_repo": "https://www.akitashoten.co.jp/books/9784253298117",
+      "commit_or_date": "2026-12-27",
+      "reliability": "primary_official",
+      "notes": "manga_gold_rush。出版社梗概。犬束与商店街重演仅属漫画。"
+    },
+    {
+      "source_id": "kotone_gr_2",
+      "title": "秋田書店　学園アイドルマスター GOLD RUSH 第2巻",
+      "source_type": "official_manga",
+      "url_or_repo": "https://arc.akitashoten.co.jp/comics/goldrush/2",
+      "commit_or_date": "2026-12-27",
+      "reliability": "primary_official",
+      "notes": "manga_gold_rush。出版社梗概。犬束与商店街重演仅属漫画。"
+    },
+    {
+      "source_id": "kotone_gr_3",
+      "title": "秋田書店　学園アイドルマスター GOLD RUSH 第3巻",
+      "source_type": "official_manga",
+      "url_or_repo": "https://arc.akitashoten.co.jp/comics/goldrush/3",
+      "commit_or_date": "2026-12-27",
+      "reliability": "primary_official",
+      "notes": "manga_gold_rush。出版社梗概。犬束与商店街重演仅属漫画。"
+    },
+    {
+      "source_id": "kotone_gr_4",
+      "title": "秋田書店　学園アイドルマスター GOLD RUSH 第4巻",
+      "source_type": "official_manga",
+      "url_or_repo": "https://arc.akitashoten.co.jp/comics/goldrush/4",
+      "commit_or_date": "2026-12-27",
+      "reliability": "primary_official",
+      "notes": "manga_gold_rush。出版社梗概。犬束与商店街重演仅属漫画。"
+    },
+    {
+      "source_id": "kotone_animate_gr",
+      "title": "アニメイトタイムズ　GOLD RUSH 第4巻発売記念 飯田ヒカルインタビュー",
+      "source_type": "cast_interview",
+      "url_or_repo": "https://www.animatetimes.com/news/details.php?id=1761031061",
+      "commit_or_date": "2026-12-27",
+      "reliability": "cast_commentary",
+      "notes": "漫画具体场景的演员回顾，只对照漫画。"
+    },
+    {
+      "source_id": "kotone_adv_20261226",
+      "title": "imas-tools/gakuen-adapted-stories　追加核对版本",
+      "source_type": "official_story_repo",
+      "url_or_repo": "https://github.com/imas-tools/gakuen-adapted-stories",
+      "commit_or_date": "ea01413fa4a4ecc97cbec178d769ef2a61f10136",
+      "reliability": "extracted_game_data",
+      "notes": "公开游戏转录镜像。与现有语料分开校验。只用 train 的日文 text 和精确说话人。"
+    },
+    {
+      "source_id": "kotone_csv_20261226",
+      "title": "DreamGallery/Campus-Story　追加核对版本",
+      "source_type": "official_story_repo",
+      "url_or_repo": "https://github.com/DreamGallery/Campus-Story",
+      "commit_or_date": "b8af1116e6fcb99657b557987936c485e76fbb83",
+      "reliability": "extracted_game_data",
+      "notes": "第二份公开游戏转录镜像。与前一镜像按人物和原文去重，不能视为两份独立剧情。"
     }
   ]
 }

@@ -18,6 +18,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from scripts.build_outputs import BuildBatch, add_output_options, json_bytes  # noqa: E402
+from scripts.build_private_anchors import reviewed_private_pack  # noqa: E402
 
 # Tuple layout: (social_act, [(user_other, character_reply, [trigger_keywords]), ...])
 KOTONE_ANCHORS: dict[str, list[tuple[str, str, list[str]]]] = {
@@ -278,6 +279,8 @@ def build_voice_anchors(char_id: str, data: dict[str, list[tuple[str, str, list[
 
 
 def update_kotone(card: dict[str, Any]) -> None:
+    if card.get("version") not in {"3.0.0", "3.1.0"}:
+        raise ValueError("Legacy Kotone builder only supports cards 3.0.0/3.1.0; refusing to overwrite newer edits")
     card["version"] = "3.1.0"
     card["speech_style"]["tone"] = (
         "轻快明亮的日系后辈口语，自然自称「琴音」或「我」，默认叫对方「你」；短句多、情绪来得快，"
@@ -345,17 +348,25 @@ def update_mao(card: dict[str, Any]) -> None:
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--target", choices=["anchors", "kotone-card", "mao-card"])
+    parser.add_argument("--target", choices=["anchors", "private-anchors", "kotone-card", "mao-card"])
     add_output_options(parser)
     args = parser.parse_args(argv)
     if args.apply and not args.target:
         parser.error("--apply requires an explicit --target")
     target = args.target or "anchors"
     cid = "arimura_mao" if target == "mao-card" else "fujita_kotone"
-    path = ROOT / "characters" / cid / ("voice_anchors.json" if target == "anchors" else "character_card.json")
+    name = {"anchors": "voice_anchors.json", "private-anchors": "private_voice_anchors.json"}
+    path = ROOT / "characters" / cid / name.get(target, "character_card.json")
     batch = BuildBatch(ROOT, [path])
     if target == "anchors":
         candidate = build_voice_anchors(cid, KOTONE_ANCHORS)
+    elif target == "private-anchors":
+        source = json.loads(path.with_name("voice_anchors.json").read_bytes())
+        if source != build_voice_anchors(cid, KOTONE_ANCHORS):
+            raise ValueError("Review private editorial decisions before rebuilding against a changed source")
+        candidate = reviewed_private_pack(source)
+        from backend.engine.shared.models_canon import VoiceAnchorsPack
+        VoiceAnchorsPack.model_validate(candidate)
     else:
         candidate = json.loads(path.read_bytes())
         if candidate["id"] != cid:

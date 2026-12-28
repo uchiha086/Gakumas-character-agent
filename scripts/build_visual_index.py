@@ -22,6 +22,11 @@ MODEL_URL = (
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--download", action="store_true", help="fetch missing model and official images")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--supplement", action="store_true",
+                      help="keep the existing base index, add approved public references and score holdouts")
+    mode.add_argument("--check-supplement", action="store_true",
+                      help="score existing galleries on the same development holdouts without rebuilding")
     args = parser.parse_args()
     folder = ROOT / "data/models"
     images = folder / "gakumas_reference"
@@ -36,6 +41,11 @@ def main() -> None:
 
     read(folder / MODEL_NAME, MODEL_URL)
     model = load_model(folder / MODEL_NAME)
+    if args.supplement or args.check_supplement:
+        from scripts.visual_gallery import build_supplement
+
+        build_supplement(ROOT, model, download=args.download, check_only=args.check_supplement)
+        return
     profiles = json.loads((ROOT / "shared_canon/visual_profiles.json").read_text(encoding="utf8"))
     keys = [p["slug"] for p in profiles]
     examples = []

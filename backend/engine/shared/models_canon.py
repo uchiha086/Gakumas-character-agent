@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 RelationshipStage = Literal["stranger", "acquaintance", "friend", "close", "intimate"]
 ExecutionPath = Literal["fast_path", "deep_inline", "deep_tool"]
@@ -41,6 +41,14 @@ class CharacterIdentity(BaseModel):
 
 
 class SpeechStyle(BaseModel):
+    # Runtime-only sidecar. Never part of the static prompt, editable card, or group cues.
+    _private_registers: tuple[str, str] | None = PrivateAttr(default=None)
+
+    def private_cue(self, library: str, *, verified: bool) -> str:
+        if library == "profile" and self._private_registers is not None:
+            return self._private_registers[int(verified)]
+        return self.owner_private_register.strip() if verified else ""
+
     tone: str
     catchphrases: list[str]
     first_person_pronoun: str = ""
@@ -49,6 +57,7 @@ class SpeechStyle(BaseModel):
     response_length_guideline: str
     use_action_narration: bool = False
     group_register: str = ""
+    owner_private_register: str = Field(default="", max_length=240, pattern=r"^[^<>\r\n]*$")
 
 
 class FewShotExample(BaseModel):
@@ -105,13 +114,39 @@ class VoiceAnchor(BaseModel):
     trigger_keywords: list[str] = Field(default_factory=list)
     story_id: str = ""
     enabled: bool = True
+    audience: Literal["legacy", "public", "private", "owner_private"] = "legacy"
+    direction: Literal["neutral", "to_character", "to_speaker", "mutual"] = "neutral"
+    intent: str = ""
+    review: Literal["keep", "rewrite", "disable", "restrict", "new", ""] = ""
+    source_kind: Literal["legacy", "authored", "train_adaptation"] = "legacy"
+    source_id: str = ""
+    source_ref: str = ""
+    episode_id: str = ""
+    speaker: str = ""
+    start_line: int | None = Field(default=None, ge=0)
+    end_line: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def check_source(self) -> VoiceAnchor:
+        source = (self.story_id, self.source_id, self.source_ref, self.episode_id, self.speaker)
+        if self.source_kind == "train_adaptation":
+            if (not all(source) or self.start_line is None or self.end_line is None
+                    or self.end_line < self.start_line):
+                raise ValueError("Train adaptations require source, episode, speaker and a valid line range")
+        elif self.source_kind == "authored" and (
+            any(source) or self.start_line is not None or self.end_line is not None
+        ):
+            raise ValueError("Authored examples cannot claim original source lines")
+        return self
 
 
 class VoiceAnchorsPack(BaseModel):
+    _profile_pairs: list[VoiceAnchor] | None = PrivateAttr(default=None)
     version: str = "1.0.0"
     character_id: str = ""
     split_policy: Literal["train_only"] = "train_only"
     pairs: list[VoiceAnchor] = Field(default_factory=list)
+    private_pairs: list[VoiceAnchor] = Field(default_factory=list, exclude=True)
 
 
 class LorebookEntry(BaseModel):

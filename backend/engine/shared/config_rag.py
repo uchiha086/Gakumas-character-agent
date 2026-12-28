@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+_DEFAULT_MAX_TOTAL_TOKENS = 16384
+_DEFAULT_ENHANCED_TOTAL_TOKENS = 24576
+_DEFAULT_LONG_TOTAL_TOKENS = 32768
 
 
 class LorebookBudgetConfig(BaseModel):
@@ -224,7 +228,7 @@ class GroupChatConfig(BaseModel):
     cooldown_penalty: float = Field(default=0.40, ge=0.0, le=1.0)
     max_recent_group_messages: int = Field(default=12, ge=1, le=50)
     native_history_enabled: bool = True
-    native_history_max_messages: int = Field(default=24, ge=4, le=60)
+    native_history_max_messages: int = Field(default=60, ge=4, le=60)
     sampling: GroupChatSamplingConfig = Field(default_factory=GroupChatSamplingConfig)
 
 
@@ -258,6 +262,12 @@ class OutputBubblesConfig(BaseModel):
 
 
 class VoiceAnchorRagConfig(BaseModel):
+    private_library: Literal["base", "edited", "reviewed", "profile"] = "base"
+    private_selective: bool = False
+    private_rhythm: bool = False
+    private_temperature: float | None = Field(default=None, ge=0.0, le=2.0)
+    private_attunement: bool = False
+    opener_chars: int = Field(default=3, ge=1, le=12)
     enabled: bool = True
     top_k: int = Field(default=2, ge=1, le=4)
     contrast_limit: int = Field(default=6, ge=0, le=10)
@@ -294,8 +304,11 @@ class VoiceAnchorRagConfig(BaseModel):
 
 
 class ContextBudgetConfig(BaseModel):
-    protected_recent_messages: int = Field(default=4, ge=1, le=24)
-    max_total_tokens: int = 6000
+    protected_recent_messages: int = Field(default=12, ge=1, le=24)
+    max_total_tokens: int = Field(default=_DEFAULT_MAX_TOTAL_TOKENS, ge=1)
+    enhanced_total_tokens: int = Field(default=_DEFAULT_ENHANCED_TOTAL_TOKENS, ge=1)
+    long_total_tokens: int = Field(default=_DEFAULT_LONG_TOTAL_TOKENS, ge=1)
+    dynamic_enabled: bool = True
     per_message_overhead_tokens: int = Field(default=4, ge=0)
     dialogue_few_shot_limit: int = Field(default=6, ge=1, le=10)
     token_estimator: str = "cjk_0.85_en_0.35"
@@ -322,8 +335,8 @@ class ContextBudgetConfig(BaseModel):
     protected_min_world_facts: int = Field(default=2, ge=0, le=5)
     protected_min_canon_hits: int = Field(default=2, ge=0, le=4)
     protected_min_canon_scenes: int = Field(default=1, ge=0, le=4)
-    short_term_window_high_watermark: int = 16
-    evict_batch_turns: int = 8
+    short_term_window_high_watermark: int = Field(default=48, ge=2)
+    evict_batch_turns: int = Field(default=24, ge=1)
     memory_scope_default: str = "session"
     lorebook: LorebookBudgetConfig = Field(default_factory=LorebookBudgetConfig)
     relationships: RelationshipsBudgetConfig = Field(default_factory=RelationshipsBudgetConfig)
@@ -338,4 +351,37 @@ class ContextBudgetConfig(BaseModel):
     style_exemplar_rag: StyleExemplarRagConfig = Field(default_factory=StyleExemplarRagConfig)
     voice_guidance: VoiceGuidanceConfig = Field(default_factory=VoiceGuidanceConfig)
     voice_anchor_rag: VoiceAnchorRagConfig = Field(default_factory=VoiceAnchorRagConfig)
+
+    @model_validator(mode="after")
+    def _validate_budget_and_eviction(self) -> ContextBudgetConfig:
+        fields = self.model_fields_set
+        if (
+            "max_total_tokens" in fields
+            and self.max_total_tokens < _DEFAULT_MAX_TOTAL_TOKENS
+            and "enhanced_total_tokens" not in fields
+            and "long_total_tokens" not in fields
+            and "dynamic_enabled" not in fields
+        ):
+            self.enhanced_total_tokens = self.max_total_tokens
+            self.long_total_tokens = self.max_total_tokens
+            self.dynamic_enabled = False
+        else:
+            if "enhanced_total_tokens" not in fields and self.enhanced_total_tokens < self.max_total_tokens:
+                self.enhanced_total_tokens = self.max_total_tokens
+            if "long_total_tokens" not in fields and self.long_total_tokens < self.enhanced_total_tokens:
+                self.long_total_tokens = self.enhanced_total_tokens
+
+        if not (self.max_total_tokens <= self.enhanced_total_tokens <= self.long_total_tokens):
+            raise ValueError(
+                "context_budget tiers must be non-decreasing: "
+                f"max_total_tokens ({self.max_total_tokens}) <= "
+                f"enhanced_total_tokens ({self.enhanced_total_tokens}) <= "
+                f"long_total_tokens ({self.long_total_tokens})"
+            )
+        if self.evict_batch_turns >= self.short_term_window_high_watermark:
+            raise ValueError(
+                "evict_batch_turns must be strictly less than short_term_window_high_watermark: "
+                f"{self.evict_batch_turns} >= {self.short_term_window_high_watermark}"
+            )
+        return self
 

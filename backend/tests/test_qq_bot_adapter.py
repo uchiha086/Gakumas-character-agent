@@ -20,6 +20,7 @@ from backend.adapters.qq_bot.formatter import (
     split_qq_segments,
     strip_qq_at_prefix,
 )
+from backend.adapters.qq_bot.participation import Participation
 from backend.adapters.qq_bot.safety_filter import QQPlatformSafetyFilter
 from backend.adapters.qq_bot.session_router import (
     QQAliasStore,
@@ -444,6 +445,11 @@ def test_groups_member_detail_aliases_and_kb_unlock() -> None:
                         for e in locked_entries
                         for f in e.get("required_flags", [])
                     }
+                    # Reading a legacy ID still works. A write needs verified member routing.
+                    assert detail["shared_read_only"]
+                    aliases.record_session_meta(
+                        cold_sid, channel_type="group", group_openid="coldgrp", actor_openid="u99"
+                    )
                     patch_resp = client.patch(
                         f"/api/qq/sessions/{cold_sid}/state",
                         json={
@@ -633,6 +639,7 @@ def test_owner_lock_toggle_clamp_and_patch_guard(tmp_path: Path) -> None:
 
             guest_sid = "qq_grp_g1_guest1"
             await store.create_session(assets.get_initial_state(char_id, guest_sid))
+            aliases.record_session_meta(guest_sid, channel_type="group", group_openid="g1", actor_openid="guest1")
             assert bridge.is_owner_openid("env_owner_1") is True
             assert bridge.is_owner_openid("guest1") is False
 
@@ -826,8 +833,11 @@ def test_console_inline_js_syntax_valid(tmp_path: Path) -> None:
     script = match.group(1)
     assert r"split(/[,，\n]/)" in script
     assert r"join('\n')" in script
-    assert 'id="randomProbInput"' in _CONSOLE_HTML
-    assert "saveRandomProb" in script
+    assert _CONSOLE_HTML.count('class="scene-rate"') == 3
+    assert 'id="replyLimits"' in _CONSOLE_HTML
+    assert 'id="randomProbInput"' not in _CONSOLE_HTML
+    assert "saveRandomProb" not in script
+    assert "被动接话基线" not in _CONSOLE_HTML
     node = shutil.which("node")
     if node is not None:
         js_file = tmp_path / "console_check.js"
@@ -1066,8 +1076,8 @@ async def test_send_failures_keep_worker_alive_and_never_raise_into_callers() ->
 
 
 @pytest.mark.asyncio
-async def test_group_context_history_and_bot_chain_cap() -> None:
-    """Group chatter feeds GroupContext history; mentions reply; same-sender ping-pong capped."""
+async def test_group_context_history_human_burst_limit_and_recovery() -> None:
+    """Human corrections remain routable. A short flood gets one notice until cooldown."""
     assets = FileSystemAssetProvider(REPO_ROOT)
     store = SQLiteSessionStore(":memory:")
     await store.initialize()
@@ -1125,19 +1135,24 @@ async def test_group_context_history_and_bot_chain_cap() -> None:
         await bridge.drain_all()
         assert any(m.is_bot and m.content for m in captured[1].recent_messages)
 
-        # 4. Same non-owner sender consecutive triggers: 4th is capped
-        for i in range(4):
+        # 4. The fourth and fifth explicit human corrections must still reach the engine.
+        bridge.sessions.clock = lambda: 0.0
+        for i in range(8):
             await bridge.handle_incoming(gmsg(f"c{i}", f"<@!bot> 连发{i}", "m_guest"))
             await bridge.drain_all()
-        assert [mid for mid, _, _ in sender.sent if mid.startswith("c")] == ["c0", "c1", "c2"]
-        recs = bridge.telemetry.get_snapshot()["records"]
-        assert any(r["msg_id"] == "c3" and "bot-chain cap" in r["reply_preview"] for r in recs)
+        assert len(captured) == 2 + 6
+        notices = [mid for mid, _, text in sender.sent if "合成一条" in text]
+        assert notices == ["c6"]
+        assert all(row["detail"] == "human_burst_limit" for row in bridge.social.snapshot()[-2:])
 
-        # 5. Another speaker interjects -> chain resets and replies resume
+        # 5. A new speaker cannot bypass the original sender's cooldown.
         await bridge.handle_incoming(gmsg("h2", "插句话", "m_other", mentioned=False))
-        await bridge.handle_incoming(gmsg("c4", "<@!bot> 再来", "m_guest"))
+        await bridge.handle_incoming(gmsg("c8", "<@!bot> 再来", "m_guest"))
+        assert not any(mid == "c8" for mid, _, _ in sender.sent)
+        bridge.sessions.clock = lambda: 16.0
+        await bridge.handle_incoming(gmsg("c9", "<@!bot> 再来", "m_guest"))
         await bridge.drain_all()
-        assert any(mid == "c4" for mid, _, _ in sender.sent)
+        assert any(mid == "c9" for mid, _, _ in sender.sent)
         await bridge.shutdown()
         await orch.shutdown()
     finally:
@@ -1145,14 +1160,15 @@ async def test_group_context_history_and_bot_chain_cap() -> None:
 
 
 @pytest.mark.asyncio
-async def test_group_member_names_and_interaction_target_at() -> None:
-    """Persisted nicknames replace '群友+ID' and a chat-with-X request really @s the target."""
+async def test_group_member_names_and_interaction_context_without_at() -> None:
+    """Persisted nicknames and chat targets inform the reply without notifying third parties."""
     assets = FileSystemAssetProvider(REPO_ROOT)
     store = SQLiteSessionStore(":memory:")
     await store.initialize()
     try:
         char_id = assets.list_characters()[0].id
-        orch = TurnOrchestrator(assets=assets, store=store, llm_client=ScriptedLLMClient())
+        llm = ScriptedLLMClient()
+        orch = TurnOrchestrator(assets=assets, store=store, llm_client=llm)
         captured: list[Any] = []
         orig_stream = orch.run_turn_stream
 
@@ -1200,17 +1216,22 @@ async def test_group_member_names_and_interaction_target_at() -> None:
         await bridge.drain_all()
         assert aliases.get_member_name("m_bob") == "鲍勃"
 
-        # "你和鲍勃聊两句" must set the target, quote Bob's public line, and emit a real @.
+        # The addressee and excerpt are independent of the sender notification switch.
         await bridge.handle_incoming(
             gmsg("i1", "<@!bot> 你和鲍勃聊两句", "m_owner", sender_name="制作人")
         )
         await bridge.drain_all()
         gc = captured[-1]
         assert gc.reply_to_speaker == "鲍勃"
+        assert gc.interaction_target == "鲍勃"
+        prompt = llm.recorded_messages[-1][-1]["content"]
+        assert "指定对话对象：鲍勃" in prompt
+        assert "先说你愿不愿意" not in prompt
+        assert "优先回应这个人" not in prompt
         assert "鲍勃" in gc.mentioned_names
         assert gc.reply_to_excerpt == "我周末去大阪"
         interactions = [text for mid, _, text in sender.sent if mid == "i1"]
-        assert interactions and interactions[0].startswith("<@!m_bob> ")
+        assert interactions and all("m_bob" not in text and "qqbot-at" not in text for text in interactions)
 
         # Bob's next message without a fresh nickname still uses the persisted name.
         await bridge.handle_incoming(gmsg("b1", "<@!bot> 我回来啦", "m_bob", sender_name=""))
@@ -1515,6 +1536,8 @@ def test_strip_reply_mentions_removes_at_tags_and_leading_mentions() -> None:
     assert sanitize_for_qq("@张三 晚饭吃什么呢？") == "晚饭吃什么呢？"
     assert sanitize_for_qq("  @张三   @李四  你好呀\n@王五   我来了") == "你好呀\n我来了"
     assert strip_reply_mentions("联系邮箱 test@example.com 哦 <@999>") == "联系邮箱 test@example.com 哦"
+    assert sanitize_for_qq('你好 <qqbot-at-user id="x" /> <qqbot-at-everyone /> @everyone') == "你好"
+    assert strip_reply_mentions("大家@everyone早，邮箱 a@everyone.com") == "大家早，邮箱 a@everyone.com"
     assert sanitize_for_qq("[expr:happy] <@!abc> 哼，才没有呢") == "哼，才没有呢"
 
 
@@ -1624,11 +1647,50 @@ async def test_mentions_extraction_bot_learning_and_annotation() -> None:
         await store.close()
 
 
+def test_short_quota_window_does_not_shorten_minimum_interval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from backend.engine.shared.config import UnderstandingConfig
+
+    admission = Participation()
+    opt = UnderstandingConfig(quota_limit=1, quota_window=30, cooldown_seconds=45)
+    now = 100.0
+    monkeypatch.setattr("backend.adapters.qq_bot.participation.time.monotonic", lambda: now)
+    admission.delivered("group")
+    assert admission.blocked("group", opt) and admission.last_decision == "quota"
+    now += 30
+    assert admission.blocked("group", opt) and admission.last_decision == "cooldown"
+    assert not admission.blocked("other", opt)
+    now += 15
+    assert not admission.blocked("group", opt)
+
+
+def test_zero_casual_rate_does_not_mute_calls_or_character_topics() -> None:
+    cfg = FileSystemAssetProvider(REPO_ROOT).get_config()
+    cfg.pipeline.understanding.probabilities.update(
+        ambient=0.0, open=0.0, meme=0.0, direct=1.0, familiar=0.4
+    )
+    admission = Participation()
+
+    def chosen(text: str, *, familiar: bool = False, priority: bool = False) -> bool:
+        return admission.choose(
+            "group", text, [], cfg, "小明", quoted_self=False, directed_elsewhere=False,
+            familiar=familiar, roll=0.2, priority=priority,
+        )
+
+    assert not chosen("随便聊聊")
+    assert chosen("小明在吗")
+    assert chosen("老朋友", familiar=True)
+    assert chosen("有人来吗", priority=True)
+    admission.delivered("group")
+    assert not chosen("小明在吗")
+    assert not chosen("有人来吗", priority=True)
+
+
 @pytest.mark.asyncio
 async def test_group_mute_and_random_reply_probability() -> None:
     assets = FileSystemAssetProvider(REPO_ROOT)
-    # Ambient/随机插话 probability now lives in the understanding probability table
-    # (single source of truth); the legacy runtime slider is kept in sync by the console.
+    # With scene sampling enabled, only the understanding probability table applies.
     assets.get_config().pipeline.understanding.probabilities["ambient"] = 0.1
     store = SQLiteSessionStore(":memory:")
     await store.initialize()
@@ -1876,20 +1938,16 @@ def test_extract_botpy_mentions_recovers_raw_payload_fields() -> None:
 
 
 @pytest.mark.asyncio
-async def test_botpy_reply_sender_avoids_group_at_and_falls_back() -> None:
+async def test_botpy_reply_sender_switch_uses_official_group_markdown() -> None:
+    from unittest.mock import AsyncMock
+
     from backend.adapters.qq_bot.botpy_client import BotpyReplySender
 
-    class _FakeAPI:
-        def __init__(self, fail_proactive: bool = False) -> None:
-            self.fail_proactive = fail_proactive
-            self.calls: list[dict[str, Any]] = []
-
-        async def post_group_message(self, **kwargs: Any) -> dict[str, Any]:
-            self.calls.append(kwargs)
-            if self.fail_proactive and "msg_id" not in kwargs:
-                raise RuntimeError("proactive quota exhausted")
-            return {"id": "ok"}
-
+    sdk = pytest.importorskip("botpy.api")
+    http = AsyncMock()
+    http.request.return_value = {"id": "ok"}
+    config = QQBotConfig(avoid_group_at_reply=True)
+    sender = BotpyReplySender(sdk.BotAPI(http), config=config)
     msg = QQIncomingMessage(
         channel_type="group",
         msg_id="m_grp_1",
@@ -1898,30 +1956,21 @@ async def test_botpy_reply_sender_avoids_group_at_and_falls_back() -> None:
         member_openid="u_1",
     )
 
-    # 1. avoid_group_at_reply=True succeeds -> omits msg_id/msg_seq
-    api_ok = _FakeAPI(fail_proactive=False)
-    sender_ok = BotpyReplySender(api_ok, config=QQBotConfig(avoid_group_at_reply=True))
-    await sender_ok.send_reply(msg, "普通回复不艾特", 1)
-    assert len(api_ok.calls) == 1
-    assert "msg_id" not in api_ok.calls[0]
-    assert "msg_seq" not in api_ok.calls[0]
+    text = '<@!other> 你好 <qqbot-at-user id="other" /> <qqbot-at-everyone />'
+    assert await sender.send_reply(msg, text, 1) == "ok"
+    config.avoid_group_at_reply = False
+    assert await sender.send_reply(msg, text, 2) == "ok"
+    off, on = [call.kwargs["json"] for call in http.request.await_args_list]
+    assert off["msg_type"] == 0 and off["content"] == "你好" and not off["markdown"]
+    assert on["msg_type"] == 2 and not on["content"]
+    assert on["markdown"] == {"content": '<qqbot-at-user id="u_1" /> 你好'}
+    assert on["msg_id"] == off["msg_id"] == msg.msg_id
+    assert (off["msg_seq"], on["msg_seq"]) == (1, 2)
 
-    # 2. avoid_group_at_reply=True proactive fails -> falls back to passive reply
-    api_fb = _FakeAPI(fail_proactive=True)
-    sender_fb = BotpyReplySender(api_fb, config=QQBotConfig(avoid_group_at_reply=True))
-    await sender_fb.send_reply(msg, "降级回复", 2)
-    assert len(api_fb.calls) == 2
-    assert "msg_id" not in api_fb.calls[0]
-    assert api_fb.calls[1]["msg_id"] == "m_grp_1"
-    assert api_fb.calls[1]["msg_seq"] == 2
-
-    # 3. avoid_group_at_reply=False -> passive reply directly
-    api_pass = _FakeAPI(fail_proactive=False)
-    sender_pass = BotpyReplySender(api_pass, config=QQBotConfig(avoid_group_at_reply=False))
-    await sender_pass.send_reply(msg, "被动回复", 3)
-    assert len(api_pass.calls) == 1
-    assert api_pass.calls[0]["msg_id"] == "m_grp_1"
-    assert api_pass.calls[0]["msg_seq"] == 3
+    http.request.side_effect = TimeoutError()
+    with pytest.raises(TimeoutError):
+        await sender.send_reply(msg, "别重发", 3)
+    assert http.request.await_count == 3
 
 
 def test_avoid_group_at_reply_persistence_and_patch(

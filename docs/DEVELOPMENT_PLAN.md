@@ -1,10 +1,12 @@
-# 开发计划 · v3.0 开放域角色聊天
+# v3.0 开放域角色聊天 · 阶段记录
+
+**当前排期维护在 [v4.0 开发计划](V4_DEVELOPMENT_PLAN.md)。** [工作树核验](V4_WORKTREE_AUDIT.md)记录现状和复现步骤，[验收手册](V4_ACCEPTANCE.md)定义放行条件。M0、M1 已完成首轮本机对照，R3–R6 未关闭项继续跟踪。下表只保留 v3.0 当时的口径。
 
 详细实现见 [架构](ARCHITECTURE.md)，指标与限制见 [实测报告](V3_EVAL_REPORT.md)。旧版路线、原作库合并及历史验收见 [v2 归档](HISTORY_v2.md)。
 
-## 当前治理顺序
+## 治理进度与历史范围
 
-B1–B2 覆盖文档、环境与离线验证。B3a–B3b 的范围见[配置与资产校验](CONFIG_AND_ASSETS.md)。构建脚本、引擎重构、适配层及存储另审。角色资产当前仅开放读取、来源核查和测试。历史计划中的安装、群聊路径与角色包数量请以[文档导航](README.md)和[现行架构](ARCHITECTURE.md)为准。以下为阶段记录。
+B1–B3 的环境、验证和配置范围见[配置与资产校验](CONFIG_AND_ASSETS.md)。之后的提交已推进到 B10b，覆盖编排器、上下文、模型配置、HTTP、QQ 桥接、存储拆分及[清理清单](B10_CLEANUP_CANDIDATES.md)。后续未提交的 QQ 与角色包工作按本轮核验记录。历史计划中的版本、群聊路径与角色包数量以[文档导航](README.md)和实际构建为准。
 
 ## L3 Micro-Spec
 
@@ -35,24 +37,30 @@ B1–B2 覆盖文档、环境与离线验证。B3a–B3b 的范围见[配置与�
 | R5 (G2) | 默认方案 A：群聊诚实降级为 experimental + Bridge 异步队列加固（跨人回滚/共享好感未关闭前不宣称完整隔离） | 方案 A 已完成：群聊标注 `experimental`，仅承诺 `speaker_id` 私有槽位/私有记忆/本人遗忘隔离，共享房间好感，不跑块驱逐/不写群共享摘要，当时采用 DB 尾部日志，现行默认原生历史见架构，服务端+调试台均只允许回滚最后 1 轮；`scripts/onebot_bridge.py` 重写为每群 FIFO 跨群并发、409 1s/2s/4s 退避、LRU(5000) 去重、自发过滤与气泡限速（`test_onebot_bridge.py` 通过） |
 | R6 (G3) | 可配置 API 搜索与持久池、日期按时区解析、第二角色最小资产包对等验证、异构裁判盲评收口 | 代码与离线验证完成：`ApiSearchProvider`（GET/POST 可配、异常/空结果回退 PublicSearch）+ 持久 `httpx.AsyncClient` 池与 lifespan `aclose`、代理 `InvalidURL` 兜底 `trust_env=False`、`resolved_dates` 时区感知 YYYY-MM-DD 不重复加偏移、`search_query_sent` 审计与 `search_latency_ms`/`search_turn_ttft_ms` Trace；`MoodGear` 去固定枚举；Mao 3 文件 minimal 包识别与 `run_acceptance.py` 适用子集（≥40 开放/lorebook 项+偏好改口回滚+好感门禁，报告注明未测 canon/style）离线及桩在线流程均通过，联网 P50/P95 已单列进验收报告。**真实在线联网 P95、Mao 在线验收与跨家族裁判盲评未执行** |
 
-## 复现命令
+## 历史复现命令与现行限制
 
 ```powershell
 python scripts/gate.py
 python evals/run_eval.py --mode offline --layer all --suite all
 python -m evals.run_v3
-python -m evals.run_v3 --live --mode compare
-python -m evals.run_v3 --live --mode open
-python -m evals.run_v3 --live --mode long --no-drain
-python -m evals.run_holdout                       # 新留出集离线确定性门禁（附 Wilson 95% CI）
-python -m evals.run_acceptance --offline-only      # 正式验收离线部分（零 LLM token）
-python -m evals.run_acceptance --yes               # 正式验收在线全量（打印 token 预估并确认成本）
-python -m evals.run_acceptance --character-id arimura_mao --yes   # Mao minimal 适用子集
+python -m evals.run_v3 --scripted --mode long --drain-at-end-only --out "data/long_scripted_$(Get-Date -Format yyyyMMdd_HHmmss_fff).json"
+python -m evals.run_holdout
+python -m evals.run_acceptance --offline-only
 npm.cmd --prefix frontend run build
+```
+
+以下命令会调用付费模型。只有在范围、凭据与预算已获确认时使用。联网部分仍为冒烟，退出码与整体发布结论须分别阅读。
+
+```powershell
+python -m evals.run_v3 --live --yes --mode compare
+python -m evals.run_v3 --live --yes --mode open
+python -m evals.run_v3 --live --yes --mode long --no-drain
+python -m evals.run_acceptance --yes                         # 现有在线范围，含联网冒烟
+python -m evals.run_acceptance --character-id arimura_mao --yes   # 麻央适用子集
 ```
 
 `--live` 使用 `.env` 配置的真实模型和内存测试库，默认输出 `data/v3_<mode>.json`。跨家族裁判另用 `evals/run_eval.py --mode live` 配合 `--judge-model`、`--judge-base-url`、`--judge-api-key-env`，密钥不进入报告。现有 455 话属于已合库的生产资料，同源题只算回归。
 
-## 后续
+## v3.0 当时的后续设想
 
 继续积累不依赖现有原作库的独立盲题、不同城市天气与新闻时效样本。确定聊天平台后再选择桥接协议，沿用现有会话、发言人和气泡接口。语音阶段需在播放前完成句级安全判断，不能依赖已发送文本的事后替换。

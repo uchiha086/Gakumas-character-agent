@@ -2,10 +2,12 @@
 
 **v3.0 开放域聊天**：保留《学园偶像大师》角色的原作知识、语气、心情、好感度与长期记忆。默认称你，不预设角色正在何处、正在做什么。支持按需联网核实、群聊分人记忆与增量气泡。详见 [架构](docs/ARCHITECTURE.md)、[V3 验收](docs/V3_EVAL_REPORT.md)。
 
+**开发进度**　[琴音 v4.1 日系私聊开发与盲测](docs/V41_PRIVATE_VOICE.md) · [琴音 v4.0 私聊 20 组新话题盲测](docs/V4_PRIVATE_TRANSFER.md) · [前轮私聊实测与修复](docs/V4_PRIVATE_EXPERIENCE.md) · [v4.0 本地开发交付与复跑](docs/V4_IMPLEMENTATION.md) · [开发计划](docs/V4_DEVELOPMENT_PLAN.md) · [验收手册](docs/V4_ACCEPTANCE.md)。当前版本支持私聊候选回放、会话代次、QQ 分段确认和失败恢复。正式 QQ 试用与发布仍需独立证据。
+
 ## 核心架构亮点
 
 - **4 层严格 DAG 引擎（`backend/engine/`）**：`shared` → `layer1_perception` → `layer2_context_rag` → `layer3_agent_loop` → `layer4_post_gate`，由 `scripts/check_architecture.py` 通过 AST 机械守卫（禁反向依赖、禁引擎内直引 I/O SDK、禁硬编码角色 ID）。
-- **吃满 DeepSeek Prefix Cache**：冻结 Static System → `<untrusted_memory_data>` 隔离的 `rolling_summary`（Block Eviction 16→8）→ 冻结 History → 动态尾部；实测命中率 **84.6%～86.2%**。
+- **DeepSeek 前缀缓存**采用冻结的系统提示、隔离的滚动摘要、历史和动态尾部。私聊现在采用 [48→24 分块摘要](docs/QQ_CONTEXT_UPGRADE_20261228.md)。历史命中率 **84.6%～86.2%** 来自旧窗口，新配置尚待实测。
 - **中文混合 RAG + 只读原作剧情语义 RAG**：
   - 长期记忆：`BAAI/bge-small-zh-v1.5`（Query 官方前缀 + `asyncio.to_thread`）+ 每角色独立 `jieba.Tokenizer()` FTS5/BM25 + 纯余弦准入 + RRF 融合；
   - 原作剧情（`CanonStoryRetriever`）：只读 `InMemoryCanonStore`（`numpy` + 磁盘 `.npz` 缓存）；历史盲测闭环后，生产库已包含 455 话，不能再将同源题当作未见盲测。
@@ -48,7 +50,7 @@
 - **可复用 Agent Skill（自动发现）**：[.agents/skills/gakumas-corpus-research/SKILL.md](./.agents/skills/gakumas-corpus-research/SKILL.md)
 - **Phase 4 评测定档报告**：[docs/P4_EVAL_REPORT.md](./docs/P4_EVAL_REPORT.md)
 - **架构蓝图**：[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)
-- **开发计划、API/SSE 契约与 KPI**：[docs/DEVELOPMENT_PLAN.md](./docs/DEVELOPMENT_PLAN.md)
+- [现行开发计划](./docs/V4_DEVELOPMENT_PLAN.md) · [放行条件与评测预算](./docs/V4_ACCEPTANCE.md) · [v3 阶段记录](./docs/DEVELOPMENT_PLAN.md)
 - **Phase 1–3.5 验收记录**：[docs/P1_P3_ACCEPTANCE.md](./docs/P1_P3_ACCEPTANCE.md)、[docs/P35_ACCEPTANCE.md](./docs/P35_ACCEPTANCE.md)
 - **AI/开发者协作地图与护栏契约**：[AGENTS.md](./AGENTS.md)
 - **评测说明**：[evals/README.md](./evals/README.md)

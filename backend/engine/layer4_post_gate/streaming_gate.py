@@ -63,12 +63,22 @@ class StreamingBufferGate:
         execution_path: ExecutionPath,
         hold_until_finish: bool = False,
         long_form: bool = False,
+        speaker_name: str = "",
     ) -> None:
         self._config = config
         self._card = card
         self._execution_path = execution_path
         self._hold_until_finish = hold_until_finish
         self._allowed_exprs = set(card.expressions)
+        self._speaker_prefix_re: re.Pattern[str] | None = (
+            re.compile(rf"^\[{re.escape(speaker_name.strip())}\]\s*")
+            if speaker_name and speaker_name.strip()
+            else None
+        )
+        self._stray_leading_tag_re = re.compile(
+            r"^\[(?:cute|smile|laugh|shy|sad|angry|happy|surprised|confused|sigh|blush|wink|nod|wave|cry|sleep|tired|love|ok|hmm)\]\s*",
+            re.IGNORECASE,
+        )
 
         sbg = config.pipeline.post_gate.streaming_buffer_gate
         self._expr_lookahead = sbg.expr_lookahead_max_bytes
@@ -311,6 +321,13 @@ class StreamingBufferGate:
                 )
                 if not should_flush or (self._hold_until_finish and not final):
                     return out
+                if self._body_buf:
+                    cleaned = self._body_buf
+                    for _ in range(2):
+                        if self._speaker_prefix_re is not None:
+                            cleaned = self._speaker_prefix_re.sub("", cleaned)
+                        cleaned = self._stray_leading_tag_re.sub("", cleaned)
+                    self._body_buf = cleaned.lstrip()
                 self.result.buffered_body_chars = len(self._body_buf)
                 violations = self._check_violations(self._body_buf)
                 if violations:

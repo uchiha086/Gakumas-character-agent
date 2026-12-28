@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import asyncio
-from collections import deque
+import math
+import time
+from collections import OrderedDict, deque
 from datetime import UTC, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
+
+from backend.adapters.qq_bot.performance import PerformanceBook
+from backend.engine.shared.config import UnderstandingConfig
 
 InvocationKind = Literal["reply", "command", "overflow", "expired", "error", "cancelled"]
 
@@ -43,12 +48,18 @@ class QQInvocationRecord(BaseModel):
     expression: str = ""
     lorebook_hits: list[str] = Field(default_factory=list)
     gate_retries: int = 0
+    review_decision: str = ""
     post_flush_replaced: bool = False
     pre_gate_deflected: bool = False
     qq_safety_blocked: bool = False
     qq_safety_rule: str | None = None
     reply_segments_count: int = 0
     reply_preview: str = ""
+    group_decision: dict[str, Any] = Field(default_factory=dict)
+    delivery_result: str = ""
+    timings_ms: dict[str, float] = Field(default_factory=dict)
+    body_hidden: bool = False
+    group_skipped: bool = False
     raw_content: str = ""
     raw_mentions: list[dict[str, Any]] = Field(default_factory=list)
     search_status: str = ""
@@ -111,16 +122,21 @@ def _percentile(values: list[float], p: float) -> float:
     if not values:
         return 0.0
     ordered = sorted(values)
-    idx = int(round((len(ordered) - 1) * p))
+    idx = max(0, math.ceil(len(ordered) * p) - 1)
     return round(ordered[idx], 1)
 
 
 class QQTelemetryHub:
     """In-memory bounded telemetry buffer with SSE fan-out."""
 
-    def __init__(self, *, max_records: int = 200) -> None:
+    def __init__(self, *, max_records: int = 200, diagnostic_body_hours: float = 0.0) -> None:
+        self.performance = PerformanceBook(max_records)
+        hours = max(0.0, min(24.0, diagnostic_body_hours))
+        self._expires = time.monotonic() + hours * 3600 if hours else 0.0
+        self._purge_timer: asyncio.TimerHandle | None = None
         self._records: deque[QQInvocationRecord] = deque(maxlen=max_records)
-        self._sessions: dict[str, QQSessionStatus] = {}
+        self._sessions: OrderedDict[str, QQSessionStatus] = OrderedDict()
+        self._session_limit = max(1, max_records)
         self._subscribers: list[asyncio.Queue[dict[str, Any]]] = []
         self._counter = 0
 
@@ -133,6 +149,62 @@ class QQTelemetryHub:
     def next_event_id(self) -> int:
         self._counter += 1
         return self._counter
+
+    def decision_summary(self, opt: UnderstandingConfig) -> dict[str, Any]:
+        return {
+            "performance": self.performance.snapshot(opt),
+            "priority_limits": {"all": opt.social_candidate_limit, "everyday": opt.everyday_candidate_limit,
+                                "image": opt.image_candidate_limit},
+            "enabled": opt.enabled, "limit": opt.quota_limit,
+            "cooldown": opt.cooldown_seconds, "quota_window": opt.quota_window,
+        }
+
+    @staticmethod
+    def _hide(rec: QQInvocationRecord) -> None:
+        rec.body_hidden = True
+        rec.raw_content = rec.user_input = ""
+        if not rec.group_skipped:
+            rec.reply_preview = ""
+        rec.raw_mentions = []
+        rec.search_sources = [{"title": str(s.get("title", ""))} for s in rec.search_sources]
+        if rec.error:
+            code = rec.error.split(":", 1)[0]
+            rec.error = code if code in {
+                "send_reply_failed", "worker_loop", "passive_reply_ttl_expired_before_llm",
+                "passive_reply_ttl_expired_mid_send", "TimeoutError",
+            } else "processing_error"
+
+    def _purge(self) -> None:
+        self._expires = 0
+        self._purge_timer = None
+        for record in self._records:
+            self._hide(record)
+        for subscriber in self._subscribers:
+            while not subscriber.empty():
+                subscriber.get_nowait()
+        self._broadcast({"type": "diagnostic_expired"})
+
+    def _retain(self, rec: QQInvocationRecord) -> None:
+        remaining = self._expires - time.monotonic()
+        if remaining <= 0:
+            self._hide(rec)
+            return
+        if self._purge_timer is None:
+            try:
+                self._purge_timer = asyncio.get_running_loop().call_later(remaining, self._purge)
+            except RuntimeError:
+                self._hide(rec)  # No event loop to enforce automatic clearing.
+
+    def _touch(self, sid: str) -> None:
+        self._sessions.move_to_end(sid)
+        if len(self._sessions) <= self._session_limit:
+            return
+        for key in tuple(self._sessions):
+            status = self._sessions[key]
+            if key != sid and not status.in_flight and status.queue_depth == 0:
+                del self._sessions[key]
+            if len(self._sessions) <= self._session_limit:
+                break
 
     def update_session_queue(
         self,
@@ -159,9 +231,11 @@ class QQTelemetryHub:
         st.queue_depth = max(0, queue_depth)
         st.in_flight = in_flight
         st.last_active_at = _utc_now()
+        self._touch(session_id)
         self._broadcast({"type": "session_update", "session": st.model_dump(mode="json")})
 
     def record(self, rec: QQInvocationRecord, *, turn_count: int | None = None) -> None:
+        self._retain(rec)
         self._records.append(rec)
         s = self._stats
         s.total_calls += 1
@@ -199,11 +273,13 @@ class QQTelemetryHub:
         if rec.kind == "reply":
             self._latencies.append(float(rec.total_ms))
             self._queue_waits.append(float(rec.queue_wait_ms))
-            self._ttfts.append(float(rec.visible_ttft_ms))
+            if rec.visible_ttft_ms > 0:
+                self._ttfts.append(float(rec.visible_ttft_ms))
             s.avg_total_ms = round(sum(self._latencies) / len(self._latencies), 1)
             s.p95_total_ms = _percentile(list(self._latencies), 0.95)
             s.avg_queue_wait_ms = round(sum(self._queue_waits) / len(self._queue_waits), 1)
-            s.avg_visible_ttft_ms = round(sum(self._ttfts) / len(self._ttfts), 1)
+            if self._ttfts:
+                s.avg_visible_ttft_ms = round(sum(self._ttfts) / len(self._ttfts), 1)
 
         st = self._sessions.get(rec.session_id)
         if st is None:
@@ -225,6 +301,7 @@ class QQTelemetryHub:
         if turn_count is not None:
             st.turn_count = turn_count
         st.last_active_at = _utc_now()
+        self._touch(rec.session_id)
 
         self._broadcast(
             {
@@ -242,6 +319,8 @@ class QQTelemetryHub:
         return s
 
     def get_snapshot(self, *, limit: int = 100) -> dict[str, Any]:
+        if self._expires and self._expires <= time.monotonic():
+            self._purge()
         records = list(self._records)[-limit:]
         records.reverse()
         sessions = sorted(

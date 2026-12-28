@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from collections import deque
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -265,6 +266,10 @@ class _ConsoleOpsGroupMixin:
                         "keywords": item.keywords,
                         "source_message_ids": item.source_message_ids,
                         "source_speaker_ids": item.source_speaker_ids,
+                        "sources": [
+                            {"message_id": mid, "speaker_id": actor}
+                            for mid, actor in zip(item.source_message_ids, item.source_speaker_ids, strict=True)
+                        ],
                         "mention_count": item.mention_count,
                         "active": item.active,
                         "expired": item.is_expired(),
@@ -283,6 +288,35 @@ class _ConsoleOpsGroupMixin:
             "note": "群公共记忆按角色×群隔离，来自公开群聊；不含私聊、画像槽位或关系推断。",
         }
 
+    async def revoke_group_source(
+        self, group_openid: str, character_id: str, message_id: str,
+    ) -> dict[str, Any]:
+        self._require_group_writes()
+        gid, cid, mid = group_openid.strip(), character_id.strip(), message_id.strip()
+        if not gid or not cid or not mid:
+            raise ValueError("撤销来源需要群、角色及平台消息 ID")
+        store: Any = self.bridge.store
+        affected = await store.revoke_group_source(cid, gid, mid, admin=True)
+        # Do not let a cached reference cause a later caption request or
+        # re-introduce the message through the adapter's pre-generation reader.
+        if self.bridge._room_character.get(gid) == cid:
+            recent = self.bridge._group_history.get(gid)
+            aliases = {mid}
+            if recent:
+                aliases.update(m.msg_idx for m in recent if m.message_id == mid and m.msg_idx)
+                self.bridge._group_history[gid] = deque(
+                    (m for m in recent if not aliases.intersection(
+                        (m.message_id, m.msg_idx, m.origin_id, m.reply_to_message_id)
+                    )), maxlen=recent.maxlen,
+                )
+            images = self.bridge._recent_images.get(gid)
+            if images:
+                self.bridge._recent_images[gid] = deque(
+                    (im for im in images if not aliases.intersection((im.msg_id, im.msg_idx))), maxlen=images.maxlen,
+                )
+        self.audit("group.revoke_source", target=cid, after={"affected": affected})
+        return {"affected": affected, "masked": True, "character_id": cid}
+
     async def delete_group_public_memory(
         self,
         group_openid: str,
@@ -291,6 +325,7 @@ class _ConsoleOpsGroupMixin:
         character_id: str = "",
     ) -> dict[str, Any]:
         gid = group_openid.strip()
+        self._require_group_writes()
         mid = memory_id.strip()
         if not gid or not mid:
             raise ValueError("group_openid 与 memory_id 不能为空")
@@ -312,6 +347,7 @@ class _ConsoleOpsGroupMixin:
         *,
         character_id: str = "",
     ) -> dict[str, Any]:
+        self._require_group_writes()
         gid = group_openid.strip()
         if not gid:
             raise ValueError("group_openid 不能为空")
@@ -330,6 +366,12 @@ class _ConsoleOpsGroupMixin:
         )
         return {"group_openid": gid, "deleted": removed, "characters": per_character}
 
+    def _require_group_writes(self) -> None:
+        if self.bridge.config.group_session_scope == "shared_group":
+            from backend.engine.shared.errors import SessionConflictError
+
+            raise SessionConflictError("共享群会话暂不支持批量修改或删除公共记忆。")
+
     async def group_batch_reset(
         self,
         group_openid: str,
@@ -339,6 +381,7 @@ class _ConsoleOpsGroupMixin:
         include_owner: bool = False,
         backup_first: bool = True,
     ) -> dict[str, Any]:
+        self._require_group_writes()
         members = await self._group_member_rows(group_openid)
         valid_sids = {str(m["session_id"]): m for m in members}
         if session_ids:
@@ -358,6 +401,8 @@ class _ConsoleOpsGroupMixin:
             selected.append(m)
         if not selected:
             raise ValueError("没有可重置的目标会话（若仅选制作人需勾选 include_owner）")
+        for member in selected:
+            self.bridge.require_individual_session(str(member["session_id"]))
 
         backup_info: dict[str, Any] | None = None
         if backup_first:
@@ -398,6 +443,7 @@ class _ConsoleOpsGroupMixin:
         scope_mode: str = "member_copy",
         include_owner: bool = True,
     ) -> dict[str, Any]:
+        self._require_group_writes()
         clean = content.strip()
         if not clean:
             raise ValueError("共享记忆内容不能为空")
@@ -413,6 +459,8 @@ class _ConsoleOpsGroupMixin:
         targets = [m for m in targets if include_owner or not m.get("is_owner")]
         if not targets:
             raise ValueError("没有目标成员会话")
+        for member in targets:
+            self.bridge.require_individual_session(str(member["session_id"]))
 
         written: list[dict[str, Any]] = []
         if scope_mode == "character_global":

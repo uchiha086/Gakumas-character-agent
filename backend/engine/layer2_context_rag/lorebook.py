@@ -76,6 +76,7 @@ class LorebookRetriever:
         state: CharacterState,
         query: str,
         exact: bool = False,
+        direct_text: str = "",
         context_texts: list[str] | None = None,
         vector_scores: dict[str, float] | None = None,
         self_terms: list[str] | None = None,
@@ -164,7 +165,12 @@ class LorebookRetriever:
                 # Keyword/secondary matched entries always outrank vector-only semantic activations.
                 hits.append((kw_matched, match_count, entry))
 
-        hits.sort(key=lambda item: (not item[0], -item[2].priority, -item[1], item[2].id))
+        # Rank direct user triggers before matches in quotations, rewrites and history.
+        direct = _prep(direct_text)
+        hits.sort(key=lambda item: (
+            not any(len(term.strip()) >= min_chars and _prep(term) in direct for term in item[2].triggers),
+            not item[0], -item[2].priority, -item[1], item[2].id,
+        ))
         out: list[LorebookEntry] = []
         seen_titles: set[str] = set()
         seen_bodies: set[str] = set()

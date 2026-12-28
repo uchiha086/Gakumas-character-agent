@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
+from backend.engine.layer1_perception.group_reactions import group_reaction
+from backend.engine.layer2_context_rag.public_facets import public_facets
+from backend.engine.layer2_context_rag.web_retriever import explicit_lookup, lookup_text
 from backend.engine.shared.config import RuntimeConfig
 from backend.engine.shared.models import (
     ConversationProfile,
@@ -30,19 +34,45 @@ def public_question(
 ) -> tuple[str, str]:
     """A typed question plus curated public labels only. Never forward proposed model prose."""
     opt, gate = cfg.pipeline.understanding, cfg.gates
-    if not opt.enabled or not opt.web_planning:
-        return question, ""
-    clean = re.sub(gate.v6_address, "", question).strip()
-    if re.search(gate.v6_sensitive, clean):
+    clean = lookup_text(question, cfg)
+    if re.search(gate.v6_sensitive, clean) or re.search(gate.web_interpersonal, clean):
         return "", "private"
     if group:
         names = [group.speaker_name, group.reply_to_speaker, *group.mentioned_names]
         names.extend(m.speaker_name for m in group.recent_messages if not m.is_self)
-        for name in names:
-            if len(name.strip()) >= 2 and name in clean:
-                clean = clean.replace(name, "").strip()
-    if ctx.domain in opt.local_domains:
+        for label in names:
+            name = label.strip()
+            if not name:
+                continue
+            pattern = re.escape(name)
+            if name.isascii() and name.isalnum():
+                pattern = rf"(?<![a-z0-9]){pattern}(?![a-z0-9])"
+            if re.search(pattern, clean, re.IGNORECASE):
+                return "", "private"
+    if re.search(gate.web_room_private, clean) or re.fullmatch(gate.web_gap_casual, clean):
+        return "", "private"
+    speech_act = plan.speech_act if plan and plan.confidence != "low" else ""
+    if group_reaction(question, group, gate, cfg.pipeline.conversation, speech_act) in {
+        "self_echo", "peer_echo", "reported_reaction", "member_review", "hypothesis_reply",
+        "finish_echo", "term_followup", "quote_review", "self_wording",
+    }:
+        return "", "private"
+    if re.fullmatch(gate.web_bare_request, clean):
+        return "", "needs_entity"
+    if not opt.enabled or not opt.web_planning:
+        return clean, ""
+    requested = explicit_lookup(clean, cfg)
+    if ctx.domain in opt.local_domains and not requested:
         return clean, "local_event"
+    if re.search(gate.web_search_exclude, clean) or re.search(gate.web_search_sensitive, clean):
+        return "", "private"
+    if plan and plan.intent == "canon" and not requested:
+        return clean, "local_event"
+    projection = public_facets(clean, cfg).project(plan, requested)
+    if projection is not None:
+        return projection
+    if requested:
+        return clean, "explicit"
     if ctx.domain:
         # Only configured public terms present in the topic's evidence may leave the engine.
         corpus = clean + " " + ctx.topic
@@ -76,8 +106,11 @@ def public_question(
         return "", "needs_entity"
     if re.match(gate.v6_follow, clean) and re.search(gate.v6_result, clean) and len(clean) <= 9:
         return "", "needs_entity"
+    if (plan and plan.knowledge_gap and plan.intent not in {"image", "canon", "memory"}
+            and not re.search(gate.web_gap_private, clean)):
+        return clean, "public_info"
     if re.search(gate.v6_fact, clean) or (
-        plan and plan.intent == "public" and plan.confidence == "high"
+        plan and plan.intent == "public" and plan.confidence in {"high", "medium"}
     ):
         return clean, "public_info"
     return clean, ""
@@ -124,3 +157,47 @@ def correction_text(expected: str) -> str:
     if expected == "lost":
         return "我刚才说混了，那一场我确实输了。"
     return "这场的结果我还没核实清楚，先不乱说了。"
+
+
+def followup_retrieval_query(
+    current_input: str,
+    history: list[Any],
+    group_context: GroupContext | None,
+) -> str:
+    """Build retrieval-only query enriched with recent topic lines for short follow-up turns.
+
+    Never alters user_input shown to the model/history, and strips image/web-research blocks
+    so stale fumo/research descriptions do not hijack retrieval.
+    """
+    def _clean(raw: str) -> str:
+        s = re.sub(r"^\[expr:[a-z_]+\]\s*", "", raw or "")
+        s = s.split("[图片内容识别", 1)[0]
+        s = re.sub(r"\[联网检索参考\].*?(?:\[/联网检索参考\]|$)", "", s, flags=re.DOTALL)
+        s = re.sub(r"<(?:faceType|@)=[^>]*>", "", s)
+        s = re.sub(r"\s+", " ", s).strip()
+        return s
+
+    snippets: list[str] = []
+    if group_context is not None:
+        for gm in reversed(group_context.recent_messages):
+            txt = _clean(gm.content)
+            if not txt or txt == current_input:
+                continue
+            if txt not in snippets:
+                snippets.append(txt)
+            if len(snippets) >= 2:
+                break
+        snippets.reverse()
+    else:
+        for msg in reversed(history):
+            if getattr(msg, "role", "") != "user":
+                continue
+            txt = _clean(getattr(msg, "content", ""))
+            if not txt or txt == current_input:
+                continue
+            snippets.append(txt)
+            if len(snippets) >= 2:
+                break
+        snippets.reverse()
+    topic = " ".join(snippets)[-100:].strip()
+    return f"{topic} {current_input}".strip() if topic else current_input

@@ -1,0 +1,32 @@
+{"id":"01a","at":"03:47:50","history":[[6,"a","我正催新同学快点加入我们呢"]],"text":"早呀","expect":"text"}
+{"id":"01b","history":[[9,"peer","今晚一起练习吗？"]],"text":"大家觉得怎么欢迎新同学？","at_me":false,"expect":"text","target":"room","motive":true}
+{"id":"01c","history":[[9,"peer","今晚一起练习吗？"]],"text":"那就约晚上吧","quote":0,"at_me":false,"expect":"skip"}
+{"id":"01d","history":[[9,"self","今晚一起练习吗？"]],"text":"那就约晚上吧","quote":0,"at_me":false,"expect":"text"}
+{"id":"02a","at":"03:48:01","text":"来张表情包","expect":"picture"}
+{"id":"02b","text":"请发一张大笑的表情包","expect":"picture"}
+{"id":"02c","text":"不用给我发表情包","expect":"text"}
+{"id":"02d","text":"来张表情包","fail_upload":true,"expect":"feedback"}
+{"id":"03a","at":"03:48:16","history":[[15,"self","想看大笑还是害羞的表情？挑一个，我来发。"]],"text":"来个大笑的","quote":0,"expect":"picture"}
+{"id":"03b","history":[[15,"peer","想看大笑还是害羞的表情？挑一个，我来发。"]],"text":"来个大笑的","quote":0,"at_me":false,"expect":"skip"}
+{"id":"03c","history":[[15,"peer","想看大笑还是害羞的表情？挑一个，我来发。"]],"text":"来个大笑的","quote":0,"expect":"text"}
+{"id":"03d","text":"来个大笑的","prior_picture":true,"expect":"feedback"}
+{"id":"04a","at":"03:49:30","history":[[27,"a","她应该今天就到"],[24,"peer","那要不要准备点东西欢迎她呢？"],[2,"b","怎么又卡了"]],"text":"你可以准备个欢迎她的表情包","at_me":false,"expect":"skip","target":"other"}
+{"id":"04b","history":[[27,"a","她应该今天就到"],[24,"peer","那要不要准备点东西欢迎她呢？"],[2,"b","怎么又卡了"]],"text":"你可以准备个欢迎她的表情包","expect":"picture","target":"self"}
+{"id":"04c","history":[[27,"a","她应该今天就到"],[24,"peer","那要不要准备点东西欢迎她呢？"],[2,"b","怎么又卡了"]],"text":"大家觉得怎么欢迎新同学？","at_me":false,"expect":"text","target":"room","motive":true}
+{"id":"04d","warmup":true,"text":"试过了","at_me":false,"expect":"text","target":"self"}
+{"id":"05a","at":"04:16:03","history":[[25,"peer","扔枚硬币再摇两下就能赚回来吗？什么机器呀？"]],"text":"这是什么东西啊","quote":0,"plan":"clarify","draft":"那不就是扭蛋机嘛，转动旋钮就出扭蛋。","expect":"text","clarify":true,"block":true}
+{"id":"05b","history":[[25,"peer","扔枚硬币再摇两下就能赚回来吗？什么机器呀？"]],"text":"这是什么东西啊","quote":0,"plan":"clarify","draft":"出来的是硬币还是小玩具呀？","expect":"text","clarify":true,"block":false}
+{"id":"05c","history":[[25,"peer","扔枚硬币再摇两下就能赚回来吗？什么机器呀？"]],"text":"这是什么东西啊","quote":0,"plan":"clarify","supported":true,"expect":"text","clarify":false}
+{"id":"05d","history":[[25,"peer","扔枚硬币再摇两下就能赚回来吗？什么机器呀？"]],"text":"这句话听起来好有趣","quote":0,"plan":"chat","expect":"text","clarify":false}
+{"id":"06a","at":"04:27:33","text":"宝宝，swarm it 是什么意思呀","expect":"text"}
+{"id":"06b","history":[[12,"peer","需要我解释一下术语吗？"]],"text":"解释一下这个词吧","quote":0,"at_me":false,"expect":"skip"}
+{"id":"06c","history":[[12,"self","需要我解释一下术语吗？"]],"text":"解释一下这个词吧","quote":0,"at_me":false,"expect":"text"}
+{"id":"06d","history":[[12,"peer","需要我解释一下术语吗？"]],"text":"解释一下这个词吧","quote":0,"expect":"text"}
+{"id":"07a","at":"04:32:30","history":[[11,"b","[附带 1 张图片]"]],"text":"这张图里的是谁呀","quote":0,"expect":"text"}
+{"id":"07b","history":[[11,"b","[附带 1 张图片]"]],"text":"这张图里的是谁呀","quote":0,"at_me":false,"expect":"skip"}
+{"id":"07c","history":[[12,"peer","画得真有意思呀"]],"text":"大家觉得这场演出值不值？","at_me":false,"expect":"text","target":"room","motive":true}
+{"id":"07d","warmup":true,"other_speaker":true,"text":"试过了","at_me":false,"expect":"skip"}
+{"id":"08a","at":"04:33:56","history":[[86,"self","这是谁我还真认不准，能给个提示吗？"]],"text":"这个角色其实是黄色的","quote":0,"expect":"text"}
+{"id":"08b","history":[[18,"self","能说说这个角色是什么颜色吗？"],[3,"b","我有点困了"]],"text":"这个角色是黄色的","quote":0,"at_me":false,"expect":"text"}
+{"id":"08c","history":[[18,"peer","能说说这个角色是什么颜色吗？"],[3,"b","我有点困了"]],"text":"这个角色是黄色的","quote":0,"at_me":false,"expect":"skip"}
+{"id":"08d","history":[[18,"peer","能说说这个角色是什么颜色吗？"],[3,"b","我有点困了"]],"text":"这个角色是黄色的","quote":0,"expect":"text"}

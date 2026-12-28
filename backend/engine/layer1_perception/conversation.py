@@ -5,6 +5,7 @@ import re
 
 import numpy as np
 
+from backend.engine.layer1_perception.private_image import strip_image_vocative
 from backend.engine.shared.config import ConversationConfig, GatesConfig
 from backend.engine.shared.models import ConversationState, GroupContext, TurnMessage, WorldEntity
 from backend.engine.shared.protocols import EmbeddingProviderProtocol
@@ -54,7 +55,7 @@ def person_names(text: str, people: list[WorldEntity]) -> list[str]:
             if len(alias) < 2 or alias in {"同学", "老师", "学园长", "社长", "制作人", "先生", "社長", "学園長"}:
                 continue
             if alias in normalized and (not alias.isascii() or re.search(
-                r"(?<![a-z0-9])" + re.escape(alias) + r"(?![a-z0-9])", normalized
+                r"(?<![a-z0-9_@＠])" + re.escape(alias) + r"(?![a-z0-9_])", normalized
             )):
                 names.append(ent.name_zh)
                 break
@@ -81,6 +82,8 @@ def perceive(
     if not config.followups or re.search(rules.conversation_reset, question):
         return state
     current = _plain(question)
+    if not group or group.mode != "group":
+        current = strip_image_vocative(current, rules)
     state.correction = semantic == "correction" or bool(re.search(rules.conversation_correction, current))
     state.referential = bool(re.search(rules.conversation_reference, current))
     invite = semantic == "invitation" or bool(re.search(rules.conversation_invite, current))
@@ -102,7 +105,7 @@ def perceive(
                 return state
         messages = group.recent_messages[-2 * config.history_turns:]
         if group.reply_to_message_id and not group.reply_to_is_bot:
-            messages = [m for m in messages if m.message_id == group.reply_to_message_id]
+            messages = [m for m in messages if m.matches_reference(group.reply_to_message_id)]
         previous = [
             m.content for m in messages
             if not m.is_bot and group.speaker_id and m.speaker_id == group.speaker_id

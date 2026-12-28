@@ -48,6 +48,7 @@ class GroupPublicMemoryRetriever:
         group_scope: str,
         query_text: str,
         now: datetime | None = None,
+        focused: bool = False,
     ) -> list[GroupPublicMemory]:
         if not self._config.enabled or self._config.max_injected <= 0:
             return []
@@ -71,6 +72,8 @@ class GroupPublicMemoryRetriever:
             if effective < self._config.min_inject_confidence:
                 continue
             matched = self._matched_keywords(item, query_lower)
+            if focused and not matched:
+                continue
             age_days = max(0.0, (reference - item.updated_at).total_seconds() / 86400.0)
             recency = max(0.0, 1.0 - age_days / max(1, self._config.ttl_days))
             score = effective + recency * 0.15 + matched * 1.0
@@ -89,6 +92,13 @@ class GroupPublicMemoryRetriever:
             if len(selected) >= self._config.max_injected:
                 break
             item = entry[2]
+            if any(
+                item.content.strip() == other.content.strip()
+                or (item.source_message_ids and set(item.source_message_ids) == set(other.source_message_ids)
+                    and set(item.keywords).intersection(other.keywords))
+                for other in selected
+            ):
+                continue
             cost = len(item.content) + 4
             if selected and used_chars + cost > self._config.injection_max_chars:
                 continue

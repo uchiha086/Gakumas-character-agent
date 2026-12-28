@@ -33,6 +33,8 @@ backend = [
 qq = [
   "qq-botpy>=1.2",
   "pillow>=10",
+  "pillow-heif>=0.22",
+  "pillow-avif-plugin>=1.5",
   "onnxruntime>=1.17",
 ]
 

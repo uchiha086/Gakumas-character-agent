@@ -78,6 +78,43 @@ def _matches(line: Row, src: Row) -> bool:
     return all(line.get(key) == src.get(key) for key in ("speaker", "jp_text", "zh_ref"))
 
 
+def check_voice_sources(pack: Path, stories: dict[str, Row], sources: dict[str, Row], errors: list[str]) -> None:
+    """The final line of an adapted window must belong to this character in a registered train episode."""
+    from backend.engine.shared.models_canon import VoiceAnchor
+
+    ep_path = pack / "canon_episodes.json"
+    world = pack.parent.parent / "shared_canon/world_canon.json"
+    names = {name for entity in (_read(world)["entities"] if world.exists() else [])
+             if entity.get("character_id") == pack.name for name in entity.get("speaker_names", [])}
+    episodes: dict[str, Row] = {}
+    for path in (pack / "voice_anchors.json", pack / "private_voice_anchors.json"):
+        if not path.exists():
+            continue
+        for key, raw in _unique(_read(path)["pairs"], "id", str(path), errors).items():
+            row = VoiceAnchor.model_validate(raw)
+            if path.name == "private_voice_anchors.json" and (
+                not row.review or not row.intent or row.audience == "legacy" or row.source_kind == "legacy"
+                or row.enabled == (row.review == "disable")
+                or (row.review == "restrict" and row.audience != "owner_private")
+            ):
+                errors.append(f"{path}: missing or inconsistent review for {key}")
+            if row.source_kind != "train_adaptation":
+                continue
+            if not episodes and ep_path.exists():
+                episodes = _unique(_read(ep_path)["episodes"], "id", str(ep_path), errors)
+            story = stories.get(row.story_id)
+            parent = episodes.get(row.episode_id)
+            first, last = row.start_line, row.end_line
+            if (not story or not parent or parent.get("story_id") != row.story_id
+                    or story.get("character_id") != pack.name or _assign_split(row.story_id) != "train"
+                    or story.get("split") != "train" or parent.get("split") != "train"
+                    or row.source_id not in sources or row.source_id != story.get("source_id")
+                    or first is None or last is None or not 0 <= first <= last < len(story["lines"])
+                    or row.source_ref != f"{story['source_ref']}:{first}-{last}"
+                    or row.speaker not in names or story["lines"][last]["speaker"] != row.speaker):
+                errors.append(f"{path}: invalid voice adaptation source for {key}")
+
+
 def _check_scenes(
     pack: Path, stories: dict[str, Row], windows: dict[str, Row], errors: list[str],
 ) -> None:
@@ -180,6 +217,7 @@ def check_corpus(corpus: Path, pack: Path, errors: list[str]) -> None:
                 or any(not _matches(t, story["lines"][start+i]) for i, t in enumerate(turns))):
             errors.append(f"{corpus}: source mismatch at {item.get('id')}")
     _check_scenes(pack, stories, windows, errors)
+    check_voice_sources(pack, stories, sources, errors)
     check_pack(pack, splits, errors)
     ep_path = pack / "canon_episodes.json"
     for path in (corpus / "derived").glob("*.jsonl"):
@@ -232,6 +270,7 @@ def validate_provenance(root: Path, errors: list[str]) -> None:
         for pack in sorted(packs.glob("*")):
             if pack.is_dir() and not (corpora / pack.name).is_dir():
                 check_pack(pack, {}, errors)
+                check_voice_sources(pack, {}, {}, errors)
         check_visual_profiles(root, errors)
     except (OSError, ValueError, TypeError, AttributeError, KeyError, BadZipFile) as exc:
         errors.append(f"Invalid asset provenance: {exc}")

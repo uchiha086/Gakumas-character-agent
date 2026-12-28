@@ -6,6 +6,7 @@ import uuid
 from typing import TYPE_CHECKING, Any, cast
 
 from backend.adapters.qq_bot.config import QQBotConfig
+from backend.adapters.qq_bot.group_social import SocialTracker
 from backend.adapters.qq_bot.session_router import (
     QQAliasStore,
     QQBindingStore,
@@ -72,28 +73,21 @@ class _BridgeAdminMixin:
         canon_store: Any
         style_store: Any
         voice_store: Any
-        _bot_openids: set[str]
-        _bot_names: set[str]
-        _started_at: float
-        _active_tasks: dict[str, Any]
         _in_flight: set[str]
         _participation: Any
+        social: SocialTracker
         _queues: dict[str, Any]
         _workers: dict[str, Any]
-        _dedup: Any
-        _group_rates: dict[str, Any]
-        _recent_groups: dict[str, Any]
         _recent_images: dict[str, Any]
         _pending_group_turns: dict[str, Any]
-        _pending_group_timers: dict[str, Any]
-        _bot_sent_ids: Any
-        _known_names: dict[str, str]
         _owner_set: set[str]
         _ops: Any
 
         def is_owner_openid(self, openid: str) -> bool: ...
         def list_owner_openids(self) -> list[str]: ...
         def resolve_character_id(self, session_id: str) -> str: ...
+        def is_shared_session(self, session_id: str) -> bool: ...
+        def require_individual_session(self, session_id: str) -> None: ...
         def build_speaker_policy(
             self, actor_openid: str, *, member_alias: str = ""
         ) -> SpeakerPolicy | None: ...
@@ -194,7 +188,8 @@ class _BridgeAdminMixin:
                             break
                 except Exception:
                     pass
-                if sender_name and aid and meta.get("actor_openid") in ("", aid):
+                if (sender_name and aid and meta.get("actor_openid") == aid
+                        and (ch_type != "group" or not self.is_shared_session(sid))):
                     self.aliases.record_session_meta(
                         sid,
                         channel_type="group" if ch_type == "group" else "c2c",
@@ -202,6 +197,7 @@ class _BridgeAdminMixin:
                         actor_openid=aid,
                         sender_name=sender_name,
                     )
+            shared = self.is_shared_session(sid)
             entry: dict[str, Any] = {
                 "session_id": sid,
                 "channel_type": ch_type,
@@ -212,7 +208,8 @@ class _BridgeAdminMixin:
                 "sender_name": sender_name,
                 "display_name": member_alias or sender_name,
                 "is_owner": is_owner,
-                "relationship_locked": bool(sp_pol.lock_relationship) if sp_pol else False,
+                "shared_read_only": shared,
+                "relationship_locked": shared or bool(sp_pol and sp_pol.lock_relationship),
                 "character_id": char_id,
                 "character_name": char_names.get(char_id, char_id),
                 "mood": mood,
@@ -401,6 +398,7 @@ class _BridgeAdminMixin:
 
         is_owner = self.is_owner_openid(aid)
         sp_pol = self.build_speaker_policy(aid) if aid else None
+        shared = self.is_shared_session(session_id)
         return {
             "session_id": session_id,
             "channel_type": ch_type,
@@ -415,7 +413,8 @@ class _BridgeAdminMixin:
                 self.aliases.get_member_alias(aid) if aid else ""
             ) or str((self.aliases.get_session_meta(session_id) or {}).get("sender_name") or ""),
             "is_owner": is_owner,
-            "relationship_locked": bool(sp_pol.lock_relationship) if sp_pol else False,
+            "shared_read_only": shared,
+            "relationship_locked": shared or bool(sp_pol and sp_pol.lock_relationship),
             "owner_role_title": self.config.owner_role_title,
             "character": {
                 "id": card.id,
@@ -458,6 +457,7 @@ class _BridgeAdminMixin:
         self, session_id: str, updates: dict[str, Any], *, force: bool = False
     ) -> CharacterState:
         """Safely apply debug state overrides after draining any queued async work."""
+        self.require_individual_session(session_id)
         await self.orchestrator.async_queue.drain_session(session_id)
         current = await self.store.get_state(session_id)
         actor_openid = self._resolve_actor_openid_for_session(session_id)
@@ -504,7 +504,8 @@ class _BridgeAdminMixin:
             raise ValueError("No valid state fields to update.")
         return await self.store.update_state_columns(session_id, clean)
 
-    def _require_mem(self) -> Any:
+    def _require_mem(self, session_id: str) -> Any:
+        self.require_individual_session(session_id)
         if self.memory_store is None:
             raise RuntimeError("Memory store is not configured.")
         return self.memory_store
@@ -518,7 +519,7 @@ class _BridgeAdminMixin:
         confidence: float = 1.0,
         pinned: bool = False,
     ) -> UserProfileSlot:
-        mem = self._require_mem()
+        mem = self._require_mem(session_id)
         await self.orchestrator.async_queue.drain_session(session_id)
         state = await self.store.get_state(session_id)
         clean_key = key.strip()
@@ -541,7 +542,7 @@ class _BridgeAdminMixin:
         return cast(UserProfileSlot, res)
 
     async def delete_member_profile_slot(self, session_id: str, key: str) -> bool:
-        mem = self._require_mem()
+        mem = self._require_mem(session_id)
         await self.orchestrator.async_queue.drain_session(session_id)
         state = await self.store.get_state(session_id)
         return bool(await mem.delete_profile_slot(state.character_id, session_id, key))
@@ -555,7 +556,7 @@ class _BridgeAdminMixin:
         pinned: bool = True,
         force: bool = False,
     ) -> Milestone:
-        mem = self._require_mem()
+        mem = self._require_mem(session_id)
         await self.orchestrator.async_queue.drain_session(session_id)
         state = await self.store.get_state(session_id)
         actor_openid = self._resolve_actor_openid_for_session(session_id)
@@ -590,7 +591,7 @@ class _BridgeAdminMixin:
         return cast(Milestone, res)
 
     async def delete_member_milestone(self, session_id: str, milestone_id: str) -> bool:
-        mem = self._require_mem()
+        mem = self._require_mem(session_id)
         await self.orchestrator.async_queue.drain_session(session_id)
         return bool(await mem.delete_milestone(session_id, milestone_id))
 
@@ -607,7 +608,7 @@ class _BridgeAdminMixin:
         speaker_id: str = "default",
         scope: str = "session",
     ) -> EpisodicMemory:
-        mem = self._require_mem()
+        mem = self._require_mem(session_id)
         await self.orchestrator.async_queue.drain_session(session_id)
         state = await self.store.get_state(session_id)
         clean_content = content.strip()
@@ -659,7 +660,7 @@ class _BridgeAdminMixin:
         entities: list[str] | None = None,
         status: str | None = None,
     ) -> EpisodicMemory | None:
-        mem = self._require_mem()
+        mem = self._require_mem(session_id)
         await self.orchestrator.async_queue.drain_session(session_id)
         clean_content = content.strip()
         if not clean_content:
@@ -679,7 +680,7 @@ class _BridgeAdminMixin:
         return cast(EpisodicMemory | None, res)
 
     async def delete_member_episodic_memory(self, session_id: str, memory_id: str) -> bool:
-        mem = self._require_mem()
+        mem = self._require_mem(session_id)
         await self.orchestrator.async_queue.drain_session(session_id)
         return bool(await mem.delete_episodic_memory(session_id, memory_id))
 
@@ -776,13 +777,15 @@ class _BridgeAdminMixin:
         opt = self.assets.get_config().pipeline.understanding
         return {
             "v60": {"social": dict(self._participation.stats), "usage": usage_snapshot(opt),
-                    "enabled": opt.enabled, "limit": opt.quota_limit, "cooldown": opt.cooldown_seconds},
+                    "recent_decisions": self.social.snapshot() if opt.telemetry else [],
+                    **self.telemetry.decision_summary(opt)},
             "group_session_scope": self.config.group_session_scope,
             "max_queue_depth": self.config.max_queue_depth,
             "passive_reply_ttl_seconds": self.config.passive_reply_ttl_seconds,
             "max_segment_chars": self.config.max_segment_chars,
             "send_bubbles_separately": self.config.send_bubbles_separately,
             "reply_enabled": self.config.reply_enabled,
+            "vision_enabled": self.config.vision_enabled,
             "random_reply_enabled": self.config.random_reply_enabled,
             "random_reply_probability": self.config.random_reply_probability,
             "avoid_group_at_reply": self.config.avoid_group_at_reply,
@@ -791,8 +794,6 @@ class _BridgeAdminMixin:
             "owner_role_title": self.config.owner_role_title,
             "owner_openids": self.list_owner_openids(),
             "bindings": self.bindings.list_bindings(),
-            "characters": [
-                {"id": c.id, "name": c.name} for c in self.assets.list_characters()
-            ],
+            "characters": [{"id": c.id, "name": c.name} for c in self.assets.list_characters()],
         }
 

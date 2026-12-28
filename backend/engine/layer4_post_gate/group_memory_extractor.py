@@ -13,6 +13,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from backend.engine.layer1_perception.public_history import mask_public_sources
 from backend.engine.shared.config import RuntimeConfig
 from backend.engine.shared.dates import to_local_time
 from backend.engine.shared.models import (
@@ -91,12 +92,13 @@ class GroupMemoryExtractor:
             if message_id:
                 known_ids.add(message_id)
             label = _clean_one_line(message.speaker_name or message.speaker_id or "群友", 40)
-            body = _clean_one_line(message.content, 240)
+            body = _clean_one_line(message.content.partition("（引用：")[0], 240)
             lines.append(f"[消息id={message_id or 'none'}] {label}：{body}")
         trigger_id = group_context.trigger_message_id.strip()
         if trigger_id:
             known_ids.add(trigger_id)
         speaker = _clean_one_line(group_context.speaker_name or group_context.speaker_id or "群友", 40)
+        user_input = user_input.partition("[被引用的原消息内容")[0].partition("[图片内容识别")[0]
         current_line = (
             f"[消息id={trigger_id or 'current'}] {speaker}：{_clean_one_line(user_input, 300)}"
         )
@@ -140,6 +142,7 @@ class GroupMemoryExtractor:
         group_context: GroupContext | None,
         user_input: str,
         now: datetime | None = None,
+        delivery: tuple[str, int, str] | None = None,
     ) -> list[GroupPublicMemory]:
         if group_context is None or group_context.mode != "group":
             return []
@@ -154,6 +157,13 @@ class GroupMemoryExtractor:
             or gm_cfg.extraction_max_candidates <= 0
         ):
             return []
+        group_context, revoked, quoted = await mask_public_sources(self._store, card.id, group_context)
+        if revoked:
+            return []
+        if quoted:
+            user_input = user_input.partition("[被引用的原消息内容")[0].partition("[图片内容识别")[0].strip()
+            if not user_input:
+                return []
         prompt_messages, known_ids, trigger_id = self.build_prompt_messages(
             card=card,
             group_context=group_context,
@@ -181,7 +191,20 @@ class GroupMemoryExtractor:
         if instant.tzinfo is None:
             instant = instant.replace(tzinfo=UTC)
         expires_at = instant + timedelta(days=gm_cfg.ttl_days)
+        writer = getattr(self._store, "commit_public_delivery", None) if delivery else None
+        batch: list[GroupPublicMemory] = []
         stored: list[GroupPublicMemory] = []
+        sources = {
+            m.message_id.strip(): (m.speaker_id, m.content.partition("（引用：")[0].strip())
+            for m in group_context.recent_messages if m.message_id and not m.is_bot
+        }
+        if trigger_id:
+            body = user_input.partition("[被引用的原消息内容")[0].partition("[图片内容识别")[0].strip()
+            sources[trigger_id] = (group_context.speaker_id, body)
+        bot_lines = {
+            line.strip() for msg in group_context.recent_messages if msg.is_bot
+            for line in msg.content.splitlines() if line.strip()
+        }
         for raw in candidates[: gm_cfg.extraction_max_candidates]:
             content = _clean_one_line(str(raw.get("content") or ""), gm_cfg.max_content_chars)
             if not content or _UNSAFE_TEXT_RE.search(content):
@@ -216,19 +239,17 @@ class GroupMemoryExtractor:
                     message_id = str(item).strip()
                     if message_id in known_ids and message_id not in source_ids:
                         source_ids.append(message_id)
-            if not source_ids and trigger_id and trigger_id in known_ids:
-                source_ids = [trigger_id]
-            if not source_ids:
+            # A generated speaker label or an unknown ID cannot establish authorship.
+            if not source_ids or not isinstance(raw_source_ids, list) or any(
+                str(value).strip() not in known_ids for value in raw_source_ids
+            ):
                 continue
-            source_speakers: list[str] = []
-            raw_speakers = raw.get("source_speaker_ids")
-            if isinstance(raw_speakers, list):
-                for item in raw_speakers:
-                    label = _clean_one_line(str(item), 40)
-                    if label and label not in source_speakers:
-                        source_speakers.append(label)
-            if not source_speakers:
-                source_speakers = [group_context.speaker_name or group_context.speaker_id or "群友"]
+            source_speakers = [sources[key][0] for key in source_ids]
+            if not all(source_speakers):
+                continue
+            if any(not sources[key][1] or sources[key][1] in bot_lines
+                   or re.search(cfg.gates.group_repeat, sources[key][1]) for key in source_ids):
+                continue
             memory = GroupPublicMemory(
                 character_id=card.id,
                 group_scope=group_scope,
@@ -243,8 +264,13 @@ class GroupMemoryExtractor:
                 updated_at=instant,
                 expires_at=expires_at,
             )
+            if writer:
+                batch.append(memory)
+                continue
             try:
-                stored.append(await self._store.upsert_group_public_memory(memory))
+                record = await self._store.upsert_group_public_memory(memory)
+                if record.active:
+                    stored.append(record)
             except Exception:
                 logger.warning(
                     "group public memory write failed character=%s group=%s",
@@ -253,6 +279,9 @@ class GroupMemoryExtractor:
                     exc_info=True,
                 )
                 continue
+        if writer and delivery:
+            records: list[GroupPublicMemory] = await writer(*delivery, batch, gm_cfg.max_items_per_group, instant)
+            return records
         if stored:
             try:
                 await self._store.prune_group_public_memories(

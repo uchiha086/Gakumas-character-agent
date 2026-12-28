@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from ipaddress import ip_address
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from backend.adapters.qq_bot.bridge import QQBotBridge
@@ -147,6 +148,12 @@ class GroupBroadcastBody(BaseModel):
     session_ids: list[str] = Field(default_factory=list)
     scope_mode: str = "member_copy"
     include_owner: bool = True
+
+
+class GroupSourceRevokeBody(BaseModel, extra="forbid"):
+    group_openid: str = Field(min_length=1)
+    character_id: str = Field(min_length=1)
+    message_id: str = Field(min_length=1)
 
 
 class GroupPublicMemoryDeleteBody(BaseModel):
@@ -498,6 +505,7 @@ def register_debug_routes(app: FastAPI, bridge: QQBotBridge, ops: ConsoleOps) ->
 
     @app.post("/api/qq/ops/group-memory/delete-global")
     async def group_delete_global_memory(body: DictBody) -> dict[str, Any]:
+        ops._require_group_writes()
         mid = str(body.data.get("memory_id") or "").strip()
         if not mid:
             raise HTTPException(status_code=422, detail="memory_id 不能为空")
@@ -520,6 +528,21 @@ def register_debug_routes(app: FastAPI, bridge: QQBotBridge, ops: ConsoleOps) ->
                 query=query,
                 include_expired=include_expired,
             )
+        except Exception as exc:
+            raise _err(exc) from exc
+
+    @app.post("/api/qq/ops/group-public-memory/revoke-source")
+    async def revoke_group_source(body: GroupSourceRevokeBody, request: Request) -> dict[str, Any]:
+        # Administrative scope is derived from the local console connection,
+        # never from a speaker or admin flag in user-supplied JSON.
+        try:
+            local = request.client and ip_address(request.client.host).is_loopback
+        except ValueError:
+            local = False
+        if not local:
+            raise HTTPException(status_code=403, detail="仅本机控制台可以管理公开来源")
+        try:
+            return await ops.revoke_group_source(body.group_openid, body.character_id, body.message_id)
         except Exception as exc:
             raise _err(exc) from exc
 

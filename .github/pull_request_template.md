@@ -12,6 +12,97 @@
 - **Layer Schema / Interface Delta**: `shared` 新增 `WorldCanonPack`/`WorldEntity`/`WorldFact`/`EntityRelation`/`WorldCanonEvent`/`CharacterKnowledgeView`/`WorldCanonSelection`/`WorldCanonRagConfig`；`LorebookEntry.continuity`（默认 `game_main`）与 `LorebookBudgetConfig.respect_continuity`；`AssetProviderProtocol` 新增 `get_world_canon()`、`get_knowledge_view(cid)`；`CanonStoreProtocol` 新增同步 `get_canon_by_ids(cid, ids)`；`RagRetrievalMetrics.world_canon_hits`；`ContextOrchestrator.assemble/build_ephemeral_tail` 新增可选参数 `world_canon`（默认 None，向后兼容）；`shared_canon/world_canon.json` 与 `characters/<id>/knowledge_view.json` 契约。
 - **Invariants** (max steps, hard gate path, cache layout, single-writer ownership): 只读共享包不触碰会话 SQLite；`WorldCanonRetriever` 为 rank 2 纯内存确定性检索，不 import I/O SDK、不硬编码角色 ID；连续性与 `allow_profile_stat`/亲历过滤在 prompt 组装前强制执行；新世界知识只进入 Final User Tail 的 `<trusted_canon_context>`（pack 数据），冻结 Msg 0/rolling_summary/history 不变；`truncation_priority` 可整项裁剪 `world_canon` 且绝不切 XML；bounded loop 上限仍为 `deep_tool_hard_cap <= 2`。
 
+## v4.0 M0 / M1 Micro-Spec
+
+- **Goal**　冻结改写前的 A，阻止错误验收和高风险写入。正式卡按独立侧写改写，历史回放使用 rc1。用隔离副本分别比较动态示范、经核验的制作人私聊语域及静态问答。
+- **Non-Goals**　不直接启用 B/C/D、不改采样与好感、不增加工具、不触发真实 QQ。主模型只用于单独授权的 14 道合成私聊题，至多 56 次。M2–M7 的选样、持久投递和正式人评留待后续。
+- **Layer Schema / Interface Delta**　由服务端显式传递当轮受众凭据，L2 支持可选私聊语域与实验后裁剪对照。共享策略增加只读关系限制。评测携带合成前情、配对指纹、覆盖与缺测状态。
+- **Invariants**　四层依赖和角色外置不变。语域仅进末轮，静态前缀按候选隔离，原作区不接收示范。沿用单阶段、只读工具上限 2、流式门禁、FIFO 和状态单写者。评测库隔离，不从昵称、历史或客户端取得授权。
+
+## QQ 群聊 G0–G3 Micro-Spec
+
+- **Goal**　区分公开邀约、别人之间的问答和真人接续。按角色动机提供具体贡献，确认送达后才等待一次反馈。用当天脱敏对照与只读历史回放核验。
+- **Non-Goals**　不定时推送、不提高主动发言上限、不让机器人互相触发、不更换模型、不重放真实 QQ 发送。不改私聊、长期记忆或交付持久化协议。
+- **Layer Schema / Interface Delta**　QQ 适配器保留有界匿名决策记录与短期关联。共享群消息补充来源、事件及引用键；L1 判断对象与关联行，L2 选择相关历史，回复计划使用角色包可选动机，L4 校验缺证歧义。旧字段兼容，回填不能作为现场主动证据。
+- **Invariants**　按群、角色和发言人隔离，关闭、过期、并发、冷却、配额和权限检查优先。保持原状态写入归属、FIFO、缓存和门禁，群信息不进入可信设定，额外候选有上限，不新增常规生成调用。
+
+## QQ 私聊图片追问与角色辨认 Micro-Spec
+
+- **Goal**　私聊先收图再追问时能接续同一张图。针对虚构角色，用有依据的相似特征提出候选，区分人物、画师和发布者。
+- **Non-Goals**　不识别真人身份，不保存私聊原图或链接，不将评测图片作为参考图，不调整关系成长、模型采样或增加主动发言。
+- **Layer Schema / Interface Delta**　适配器在私聊队列中按本轮问题与近期意图识图。L1 从同会话最近有效记录恢复单图说明。L2 区分旧图、当前图和引用图，L3 提示候选依据，L4 区分回忆与重看。已有 trace 的 conversation 下记录受限的 image_memory，无新数据库字段。
+- **Invariants**　原图不进引擎，识图文本和网页结果不进入可信原作区。历史图不获得本轮看图或联网权限。保持冻结前缀、分人会话、FIFO、状态单写者、单次主生成与只读工具上限。回放使用隔离库，不发送 QQ。
+
+## QQ 群聊日常参与 Micro-Spec
+
+- **Goal**　让角色在群友公开表达愿望、取舍、吐槽或抛梗时有机会接一句。能解释为何有时保持安静。
+- **Non-Goals**　不增加每群主动发言总额，不常驻监听外部服务，不定时发言，不重启或操作正式群，不把一条话写成专用规则。
+- **Layer Interface Delta**　角色包支持 everyday 动机。QQ 适配器在受限候选内标注机会并复查现场，L1 复用理解调用区分有意让位与缺少邀请，L3 沿用单次生成。诊断分别记录模型意见、置信度与最终选择。
+- **Invariants**　保留群与个人隔离、已确认续接优先级、身份和频率限制。低置信、超时、明确拒绝、他人定向对话不强行发言。只读回放使用模拟模型和发送器。
+
+## 回复检查与群聊对象识别 Micro-Spec
+
+- **Goal**　让普通聊天保留自然措辞，事实错误优先在句子范围修正。避免把「找遍整个群聊」一类叙述当作指定成员互动。
+- **Non-Goals**　不放宽隐私、身份、内部信息、消息投递与真实感知边界。不另存被拦截的原稿，不新增外部调用。
+- **Layer Interface Delta**　QQ 适配器根据成员依据确认对象。L4 区分观察、局部修正与整体替换。trace 补充动作、仅观察的标签和本地检查耗时，兼容旧记录。
+- **Invariants**　保留同步硬门、单会话 FIFO、流式重试上限与最终替换事件。交付、气泡、后处理和历史使用同一最终文本，观察项不计为拦截。
+
+## QQ 群聊接梗与前情 Micro-Spec
+
+- **Goal**　让有细节的感叹、进度、轻松调侃及改词进入判断。区分公开文本和紧邻的定向问答。按同日群聊快照和既有口径对照回放。
+- **Non-Goals**　不提高普通采样和主动发送配额，不猜图、不臆测数字所指，不复演真实投递。不把另一机器人的话术存为人设素材。
+- **Layer Interface Delta**　角色包新增可选的 `banter` 机会，L1 按同群有限前情复验。沿用原有日常候选、理解投票和发送前检查，新增独立开关及近邻问答窗口。
+- **Invariants**　发言人、时序、群、投递隔离不变。其他机器人和引用不能获取发言优先权。只用当前轮公开前情与角色配置，无外部检索和新模型调用阶段。
+
+## QQ 公开图片接话 Micro-Spec
+
+- **Goal**　未点名的公开图片有机会进入识图。根据实际可见内容和群聊对象决定是否简短回应。
+- **Non-Goals**　不改私聊、主动文字概率、既有冷却与投递总额。不开启额外搜图或联网核实，不追溯发送历史消息。
+- **Layer Interface Delta**　QQ 适配器传递 `image_share` 及当轮图片附件。L1 在独立视觉字段有有效主体时允许无文字输入。L2 仍按来源区分画面、文字与账号。L3 接收简短提示，L4 沿用证据校验。
+- **Invariants**　入队前共享优先判断预算，队列内检查冷却和开关，识图与发送前后复核对象。保留 FIFO、说话人隔离、原作可信区、工具上限及既有状态写入归属。
+
+## v4 交付、角色与证据 Micro-Spec
+
+- **Goal**　用合成输入验证私聊反应、证据范围、会话代次和可恢复的 QQ 分段投递。
+- **Non-Goals**　不代发 QQ、不扩大权限或群聊范围、不调整好感上限，不以离线验证替代发布。
+- **Layer Interface Delta**　共享层提供可选确认协议和追踪字段。组合根提交前交付，QQ 独立账本记录逐段结果。L2 分离示范与事实，L4 在持久化前复核权限与来源。
+- **Invariants**　四层依赖、冻结前缀、按人记忆、单写者、FIFO、流式门禁及 HTTP 路径不变。网络等待不跨写事务，未知段不重发，主库版本保持 v2。
+
+## QQ 群聊指定对话对象 Micro-Spec
+
+- **Goal**　请角色向指定成员问好或交谈时，台词和通知都指向这位成员。普通回复仍面向发言人。
+- **Non-Goals**　不触发机器人互聊，不开放任意提及，不改变私聊、记忆归属或关系权限。
+- **Layer Interface Delta**　QQ 适配器核实本群目标，仅将显示名传到可选的 `GroupContext.interaction_target`。L2 在当轮区分委托人、对话对象和引用。发送时按开关添加经核实的提及。
+- **Invariants**　保留发言人身份、原始消息与引用、FIFO、冻结前缀、流式门禁和工具上限。模型输出不能指定通知账号，关闭开关后不添加提及。
+
+## QQ 群聊接话与引用 Micro-Spec
+
+- **Goal**　分清近况分享和求助，顺着群友的原话表达角色自己的态度。跟住自引、已读图片和经过核实的对话对象。
+- **Non-Goals**　不复制其他人的口癖，不代替对方说话，不改变主动发言频率、私聊策略、联网额度或角色权限。
+- **Layer Interface Delta**　适配器核对本次提及、引用和对应的图片。理解和生成沿用现有群聊、话题、引用和证据字段，只在当轮补足发言意图及证据来源。
+- **Invariants**　保留群与发言人隔离、可信原作边界、冻结前缀、工具上限和投递开关。模型和引用文字都不能指定通知账号。
+
+## QQ 群聊图片理解 Micro-Spec
+
+- **Goal**　主动接图和被点名时共用视觉理解、角色比对和按需图片检索，能读懂画面动作、目标和文字的关系。
+- **Non-Goals**　不提高主动发言频率，不改变私聊、通知对象、关系权限或普通网页搜索策略。
+- **Layer Interface Delta**　适配器标明群图并共用识图预算。L1 读取经筛选的主体和正文，L2 和 L3 根据当轮证据区分事实和猜测，L4 拦截对弱候选的断言。
+- **Invariants**　敏感内容禁止外查，图片和检索结果只作非可信数据。保留群与发言人隔离、冻结前缀、FIFO、候选额度和投递开关。
+
+## QQ 群聊体验与静默诊断 · 2026 年 12 月 28 日
+
+- **Goal**　让琴音接住当前发言者的意图和情绪，识别自己的作品，解释主动候选为何未发。
+- **Non-Goals**　不改变全群抽样概率、不模仿另一角色口头禅、不调整私聊关系或部署线上服务。
+- **Layer Interface Delta**　沿用已有群聊意愿判定及临时上下文。静默原因增加可选细分字段并由 QQ 适配器展示，原有原因保留。角色事实通过既有包注入。
+- **Invariants**　诊断不保留正文或身份。禁止扩大真实点名、引用、记忆、媒体投递权限。前缀、单次生成、门禁、FIFO 及写入归属不变。新旧版仅在合成群测试，含理解总计不超过 96 次。
+
+## 分档上下文与群聊指向 · 2026 年 12 月 28 日
+
+- **Goal**　以 16K、24K、32K 输入预算保留必要证据，让理解和生成共享当前话题、发言人和同一人后续更正。
+- **Non-Goals**　不提高群聊发言概率，不自动发布，不扩展联网、私聊共享、群聊摘要、付费调用或关系权限。
+- **Layer Interface Delta**　适配器保留本轮可验证的提及对象，L1 从已屏蔽的同群视图筛选话题，L2 以匿名关联及原始行号交付历史。审计记录选择、纠正和裁剪结果。私聊窗口为 48 轮，每次批量摘要 24 轮。
+- **Invariants**　显式预算覆盖优先。群成员引用和自述只留在不可信上下文。群聊纠正随本群滚动窗口消失，重试不改变原始历史。私聊摘要与状态、缓存、投递、同会话 FIFO 和屏蔽逻辑保持原有边界。
+
 ## Verification Checklist
 - [x] `python scripts/gate.py` passed locally
 - [x] If fixing OOC / language drift / RAG miss / gate bug: regression case added via `scripts/add_regression.py`

@@ -13,6 +13,7 @@ from typing import Any
 
 from backend.adapters.qq_bot.formatter import strip_qq_at_prefix, strip_reply_mentions
 from backend.engine.shared.models import ImageEvidence
+from backend.engine.shared.visual_text import split_caption, split_comparison
 
 _MSG_DIVIDER_RE = re.compile(r"^=+\s*消息\s*\d+\s*=+$")
 _QQ_FACE_RE = re.compile(r"<faceType=[^>]*>", re.IGNORECASE)
@@ -44,6 +45,11 @@ class ParsedQQMessage:
     @property
     def has_any_content(self) -> bool:
         return bool(self.text or self.images or self.extra_notes or self.quote_lines)
+
+    @property
+    def image_text(self) -> str:
+        """Keep typed words, excluding QQ's inline face payload on an attachment."""
+        return _QQ_FACE_RE.sub(" ", self.text).strip()
 
     def quote_text_joined(self) -> str:
         return "\n".join(self.quote_lines).strip()
@@ -242,7 +248,8 @@ def parse_qq_message(
                 continue
 
             oid, name, author_is_bot = _author_info(el.get("author"), alias_lookup)
-            is_self_bot = author_is_bot or bool(
+            # Multiple bots can speak in one group. Only our own account is "you".
+            is_self_bot = (msg.channel_type == "c2c" and author_is_bot) or bool(
                 oid and is_bot_openid is not None and is_bot_openid(oid)
             )
             el_label = ""
@@ -302,19 +309,20 @@ def parse_qq_message(
     )
 
 
-def attachment_evidence(parsed: ParsedQQMessage, captions: list[str]) -> list[ImageEvidence]:
+def attachment_evidence(
+    parsed: ParsedQQMessage, captions: list[str], statuses: list[str] | None = None,
+) -> list[ImageEvidence]:
     """Keep attachment boundaries independent of model prose, clipping and line wraps."""
     items: list[ImageEvidence] = []
     for idx, image in enumerate(parsed.images):
         cap = captions[idx] if idx < len(captions) else ""
         visual, _, note = cap.partition("[联网检索参考]")
-        comparison = ""
-        if visual.startswith(("外观候选（非确认）", "参考图匹配不足")):
-            comparison, _, visual = visual.partition(" ")
+        visual, comparison = split_comparison(visual)
         items.append(ImageEvidence(
             origin="quote" if image.origin == "quote" else "current",
             visual=visual.strip()[:620] if "未能识别" not in visual else "",
             comparison=comparison[:200],
+            research_status=statuses[idx] if statuses and idx < len(statuses) else "unknown",
             research=note.partition("[/联网检索参考]")[0].strip()[:420],
         ))
     return items
@@ -355,7 +363,16 @@ def format_model_user_input(
                 continue
             rm = research_re.search(cap)
             research = rm.group(1).strip() if rm else ""
-            visual = research_re.sub("", cap).strip()
+            visual_raw = research_re.sub("", cap)
+            is_casual_share = (
+                not parsed.image_text
+                and not parsed.quote_lines
+                and not research
+                and any(k in visual_raw for k in ("表情包", "梗图", "哭笑脸", "笑哭"))
+            )
+            if is_casual_share:
+                visual_raw = re.sub(r"参考图匹配不足[^。\n]*。?\s*", "", visual_raw)
+            visual = split_caption(visual_raw).public
             if visual and "未能识别" not in visual:
                 any_visual = True
                 cap_lines.append(f"- {src}{idx + 1}（视觉说明）：{visual[:620]}")

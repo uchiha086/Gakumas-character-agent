@@ -18,6 +18,7 @@ from backend.engine.layer4_post_gate.post_turn_analyzer import PostTurnAnalyzer
 from backend.engine.layer4_post_gate.session_queue import PerSessionAsyncQueue
 from backend.engine.shared.config import RuntimeConfig
 from backend.engine.shared.dates import resolved_dates
+from backend.engine.shared.delivery import StaleDelivery, check_authorization, write_authorized
 from backend.engine.shared.models import CharacterCard, GroupContext, Lorebook, SpeakerPolicy
 from backend.engine.shared.protocols import (
     LLMClientProtocol,
@@ -71,6 +72,10 @@ class PostTurnJobRunner:
         is_group: bool = False,
         speaker_policy: SpeakerPolicy | None = None,
         group_context: GroupContext | None = None,
+        delivery_key: str = "",
+        current: Callable[[], bool] = lambda: True,
+        done: Callable[[], None] | None = None,
+        interrupted: Callable[[], None] | None = None,
     ) -> None:
         current_date = current_time.strftime("%Y-%m-%d")
 
@@ -114,7 +119,7 @@ class PostTurnJobRunner:
             self._queue.publish_event(session_id, "async_post_done", payload)
             return payload
 
-        async def _job() -> None:
+        async def _process(already_analyzed: bool, public_done: bool = False) -> None:
             # apply_analysis manages its own tight memory_turn batch; skipped paths still
             # run TTL maintenance writes and need journal tags for undo/rollback.
             skips_llm = (
@@ -123,14 +128,16 @@ class PostTurnJobRunner:
                 or self._post_analyzer is None
                 or speaker_id == "anonymous:"
             )
-            if skips_llm and self._mem is not None:
+            if already_analyzed:
+                pass
+            elif skips_llm and self._mem is not None:
                 async with self._mem.memory_turn(session_id, turn_index):
                     await _analyze()
             else:
                 await _analyze()
             if is_group:
                 if (
-                    self._group_memory_extractor is not None
+                    not public_done and self._group_memory_extractor is not None
                     and group_context is not None
                     and not skipped_low_info
                     and not skip_untrusted
@@ -142,8 +149,11 @@ class PostTurnJobRunner:
                             group_context=group_context,
                             user_input=user_input,
                             now=current_time,
+                            delivery=(session_id, turn_index, delivery_key) if delivery_key else None,
                         )
                     except Exception:
+                        if delivery_key:
+                            raise
                         # Group memory is best-effort; a failure must never fail the post-turn job.
                         logger.warning(
                             "group public memory post-turn failed session=%s turn=%s",
@@ -206,14 +216,17 @@ class PostTurnJobRunner:
                 if not summary_clean or re.search(cfg.gates.memory_unsafe, summary_clean):
                     raise ValueError("Invalid eviction summary")
             # Single-writer update for Block Eviction columns only
-            await self._store.update_state_columns(
-                session_id,
-                {
-                    "rolling_summary": summary_clean,
-                    "active_window_start_turn": new_start,
-                },
-            )
-            await self._store.save_state_checkpoint(session_id, turn_index)
+            fields = {"rolling_summary": summary_clean, "active_window_start_turn": new_start}
+            batch = getattr(self._store, "batch_write", None)
+            finish = getattr(self._store, "finish_delivery", None)
+            if delivery_key and batch and finish:
+                async with batch(session_id):
+                    await self._store.update_state_columns(session_id, fields)
+                    await self._store.save_state_checkpoint(session_id, turn_index)
+                    await finish(session_id, turn_index, delivery_key)
+            else:
+                await self._store.update_state_columns(session_id, fields)
+                await self._store.save_state_checkpoint(session_id, turn_index)
             self._queue.publish_event(
                 session_id,
                 "eviction_done",
@@ -223,6 +236,33 @@ class PostTurnJobRunner:
                     "active_window_start_turn": new_start,
                 },
             )
+
+        async def _job() -> None:
+            if not delivery_key:
+                await _process(False)
+                return
+            token = write_authorized.set(current)
+            try:
+                check_authorization()
+                trace = await self._store.get_trace_by_turn(session_id, turn_index)
+                if not trace or trace.delivery_key != delivery_key:
+                    raise StaleDelivery
+                if "finished" not in trace.delivery_phases:
+                    await _process(trace.state_gate is not None, "public" in trace.delivery_phases)
+                    check_authorization()
+                    finish = getattr(self._store, "finish_delivery", None)
+                    if finish:
+                        await finish(session_id, turn_index, delivery_key)
+            except StaleDelivery:
+                pass
+            except BaseException:
+                if interrupted:
+                    interrupted()
+                raise
+            finally:
+                write_authorized.reset(token)
+            if done:
+                done()
 
         self._queue.enqueue(session_id, _job, turn_index=turn_index)
 

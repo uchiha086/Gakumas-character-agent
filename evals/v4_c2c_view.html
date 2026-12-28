@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-@@SCRIPT_HASH@@'; style-src 'sha256-@@STYLE_HASH@@'; base-uri 'none'; form-action 'none'">
+<title>琴音私聊对照 · v4.0 M1</title>
+<style>
+:root {
+  color-scheme:light;
+  --ink:#1e2d3b; --second:#536372; --muted:#617181; --line:#dce3e9;
+  --page:#f5f7f9; --paper:#fff; --tint:#f7f9fa;
+  --coral:#b44732; --peach:#fff0e9; --teal:#126c60; --mint:#e5f5ef;
+  --purple:#7651a0; --blue:#336995; --mono:"Cascadia Mono",Consolas,monospace;
+}
+* {box-sizing:border-box}
+[hidden] {display:none!important}
+body {margin:0; color:var(--ink); background:var(--page); font:14px/1.65 system-ui,"PingFang SC","Microsoft YaHei UI",sans-serif}
+h1,h2,h3,h4,p,pre,dl,dd,ul,blockquote {margin:0}
+h1,h2,h3,h4,button,summary,select {line-height:1.45}
+h1 {font-size:25px; letter-spacing:.3px}
+h2 {font-size:18px}
+h3 {font-size:15px}
+button,select {font:inherit; color:inherit; cursor:pointer}
+button {padding:0; border:0; background:none}
+:focus-visible {outline:3px solid #558ac5; outline-offset:3px}
+button,select,summary {touch-action:manipulation}
+button:hover,summary:hover {color:var(--coral)}
+button[aria-pressed=true] {font-weight:650}
+select {border:1px solid #d3dce3; border-radius:8px; padding:6px 9px; background:var(--paper); max-width:100%; font-size:13px}
+select:disabled {cursor:default; opacity:1; color:var(--second)}
+summary {cursor:pointer; font-size:13px; font-weight:600; padding:13px 0}
+summary::marker {color:var(--muted)}
+pre,code,.mono {font:12px/1.65 var(--mono)}
+pre {padding:14px 16px; border-radius:9px; background:var(--tint); max-height:440px; overflow:auto}
+pre,.text {white-space:pre-wrap}
+pre,dd,code,.text,.chip,.summary-line,button {overflow-wrap:anywhere}
+.text {line-height:1.8}
+small,.small,.label {font-size:12px; color:var(--muted)}
+.muted,.label {color:var(--second)}
+.flex,.between,.actions,.fields,.labelled,.arm-head,.labels {display:flex; align-items:center; gap:10px}
+.between {justify-content:space-between; flex-wrap:wrap}
+.actions,.fields,.labels {flex-wrap:wrap; gap:8px}
+.stack {display:grid; gap:12px; min-width:0}
+.wrap {max-width:1370px; padding:0 clamp(18px,3.6vw,52px); margin:auto}
+.mast {border-bottom:1px solid var(--line); background:var(--paper)}
+.mast .wrap {padding-block:19px; gap:14px}
+.mast .flex {gap:14px}
+.logo {width:42px; height:42px; flex-shrink:0}
+.eyebrow {font-size:11px; line-height:1.5; color:var(--muted); font-weight:650; letter-spacing:1.15px}
+.chip {display:inline-flex; align-items:center; gap:5px; border-radius:6px; padding:4px 9px; font-size:12px; line-height:1.45; font-weight:550; background:#eef2f5; color:var(--second)}
+.good {background:var(--mint); color:var(--teal)}
+.bad {background:#ffebe9; color:#aa3629}
+.warn {background:#fff3dd; color:#875417}
+.link {color:var(--second); padding:4px 8px; font-size:13px}
+.link::after {content:"⌄"; padding-left:6px; font-weight:700}
+.link[aria-expanded=true]::after {content:"⌃"}
+.notice {display:flex; align-items:center; gap:10px; padding:16px 0; color:var(--second); font-size:13px}
+.notice strong {white-space:nowrap; color:var(--blue)}
+.notice strong::before {display:inline-block; content:""; width:7px; height:7px; background:currentColor; border-radius:50%; margin-right:8px; vertical-align:2px}
+.panel,.arm,.side {background:var(--paper); border:1px solid var(--line); border-radius:14px; min-width:0}
+.panel {padding:20px 22px}
+#run-meta,#errors {margin-bottom:17px}
+#errors {background:#fff7f4; border-color:#ebc6b8}
+.errors-list {padding:0; list-style:none; max-height:280px; overflow:auto}
+.errors-list li {border-top:1px solid #eddbd4; padding:8px 0}
+.stats {display:grid; grid-template-columns:repeat(auto-fit,minmax(108px,1fr)); gap:16px}
+.stats dt {font-size:12px; color:var(--muted)}
+.stats dd {font-weight:700; font-size:18px; font-variant-numeric:tabular-nums}
+.layout {display:grid; grid-template-columns:218px minmax(0,1fr); align-items:start; gap:20px}
+.side {position:sticky; top:16px; padding:12px; display:grid; gap:3px}
+.side .section {padding:9px 10px 6px; font-size:12px; font-weight:650; color:var(--muted)}
+.side .section:not(:first-child) {margin-top:8px; padding-top:14px; border-top:1px solid var(--line)}
+.side button {text-align:left; border-radius:9px; display:flex; align-items:center; gap:9px; padding:10px 8px; line-height:1.5; font-size:13px; color:var(--second)}
+.side button:hover {background:var(--tint)}
+.side button[aria-pressed=true] {color:var(--coral); background:var(--peach)}
+.probe {display:inline-block; color:var(--muted); font:600 12px/1.55 var(--mono); flex:none}
+.side .probe {min-width:34px}
+.side button[aria-pressed=true] .probe,.accent {color:var(--coral)}
+.footnote {color:var(--muted); font-size:12px; padding:16px 0 28px}
+.main {display:grid; gap:20px; min-width:0}
+#mobile-group {display:none}
+.labelled {gap:6px; min-width:0}
+.labelled span {white-space:nowrap}
+.panel-title {gap:14px}
+#probe-tag {background:var(--peach); color:var(--coral); padding:3px 8px; border-radius:6px}
+.segments {display:flex; flex-wrap:wrap; width:fit-content; gap:3px; background:#eef2f5; border-radius:9px; padding:3px}
+.segments button {padding:5px 15px; border-radius:7px; color:var(--second); font-size:13px}
+.segments button[aria-pressed=true] {background:#fff; color:var(--ink); box-shadow:0 1px 3px #20354221}
+.history {font-size:13px; background:var(--tint); border-radius:9px; color:var(--second); padding:10px 14px; display:grid; gap:4px}
+.dialogue {display:grid; grid-template-columns:3em minmax(0,1fr); column-gap:10px; align-items:baseline}
+.dialogue b {font-size:12px; color:var(--muted); font-weight:550}
+.exp {display:inline; font:11px/1.6 var(--mono); opacity:.82; margin-right:6px}
+.question {padding:1px 4px 1px 13px; border-left:3px solid #d76147; font-size:17px; line-height:1.62; font-weight:600}
+.expect {display:flex; align-items:baseline; gap:10px; color:var(--second); font-size:13px}
+.expect b {flex-shrink:0; color:var(--teal); font-size:12px}
+.arm-grid {display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px}
+.arm-grid.live,.twins {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px}
+.arm {padding:15px; display:flex; flex-direction:column; gap:9px}
+.arm-head {gap:8px}
+.letter {display:inline-grid; place-items:center; width:25px; height:25px; border-radius:7px; flex-shrink:0; font:700 14px/1 var(--mono)}
+.A {color:var(--blue); background:#e6f1fc}
+.B {color:var(--coral); background:var(--peach)}
+.C {color:var(--teal); background:var(--mint)}
+.D {color:var(--purple); background:#f2ebfb}
+.arm-note,.hint {font-size:13px; color:var(--second); line-height:1.7}
+.arm-foot {margin-top:auto; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px; border-top:1px solid #edf0f2; padding-top:9px; font-size:12px; color:var(--muted)}
+.arm-foot strong {font-variant-numeric:tabular-nums; color:var(--ink); font-weight:550}
+.reply {font-size:16px; background:var(--tint); padding:12px 14px; border-radius:10px; margin-bottom:3px}
+.review {padding-top:0}
+.tabs {display:flex; gap:22px; border-bottom:1px solid var(--line); margin-bottom:16px; overflow:auto}
+.tabs button {flex:none; font-size:14px; line-height:1.5; color:var(--second); padding:15px 1px 11px; border-bottom:3px solid transparent}
+.tabs button[aria-pressed=true] {color:var(--coral); border-color:var(--coral)}
+.tabs button:focus-visible {outline-offset:-4px}
+#inspection {gap:14px}
+.tile {min-width:0; padding:16px; border-radius:11px; border:1px solid var(--line); display:grid; gap:10px; align-content:start}
+.tile .dialogue {font-size:13px}
+.tile .text {font-size:14px}
+mark {padding:1px 0; color:inherit; background:#ffecd9; border-radius:3px}
+mark.plus {background:#dff5e8}
+.fold {border-top:1px solid var(--line)}
+.fold[open] {padding-bottom:6px}
+.fold summary {overflow-wrap:anywhere}
+.fold p {margin-bottom:8px}
+.fold + .fold {margin-top:-10px}
+.matrix {display:grid; gap:7px; overflow-x:auto}
+.matrix-row {display:grid; grid-template-columns:1.3fr repeat(4,1fr); align-items:center; text-align:center; border-radius:7px; padding:9px 7px; background:var(--tint); font-variant-numeric:tabular-nums; min-width:315px}
+.matrix-row:first-child {padding-block:1px; font-size:12px; color:var(--muted); background:none}
+.perf .matrix-row {min-width:610px; grid-template-columns: .55fr repeat(6,1fr)}
+.matrix-row > :first-child {text-align:left}
+.facts {display:grid; grid-template-columns:minmax(92px,auto) minmax(0,1fr); gap:6px 18px; font-size:13px}
+.facts dt {color:var(--muted)}
+.facts dd {font-family:var(--mono); font-size:12px}
+#empty {padding:40px 20px; text-align:center}
+@media (max-width:1120px) {
+  .layout {grid-template-columns:194px minmax(0,1fr); gap:14px}
+  .side {padding:8px}
+  .side button {gap:5px}
+  .arm-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:855px) {
+  .layout {grid-template-columns:minmax(0,1fr)}
+  .side {display:none}
+  #mobile-group {display:flex}
+  #topic {flex:1}
+  .wrap {padding-inline:16px}
+  .mast .wrap {padding-block:15px}
+  .panel {padding:16px}
+  .review {padding-top:0}
+  .actions {gap:6px}
+  h1 {font-size:22px}
+  .main {gap:16px}
+}
+@media (max-width:610px) {
+  body {font-size:13px}
+  .wrap {padding-inline:12px}
+  .mast .wrap {gap:10px}
+  .notice {align-items:flex-start; flex-direction:column; gap:3px; padding-block:12px}
+  .fields {width:100%; display:grid; grid-template-columns:1fr 1fr}
+  .fields .labelled {flex-direction:column; align-items:start; gap:3px}
+  .fields select {width:100%; padding:7px 4px}
+  .arm-grid,.arm-grid.live,.twins {grid-template-columns:minmax(0,1fr)}
+  .arm {padding:13px; gap:7px}
+  .arm-foot {border:0; padding:0}
+  .arm-head h3 {font-size:14px}
+  .panel {padding:14px}
+  .review {padding-top:0}
+  .tabs {gap:18px}
+  .tabs button {font-size:13px}
+  .question {font-size:16px}
+  .tile {padding:12px}
+  .dialogue {column-gap:6px}
+  .facts {gap:7px 9px}
+}
+</style>
+</head>
+<body>
+<header class="mast">
+  <div class="wrap between">
+    <div class="flex">
+      <svg class="logo" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+        <rect width="44" height="44" rx="13" fill="#bb503a"/>
+        <path d="M9 14a4 4 0 0 1 4-4h12a4 4 0 0 1 4 4v7a4 4 0 0 1-4 4h-8l-6 5v-5a4 4 0 0 1-2-4Z" fill="#fff"/>
+        <path d="M17 22a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4v6a4 4 0 0 1-3 4v4l-5-4h-6a4 4 0 0 1-4-4Z" fill="#ffd1b8" stroke="#bb503a" stroke-width="1.6"/>
+        <path d="M22.5 25h.3m3.2 0h.3m3.2 0h.3" stroke="#b44732" stroke-linecap="round" stroke-width="2"/>
+      </svg>
+      <div><div class="eyebrow">藤田琴音　 /　 V4.0 · M1</div><h1>私聊语气对照</h1></div>
+    </div>
+    <div class="actions">
+      <span class="chip" id="status"></span><span class="chip" id="rag"></span>
+      <button id="toggle-meta" class="link" aria-expanded="false" aria-controls="run-meta">运行明细</button>
+    </div>
+  </div>
+</header>
+<div class="wrap">
+  <noscript><p class="panel">请用支持 JavaScript 的本地浏览器打开此文件。所有数据均已内嵌。</p></noscript>
+  <div class="notice"><strong id="mode"></strong><span id="caution"></span></div>
+  <section class="panel stack" id="run-meta" hidden><h2>本次运行</h2><dl class="stats" id="counts"></dl></section>
+  <section class="panel stack" id="errors" hidden><h2 class="accent" id="error-title"></h2><ul class="errors-list" id="error-items"></ul></section>
+  <div id="empty" class="panel" hidden>本次运行没有可展示的对照题。请查看运行明细和失败记录。</div>
+  <div class="layout" id="layout" hidden>
+    <nav aria-label="题目" class="side" id="sidebar"></nav>
+    <main class="main">
+      <label class="labelled" id="mobile-group"><span>题目</span><select id="topic"></select></label>
+      <section class="panel stack">
+        <div class="between panel-title">
+          <div class="flex"><span class="probe" id="probe-tag"></span><h2 id="heading"></h2></div>
+          <div class="fields">
+            <label class="labelled"><span class="label">受众</span><select id="audience"></select></label>
+            <label class="labelled"><span class="label">前情</span><select id="history-mode"></select></label>
+          </div>
+        </div>
+        <div id="turns" class="segments" role="group" aria-label="切换提问意图"></div>
+        <div id="history" class="history"></div>
+        <blockquote id="question" class="question text" aria-live="polite"></blockquote>
+        <div class="expect"><b>观察点</b><span class="text" id="expect"></span></div>
+      </section>
+      <section class="stack">
+        <div class="between"><h2 id="arms-title"></h2><span class="small" id="arms-note"></span></div>
+        <div class="arm-grid" id="arms"></div>
+      </section>
+      <section class="panel review">
+        <div class="tabs" id="tabs" role="group" aria-label="查看请求细节"></div>
+        <div id="inspection" class="stack"></div>
+      </section>
+    </main>
+  </div>
+  <footer class="footnote" id="footer"></footer>
+</div>
+<script type="application/json" id="report-data">@@REPORT_DATA@@</script>
+<script>
+"use strict";
+(() => {
+  const get = id => document.getElementById(id);
+  const report = JSON.parse(get("report-data").textContent);
+  const list = value => Array.isArray(value) ? value : [];
+  const items = list(report.rows);
+  const errors = list(report.errors);
+  const live = report.mode === "live";
+  const injected = report.mode === "injected";
+  const names = {A:"现行基线", B:"去动态示范", C:"制作人私聊提示", D:"换静态例句"};
+  const labels = Object.keys(names);
+  const people = new Map([
+    ["owner","制作人私聊"], ["friend","普通好友私聊"],
+    ["group_owner","制作人群聊"], ["member","普通群员"]
+  ]);
+  const histories = new Map([["fixed","固定前情"], ["empty","空历史"], ["gap","跨天 · 5 天前"]]);
+  const isSet = v => v !== undefined && v !== null && v !== "";
+  const present = (v, fallback = "未记录") => {
+    if (!isSet(v)) return fallback;
+    if (Array.isArray(v) && !v.length) return "无";
+    return typeof v === "object" ? JSON.stringify(v) : String(v);
+  };
+  // Report values enter the DOM only as text nodes. No parsed markup, URLs or generated handlers.
+  function el(tag, cls, ...children) {
+    const value = document.createElement(tag);
+    if (cls) value.className = cls;
+    value.append(...children);
+    return value;
+  }
+  const span = (text, cls = "") => el("span", cls, text);
+  const para = (text, cls = "hint") => el("p", cls, text);
+  const code = value => el("pre", "", typeof value === "string" ? value : JSON.stringify(value, null, 2));
+  const badge = arm => span(arm, "letter " + arm);
+  const chip = (text, cls = "") => span(text, "chip " + cls);
+  function press(text, handler, active) {
+    const button = el("button", "", text);
+    button.setAttribute("aria-pressed", String(active));
+    button.addEventListener("click", handler);
+    return button;
+  }
+  function fold(title, ...children) {
+    return el("details", "fold", el("summary", "", title), ...children);
+  }
+  function facts(entries) {
+    const dl = el("dl", "facts");
+    for (const [name, value] of entries) {
+      dl.append(el("dt", "", name), el("dd", "", present(value)));
+    }
+    return dl;
+  }
+  function line(speaker, value) {
+    const text = present(value);
+    const tag = text.match(/^\[expr:[a-z_]+\]/i);
+    const body = el("span", "text");
+    if (tag) body.append(span(tag[0], "exp"));
+    body.append(text.slice(tag ? tag[0].length : 0));
+    return el("div", "dialogue", el("b", "", speaker), body);
+  }
+  function showRun() {
+    const summary = report.summary || {};
+    const failed = report.status === "fail" || errors.length > 0;
+    const passed = !failed && report.status === "pass" && items.length > 0;
+    get("status").textContent = failed ? "运行有失败" : !passed ? "未完成" :
+      live ? "生成完成" : injected ? "流程已验证" : "装配已核验";
+    get("status").classList.add(failed ? "bad" : passed ? "good" : "warn");
+    get("rag").textContent = report.rag === "bge" ? "本地 BGE" :
+      report.rag === "lexical" ? "词法检索" : "检索方式未记录";
+    get("mode").textContent = live ? "在线生成" : injected ? "测试替身" : "离线装配";
+    get("caution").textContent = live ?
+      "合成开发题，已标注实验分组。请分别核对回答、受众和观察点，盲评结果另计。" :
+      injected ? "测试替身仅用于验证流程。未生成真实回答，不展示替身输出或延迟。" :
+      "未生成真实回答。这里对比送入模型的提示、示范和证据，不能据此判断哪组语气更好。";
+    const entries = [
+      ["计划用例","planned_cases"], ["核验用例","verified_cases"], ["核验请求","requests_checked"],
+      ["B 有示范可移除","b_exposed"], ["C 提示生效","c_effective"], ["锁定预算","budget_locked"],
+      [injected ? "替身调用" : "线上调用","live_calls"]
+    ];
+    if (live) entries.push(["成功生成","generated"]);
+    for (const [name, key] of entries) {
+      if (isSet(summary[key])) get("counts").append(el("div", "", el("dt", "", name), el("dd", "", present(summary[key]))));
+    }
+    if (report.run_id || report.preflight_hash) {
+      get("run-meta").append(facts([["运行 ID",report.run_id], ["预检指纹",report.preflight_hash]]));
+    }
+    if (live && report.diagnostics) {
+      const table = el("div", "matrix perf");
+      const titles = ["组别","有回答","复核提示","单行","首段 P50","首段 P90","输入 / 输出"];
+      table.append(el("div", "matrix-row", ...titles.map(text => span(text))));
+      for (const arm of labels) {
+        const d = report.diagnostics[arm];
+        if (!d) continue;
+        const time = n => typeof n === "number" ? n + " ms" : "—";
+        const tokens = d.usage_n === d.n && d.n ? d.prompt_tokens + " / " + d.completion_tokens : "用量缺失";
+        table.append(el("div", "matrix-row", span(badge(arm)), span(d.n), span(d.flagged), span(d.single_line),
+          span(time(d.ttft_p50_ms)), span(time(d.ttft_p90_ms)), span(tokens)));
+      }
+      get("run-meta").append(table, para("用量来自模型回传。首段从引擎开始计时，未经过 QQ。复核提示由本地规则补充，不能代替读者评价。"));
+    }
+    get("run-meta").append(fold("完整运行摘要", code(summary)));
+    if (report.provenance) get("run-meta").append(fold("构建、模型与输入指纹", code(report.provenance)));
+    get("toggle-meta").addEventListener("click", () => {
+      get("run-meta").hidden = !get("run-meta").hidden;
+      get("toggle-meta").setAttribute("aria-expanded", String(!get("run-meta").hidden));
+    });
+    if (errors.length) {
+      get("errors").hidden = false;
+      get("error-title").textContent = "失败记录 · " + errors.length;
+      for (const error of errors) {
+        get("error-items").append(el("li", "actions",
+          el("code", "", present(error.id)), chip(present(error.arm, "整题"), "bad"),
+          span(present(error.reason, "未记录原因"), "text")));
+      }
+    }
+    get("empty").hidden = items.length > 0;
+    get("layout").hidden = !items.length;
+  }
+  showRun();
+  if (!items.length) return;
+
+  const keyOf = row => String(row.id || row.title).split(".")[0];
+  const groupOf = row => keyOf(row).replace(/-\d+$/, "");
+  const titleOf = row => present(row.title).split(" · ")[0];
+  const intentOf = row => present(row.title).split(" · ").slice(1).join(" · ") || row.question;
+  const priority = row => row.probe === "T8" ? 0 : row.probe === "T10" ? 1 : 2;
+  const distinct = (rows, field) => Array.from(new Map(rows.map(r => [field(r), r])).values());
+  const groups = distinct(items, groupOf).sort((a,b) => priority(a) - priority(b));
+  const activeRows = () => items.filter(row => groupOf(row) === groupOf(current));
+  const sameTurn = () => items.filter(row => keyOf(row) === keyOf(current));
+  const groupButtons = new Map();
+  let current;
+  let tabIndex = 0;
+  function choose(rows, preferredPosition = 0) {
+    // Preserve the chosen audience and history whenever that exact fixture exists.
+    const audience = current ? current.audience : "owner";
+    const history = current ? current.history_mode : "fixed";
+    const subset = rows.filter(r => r.audience === audience);
+    const options = subset.length ? subset : rows;
+    const matches = options.filter(r => r.history_mode === history);
+    const pool = matches.length ? matches : options;
+    current = pool[preferredPosition] || pool[0];
+    render();
+  }
+  function pickGroup(id) {
+    const turns = current ? distinct(activeRows(), keyOf) : [];
+    const position = turns.findIndex(row => keyOf(row) === keyOf(current));
+    choose(items.filter(row => groupOf(row) === id), Math.max(position, 0));
+  }
+  const option = (value, text) => {
+    const item = el("option", "", text);
+    item.value = value;
+    return item;
+  };
+  let section = "";
+  for (const row of groups) {
+    const next = priority(row) < 2 ? "重点校准" : "其他情境";
+    if (section !== next) get("sidebar").append(el("div", "section", next));
+    section = next;
+    const key = groupOf(row);
+    const probe = present(row.probe, "·");
+    const button = press(span(probe, "probe"), () => pickGroup(key), false);
+    button.append(span(titleOf(row)));
+    groupButtons.set(key, button);
+    get("sidebar").append(button);
+    get("topic").append(option(key, probe + "　" + titleOf(row)));
+  }
+  get("topic").addEventListener("change", e => pickGroup(e.target.value));
+  get("audience").addEventListener("change", e => choose(sameTurn().filter(r => r.audience === e.target.value)));
+  get("history-mode").addEventListener("change", e => choose(sameTurn().filter(
+    r => r.audience === current.audience && r.history_mode === e.target.value)));
+  get("footer").textContent = [
+    groups.length + " 组情境", distinct(items, keyOf).length + " 个提问", items.length + " 条回放记录",
+    "本地文件 · 无需联网"
+  ].join("　 /　 ");
+  function selector(id, dictionary, field, rows) {
+    const select = get(id);
+    const available = new Set(rows.map(row => row[field]));
+    const entries = new Map(dictionary);
+    for (const key of available) if (!entries.has(key)) entries.set(key, present(key));
+    select.replaceChildren();
+    for (const [key, name] of entries) {
+      const item = option(key, name);
+      item.disabled = !available.has(key);
+      select.append(item);
+    }
+    select.value = current[field];
+    select.disabled = available.size < 2;
+  }
+  function renderCase() {
+    for (const [group, button] of groupButtons) {
+      button.setAttribute("aria-pressed", String(group === groupOf(current)));
+    }
+    get("topic").value = groupOf(current);
+    get("probe-tag").textContent = present(current.probe, "·");
+    get("heading").textContent = titleOf(current);
+    selector("audience", people, "audience", sameTurn());
+    selector("history-mode", histories, "history_mode", sameTurn().filter(r => r.audience === current.audience));
+    get("turns").replaceChildren(...distinct(activeRows(), keyOf).map(row =>
+      press(present(intentOf(row)), () => {
+        choose(activeRows().filter(r => keyOf(r) === keyOf(row)));
+        get("turns").querySelector('[aria-pressed="true"]').focus({preventScroll:true});
+      }, keyOf(row) === keyOf(current))));
+    const history = list(current.history);
+    get("history").replaceChildren(...history.map((text, i) => line(i % 2 ? "琴音" : "对方", text)));
+    if (!history.length) get("history").textContent = current.history_mode === "empty" ?
+      "空历史 · 仅发送本次提问" : "没有记录前情";
+    get("question").textContent = present(current.question, "缺少提问");
+    get("expect").textContent = present(current.expected_behavior);
+  }
+
+  const dataOf = arm => (current.arms || {})[arm] || {};
+  const kept = arm => list(dataOf(arm).anchor_ids);
+  function exposure(arm) {
+    const data = dataOf(arm);
+    const selected = list(data.selected);
+    const retained = kept(arm);
+    const removed = selected.filter(id => !retained.includes(id));
+    const deliberate = arm === "B" ? removed.filter(id => kept("A").includes(id)) : [];
+    const trimmed = removed.filter(id => !deliberate.includes(id));
+    return {selected, retained, deliberate, trimmed};
+  }
+  function explain(arm, record, same) {
+    const count = kept("A").length;
+    if (arm === "A") return "现行角色卡与受众策略。选中 " + list(record.selected).length +
+      " 条动态示范，实际保留 " + count + " 条。";
+    if (arm === "B") {
+      if (count) return "只移除 A 最终保留的 " + count + " 条动态示范。";
+      return list(dataOf("A").selected).length ?
+        "A 的动态示范已全部裁掉，本轮无内容可移除。" : "A 没有选中动态示范，本轮无内容可移除。";
+    }
+    if (arm === "C") return current.audience === "owner" ?
+      (same ? "制作人私聊提示未改变请求，请查看作者提示。" : "只替换已核验制作人私聊的作者提示。") :
+      "此受众不启用制作人私聊提示，沿用 A 的语气规则。";
+    const countD = list((report.examples || {}).D).length;
+    return "只替换" + (countD ? " " + countD + " 组" : "") + "静态例句，保持 A 的动态示范和证据。";
+  }
+  function armCard(arm) {
+    const record = dataOf(arm);
+    const card = el("article", "arm", el("div", "arm-head", badge(arm), el("h3", "", names[arm])));
+    if (!Object.keys(record).length) {
+      card.append(para("缺少本组请求，请查看失败记录。", "accent"));
+      return card;
+    }
+    const ref = dataOf("A").request_hash;
+    const comparable = isSet(ref) && isSet(record.request_hash);
+    const same = comparable && ref === record.request_hash;
+    if (live) {
+      const answer = String(record.answer || "").trim();
+      card.append(para(answer || "未生成可见回答", "reply text" + (answer ? "" : " accent")));
+      card.append(span(typeof record.visible_ttft_ms === "number" ?
+        "首段可见 " + record.visible_ttft_ms + " ms" : "未记录首段延迟", "small"));
+    }
+    card.append(para(explain(arm, record, same), "arm-note"));
+    const flags = el("div", "labels");
+    if (record.budget_locked) flags.append(chip("已锁定 A 的裁剪", "warn"));
+    for (const warning of list(record.warnings)) flags.append(chip(present(warning), "warn"));
+    if (flags.childElementCount) card.append(flags);
+    const note = arm === "A" ? "基准请求" : !comparable ? "哈希缺失" : same ? "请求与 A 相同" : "请求有变化";
+    card.append(el("div", "arm-foot", span(note), el("strong", "", isSet(record.estimated_tokens) ?
+      present(record.estimated_tokens) + " tokens" : "未估算")));
+    return card;
+  }
+  get("arms-title").textContent = live ? "四组回答与差异" : "四组请求有什么不同";
+  get("arms-note").textContent = "对照 A · 输入 token 数为估算值";
+  if (live) get("arms").classList.add("live");
+
+  function compareText(left, right) {
+    const a = Array.from(left), b = Array.from(right);
+    let head = 0, tail = 0;
+    const limit = Math.min(a.length, b.length);
+    while (head < limit && a[head] === b[head]) head++;
+    while (tail < limit - head && a[a.length-1-tail] === b[b.length-1-tail]) tail++;
+    return [a,b].map((v, i) => {
+      const middle = v.slice(head, v.length-tail).join("");
+      const text = para(v.slice(0, head).join(""), "text");
+      if (middle) text.append(el("mark", i ? "plus" : "", middle));
+      text.append(v.slice(v.length-tail).join(""));
+      return text;
+    });
+  }
+  function notes(host) {
+    const a = dataOf("A").author_note, c = dataOf("C").author_note;
+    const ready = isSet(a) && isSet(c);
+    const same = ready && a === c;
+    const lines = [present(a),present(c)].map(value => value.split("\n")[0]);
+    const bodies = compareText(...lines);
+    host.append(para(!ready ? "作者提示记录不全，暂时无法比较。" : same ?
+      "A 和 C 的作者提示完全相同。制作人私聊提示仅在已核验的私聊中启用。" :
+      "对比作者提示首行。橙色标出现行措辞，绿色标出 C 的替换内容。"));
+    const twins = el("div", "twins");
+    for (const [i, arm] of ["A","C"].entries()) {
+      const record = dataOf(arm);
+      const title = el("div", "arm-head", badge(arm), el("h3", "", i ? "候选提示" : "现行提示"));
+      twins.append(el("div", "tile", title, bodies[i],
+        span("语气标记　" + present(record.register), "small mono")));
+    }
+    host.append(twins);
+    for (const arm of labels) {
+      host.append(fold(arm + "　完整作者提示", code(present(dataOf(arm).author_note))));
+    }
+  }
+  function anchors(host) {
+    const base = exposure("A");
+    host.append(para(base.retained.length ?
+      "B 在 A 完成预算裁剪后，移除仍然保留的动态示范。对照移除与预算裁剪分别统计。" :
+      "A 没有保留动态示范，这一题无法检验移除示范后的语气变化。"));
+    const matrix = el("div", "matrix");
+    const headings = ["组别","选中","预算裁掉","对照移除","最终保留"];
+    matrix.append(el("div", "matrix-row", ...headings.map(title => span(title))));
+    for (const arm of labels) {
+      const e = exposure(arm);
+      const known = Array.isArray(dataOf(arm).selected) && Array.isArray(dataOf(arm).anchor_ids);
+      const counts = [e.selected, e.trimmed, e.deliberate, e.retained].map(ids => span(known ? ids.length : "—"));
+      matrix.append(el("div", "matrix-row", span(badge(arm)), ...counts));
+    }
+    host.append(matrix);
+    for (const arm of labels) {
+      const data = dataOf(arm), e = exposure(arm);
+      const ids = facts([["选中 ID",data.selected], ["预算裁掉",e.trimmed],
+        ["对照移除",e.deliberate], ["保留 ID",data.anchor_ids]]);
+      const body = el("div", "stack", ids);
+      if (data.anchor_block) body.append(code(data.anchor_block));
+      else body.append(para(e.retained.length ? "未记录示范文本" : "最终请求没有动态示范片段"));
+      const entry = fold(arm + "　示范 ID 与最终片段", body);
+      if (arm === "A") entry.open = true;
+      host.append(entry);
+    }
+  }
+  function examples(host) {
+    const saved = report.examples || {};
+    const a = list(saved.A), d = list(saved.D);
+    const n = Math.max(a.length, d.length);
+    if (!n) {
+      host.append(para("报告没有收录静态例句。"));
+      return;
+    }
+    host.append(para("A、B、C 共用现行例句。D 替换系统提示中的静态例句。下面按位置并排展示，例句并非本次生成结果。"));
+    for (let i = 0; i < n; i++) {
+      const twins = el("div", "twins");
+      for (const arm of ["A","D"]) {
+        const entry = list(saved[arm])[i];
+        const tile = el("div", "tile", el("div", "arm-head", badge(arm),
+          el("h3", "", "例句 " + (i+1) + " · " + present(entry && entry.scenario, "缺少例句"))));
+        if (entry) tile.append(line("对方", entry.user), line("琴音", entry.assistant));
+        twins.append(tile);
+      }
+      host.append(twins);
+    }
+  }
+  function evidence(host) {
+    host.append(facts([["题目 ID", current.id], ["输入指纹", current.fixture_hash]]));
+    host.append(para("自然裁剪记录该组按自身预算装配时的结果。锁定预算时，实际请求沿用 A 的裁剪，避免同时改变证据。"));
+    for (const arm of labels) {
+      const r = dataOf(arm);
+      const lock = r.budget_locked === true ? "沿用 A 的裁剪" : r.budget_locked === false ? "自然裁剪" : "未记录";
+      const detail = el("div", "stack");
+      for (const warning of list(r.warnings)) detail.append(para(present(warning), "text accent"));
+      detail.append(facts([
+        ["生成模型",r.model], ["执行路径",r.route], ["语气标记",r.register], ["时间间隔",r.gap],
+        ["预计 token",r.estimated_tokens], ["预算处理",lock],
+        ["自然裁剪",r.natural_trimmed], ["实际裁剪",r.trimmed],
+        ["历史轮次",r.history_ids], ["原作证据 ID",r.canon_ids], ["场景 ID",r.scene_ids],
+        ["台词 ID",r.line_ids], ["动态示范 ID",r.anchor_ids],
+        ["系统提示哈希",r.system_hash], ["完整请求哈希",r.request_hash]
+      ]));
+      const extra = [["采样参数",r.sampling], ["语气选择记录",r.voice_trace]];
+      if (live) extra.push(["生成用量",r.usage], ["输出门禁",r.gate]);
+      for (const [title, value] of extra) if (isSet(value)) detail.append(fold(title, code(value)));
+      const title = arm + "　" + names[arm] + "　·　" + lock + (list(r.warnings).length ? "　·　有提醒" : "");
+      const entry = fold(title, detail);
+      if (arm === "A" || list(r.warnings).length) entry.open = true;
+      host.append(entry);
+    }
+  }
+  const tabs = [["作者提示",notes],["动态示范",anchors],["静态例句",examples],["证据与预算",evidence]];
+  function inspect() {
+    const host = get("inspection");
+    host.replaceChildren();
+    Array.from(get("tabs").children).forEach((button, i) => button.setAttribute("aria-pressed", String(i === tabIndex)));
+    tabs[tabIndex][1](host);
+  }
+  tabs.forEach(([title], i) => get("tabs").append(press(title, () => {
+    tabIndex = i;
+    inspect();
+  }, i === tabIndex)));
+  function render() {
+    renderCase();
+    get("arms").replaceChildren(...labels.map(armCard));
+    inspect();
+  }
+  pickGroup(groupOf(groups[0]));
+})();
+</script>
+</body>
+</html>

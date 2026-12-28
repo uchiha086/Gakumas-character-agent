@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import json
 import logging
-import uuid
 from contextlib import AbstractAsyncContextManager
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import aiosqlite
 
+from backend.adapters import sqlite_group_sources as groups
 from backend.engine.shared.models import (
     EpisodicMemory,
     GroupPublicMemory,
@@ -51,8 +51,6 @@ class _SQLiteWriteMixin:
             include_inactive: bool = False,
             include_expired: bool = False,
         ) -> list[GroupPublicMemory]: ...
-        @staticmethod
-        def _group_public_memory_from_row(row: aiosqlite.Row) -> GroupPublicMemory: ...
 
     async def upsert_profile_slot(self, slot: UserProfileSlot) -> UserProfileSlot:
         conn = self._require_conn()
@@ -652,181 +650,67 @@ class _SQLiteWriteMixin:
         if "history" in scopes or "episodic" in scopes:
             self._invalidate_vec_cache(None, session_id)
 
-    async def upsert_group_public_memory(self, memory: GroupPublicMemory) -> GroupPublicMemory:
-        if not memory.character_id.strip():
-            raise ValueError("group public memory requires character_id")
-        if not memory.group_scope.strip():
-            raise ValueError("group public memory requires group_scope")
-        if not memory.content.strip():
-            raise ValueError("group public memory requires content")
-        conn = self._require_conn()
-        scope = memory.group_scope.strip()
-        lock_key = f"group_public:{memory.character_id}:{scope}"
-        dedup_key = (memory.dedup_key or " ".join(memory.content.split()).lower()).strip()
-        async with self._lock_for(lock_key):
-            cur = await conn.execute(
-                "SELECT * FROM group_public_memories "
-                "WHERE character_id = ? AND group_scope = ? AND dedup_key = ?",
-                (memory.character_id, scope, dedup_key),
-            )
-            row = await cur.fetchone()
-            now = memory.updated_at or utc_now()
-            if row is not None:
-                keywords = list(dict.fromkeys([
-                    *json.loads(row["keywords_json"] or "[]"), *memory.keywords,
-                ]))
-                source_ids = list(dict.fromkeys([
-                    *json.loads(row["source_message_ids_json"] or "[]"),
-                    *memory.source_message_ids,
-                ]))
-                source_speakers = list(dict.fromkeys([
-                    *json.loads(row["source_speaker_ids_json"] or "[]"),
-                    *memory.source_speaker_ids,
-                ]))
-                item = GroupPublicMemory(
-                    id=row["id"],
-                    character_id=row["character_id"],
-                    group_scope=row["group_scope"],
-                    content=memory.content.strip(),
-                    category=memory.category or row["category"],
-                    confidence=max(float(row["confidence"]), float(memory.confidence)),
-                    keywords=keywords,
-                    source_message_ids=source_ids,
-                    source_speaker_ids=source_speakers,
-                    mention_count=int(row["mention_count"]) + max(1, memory.mention_count),
-                    active=memory.active,
-                    created_at=datetime.fromisoformat(row["created_at"]),
-                    updated_at=now,
-                    expires_at=memory.expires_at,
-                    dedup_key=dedup_key,
-                )
-                await conn.execute(
-                    """
-                    UPDATE group_public_memories
-                    SET content = ?, category = ?, confidence = ?, keywords_json = ?,
-                        source_message_ids_json = ?, source_speaker_ids_json = ?,
-                        mention_count = ?, active = ?, updated_at = ?, expires_at = ?
-                    WHERE id = ?
-                    """,
-                    (
-                        item.content,
-                        item.category,
-                        item.confidence,
-                        json.dumps(item.keywords, ensure_ascii=False),
-                        json.dumps(item.source_message_ids, ensure_ascii=False),
-                        json.dumps(item.source_speaker_ids, ensure_ascii=False),
-                        item.mention_count,
-                        int(item.active),
-                        item.updated_at.isoformat(),
-                        item.expires_at.isoformat() if item.expires_at else None,
-                        item.id,
-                    ),
-                )
-            else:
-                item = memory.model_copy(
-                    update={
-                        "id": memory.id or f"gpm_{uuid.uuid4().hex[:16]}",
-                        "character_id": memory.character_id,
-                        "group_scope": scope,
-                        "content": memory.content.strip(),
-                        "dedup_key": dedup_key,
-                        "updated_at": now,
-                    }
-                )
-                await conn.execute(
-                    """
-                    INSERT INTO group_public_memories(
-                        id, character_id, group_scope, content, category, confidence,
-                        keywords_json, source_message_ids_json, source_speaker_ids_json,
-                        mention_count, active, created_at, updated_at, expires_at, dedup_key
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        item.id,
-                        item.character_id,
-                        item.group_scope,
-                        item.content,
-                        item.category,
-                        item.confidence,
-                        json.dumps(item.keywords, ensure_ascii=False),
-                        json.dumps(item.source_message_ids, ensure_ascii=False),
-                        json.dumps(item.source_speaker_ids, ensure_ascii=False),
-                        item.mention_count,
-                        int(item.active),
-                        item.created_at.isoformat(),
-                        item.updated_at.isoformat(),
-                        item.expires_at.isoformat() if item.expires_at else None,
-                        item.dedup_key,
-                    ),
-                )
-            await self._maybe_commit(lock_key)
-        return item
+    async def commit_public_delivery(
+        self, session: str, turn: int, key: str, batch: list[GroupPublicMemory], limit: int, now: datetime,
+    ) -> list[GroupPublicMemory]:
+        """Commit all candidates and the phase marker together. No LLM work inside this lock."""
+        async with self._lock_for(session):
+            conn = self._require_conn()
+            result = await conn.execute(
+                """UPDATE turn_traces SET trace_json=json_set(trace_json, '$.delivery_phases', json('["public"]'))
+                   WHERE session_id=? AND turn_index=? AND json_extract(trace_json,'$.delivery_key')=?
+                   AND json_array_length(trace_json,'$.delivery_phases')=0""", (session, turn, key))
+            if not result.rowcount:
+                await self._maybe_commit(session)
+                return []
+            items = [await groups.upsert(conn, m) for m in batch]
+            if batch:
+                await groups.prune(conn, batch[0].character_id, batch[0].group_scope, now, limit)
+            await self._maybe_commit(session)
+            return [m for m in items if m.active]
 
-    async def delete_group_public_memory(
-        self, character_id: str, group_scope: str, memory_id: str
-    ) -> bool:
+    async def upsert_group_public_memory(self, memory: GroupPublicMemory) -> GroupPublicMemory:
+        key = f"group_public:{memory.character_id}:{memory.group_scope.strip()}"
+        async with self._lock_for(key):
+            saved = await groups.upsert(self._require_conn(), memory)
+            await self._maybe_commit(key)
+            return saved
+
+    async def revoke_group_source(
+        self, character_id: str, group_scope: str, message_id: str, *,
+        actor: str = "", admin: bool = False,
+    ) -> int:
+        cid, scope, mid = character_id.strip(), group_scope.strip(), message_id.strip()
+        key = f"group_public:{cid}:{scope}"
+        async with self._lock_for(key):
+            count = await groups.revoke(self._require_conn(), cid, scope, {mid}, actor=actor, admin=admin)
+            affected = await groups.hide_source_history(self._require_conn(), cid, scope, mid)
+            await self._maybe_commit(key)
+            for sid in affected:
+                self._invalidate_vec_cache(cid, sid)
+            return count
+
+    async def delete_group_public_memory(self, character_id: str, group_scope: str, memory_id: str) -> bool:
         if not memory_id.strip():
             return False
-        conn = self._require_conn()
-        lock_key = f"group_public:{character_id}:{group_scope.strip()}"
-        async with self._lock_for(lock_key):
-            cur = await conn.execute(
-                "DELETE FROM group_public_memories "
-                "WHERE id = ? AND character_id = ? AND group_scope = ?",
-                (memory_id, character_id, group_scope.strip()),
-            )
-            await self._maybe_commit(lock_key)
-            return int(cur.rowcount or 0) > 0
+        key = f"group_public:{character_id}:{group_scope.strip()}"
+        async with self._lock_for(key):
+            removed = await groups.erase(self._require_conn(), character_id, group_scope.strip(), memory_id)
+            await self._maybe_commit(key)
+            return bool(removed)
 
-    async def clear_group_public_memories(
-        self, character_id: str, group_scope: str
-    ) -> int:
-        conn = self._require_conn()
-        lock_key = f"group_public:{character_id}:{group_scope.strip()}"
-        async with self._lock_for(lock_key):
-            cur = await conn.execute(
-                "DELETE FROM group_public_memories "
-                "WHERE character_id = ? AND group_scope = ?",
-                (character_id, group_scope.strip()),
-            )
-            await self._maybe_commit(lock_key)
-            return int(cur.rowcount or 0)
+    async def clear_group_public_memories(self, character_id: str, group_scope: str) -> int:
+        key = f"group_public:{character_id}:{group_scope.strip()}"
+        async with self._lock_for(key):
+            removed = await groups.erase(self._require_conn(), character_id, group_scope.strip())
+            await self._maybe_commit(key)
+            return removed
 
     async def prune_group_public_memories(
-        self,
-        character_id: str,
-        group_scope: str,
-        *,
-        max_items: int,
-        now: datetime | None = None,
+        self, character_id: str, group_scope: str, *, max_items: int, now: datetime | None = None,
     ) -> int:
-        conn = self._require_conn()
-        scope = group_scope.strip()
-        lock_key = f"group_public:{character_id}:{scope}"
-        reference = now or utc_now()
-        async with self._lock_for(lock_key):
-            cur = await conn.execute(
-                "DELETE FROM group_public_memories "
-                "WHERE character_id = ? AND group_scope = ? "
-                "AND expires_at IS NOT NULL AND expires_at <= ?",
-                (character_id, scope, reference.isoformat()),
-            )
-            removed = int(cur.rowcount or 0)
-            cur = await conn.execute(
-                "SELECT id FROM group_public_memories "
-                "WHERE character_id = ? AND group_scope = ? AND active = 1 "
-                "ORDER BY confidence DESC, updated_at DESC",
-                (character_id, scope),
-            )
-            ids = [r["id"] for r in await cur.fetchall()]
-            keep = max(1, int(max_items))
-            stale = ids[keep:]
-            if stale:
-                placeholders = ",".join("?" for _ in stale)
-                cur = await conn.execute(
-                    f"DELETE FROM group_public_memories WHERE id IN ({placeholders})",
-                    tuple(stale),
-                )
-                removed += int(cur.rowcount or 0)
-            await self._maybe_commit(lock_key)
-        return removed
+        key = f"group_public:{character_id}:{group_scope.strip()}"
+        async with self._lock_for(key):
+            removed = await groups.prune(self._require_conn(), character_id, group_scope.strip(), now or utc_now(), max_items)
+            await self._maybe_commit(key)
+            return removed

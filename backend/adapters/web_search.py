@@ -172,9 +172,13 @@ class ApiSearchProvider:
         return self._client
 
     async def aclose(self) -> None:
-        if self._client is not None:
-            await self._client.aclose()
+        try:
+            if self._client is not None:
+                await self._client.aclose()
+        finally:
             self._client = None
+            if self._fallback is not None:
+                await self._fallback.aclose()
 
     def _headers(self) -> dict[str, str]:
         headers: dict[str, str] = {"Accept": "application/json"}

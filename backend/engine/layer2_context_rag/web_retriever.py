@@ -21,6 +21,7 @@ from backend.engine.shared.models import (
     WorldCanonSelection,
 )
 from backend.engine.shared.protocols import WebSearchProtocol
+from backend.engine.shared.turn_budget import TurnDeadline
 
 _ADDRESS_PREFIX_RE = re.compile(
     r"^(?:宝宝|宝贝|亲爱的|老婆|老公|哥哥|姐姐|妹妹|弟弟|主人)[，,、:：\s]?"
@@ -59,8 +60,10 @@ def extract_weather_city(text: str) -> str:
 
 def search_observation_line(status: str) -> str:
     """Character-agnostic tail guidance for non-ok web lookup statuses (empty string for ok/not_requested)."""
-    if status in ("ok", "researched", "not_requested"):
+    if status in ("ok", "researched", "not_requested", "skipped", "disabled"):
         return ""
+    if status == "not_delivered":
+        return "可用资料未送达，不要声称知道内容；仅根据实际可见的本地信息回答。"
     if status == "needs_detail":
         return "联网查询还缺明确的城市或关键词：先用自然口吻问一句要查哪个地方/什么内容，不要编造结果。"
     if status == "needs_entity":
@@ -71,14 +74,18 @@ def search_observation_line(status: str) -> str:
     if status in ("timeout", "unavailable", "client_error"):
         return (
             "本轮联网只是临时查询失败（稍后可重试）：自然口语说“刚才没查出来/网不太好没查到”，"
-            "不要说成自己一直查不到、没有查询能力，也不要编造任何天气或实时数字。"
+            "不要说成自己一直查不到、没有查询能力，也不要编造任何天气或实时数字。给一步补救，比如稍后再试。"
         )
     return "本轮联网未查到可用实时资料：自然说明暂时没查到确切结果，不编造数字。"
 
 
-def build_search_query(text: str, settings: WebSearchConfig, today: date) -> str:
+def build_search_query(
+    text: str, settings: WebSearchConfig, today: date, cfg: RuntimeConfig | None = None,
+) -> str:
     """Build the exact outbound query (nickname stripped, absolute dates, keyword cap)."""
-    q = _ADDRESS_PREFIX_RE.sub("", text.strip())
+    q = lookup_text(text, cfg) if cfg else text.strip()
+    if not cfg or not re.fullmatch(cfg.gates.web_definition, q):
+        q = _ADDRESS_PREFIX_RE.sub("", q)
     q = _CMD_PREFIX_RE.sub("", q).strip(" ：:，。？?!")
     q = re.sub(r"[，,](?:我想知道|我想问|告诉我)", " ", q).strip(" ，,。？?!")
     if re.search(r"天气|气温|会下雨", q):
@@ -95,26 +102,31 @@ def build_search_query(text: str, settings: WebSearchConfig, today: date) -> str
     return q[:cap]
 
 
+def explicit_lookup(text: str, cfg: RuntimeConfig) -> bool:
+    return bool(re.search(cfg.gates.web_search_trigger, text) or re.search(cfg.gates.web_explicit, text))
+
+
 async def lookup_public(
-    text: str, cfg: RuntimeConfig, provider: WebSearchProtocol | None, today: date
+    text: str, cfg: RuntimeConfig, provider: WebSearchProtocol | None, today: date,
+    *, deadline: TurnDeadline | None = None, requested: bool = False,
 ) -> tuple[str, list[SearchHit]]:
     settings, gates = cfg.pipeline.web_search, cfg.gates
-    match = re.search(gates.web_search_trigger, text)
-    if not match:
+    if not requested and not explicit_lookup(text, cfg):
         return "not_requested", []
     if not settings.enabled or provider is None:
         return "disabled", []
     if (len(text) > settings.max_query_chars or re.search(gates.web_search_exclude, text)
             or re.search(gates.web_search_sensitive, text)):
         return "skipped", []
-    query = build_search_query(text, settings, today)
+    query = build_search_query(text, settings, today, cfg)
     if not query or re.fullmatch(r"(今天|明天|现在)?(的)?(天气|气温|会下雨)(怎么样|如何|吗)?", query):
         return "needs_detail", []
     if re.search("天气|气温|会下雨", query) and not extract_weather_city(query):
         return "needs_detail", []
     try:
+        timeout = deadline.require(settings.timeout_seconds) if deadline else settings.timeout_seconds
         results = await asyncio.wait_for(
-            provider.search(query, limit=settings.max_results), settings.timeout_seconds
+            provider.search(query, limit=settings.max_results), timeout
         )
     except TimeoutError:
         return "timeout", []
@@ -157,6 +169,8 @@ def without_image_research(text: str) -> str:
     if "[图片内容识别" not in text or "[联网检索参考]" not in text:
         return text
     clean = strip_web_research_notes(text)
+    clean = clean.replace("图片检索线索=有（仅线索，非本轮网页搜索）；", "").replace(
+        "图片检索线索=有（仅线索，非本轮网页搜索）。", "")
     return re.sub(r"(?m)^- (?:对方随消息附带的图片|被引用消息里的图片)\d+（图片检索线索[^\n]*$", "", clean)
 
 
@@ -251,6 +265,38 @@ def is_research_text_safe(text: str, cfg: RuntimeConfig) -> bool:
     )
 
 
+def lookup_text(question: str, cfg: RuntimeConfig) -> str:
+    """Remove a vocative only at the boundary of a question, never from a quoted term."""
+    gates = cfg.gates
+    raw = question.strip()
+    clean = re.sub(gates.web_call_prefix, "", raw)
+    clean = re.sub(gates.v6_address, "", clean).strip()
+    if clean != raw and re.fullmatch(gates.web_definition, raw):
+        match = re.fullmatch(gates.web_definition, clean)
+        if not match or len((match[1] or match[2]).strip()) < 2:
+            return raw
+    candidate = re.sub(gates.web_call_suffix, "", clean).strip()
+    # "什么是 宝宝" asks for the word itself. Do not discard its sole subject.
+    if candidate != clean and (not candidate or (
+        re.fullmatch(gates.web_definition, clean) and not re.fullmatch(gates.web_definition, candidate)
+    )):
+        return clean
+    return candidate
+
+
+def definition_subject(question: str, cfg: RuntimeConfig) -> str:
+    if re.search(cfg.gates.web_current_intent, question):
+        return ""
+    match = re.fullmatch(cfg.gates.web_definition, lookup_text(question, cfg))
+    if not match:
+        return ""
+    subject = (match[1] or match[2]).strip()
+    if (len(subject) < 2 or subject.isdecimal() or re.fullmatch(cfg.gates.web_empty_subject, subject)
+            or re.search(cfg.gates.web_gap_private, subject)):
+        return ""
+    return subject
+
+
 def should_auto_knowledge_lookup(
     text: str,
     cfg: RuntimeConfig,
@@ -273,11 +319,16 @@ def should_auto_knowledge_lookup(
     if re.search(gates.web_search_sensitive, main):
         return "sensitive", "", ""
     current = bool(re.search(gates.web_current_intent, main)) or semantic == "current_info"
-    has_intent = (current or semantic == "public_info" or bool(re.search(gates.web_question_intent, main))
+    definition = definition_subject(main, cfg)
+    if not current and re.fullmatch(gates.web_definition, main) and not definition:
+        return "too_vague", "", ""
+    has_intent = (bool(definition) or current or semantic == "public_info" or bool(re.search(gates.web_question_intent, main))
                   or main.rstrip().endswith(("?", "？")))
     if not has_intent:
         return "no_intent", "", ""
-    if re.fullmatch(r"(?:真的|真的假的|是吗|对吧|对不对|为什么|为啥|然后呢|后来呢|那怎么办)[吗呢啊呀吧~～!！?？\s]*", main.strip()) or len(_salient_bigrams(main)) < settings.min_salient_bigrams_for_lookup:
+    if re.fullmatch(r"(?:真的|真的假的|是吗|对吧|对不对|为什么|为啥|然后呢|后来呢|那怎么办)[吗呢啊呀吧~～!！?？\s]*", main.strip()) or (
+        not definition and len(_salient_bigrams(main)) < settings.min_salient_bigrams_for_lookup
+    ):
         return "too_vague", "", ""
     if not current and is_kb_covered(main, lore_hits, world_selection, settings.kb_min_shared_bigrams, canon_hits=canon_hits):
         return "kb_covered", "", ""

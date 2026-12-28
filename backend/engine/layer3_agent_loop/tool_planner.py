@@ -13,6 +13,7 @@ from backend.engine.shared.config import PipelineConfig
 from backend.engine.shared.errors import ParallelToolCallsError
 from backend.engine.shared.models import AgentLoopTrace
 from backend.engine.shared.protocols import ToolPlannerProtocol
+from backend.engine.shared.turn_budget import TurnDeadline
 
 
 class MemoryArgs(BaseModel, extra="forbid", strict=True, str_strip_whitespace=True):
@@ -29,6 +30,7 @@ async def plan_tools(
     character_name: str, context: list[dict[str, str]],
     search_memory: Callable[[str, int], Awaitable[list[str]]],
     lookup_lore: Callable[[str], list[str]],
+    deadline: TurnDeadline | None = None,
 ) -> tuple[AgentLoopTrace, list[str]]:
     loop = pipeline.agent_loop
     trace = AgentLoopTrace()
@@ -52,7 +54,7 @@ async def plan_tools(
             call = await client.plan_tool(
                 messages=[{"role": "system", "content": system}, {"role": "user", "content": payload}],
                 tools=tools, model=pipeline.models.planner_and_tools,
-                timeout_seconds=loop.planner_timeout_seconds,
+                timeout_seconds=deadline.require(loop.planner_timeout_seconds) if deadline else loop.planner_timeout_seconds,
                 temperature=pipeline.sampling.json_slots.temperature,
                 max_tokens=pipeline.sampling.json_slots.max_tokens,
             )
@@ -86,7 +88,8 @@ async def plan_tools(
         trace.stop_reason = "step_limit"
 
     try:
-        await asyncio.wait_for(run(), timeout=loop.planner_timeout_seconds)
+        timeout = deadline.require(loop.planner_timeout_seconds) if deadline else loop.planner_timeout_seconds
+        await asyncio.wait_for(run(), timeout=timeout)
     except TimeoutError:
         trace.stop_reason = "timeout"
         trace.rejection_reason = "deadline"

@@ -230,6 +230,18 @@ async def test_quoted_bot_image_survives_interleaving(isolated_asset_root: Path)
         assert not pick("g_rhythm", hint, speaker="u1")
         assert not pick("g_rhythm", hint, reference="missing")
         assert not pick("other", hint, reference="1")
+        rendered = "[@小夜] 第一张玩偶"
+        assert pick("g_rhythm", hint, quote=rendered, reference="unknown")[0].msg_id == "photo1"
+        # A real QQ ID outranks copied text; an unrelated message cannot borrow an image.
+        peer = _group_msg("third", "新的话题", member_openid="u3")
+        peer.msg_idx = "new-topic"
+        bridge._observe_group(peer, peer.content)
+        assert not pick("g_rhythm", hint, quote=rendered, reference="new-topic")
+        assert pick("g_rhythm", hint, quote=rendered, reference="2")[0].msg_id == "photo2"
+        assert not pick("g_rhythm", hint, quote=rendered, quote_is_self=False)
+        bridge._observe_group(msg, "第一张玩偶", is_bot=True, receipt="second-reply")
+        assert not pick("g_rhythm", hint, quote=rendered)
+        assert pick("g_rhythm", hint, reference="second-reply")[0].msg_id == "photo2"
     finally:
         await bridge.shutdown()
         await store.close()

@@ -13,9 +13,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import csv
 import json
-import random
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -27,7 +25,7 @@ if str(ROOT) not in sys.path:
 
 from scripts.validate_assets import find_holdout_leaks  # noqa: E402
 
-from evals.input_fingerprint import fingerprints  # noqa: E402
+from evals.input_fingerprint import code_tree_hash, fingerprints  # noqa: E402
 from evals.run_holdout import confirm_online_cost, estimate_online_cost  # noqa: E402
 from evals.voice_isolation import EVIDENCE_KEYS, assert_no_references, benchmark_root, check_trace  # noqa: E402
 from evals.voice_metrics import (  # noqa: E402
@@ -37,6 +35,7 @@ from evals.voice_metrics import (  # noqa: E402
     summarize_metrics,
     voice_threshold_failures,
 )
+from evals.voice_pairs import case_manifest, export_pairs, fingerprint  # noqa: E402
 
 DATA_DIR = ROOT / "evals/datasets/voice_bench"
 
@@ -236,14 +235,29 @@ async def run_live_bench(
     canon_sub = canon[:canon_limit]
     long_script = [r["question"] for r in drift[:long_turns]]
     num_turns = len(drift_sub) + len(canon_sub) + len(long_script)
-    est: dict[str, Any] = dict(estimate_online_cost(num_turns))
+    judge_turns = len(drift_sub) if judge_model else 0
+    if num_turns <= 0 or (judge_model and not judge_turns):
+        return 2, {"error": "empty_selection"}
+    est: dict[str, Any] = dict(estimate_online_cost(num_turns + judge_turns))
     est["purpose"] = label
     print(
-        f"[成本预估] label={label} 轮数={num_turns} "
+        f"[成本预估] label={label} 主答={num_turns} 裁判={judge_turns} "
         f"输入≈{est['estimated_input_tokens']:,} tokens 输出≈{est['estimated_output_tokens']:,} tokens"
     )
-    if llm_client is None and not confirm_online_cost(est, yes=yes, purpose=f"voice_bench:{label}"):
+    if (llm_client is None or judge_model) and not confirm_online_cost(est, yes=yes, purpose=f"voice_bench:{label}"):
         return 2, {"error": "cost_not_confirmed"}
+    key = ""
+    if judge_model:
+        import os
+
+        from backend.adapters.asset_loader import load_dotenv_file
+
+        if not judge_api_key_env:
+            raise RuntimeError("指定 --judge-model 时必须同时给 --judge-api-key-env，不读对话模型默认密钥")
+        load_dotenv_file(ROOT)
+        key = os.environ.get(judge_api_key_env, "").strip()
+        if not key:
+            raise RuntimeError(f"环境变量 {judge_api_key_env} 未设置")
 
     overrides: dict[str, Any] = {
         "web_search": {"enabled": False},
@@ -281,6 +295,16 @@ async def run_live_bench(
             card = assets.get_character_card(character_id)
             cps = card.speech_style.catchphrases
             persona_brief = card.identity.summary
+            cfg = assets.get_config().pipeline
+            pair_context = {
+                "model": cfg.models.dialogue_generator, "build": code_tree_hash(),
+                "sampling": fingerprint([cfg.sampling.model_dump(mode="json"), card.sampling_overrides.model_dump()
+                                         if card.sampling_overrides else None]),
+                "manifest": case_manifest(drift_sub),
+                "time": base_time.isoformat(), "history": [], "channel": "benchmark",
+                "speaker_policy": None, "card_version": card.version,
+                "client": "injected" if llm_client is not None else "configured",
+            }
 
             async def run_one(sid: str, text: str) -> tuple[str, list[str]]:
                 state = assets.get_initial_state(character_id, sid)
@@ -348,13 +372,6 @@ async def run_live_bench(
 
     judge_summary: dict[str, Any] | None = None
     if judge_model:
-        if not judge_api_key_env:
-            raise RuntimeError("指定 --judge-model 时必须同时给 --judge-api-key-env，不读对话模型默认密钥")
-        import os
-
-        key = os.environ.get(judge_api_key_env, "")
-        if not key:
-            raise RuntimeError(f"环境变量 {judge_api_key_env} 未设置")
         judge_summary = await _judge_voice_items(
             drift_items, judge_model=judge_model, base_url=judge_base_url, api_key=key
         )
@@ -364,6 +381,7 @@ async def run_live_bench(
         "label": label,
         "reference_mode": reference_mode,
         "input_hashes": fingerprints(),
+        "pair_context": pair_context,
         "character_id": character_id,
         "voice_anchors_enabled": voice_anchors_enabled,
         "created_at": datetime.now(UTC).isoformat(),
@@ -392,35 +410,12 @@ async def run_live_bench(
     return 0, report
 
 
-def write_blind_sheet(report_a: Path, report_b: Path, out_dir: Path, seed: int = 42) -> tuple[Path, Path]:
-    ra = json.loads(report_a.read_text(encoding="utf-8"))
-    rb = json.loads(report_b.read_text(encoding="utf-8"))
-    if ra.get("reference_mode", "legacy") != rb.get("reference_mode", "legacy"):
-        raise ValueError("Cannot compare different reference modes")
-    la, lb = str(ra["label"]), str(rb["label"])
-    map_b = {it["id"]: it for it in rb["drift_items"]}
-    rng = random.Random(seed)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    sheet_path = out_dir / "voice_bench_blind_sheet.csv"
-    key_path = out_dir / "voice_bench_blind_key.csv"
-    with sheet_path.open("w", encoding="utf-8-sig", newline="") as sf, key_path.open(
-        "w", encoding="utf-8-sig", newline=""
-    ) as kf:
-        ws = csv.writer(sf)
-        wk = csv.writer(kf)
-        ws.writerow(["pair_id", "user_input", "left_reply", "right_reply", "choice(L/R/Tie)"])
-        wk.writerow(["pair_id", "left_label", "right_label"])
-        for idx, it in enumerate(ra["drift_items"], 1):
-            other = map_b.get(it["id"])
-            if not other:
-                continue
-            left_first = rng.random() < 0.5
-            left = it["answer"] if left_first else other["answer"]
-            right = other["answer"] if left_first else it["answer"]
-            pid = f"vbp_{idx:03d}"
-            ws.writerow([pid, it["question"], left, right, ""])
-            wk.writerow([pid, la if left_first else lb, lb if left_first else la])
-    return sheet_path, key_path
+def write_blind_sheet(
+    report_a: Path, report_b: Path, out_dir: Path, seed: int | None = None
+) -> tuple[Path, Path]:
+    a = json.loads(report_a.read_text(encoding="utf-8"))
+    b = json.loads(report_b.read_text(encoding="utf-8"))
+    return export_pairs(a, b, out_dir, seed=seed)
 
 
 def _configure_stdio() -> None:

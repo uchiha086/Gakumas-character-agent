@@ -138,6 +138,13 @@
           "default": false,
           "description": "Whether bracketed physical actions like (sigh) or *blush* are allowed."
         },
+        "owner_private_register": {
+          "type": "string",
+          "default": "",
+          "maxLength": 240,
+          "not": {"pattern": "[<>\\r\\n]"},
+          "description": "Optional private register for a verified Owner in C2C. Never part of the static prefix."
+        },
         "group_register": {
           "type": "string",
           "default": "",

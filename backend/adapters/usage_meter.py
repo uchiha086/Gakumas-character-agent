@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from threading import Lock
 from typing import Any
@@ -12,6 +15,31 @@ from backend.engine.shared.config import UnderstandingConfig
 _lock = Lock()
 _day = ""
 _totals: dict[str, Counter[str]] = {}
+_capture: ContextVar[list[dict[str, Counter[str]]] | None] = ContextVar("usage_capture", default=None)
+_purpose: ContextVar[str] = ContextVar("usage_purpose", default="")
+
+
+@contextmanager
+def collect_usage(rows: dict[str, Counter[str]]) -> Iterator[None]:
+    """Isolate concurrent foreground tasks without taking differences of global totals."""
+    sink = [rows]
+    token = _capture.set(sink)
+    try:
+        yield
+    finally:
+        # Background queues may inherit this context. Once delivery closes,
+        # those later calls contribute only to the process-wide daily report.
+        sink.clear()
+        _capture.reset(token)
+
+
+@contextmanager
+def usage_purpose(name: str) -> Iterator[None]:
+    token = _purpose.set(name)
+    try:
+        yield
+    finally:
+        _purpose.reset(token)
 
 
 def _reset() -> str:
@@ -31,6 +59,12 @@ def record_usage(stage: str, usage: Any, model: str) -> dict[str, int]:
         return max(0, int((usage.get(k) if isinstance(usage, dict) else getattr(usage, k, 0)) or 0))
 
     result = {k: read(k) for k in ("prompt_tokens", "completion_tokens", "prompt_cache_hit_tokens")}
+    stage = _purpose.get() or stage
+    rows = _capture.get()
+    if rows:
+        captured = rows[0].setdefault(f"{stage}/{model}", Counter())
+        captured.update(result)
+        captured["calls"] += 1
     with _lock:
         _reset()
         item = _totals.setdefault(f"{stage}/{model}", Counter())

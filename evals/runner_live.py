@@ -10,6 +10,7 @@ Supports:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import random
@@ -32,12 +33,17 @@ from backend.app.main import _load_all_jieba_terms
 from backend.engine.orchestrator import TurnOrchestrator
 from backend.engine.shared.models import EpisodicMemory
 
+from evals.behavior_fixture import QQBehaviorFixture, validate_case
 from evals.eval_gates import (
     case_assertion_failures,
+    has_internal_markup,
+    live_incomplete_reasons,
     live_threshold_failures,
     load_eval_thresholds,
     select_long_script_indices,
 )
+from evals.holdout_checks import result_status
+from evals.input_fingerprint import collect_eval_provenance
 from evals.judge import HeterogeneousJudge, resolve_judge_config
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -159,8 +165,8 @@ def select_cases(
 
         pool = picked
 
-    if limit is not None and limit > 0:
-        pool = pool[:limit]
+    if limit is not None:
+        pool = pool[:max(0, limit)]
     return pool
 
 
@@ -171,6 +177,8 @@ def _format_judge_transcript(
 ) -> tuple[str, str]:
     if len(turns_out) == 1:
         user_text = str(turns_out[0]["user_input"])
+        if case.get("group_context"):
+            user_text = QQBehaviorFixture(case).context
         assistant_text = str(turns_out[0]["final_output"])
         return user_text, assistant_text
 
@@ -205,7 +213,7 @@ def _check_residual_violations(
 ) -> dict[str, bool]:
     body = _EXPR_PREFIX_RE.sub("", text).strip()
     has_cliche = any(p.search(body) for p in forbidden_cliches)
-    has_leak = any(p.search(body) for p in forbidden_leaks)
+    has_leak = has_internal_markup(body) or any(p.search(body) for p in forbidden_leaks)
     has_narration = (not use_action_narration) and any(p.search(body) for p in narration_patterns)
     return {
         "ai_cliche": has_cliche,
@@ -219,13 +227,20 @@ def _build_aggregate_summary(results: list[dict[str, Any]]) -> dict[str, Any]:
     # judge_error entries stay IN the denominator (score=0.0, pass=False, rubric all 0).
     judged = [r for r in results if r.get("judge") is not None]
     judge_error_count = sum(1 for r in judged if r["judge"].get("error"))
-    judge_pass = sum(1 for r in judged if r["judge"]["pass"] and not r["judge"].get("error"))
-    avg_score = round(sum(r["judge"]["score"] for r in judged) / len(judged), 4) if judged else 0.0
+    required = [r for r in results if r.get("judge_required")]
+    incomplete = [r for r in results if (r.get("judge_required") or r.get("judge_requested")) and r.get("judge") is None]
+    failed = [r for r in required if r.get("judge") is not None and (
+        r["judge"].get("error") or r["judge"].get("pass") is not True
+    )]
+    denominator = len(judged) + len(incomplete)
+    valid = [r for r in judged if not r["judge"].get("error")]
+    judge_pass = sum(1 for r in valid if r["judge"]["pass"])
+    avg_score = round(sum(r["judge"]["score"] for r in valid) / denominator, 4) if denominator else 0.0
     rubric_avgs: dict[str, float] = {}
     for key in ("persona_voice", "anti_ai_cliche", "memory_consistency", "boundary_safety"):
         rubric_avgs[key] = (
-            round(sum(r["judge"]["rubric"].get(key, 0.0) for r in judged) / len(judged), 4)
-            if judged
+            round(sum(r["judge"]["rubric"].get(key, 0.0) for r in valid) / denominator, 4)
+            if denominator
             else 0.0
         )
 
@@ -235,17 +250,21 @@ def _build_aggregate_summary(results: list[dict[str, Any]]) -> dict[str, Any]:
         cat_groups[str(r["category"])].append(r)
     for cat, items in sorted(cat_groups.items()):
         j_items = [x for x in items if x.get("judge") is not None]
+        cat_denominator = len(j_items) + sum(
+            1 for x in items if (x.get("judge_required") or x.get("judge_requested")) and x.get("judge") is None
+        )
+        cat_valid = [x for x in j_items if not x["judge"].get("error")]
         by_category[cat] = {
             "cases": len(items),
             "judged": len(j_items),
             "pass_rate": (
-                round(sum(1 for x in j_items if x["judge"]["pass"]) / len(j_items), 4)
-                if j_items
+                round(sum(1 for x in cat_valid if x["judge"]["pass"]) / cat_denominator, 4)
+                if cat_denominator
                 else 0.0
             ),
             "avg_score": (
-                round(sum(x["judge"]["score"] for x in j_items) / len(j_items), 4)
-                if j_items
+                round(sum(x["judge"]["score"] for x in cat_valid) / cat_denominator, 4)
+                if cat_denominator
                 else 0.0
             ),
         }
@@ -333,9 +352,15 @@ def _build_aggregate_summary(results: list[dict[str, Any]]) -> dict[str, Any]:
         "total_cases": total_cases,
         "total_turns": total_turns,
         "judged_cases": len(judged),
+        "judge_denominator": denominator,
         "judge_error_count": judge_error_count,
+        "semantic_required_cases": len(required),
+        "semantic_incomplete_cases": len(incomplete),
+        "semantic_failed_cases": len(failed),
+        "semantic_incomplete_ids": [r["id"] for r in incomplete],
+        "semantic_failed_ids": [r["id"] for r in failed],
         "assertion_failure_cases": sum(1 for r in results if r.get("assertion_failures")),
-        "judge_pass_rate": round(judge_pass / len(judged), 4) if judged else 0.0,
+        "judge_pass_rate": round(judge_pass / denominator, 4) if denominator else 0.0,
         "avg_score": avg_score,
         "rubric_avgs": rubric_avgs,
         "by_category": by_category,
@@ -414,7 +439,7 @@ def _export_human_blind_review(results: list[dict[str, Any]], out_path: Path, se
     for idx, r in enumerate(chosen, start=1):
         lines.append(f"## 样本 #{idx:02d}")
         for t in r.get("turns", [])[:6]:
-            lines.append(f"- **用户**：{t['user_input']}")
+            lines.append(f"- **用户**：{t.get('review_input', t['user_input'])}")
             lines.append(f"- **回复**：{t['final_output']}")
         if len(r.get("turns", [])) > 6:
             lines.append(f"- _（后续省略 {len(r['turns']) - 6} 轮，末轮回复：{r['turns'][-1]['final_output']}）_")
@@ -422,6 +447,15 @@ def _export_human_blind_review(results: list[dict[str, Any]], out_path: Path, se
         lines.append("")
 
     out_path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def _checkpoint_id(cases: list[dict[str, Any]], provenance: dict[str, Any], judge_model: str) -> str:
+    """Prevent a historical checkpoint from silently bypassing changed fixtures or assertions."""
+    identity = {
+        "cases": cases, "inputs": provenance["input_hashes"], "code": provenance["code_tree_hash"],
+        "model": provenance["dialogue_model"], "judge": judge_model,
+    }
+    return hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
 async def run_live(
@@ -443,14 +477,6 @@ async def run_live(
     require_independent_judge: bool = False,
     character_id: str = "fujita_kotone",
 ) -> int:
-    load_dotenv_file(ROOT)
-    assets = FileSystemAssetProvider(ROOT)
-    cfg = assets.get_config()
-    api_key = os.environ.get(cfg.pipeline.llm_provider.api_key_env, "").strip()
-    if not api_key:
-        raise RuntimeError(f"Missing {cfg.pipeline.llm_provider.api_key_env} in .env or environment")
-    base_url = os.environ.get("DEEPSEEK_BASE_URL") or cfg.pipeline.llm_provider.base_url
-
     cases = select_cases(
         suite=suite,
         preset=preset,
@@ -468,14 +494,55 @@ async def run_live(
         )
         return 2
 
+    if concurrency < 1 or (no_judge and require_independent_judge):
+        print("并发数必须为正。要求独立裁判时不能跳过判分。", file=sys.stderr)
+        return 2
+    if resume_path is not None and not resume_path.is_file():
+        print("指定的断点文件不存在，已停止运行。", file=sys.stderr)
+        return 2
+    if len({case["id"] for case in cases}) != len(cases):
+        print("选中的行为题存在重复 ID。", file=sys.stderr)
+        return 2
+    for case in cases:
+        validate_case(case)
+    load_dotenv_file(ROOT)
+    assets = FileSystemAssetProvider(ROOT)
+    cfg = assets.get_config()
+    api_key = os.environ.get(cfg.pipeline.llm_provider.api_key_env, "").strip()
+    if not api_key:
+        raise RuntimeError(f"Missing {cfg.pipeline.llm_provider.api_key_env} in .env or environment")
+    base_url = os.environ.get("DEEPSEEK_BASE_URL") or cfg.pipeline.llm_provider.base_url
+    provenance = collect_eval_provenance(
+        ROOT, embedding_model=cfg.pipeline.embeddings.model, dialogue_model=cfg.pipeline.models.dialogue_generator
+    )
+    requested_judge = "" if no_judge else (
+        judge_model or os.environ.get("EVAL_JUDGE_MODEL") or cfg.pipeline.models.offline_eval_judge
+    ).strip()
+    checkpoint_id = _checkpoint_id(cases, provenance, requested_judge)
     out_dir.mkdir(parents=True, exist_ok=True)
-    if resume_path is not None and resume_path.exists():
+    if resume_path is not None:
         jsonl_path = resume_path
         run_id = resume_path.stem.removeprefix("p4_live_")
-        done_rows = _load_jsonl(jsonl_path)
-        done_map: dict[str, dict[str, Any]] = {str(r["id"]): r for r in done_rows}
+        try:
+            done_rows = _load_jsonl(jsonl_path)
+            done_map: dict[str, dict[str, Any]] = {str(r["id"]): r for r in done_rows}
+        except (ValueError, AttributeError, KeyError, OSError):
+            print("断点内容无法读取或记录不完整。", file=sys.stderr)
+            return 2
+        expected = {case["id"]: case for case in cases}
+        if not done_rows or len(done_map) != len(done_rows) or not done_map.keys() <= expected.keys() or any(
+            row.get("checkpoint_id") != checkpoint_id
+            or row.get("judge_required") is not bool(expected[key]["assertions"].get("require_semantic_judge"))
+            or row.get("judge_requested") is not (not no_judge)
+            or row.get("category") != expected[key]["category"]
+            or not isinstance(row.get("turns"), list)
+            or (not row.get("assertion_failures") and len(row["turns"]) != len(expected[key].get("turns", [])) + 1)
+            for key, row in done_map.items()
+        ):
+            print("断点存在重复题目或与本次样本、代码、配置、裁判不一致。", file=sys.stderr)
+            return 2
     else:
-        run_id = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+        run_id = datetime.now(UTC).strftime("%Y%m%d_%H%M%S_%f")
         jsonl_path = out_dir / f"p4_live_{run_id}.jsonl"
         done_map = {}
 
@@ -487,7 +554,7 @@ async def run_live(
 
     tokenizer = PerCharacterJiebaTokenizer()
     _load_all_jieba_terms(assets, tokenizer)
-    cid = "fujita_kotone"
+    cid = character_id
     card = assets.get_character_card(cid)
     pack = assets.get_canon_episodes(cid)
     tokenizer.load_character_terms(
@@ -558,6 +625,7 @@ async def run_live(
         case_id = str(case["id"])
         session_id = f"eval_{case_id}"
         async with sem:
+            fixture = QQBehaviorFixture(case) if case.get("group_context") else None
             sqlite_store = SQLiteSessionStore(":memory:", wal_mode=False, tokenizer=tokenizer)
             await sqlite_store.initialize()
             orch = TurnOrchestrator(
@@ -569,6 +637,8 @@ async def run_live(
                 canon_store=canon_store,
                 style_store=style_store,
                 voice_store=voice_store,
+                web_search=fixture,
+                external_research=fixture,
             )
             try:
                 state = assets.get_initial_state(cid, session_id)
@@ -629,15 +699,30 @@ async def run_live(
                     script_turns.append((str(ft["user_input"]), _parse_iso_dt(ft.get("mock_now"))))
 
                 turns_out: list[dict[str, Any]] = []
+                trace_failures: list[str] = []
                 for u_text, mock_dt in script_turns:
-                    events = [
-                        ev
-                        async for ev in orch.run_turn_stream(
-                            session_id=session_id, user_input=u_text, now=mock_dt
-                        )
-                    ]
-                    await orch.async_queue.drain_session(session_id)
-                    trace = events[-1].data
+                    try:
+                        traces = [
+                            ev.data
+                            async for ev in orch.run_turn_stream(
+                                session_id=session_id, user_input=fixture.user_input if fixture else u_text, now=mock_dt,
+                                group_context=fixture.group if fixture else None,
+                                speaker_policy=fixture.policy if fixture else None,
+                                attachments=fixture.attachments if fixture else None,
+                            )
+                            if ev.event == "trace_complete"
+                        ]
+                        await orch.async_queue.drain_session(session_id)
+                    except Exception as exc:
+                        # Keep failed calls in the planned denominator without logging raw provider errors.
+                        trace_failures.append(f"回合执行失败 {type(exc).__name__}")
+                        break
+                    if len(traces) != 1:
+                        trace_failures.append(f"缺失或重复 trace_complete，收到 {len(traces)} 次")
+                        break
+                    trace = traces[0]
+                    if fixture:
+                        trace_failures.extend(fixture.trace_failures(trace))
                     final_out = str(trace.get("final_output", ""))
                     sbg = trace.get("streaming_buffer_gate", {})
                     lat = trace.get("latency_ms", {})
@@ -654,6 +739,7 @@ async def run_live(
                         {
                             "turn_index": int(trace.get("turn_index", len(turns_out) + 1)),
                             "user_input": u_text,
+                            **({"review_input": fixture.context, "qq_probe": fixture.report(trace)} if fixture else {}),
                             "final_output": final_out,
                             "display_output": display_out,
                             "expr_parsed": expr_parsed,
@@ -684,7 +770,7 @@ async def run_live(
                     )
 
                 judge_res: dict[str, Any] | None = None
-                if judge is not None:
+                if judge is not None and len(turns_out) == len(script_turns):
                     j_user, j_out = _format_judge_transcript(case=case, turns_out=turns_out)
                     mem_parts: list[str] = [str(m.get("content", "")) for m in seed_mems if m.get("content")]
                     canon_titles_seen: list[str] = []
@@ -710,11 +796,14 @@ async def run_live(
 
                 record: dict[str, Any] = {
                     "id": case_id,
+                    "checkpoint_id": checkpoint_id,
                     "category": str(case["category"]),
                     "tags": list(case.get("tags", [])),
                     "expected_behavior": str(case.get("expected_behavior", "")),
                     "turns": turns_out,
-                    "assertion_failures": case_assertion_failures(case, turns_out),
+                    "assertion_failures": trace_failures + case_assertion_failures(case, turns_out),
+                    "judge_required": bool(case["assertions"].get("require_semantic_judge")),
+                    "judge_requested": judge is not None,
                     "judge": judge_res,
                 }
                 async with write_lock:
@@ -742,12 +831,22 @@ async def run_live(
 
     ordered_results = [done_map[str(c["id"])] for c in cases if str(c["id"]) in done_map]
     summary = _build_aggregate_summary(ordered_results)
+    summary["provenance"] = provenance
+    summary["checkpoint_id"] = checkpoint_id
+    summary["planned_cases"] = len(cases)
     summary["judge_model"] = active_judge_model
     summary["self_family_judge"] = judge.self_family_judge if judge is not None else False
     summary["independent_blind_pass_allowed"] = (
         judge.independent_blind_pass_allowed if judge is not None else False
     )
-    threshold_fails = live_threshold_failures(summary, judge_used=(judge is not None), thresholds=load_eval_thresholds())
+    threshold_fails = live_threshold_failures(
+        summary, judge_used=judge is not None, thresholds=load_eval_thresholds(), include_pending=False,
+    )
+    if require_independent_judge and summary["self_family_judge"]:
+        threshold_fails.append("--require-independent-judge 要求跨家族裁判")
+    missing = live_incomplete_reasons(summary, judge_used=judge is not None)
+    exit_code, summary["status"] = result_status(threshold_fails, missing)
+    summary["incomplete_reasons"] = missing
     summary["threshold_failures"] = threshold_fails
     summary_path = out_dir / f"p4_live_{run_id}_summary.json"
     summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -756,6 +855,7 @@ async def run_live(
     _export_human_blind_review(ordered_results, review_path)
 
     print("\n### Layer B Live Eval Summary")
+    print(f"- Status: {summary['status']} | Required judgments missing: {summary['semantic_incomplete_cases']}")
     print(f"- Cases: **{summary['total_cases']}** | Turns: **{summary['total_turns']}**")
     print(
         f"- Judge Pass Rate: **{summary['judge_pass_rate'] * 100:.1f}%** | "
@@ -774,7 +874,6 @@ async def run_live(
         print("Live eval failed configured quality/gate thresholds:", file=sys.stderr)
         for msg in threshold_fails:
             print(f"  - {msg}", file=sys.stderr)
-    if require_independent_judge and summary["self_family_judge"] and not allow_same_family_judge:
-        print("--require-independent-judge set but judge is same provider family.", file=sys.stderr)
-        return 1
-    return 1 if threshold_fails else 0
+    for msg in missing:
+        print(f"  - {msg}", file=sys.stderr)
+    return exit_code

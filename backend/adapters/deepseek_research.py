@@ -256,12 +256,12 @@ class DeepSeekResearchClient:
         q = (question or "").strip()[:200] or "请说明图中主体是谁/是什么作品或周边。"
         ctx = (context or "").strip()[:600]
         key_hash = hashlib.sha256(
-            f"{image_data_url}|{q}|{ctx[:120]}".encode()
+            f"{image_data_url}|{q}|{ctx}".encode()
         ).hexdigest()
         cached = self._image_cache.get(key_hash)
         if cached is not None:
             self._image_cache.move_to_end(key_hash)
-            return cached.model_copy(deep=True)
+            return cached.model_copy(deep=True, update={"cache_hit": True})
 
         user_text = (
             f"{ctx}\n\n用户想问的关于这张图的问题：{q}" if ctx else f"用户想问的关于这张图的问题：{q}"
