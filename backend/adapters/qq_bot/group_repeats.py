@@ -310,7 +310,9 @@ class GroupRepeats:
             ok = await b.stickers.repeat(item, char, check.run.key, abort, valid)
         else:
             receipts: list[str] = []
-            ok = await b.sessions.notice(msg, item.clean_text, 1, "repeat", audit, receipts=receipts)
+            ok = await b.sessions.notice(
+                msg.without_group_mention(), item.clean_text, 1, "repeat", audit, receipts=receipts
+            )
             audit.mark("sent" if ok else "unknown", "repeat", "repeat")
             audit.segments = int(ok)
             if ok and valid():

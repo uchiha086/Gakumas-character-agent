@@ -70,6 +70,7 @@ class QQIncomingMessage(BaseModel):
     ref_msg_idx: str = ""
     sender_name: str = ""
     _reply_mention: str = PrivateAttr(default="")
+    _suppress_group_mention: bool = PrivateAttr(default=False)
 
     @property
     def actor_openid(self) -> str:
@@ -91,10 +92,21 @@ class QQIncomingMessage(BaseModel):
     def reply_mention_openid(self) -> str:
         return self._reply_mention or self.member_openid
 
+    @property
+    def group_reply_mention(self) -> bool:
+        return not self._suppress_group_mention
+
     def for_group_reply(self, target_openid: str) -> QQIncomingMessage:
         """Bind a verified notification to this send only, preserving the original actor."""
         outgoing = self.model_copy()
         outgoing._reply_mention = target_openid
+        outgoing._suppress_group_mention = False
+        return outgoing
+
+    def without_group_mention(self) -> QQIncomingMessage:
+        """Send this group reply as plain text without @-mentioning the speaker."""
+        outgoing = self.model_copy()
+        outgoing._suppress_group_mention = True
         return outgoing
 
 

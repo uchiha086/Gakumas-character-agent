@@ -71,10 +71,12 @@ def strip_reply_mentions(text: str) -> str:
     return "\n".join(cleaned_lines)
 
 
-def group_reply_text(text: str, member_openid: str, config: QQBotConfig | None) -> str:
+def group_reply_text(
+    text: str, member_openid: str, config: QQBotConfig | None, *, mention: bool = True
+) -> str:
     """Only an adapter-verified member ID may supply a QQ notification target."""
     body = strip_reply_mentions(text)
-    if config is None or config.avoid_group_at_reply:
+    if not mention or config is None or config.avoid_group_at_reply:
         return body
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,160}", member_openid):
         raise ValueError("Missing or invalid QQ group mention target")
@@ -84,10 +86,12 @@ def group_reply_text(text: str, member_openid: str, config: QQBotConfig | None) 
     return f'<qqbot-at-user id="{member_openid}" /> {body}'
 
 
-def group_text_payload(text: str, member_openid: str, config: QQBotConfig | None) -> dict[str, Any]:
+def group_text_payload(
+    text: str, member_openid: str, config: QQBotConfig | None, *, mention: bool = True
+) -> dict[str, Any]:
     """QQ group @user is supported only in Markdown, independently of msg_id."""
-    body = group_reply_text(text, member_openid, config)
-    if config is not None and not config.avoid_group_at_reply:
+    body = group_reply_text(text, member_openid, config, mention=mention)
+    if mention and config is not None and not config.avoid_group_at_reply:
         return {"msg_type": 2, "markdown": {"content": body}}
     return {"msg_type": 0, "content": body}
 

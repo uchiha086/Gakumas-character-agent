@@ -294,3 +294,33 @@ async def test_switch_off_during_fetch_prevents_storage(
     await b.drain_all()
     assert not [s for s in b.stickers.library.items() if s.source == "repeated"]
     assert not sender.sent and not sender.api.calls
+
+
+async def test_text_repeat_omits_group_at_even_when_reply_mention_enabled(
+    chat: Any,  # noqa: F811
+) -> None:
+    from backend.adapters.qq_bot.botpy_client import BotpyReplySender
+    from backend.tests.test_qq_sticker_transport import CaptureAPI
+
+    b, _, _ = chat
+    api = CaptureAPI()
+    b.config.avoid_group_at_reply = False
+    b.config.group_repeat_enabled = True
+    b.config.group_repeat_probability = 1.0
+    b.stickers.library.configure({"solo_probability": 0.0})
+    b.sender = BotpyReplySender(api, config=b.config)
+
+    await receive(b, message("a", "r1", "复读测试"), message("b", "r2", "复读测试"))
+    assert len(api.calls) == 1
+    call = api.calls[0]
+    assert call["msg_type"] == 0
+    assert call["content"] == "复读测试"
+    assert "markdown" not in call
+    assert "qqbot-at-user" not in str(call)
+
+    # Normal group replies keep the configured @-mention behavior.
+    await b.sender.send_reply(message("b", "r3", "普通回复"), "普通回复", 1)
+    assert len(api.calls) == 2
+    normal = api.calls[1]
+    assert normal["msg_type"] == 2
+    assert '<qqbot-at-user id="b" />' in normal["markdown"]["content"]

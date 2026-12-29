@@ -213,7 +213,9 @@ class BotpyReplySender:
             group_openid=msg.group_openid,
             msg_id=msg.msg_id,
             msg_seq=msg_seq,
-            **group_text_payload(text, msg.reply_mention_openid, self._config),
+            **group_text_payload(
+                text, msg.reply_mention_openid, self._config, mention=msg.group_reply_mention
+            ),
         )
         return require_receipt(result, "group")
 

@@ -176,7 +176,7 @@ class NoopReplySender:
 
     async def send_reply(self, msg: QQIncomingMessage, text: str, msg_seq: int) -> str:
         if msg.channel_type == "group":
-            text = group_reply_text(text, msg.reply_mention_openid, self.config)
+            text = group_reply_text(text, msg.reply_mention_openid, self.config, mention=msg.group_reply_mention)
         self.sent.append((msg.msg_id, msg_seq, text))
         return f"sim-{msg.msg_id}-{msg_seq}"
 
