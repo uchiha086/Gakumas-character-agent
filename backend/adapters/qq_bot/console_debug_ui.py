@@ -309,6 +309,7 @@ DEBUG_TABS_HTML = r"""
       <button type="button" aria-pressed="true" aria-controls="ops-monitor" onclick="opsSelectView(this)">队列与审计</button>
       <button type="button" aria-pressed="false" aria-controls="ops-config" onclick="opsSelectView(this)">群聊参数</button>
       <button type="button" aria-pressed="false" aria-controls="ops-recovery" onclick="opsSelectView(this)">备份与恢复</button>
+      <button type="button" aria-pressed="false" aria-controls="ops-llm" onclick="opsSelectView(this);llmLoadConfig()">模型与 API</button>
     </div>
     <div class="ops-grid ops-monitor" id="ops-monitor" data-ops-section>
       <section class="card">
@@ -390,6 +391,7 @@ DEBUG_TABS_HTML = r"""
         </div>
       </section>
     </div>
+    <!--__LLM_SETTINGS_HTML__-->
   </div>
 
   <!-- TAB 6: WHOLE GROUP MEMORY MANAGEMENT -->

@@ -31,6 +31,10 @@ def _speaker_names(bridge: QQBotBridge, item: _QueuedMessage) -> tuple[str, ...]
     return tuple(sorted(names, key=len, reverse=True))
 
 
+def is_fallback_text(text: str, card: Any) -> bool:
+    return any(text == sanitize_for_qq(line) for line in (*card.fallback_lines, *card.moderation_fallback_lines))
+
+
 def _strip_speaker_prefixes(text: str, names: tuple[str, ...]) -> str:
     if not text or not names:
         return text
@@ -188,7 +192,7 @@ class TextDelivery(Settlement):
             self.turn.accept(self.key, "", False)
         msg = item.msg
         # A refusal or fallback is addressed to the requester, never a third party.
-        fallback = clean in card.fallback_lines or clean in card.moderation_fallback_lines
+        fallback = is_fallback_text(clean, card)
         if trace and (trace.post_gate.used_fallback or trace.pre_gate.get("deflect_in_character")):
             fallback = True
         if item.interaction_target_openid and not (self.blocked or self.guarded or fallback):

@@ -47,6 +47,7 @@ from backend.engine.layer1_perception.understanding import (
     interpret,
     select_topic,
 )
+from backend.engine.layer1_perception.work_dialogue import WorkTurn, resolve_work
 from backend.engine.layer2_context_rag.canon_retriever import (
     CanonStoryRetriever,
     build_guided_selection_messages,
@@ -77,7 +78,14 @@ from backend.engine.layer2_context_rag.lorebook import (
     LorebookRetriever,
     compute_lore_vector_scores,
 )
+from backend.engine.layer2_context_rag.opener_cues import (
+    _normalize_opener_key as _normalize_opener_key,
+)
+from backend.engine.layer2_context_rag.opener_cues import (
+    select_opener_cues as select_opener_cues,
+)
 from backend.engine.layer2_context_rag.prompt_window import project_window
+from backend.engine.layer2_context_rag.public_anchor import select_linked_public_texts
 from backend.engine.layer2_context_rag.public_facets import PublicFacets, public_facets
 from backend.engine.layer2_context_rag.relationship_retriever import (
     RelationshipRetriever,
@@ -95,6 +103,7 @@ from backend.engine.layer2_context_rag.turn_planning import (
 from backend.engine.layer2_context_rag.voice_anchor_selector import select_voice_anchors
 from backend.engine.layer2_context_rag.voice_guidance import VoiceGuidanceEngine
 from backend.engine.layer2_context_rag.web_retriever import (
+    EXACT_VERBATIM_RE,
     definition_subject,
     split_user_question_and_quote,
     strip_web_research_notes,
@@ -210,95 +219,6 @@ def _split_expr_and_body(line: str, default_expr: str = "neutral") -> tuple[str,
     if m:
         return m.group(1), line.strip()[m.end() :]
     return default_expr, line.strip()
-
-
-_INTERJECTION_LEADS = frozenset("嗯诶哦啊唉呜呃哼唔")
-_OPENER_STRIP_PUNCT = " \t\r\n，。、…—～「」『』（）()~!！?？:：·-"
-
-
-def _normalize_opener_key(body: str) -> str:
-    s = body.lstrip(_OPENER_STRIP_PUNCT)
-    if not s:
-        return ""
-    if s[0] in _INTERJECTION_LEADS:
-        return s[0]
-    chars = [ch for ch in s if ch.isalnum()][:2]
-    return "".join(chars) if chars else s[:1]
-
-
-def select_opener_cues(
-    history: list[Any],
-    *,
-    canon_lines: list[str],
-    catchphrases: list[str],
-    room: list[GroupMessageItem] | None = None,
-    window: int = 12,
-    min_count: int = 2,
-    excess_factor: float = 2.5,
-    excess_margin: float = 0.12,
-) -> tuple[list[str], str]:
-    """Canon-calibrated opener control.
-
-    Returns (hard_avoid, streak_word):
-    - hard_avoid: openers occurring >= min_count AND over-represented vs canon baseline,
-      never including character catchphrases.
-    - streak_word: last assistant turn's opener (private chat only).
-    - Public replies use the room's recent delivered text and require a consecutive repeat.
-    """
-    counts: dict[str, int] = {}
-    recency: dict[str, int] = {}
-    last_key = ""
-    scanned = 0
-    bodies = (
-        (row.content for row in reversed(room)
-         if row.is_self and row.source == "delivered" and not row.content.startswith("[表情包"))
-        if room is not None else
-        (m.content for m in reversed(history) if m.role == "assistant" and not getattr(m, "aborted", False))
-    )
-    consecutive = 0
-    for idx, content in enumerate(bodies):
-        scanned += 1
-        if scanned > window:
-            break
-        _, body = _split_expr_and_body(content)
-        key = _normalize_opener_key(body)
-        if not key:
-            continue
-        if not last_key:
-            last_key = key
-        if key == last_key and consecutive == idx:
-            consecutive += 1
-        counts[key] = counts.get(key, 0) + 1
-        if key not in recency:
-            recency[key] = idx
-    total = sum(counts.values())
-    canon_counts: dict[str, int] = {}
-    canon_total = 0
-    for line in canon_lines:
-        ck = _normalize_opener_key(line)
-        if ck:
-            canon_counts[ck] = canon_counts.get(ck, 0) + 1
-            canon_total += 1
-    protected = {_normalize_opener_key(p) for p in catchphrases if _normalize_opener_key(p)}
-
-    hard: list[str] = []
-    if total > 0:
-        ranked: list[tuple[float, str]] = []
-        for k, c in counts.items():
-            if c < min_count or k in protected:
-                continue
-            s_share = c / total
-            canon_share = (canon_counts.get(k, 0) / canon_total) if canon_total else 0.0
-            threshold = max(canon_share * excess_factor, canon_share + excess_margin)
-            if s_share >= threshold:
-                ranked.append((s_share - canon_share, k))
-        ranked.sort(key=lambda item: (-item[0], recency.get(item[1], 0)))
-        hard = [k for _, k in ranked[:3]]
-
-    if room is not None:
-        return ([last_key] if consecutive >= min_count and last_key in hard else []), ""
-    streak = last_key if (last_key and last_key not in hard) else ""
-    return hard, streak
 
 
 def apply_lore_debug_overrides(
@@ -1026,6 +946,7 @@ class TurnOrchestrator:
             group_context = scope.view(group_context)
             quote_context = ""
         topic_ctx = TopicContext()
+        topic_group = None
         understood = ConversationUnderstanding()
         semantic_query = ""
         semantic = ""
@@ -1088,7 +1009,12 @@ class TurnOrchestrator:
         focus = group_focus(typed_question, group_context if conv_active and not fresh_image else None, cfg, scope)
         if focus.indices:
             topic_ctx.preferred = list(dict.fromkeys([*focus.indices, *topic_ctx.preferred]))
-        understanding_plan = understood.plan
+        work = WorkTurn()
+        if conv_active and not (fresh_image or prior_image or scope.match or pre_res.deflect_in_character
+                                or route.intent == "meta_attack" or focus.summary or focus.time_topic):
+            work = resolve_work(typed_question, topic_group, topic_ctx, lorebook, cfg,
+                                quote=quote_context, cross_day=td_info.cross_day)
+        understanding_plan = work.bind(understood.plan, topic_ctx)
         usable = understanding_plan if understanding_plan and understanding_plan.confidence != "low" else None
         if usable and (focus.emotion or focus.target or focus.correction or focus.summary):
             # Preserve participation, never let a stale rewrite change the current referent.
@@ -1143,7 +1069,7 @@ class TurnOrchestrator:
         if focus.target or focus.summary or focus.emotion or (action and action != "retry_event"):
             planned_question, web_hint = "", "private"
         everyday = bool(social and social.reason == "everyday" and social_candidate and motive)
-        if prior_image or prior_issue or everyday:
+        if prior_image or prior_issue or everyday or work.local:
             planned_question, web_hint = "", "private"
         route_question = event_question(typed_question, topic_ctx, profile, cfg)
         if group_context and any(im.origin == "adjacent" for im in group_context.recent_images):
@@ -1166,10 +1092,22 @@ class TurnOrchestrator:
                 titles=v6.visual_titles,
             )
         decision = evidence_ledger.decision
+        understanding_topic = (
+            f"{understanding_plan.topic} {understanding_plan.query}".strip()
+            if understanding_plan is not None
+            else ""
+        )
+        shopping_only = (
+            conversation.shopping
+            and not quote_context
+            and conversation.intent != "followup"
+            and not topic_ctx.inherited
+            and (not understanding_topic or bool(re.search(cfg.gates.price_context, understanding_topic)))
+        )
         skip_story = conv_active and (
             everyday or conversation.ambiguous or conversation.intent == "invitation"
-            or (conversation.supplement and conversation.shopping)
-            or ((image_turn or conversation.shopping) and not re.search(
+            or (conversation.supplement and shopping_only)
+            or ((image_turn or shopping_only) and not re.search(
                 cfg.pipeline.context_budget.canon_story_rag.canon_query_intent, typed_question
             ) and not re.search(cfg.gates.story_request, typed_question))
         )
@@ -1232,6 +1170,9 @@ class TurnOrchestrator:
             local_query = f"{local_query} {usable.query}".strip()
         if focus.target or focus.emotion or focus.correction:
             local_query = typed_question
+        if work.title:
+            local_query = f"{typed_question} {work.title} 第{work.ordinal}首单曲"
+            route.need_lorebook = True
         same_query = local_query == pre_res.sanitized_input and not (focus.focused or quote_context)
         rel_hits: list[RelationshipEntry] = []
         fuzzy_rel_hits: list[RelationshipEntry] = []
@@ -1338,9 +1279,18 @@ class TurnOrchestrator:
             and route.intent != "meta_attack"
         )
         lore_cfg = cfg.pipeline.context_budget.lorebook
-        vec_lore_entries = [e for e in lorebook.entries if e.enabled and e.vectorized]
+        vec_lore_entries = [
+            e
+            for e in lorebook.entries
+            if e.enabled and (e.vectorized or lore_cfg.vector_fallback_enabled)
+        ]
         want_lore_vec = bool(
-            evidence.lore and route.need_lorebook and ov.read_lorebook and self._embed is not None and vec_lore_entries
+            not phatic
+            and evidence.lore
+            and route.need_lorebook
+            and ov.read_lorebook
+            and self._embed is not None
+            and vec_lore_entries
         )
         embed_ms = 0
         if (
@@ -1352,15 +1302,23 @@ class TurnOrchestrator:
             query_vector = await self._embed.embed_query(query)
             embed_ms = int((time.perf_counter() - t_embed) * 1000)
 
-        # Lorebook literal/secondary/scan-depth + optional vectorized activation (pack-only content).
+        # Lorebook literal/secondary/scan-depth + optional vectorized/fallback activation (pack-only content).
         lore_vec_scores: dict[str, float] = {}
         if want_lore_vec and self._embed is not None:
             cache_key = card.id + ":" + str(
-                hash(tuple((e.id, e.title, e.content) for e in vec_lore_entries))
+                hash(
+                    tuple(
+                        (e.id, e.title, tuple(e.triggers[:12]), e.content[:160])
+                        for e in vec_lore_entries
+                    )
+                )
             )
             entry_vectors = self._lore_vec_cache.get(cache_key)
             if entry_vectors is None:
-                texts = [f"{e.title}。{e.content}" for e in vec_lore_entries]
+                texts = [
+                    f"{e.title}。{'、'.join(e.triggers[:12])}。{e.content[:160]}"
+                    for e in vec_lore_entries
+                ]
                 vecs = await self._embed.embed_documents(texts)
                 entry_vectors = {e.id: v for e, v in zip(vec_lore_entries, vecs, strict=True)}
                 self._lore_vec_cache = {cache_key: entry_vectors}
@@ -1374,15 +1332,24 @@ class TurnOrchestrator:
             if lore_depth > 0
             else None
         )
+        self_name_explicit = bool(
+            card.name and (card.name in typed_question or card.name in quote_context)
+        )
+        scrubbed_local_query = (
+            local_query.replace(f"{card.name}的", "").replace(card.name, "").strip()
+            if (card.name and not self_name_explicit and card.name in local_query)
+            else local_query
+        )
+        lore_query = scrubbed_local_query or typed_question
         read_lore = bool(route.need_lorebook and ov.read_lorebook and evidence.lore)
         if read_lore:
             lore_hits = (
                 quick_lore
-                if same_query and quick_lore is not None and not lore_vec_scores and not lore_ctx_texts
+                if same_query and quick_lore is not None and not lore_vec_scores and not lore_ctx_texts and lore_query == local_query
                 else self._lorebook.retrieve(
                     lorebook=lorebook,
                     state=working_state,
-                    query=local_query,
+                    query=lore_query,
                     direct_text=typed_question if is_group else "",
                     context_texts=None if evidence.typed_only else lore_ctx_texts,
                     vector_scores=lore_vec_scores,
@@ -1408,7 +1375,7 @@ class TurnOrchestrator:
         # mentioned non-self persons can guide canon story relevance ranking.
         world_vec_scores: dict[str, float] = {}
         identity_query = " ".join(decision.focus if decision.excluded_images else [*decision.focus, *decision.candidates])
-        world_query = (identity_query or typed_question) if evidence.identity_only else local_query
+        world_query = (identity_query or typed_question) if evidence.identity_only else (scrubbed_local_query or typed_question)
         world_searched = bool(world_enabled and world_query.strip() and world_pack.entities)
         if not world_searched:
             world_selection = WorldCanonSelection()
@@ -1606,6 +1573,12 @@ class TurnOrchestrator:
                 precomputed_query_vector=query_vector,
             )
 
+        linked_texts = select_linked_public_texts(
+            understanding_plan=understanding_plan,
+            topic_history=topic_ctx.history,
+            history=history,
+            is_group=is_group,
+        )
         ws_cfg = cfg.pipeline.web_search
         search = ResearchTurn(
             cfg=cfg, provider=self._web_search, external=self._external_research,
@@ -1615,6 +1588,12 @@ class TurnOrchestrator:
             deflected=pre_res.deflect_in_character or route.intent == "meta_attack",
             sampled=bool(group_context and group_context.sampled and not group_context.mentioned_bot),
             image=image_turn, projected=projected_public, action=action, evidence_route=evidence.reason,
+            knowledge_gap=bool(understanding_plan and understanding_plan.knowledge_gap),
+            quote_text=quote_context,
+            character_name=card.name,
+            understanding_plan=understanding_plan,
+            linked_texts=linked_texts,
+            group_context=group_context,
         )
 
         (
@@ -1884,6 +1863,9 @@ class TurnOrchestrator:
                 recent_replies=[_split_expr_and_body(m.content)[1] for m in history[-vg_cfg.opener_window:]
                                 if m.role == "assistant" and not m.aborted] if not is_group else [],
             )
+            if work.title or work.task.kind or work.local:
+                bucket, picked_anchors = "grounded_response", []
+                voice_audit["reason"] = "specific_request"
             research_audit["voice_bucket"] = bucket
         private_rhythm = bool(anchor_cfg.private_rhythm and voice_audit and not is_group and not rewrite_enabled)
         private_intent = voice_audit.get("intent", "") if private_rhythm else ""
@@ -2008,6 +1990,23 @@ class TurnOrchestrator:
                     reply_plan.cues.append("以当前图和明确引用为准，区分旧图。只凭发色、转述或相似周边不能确认身份。")
                 elif group_context and group_context.recent_images:
                     reply_plan.cues.append("区分当前图与引用的旧图。可以用上次读到的细节，别说刚重看了。")
+        verbatim_ask = bool(
+            EXACT_VERBATIM_RE.search(typed_question)
+            or (
+                conversation.intent == "followup"
+                and understanding_plan is not None
+                and EXACT_VERBATIM_RE.search(understanding_plan.query or "")
+            )
+        )
+        reply_plan.cues.extend(work.cues)
+        reaction = card.speech_style.reaction_cues.get(work.task.reaction, "")
+        if reaction and not work.task.kind and not work.title and not re.search(cfg.pipeline.routing.long_form_request_regex, typed_question):
+            reply_plan.cues.append(reaction)
+            voice_audit["reaction"] = work.task.reaction
+        if verbatim_ask and not work.local and not canon_line_hits and not evidence_ledger.has_web_research:
+            reply_plan.cues.append(
+                "没有核实原文就别编，片段不等于作品名。可以确认对方指哪部作品，不要虚构忘词的经历。"
+            )
 
         long_form = bool(re.search(cfg.pipeline.routing.long_form_request_regex, typed_question))
         window = project_window(
@@ -2091,7 +2090,8 @@ class TurnOrchestrator:
                 "confidence": understanding_plan.confidence if understanding_plan else "",
                 "knowledge_gap": bool(understanding_plan and understanding_plan.knowledge_gap),
                 "query": usable.query if usable else "", "domain": topic_ctx.domain,
-                "topic": topic_ctx.topic, "threads": topic_ctx.active,
+                "topic": topic_ctx.topic, "threads": topic_ctx.active, "resolved_work": work.title,
+                "task": work.task.kind, "task_inherited": work.task.inherited, "task_source": work.task.source,
                 "preferred": topic_ctx.preferred, "web_hint": web_hint,
                 "speech_act": usable.speech_act if usable else "",
                 "local_retry": local_retry, "local_query": canon_query[:120] if want_canon else "",
@@ -2247,6 +2247,9 @@ class TurnOrchestrator:
             prior_claim=topic_ctx.prior_claim, clarify=clarify,
             private_deliverable=private_intent == "deliverable" and not pre_res.deflect_in_character,
             group_quote=group_context.reply_to_excerpt if is_group and group_context else None,
+            work_task=work.task.kind, work_title=work.title, work_resumed=work.task.inherited,
+            guard_scene=bool(work.task.reaction or work.cues) and not work.title,
+            acting=work.task.reaction == "play",
         )
         if conversation.intent == "invitation":
             review.trusted = assembled.ephemeral_tail.partition("<trusted_canon_context>")[2].partition(
@@ -2336,11 +2339,15 @@ class TurnOrchestrator:
         agent_loop = stage_outcome.agent_loop
         # Streaming safety owns hard failures. Never expose those drafts to a softer repair.
         if used_fallback or used_moderation_fallback or last_gate_metrics.replaced_output is not None:
+            if withheld and final_body.strip():
+                yield StreamEvent(event="message_replace", data={"final_text": final_body, "reason": "hard"})
             review.decision = "hard"
         elif not aborted and final_body.strip():
             review.kept = assembled.group_message_indices
             review.observations.extend(stage_outcome.quality_observations)
             final_body = review.finish(final_body)
+            if withheld and (work.task.kind or work.title):
+                visible_ttft_ms = max(1, int((time.perf_counter() - t_start) * 1000))
             if review.hits or withheld or review.decision == "repair":
                 used_fallback = review.decision == "replace"
                 yield StreamEvent(

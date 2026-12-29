@@ -40,7 +40,7 @@ _IMAGE_LINE_RE = re.compile(
 _UNREADABLE_RE = re.compile(r"暂时未能识别|未能识别|无法识别|看不清")
 
 _DEICTIC_RE = re.compile(
-    r"(?:这个|那个|这张|那张|这只|那只|它|她他|上面那|前面那|刚才那|刚刚那|最新那张|同款)"
+    r"(?:这个|那个|这张|那张|这只|那只|这首|那首|它|她他|上面那|前面那|刚才那|刚刚那|最新那张|同款)"
 )
 
 def _short_id(prefix: str, text: str, index: int) -> str:

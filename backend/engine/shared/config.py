@@ -347,7 +347,7 @@ class UnderstandingConfig(BaseModel):
     enabled: bool = True
     model: str = 'deepseek-flash'
     timeout_seconds: float = Field(default=2.0, gt=0, le=2.0)
-    max_tokens: int = Field(default=256, ge=1, le=256)
+    max_tokens: int = Field(default=256, ge=1, le=512)
     topics_enabled: bool = True
     event_routes: bool = True
     web_planning: bool = True
@@ -378,6 +378,7 @@ class UnderstandingConfig(BaseModel):
     qq_delivery_timeout_seconds: float = Field(default=15, gt=0, le=120)
     qq_worker_idle_seconds: float = Field(default=60, gt=0, le=3600)
     consistency: bool = True
+    expressive_interaction: bool = False
     visual_guard: bool = True
     visual_titles: dict[str, list[str]] = Field(default_factory=dict)
     expression: bool = True

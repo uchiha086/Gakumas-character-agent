@@ -85,13 +85,21 @@ class LorebookRetriever:
             return []
         case_sensitive = self._config.case_sensitive
         q_hay = query if case_sensitive else query.lower()
+        work_query = not exact and any(term in q_hay for term in self._config.work_name_terms)
+        if work_query:
+            q_hay += " " + " ".join(alias for key, alias in self._config.work_aliases.items() if key in q_hay)
         current_stage_rank = _STAGE_RANK.get(state.relationship_stage, 0)
         min_chars = max(1, int(getattr(self._config, "min_trigger_chars", 2)))
 
         def _prep(text: str) -> str:
             return text if case_sensitive else text.lower()
 
-        hits: list[tuple[bool, int, LorebookEntry]] = []
+        kw_hits: list[tuple[int, LorebookEntry]] = []
+        explicit_vec_hits: list[tuple[float, LorebookEntry]] = []
+        fallback_vec_hits: list[tuple[float, LorebookEntry]] = []
+        fallback_enabled = bool(not exact and getattr(self._config, "vector_fallback_enabled", False))
+        fallback_min_cos = float(getattr(self._config, "vector_fallback_min_cosine", 0.46))
+        fallback_max = max(1, int(getattr(self._config, "vector_fallback_max_entries", 2)))
         for entry in lorebook.entries:
             if not entry.enabled:
                 continue
@@ -122,7 +130,7 @@ class LorebookRetriever:
                 continue
 
             depth = entry.scan_depth if entry.scan_depth > 0 else self._config.context_scan_depth
-            window_texts = [query]
+            window_texts = [q_hay]
             if not exact and depth > 0 and context_texts:
                 window_texts.extend(t for t in context_texts[-depth:] if t.strip())
             full_hay = "\n".join(_prep(t) for t in window_texts)
@@ -134,7 +142,6 @@ class LorebookRetriever:
                 continue
 
             matched = False
-            kw_matched = False
             match_count = 0
             candidates = [entry.title, *entry.triggers] if exact else entry.triggers
             for trigger in candidates:
@@ -150,31 +157,55 @@ class LorebookRetriever:
                         break
                 elif needle in full_hay:
                     matched = True
-                    kw_matched = True
                     match_count += 1
 
-            if (
-                not matched
-                and entry.vectorized
-                and vector_scores
-                and vector_scores.get(entry.id, 0.0) >= self._config.vector_min_cosine
+            # A generic name trigger should not suppress retrieval of a work.
+            if work_query and "名字" in entry.triggers and not any(
+                term in entry.title for term in self._config.work_name_terms
             ):
-                matched = True
-
+                continue
             if matched:
-                # Keyword/secondary matched entries always outrank vector-only semantic activations.
-                hits.append((kw_matched, match_count, entry))
+                kw_hits.append((match_count, entry))
+            elif vector_scores:
+                score = vector_scores.get(entry.id, 0.0)
+                if entry.vectorized and score >= self._config.vector_min_cosine:
+                    explicit_vec_hits.append((score, entry))
+                elif fallback_enabled and not entry.vectorized and score >= fallback_min_cos:
+                    fallback_vec_hits.append((score, entry))
 
         # Rank direct user triggers before matches in quotations, rewrites and history.
         direct = _prep(direct_text)
-        hits.sort(key=lambda item: (
-            not any(len(term.strip()) >= min_chars and _prep(term) in direct for term in item[2].triggers),
-            not item[0], -item[2].priority, -item[1], item[2].id,
-        ))
+        kw_hits.sort(
+            key=lambda item: (
+                not any(
+                    len(term.strip()) >= min_chars and _prep(term) in direct
+                    for term in item[1].triggers
+                ),
+                -item[1].priority,
+                -item[0],
+                item[1].id,
+            )
+        )
+        explicit_vec_hits.sort(key=lambda item: (-item[0], -item[1].priority, item[1].id))
+        fallback_vec_hits.sort(key=lambda item: (-item[0], -item[1].priority, item[1].id))
+
+        ordered_entries = [entry for _, entry in kw_hits] + [
+            entry for _, entry in explicit_vec_hits
+        ]
+        if not kw_hits:
+            ordered_entries.extend(entry for _, entry in fallback_vec_hits[:fallback_max])
+        elif work_query:
+            # Only supplement weak keyword hits. Don't displace a concrete work.
+            works = [e for _, e in fallback_vec_hits if "《" in e.title and any(
+                term in e.title for term in self._config.work_name_terms
+            )]
+            if not any(any(t in e.title for t in self._config.work_name_terms) for _, e in kw_hits):
+                ordered_entries[:0] = works[:fallback_max]
+
         out: list[LorebookEntry] = []
         seen_titles: set[str] = set()
         seen_bodies: set[str] = set()
-        for _kw, _cnt, entry in hits:
+        for entry in ordered_entries:
             norm_title = re.sub(r"[\W_]+", "", entry.title.lower())
             norm_content = re.sub(r"[\W_]+", "", entry.content.lower())[:120]
             if (norm_title and norm_title in seen_titles) or (norm_content and norm_content in seen_bodies):

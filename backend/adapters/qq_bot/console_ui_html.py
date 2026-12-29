@@ -160,7 +160,7 @@ _CONSOLE_HTML_TEMPLATE = r"""<!doctype html>
         <details class="card tools-fold" id="simulationTools">
           <summary class="card-head"><span class="panel-title"><span data-icon="lab"></span>交互模拟器</span></summary>
           <div class="card-body">
-            <p class="help">仅模拟输入，不发往 QQ。正式环境下可能调用模型并写入会话。</p>
+            <p class="help">在隔离内存会话中模拟输入，调用模型且不发往 QQ，不会写入或影响正式会话数据库。</p>
             <div class="sim-grid">
               <select id="simChannel">
                 <option value="group">群聊 @机器人</option>
@@ -323,6 +323,7 @@ function renderFeed() {
     const channel = r.channel_type === 'group' ? '群聊' : '私聊';
     const role = (extra.characters||[]).find(c => c.id === r.character_id)?.name;
     const badges = [
+      r.simulated ? '<span class="badge info">模拟</span>' : '',
       `<span class="badge ${r.channel_type==='group'?'ok':'info'}">${channel}</span>`,
       role ? `<b>${esc(role)}</b>` : '',
       outcome ? `<span class="badge ${r.delivery_result==='confirmed'?'ok':r.group_skipped?'':'warn'}">${esc(outcome)}</span>` : '',
@@ -1173,6 +1174,7 @@ async function simulate(burst) {
     })
   });
   if (!r.ok) toast((await r.json()).detail || '模拟未受理');
+  else toast('已提交模拟输入（隔离内存会话）');
 }
 
 async function resetSess(sid) {
@@ -1222,9 +1224,9 @@ function connectSSE() {
       records.unshift(p.record);
       if (records.length > 200) records.pop();
       stats = p.stats;
-      liveSessions[p.session.session_id] = p.session;
+      if (p.session) liveSessions[p.session.session_id] = p.session;
       if (activeTab === 'live') { renderKPIs(); renderFeed(); renderLiveSessions(); }
-      if (activeTab === 'groups' || activeTab === 'kb') {
+      if (p.session && (activeTab === 'groups' || activeTab === 'kb')) {
         loadGroups();
         if (selectedSid === p.session.session_id) loadMemberDetail(selectedSid);
       }

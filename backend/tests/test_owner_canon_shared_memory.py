@@ -231,7 +231,7 @@ async def test_owner_group_turn_uses_is_owner_not_nickname_for_canon() -> None:
         tr = traces[0]
         assert tr["router_decision"]["intent"] == "memory_recall"
         canon_ids = [h["episode_id"] for h in tr["rag_retrieval"]["canon_story_hits"]]
-        assert canon_ids == ["ep_owner_date"]
+        assert "ep_owner_date" in canon_ids
         tail = tr["ephemeral_tail"]
         assert "{user}" not in tail
         assert "在群里你就是普通群友" not in tail

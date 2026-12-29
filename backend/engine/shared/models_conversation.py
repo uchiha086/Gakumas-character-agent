@@ -19,6 +19,7 @@ GroupTarget = Literal["self", "room", "other", "unknown"]
 
 
 class TopicContext(BaseModel):
+    visible_indices: list[int] = Field(default_factory=list)
     group_social: bool = False
     everyday: bool = False
     image_share: bool = False
@@ -38,6 +39,8 @@ class RetrievalPlan(BaseModel, extra="forbid"):
     knowledge_gap: bool = False
     speech_act: Literal["", "other", "report", "echo", "continue", "clarify", "opinion", "mixed", "review"] = ""
     intent: Literal["chat", "public", "canon", "correction", "followup", "image", "clarify", "memory"]
+    search_kind: Literal["", "lyrics", "fact", "term", "current_event"] = ""
+    search_keywords: list[str] = Field(default_factory=list, max_length=5)
     topic: str = Field(default="", max_length=48)
     query: str = Field(default="", max_length=96)
     terms: list[str] = Field(default_factory=list, max_length=6)

@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from backend.adapters.asset_loader import FileSystemAssetProvider
 from backend.adapters.qq_bot import console as qq_console
 from backend.adapters.qq_bot.config import QQBotConfig
 from backend.adapters.qq_bot.console import create_qq_console_app
@@ -22,7 +23,8 @@ class _DummyOps:
 
 class _DummyBridge:
     def __init__(self, tmp_dir: Path) -> None:
-        self.config = QQBotConfig(appid="test", secret="test")
+        self.config = QQBotConfig(appid="test", secret="test", runtime_settings_file="")
+        self.assets = FileSystemAssetProvider(Path(__file__).resolve().parents[2])
         self.bindings = QQBindingStore(default_character_id="fujita_kotone")
         self.aliases = QQAliasStore()
         self.telemetry = QQTelemetryHub()
@@ -48,6 +50,7 @@ def test_b8b_console_html_and_routes_contract(tmp_path: Path) -> None:
     b = _DummyBridge(tmp_path)
     app = create_qq_console_app(bridge=b, telemetry=b.telemetry)  # type: ignore[arg-type]
     paths = {r.path for r in app.routes if hasattr(r, "path")}
+    assert "/api/qq/ops/llm/config" in paths
     assert "/" in paths
     assert len(paths) >= 10
 

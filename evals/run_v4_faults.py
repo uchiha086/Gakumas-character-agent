@@ -162,7 +162,7 @@ class Rig:
             channel_type="group" if c.group else "c2c", msg_id=f"e{c.original or c.n}",
             content="再说详细一点", group_openid=c.room if c.group else "",
             member_openid=c.actor if c.group else "", user_openid="" if c.group else c.actor,
-            author_is_bot=c.fault == "echo", mentioned=c.group,
+            author_is_bot=c.fault == "echo", mentioned=c.group and c.fault != "echo",
         )
         sid = build_session_id(msg, self.cfg.group_session_scope)
         audit = self.b.social.begin(msg, self.assets.get_config()) if c.group else Decision()

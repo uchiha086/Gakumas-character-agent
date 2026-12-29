@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from backend.adapters.asset_loader import FileSystemAssetProvider
+from backend.adapters.qq_bot.telemetry import QQInvocationRecord, QQTelemetryHub
 from backend.adapters.sqlite_store import SQLiteSessionStore
 from backend.engine.layer4_post_gate.state_transition_gate import StateTransitionGate
 from backend.engine.orchestrator import TurnOrchestrator
@@ -24,6 +25,26 @@ from backend.engine.shared.protocols import LLMClientProtocol
 _FAULT_MODES = ("", "llm_timeout", "llm_500", "llm_400_risk", "embed_fail")
 
 
+class _SimTelemetryProxy:
+    """Routes simulated bridge telemetry to record_simulated without polluting live stats/sessions."""
+
+    def __init__(self, hub: QQTelemetryHub) -> None:
+        self._hub = hub
+        self.performance = hub.performance
+
+    def next_event_id(self) -> int:
+        return self._hub.next_event_id()
+
+    def update_session_queue(self, **kwargs: Any) -> None:
+        return None
+
+    def record(self, rec: QQInvocationRecord, *, turn_count: int | None = None) -> None:
+        self._hub.record_simulated(rec)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._hub, name)
+
+
 class _ConsoleOpsSandboxMixin:
     """Mixin holding isolated in-memory sandbox chat, fault injection, and gate trial helpers."""
 
@@ -31,6 +52,9 @@ class _ConsoleOpsSandboxMixin:
         bridge: Any
         _sandbox_store: SQLiteSessionStore | None
         _sandbox_orch: TurnOrchestrator | None
+        _sim_store: SQLiteSessionStore | None
+        _sim_orch: TurnOrchestrator | None
+        _sim_bridge: Any
         _sandbox_llm: Any
         _sandbox_embed: Any
         _sandbox_assets: FileSystemAssetProvider | None
@@ -95,8 +119,127 @@ class _ConsoleOpsSandboxMixin:
         self.audit("sandbox.fault_mode", before=before, after=mode, note="仅影响隔离沙盒")
         return {"fault_mode": mode, "scope": "sandbox_only"}
 
+    def _sync_sim_bridge_config(self, sim_bridge: Any) -> None:
+        live_cfg = self.bridge.config
+        for key in (
+            "send_bubbles_separately",
+            "reply_enabled",
+            "random_reply_enabled",
+            "random_reply_probability",
+            "avoid_group_at_reply",
+        ):
+            setattr(sim_bridge.config, key, getattr(live_cfg, key))
+        sim_bridge.config.owner_openids = list(self.bridge.list_owner_openids())
+        sim_bridge.set_bot_identity(
+            bot_id=str(getattr(self.bridge, "_self_bot_id", "") or ""),
+            bot_name=str(getattr(self.bridge, "_self_bot_name", "") or ""),
+        )
+
+    async def _ensure_sim_bridge(self) -> Any:
+        if self._sim_bridge is not None:
+            self._sync_sim_bridge_config(self._sim_bridge)
+            return self._sim_bridge
+        from backend.adapters.qq_bot.bridge import NoopReplySender, QQBotBridge
+        from backend.adapters.qq_bot.session_router import QQAliasStore, QQBindingStore
+
+        sim_store = SQLiteSessionStore(":memory:")
+        await sim_store.initialize()
+        live_orch = self.bridge.orchestrator
+        sim_orch = TurnOrchestrator(
+            assets=self.bridge.assets,
+            store=sim_store,
+            llm_client=live_orch._llm,
+            memory_store=sim_store,
+            embedding_provider=getattr(live_orch, "_embed", None),
+            canon_store=getattr(live_orch, "_canon_store", None),
+            style_store=getattr(live_orch, "_style_store", None),
+            voice_store=getattr(live_orch, "_voice_store", None),
+            web_search=getattr(live_orch, "_web_search", None),
+            external_research=getattr(live_orch, "_external_research", None),
+        )
+        sim_cfg = self.bridge.config.model_copy(
+            update={
+                "bindings_file": "",
+                "aliases_file": "",
+                "runtime_settings_file": "",
+                "safety_words_file": "",
+            }
+        )
+        sim_bridge = QQBotBridge(
+            config=sim_cfg,
+            assets=self.bridge.assets,
+            store=sim_store,
+            orchestrator=sim_orch,
+            sender=NoopReplySender(sim_cfg),
+            memory_store=sim_store,
+            embedding_provider=getattr(self.bridge, "embedding_provider", None),
+            tokenizer=getattr(self.bridge, "tokenizer", None),
+            bindings=QQBindingStore(
+                default_character_id=sim_cfg.default_character_id, bindings_file=None
+            ),
+            aliases=QQAliasStore(None),
+            safety_filter=self.bridge.safety_filter,
+            telemetry=cast(QQTelemetryHub, _SimTelemetryProxy(self.bridge.telemetry)),
+        )
+        self._sync_sim_bridge_config(sim_bridge)
+        self._sim_store = sim_store
+        self._sim_orch = sim_orch
+        self._sim_bridge = sim_bridge
+        return sim_bridge
+
+    async def simulate_incoming(self, msg: Any) -> None:
+        sim_bridge = await self._ensure_sim_bridge()
+        await sim_bridge.handle_incoming(msg)
+
+    async def _find_trace_in_stores(
+        self, trace_id: str, session_id: str, turn_index: int | None
+    ) -> tuple[Any, TurnTrace | None]:
+        stores = [
+            s
+            for s in (self.bridge.store, self._sim_store, self._sandbox_store)
+            if s is not None
+        ]
+        for store_any in stores:
+            trace: TurnTrace | None = None
+            if trace_id:
+                trace = await store_any.get_trace_by_id(trace_id)
+            if trace is None and session_id:
+                if turn_index is not None:
+                    trace = await store_any.get_trace_by_turn(session_id, turn_index)
+                else:
+                    traces = await store_any.get_traces(session_id, limit=1)
+                    trace = traces[0] if traces else None
+            if trace is not None:
+                return store_any, trace
+        return self.bridge.store, None
+
+    async def _close_sim_bridge(self) -> None:
+        if self._sim_bridge is not None:
+            try:
+                await self._sim_bridge.shutdown(timeout_seconds=5.0)
+            except Exception:
+                pass
+            try:
+                self._sim_bridge.delivery.close()
+            except Exception:
+                pass
+        if self._sim_orch is not None:
+            try:
+                await self._sim_orch.shutdown()
+            except Exception:
+                pass
+        if self._sim_store is not None:
+            try:
+                await self._sim_store.close()
+            except Exception:
+                pass
+        self._sim_bridge = None
+        self._sim_orch = None
+        self._sim_store = None
+
     async def reset_sandbox(self) -> dict[str, Any]:
         await self._ensure_sandbox(force_new=True)
+        await self._close_sim_bridge()
         self.audit("sandbox.reset", target="sandbox")
         return {"reset": True}
 
@@ -334,6 +477,7 @@ class _ConsoleOpsSandboxMixin:
         }
 
     async def close_sandbox(self) -> None:
+        await self._close_sim_bridge()
         if self._sandbox_store is not None:
             try:
                 await self._sandbox_store.close()

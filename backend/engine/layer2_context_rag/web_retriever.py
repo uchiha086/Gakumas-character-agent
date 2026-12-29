@@ -216,22 +216,41 @@ def _salient_bigrams(text: str) -> set[str]:
     return out
 
 
+EXACT_VERBATIM_RE = re.compile(
+    r"歌词|歌詞|第一句|下一句|后一句|开头.{0,4}(?:句|词)|原句|原文|台词原文"
+    r"|怎么唱|唱.{0,3}(?:几句|两句|一下|一遍)|接.{0,2}(?:下来|着).{0,3}(?:是什么|是啥|怎么唱)"
+)
+_NEGATIVE_KB_RE = re.compile(r"(?:绝不|不要|不可|勿|切勿).{0,8}(?:编造|默写|杜撰)|未(?:提供|给出|收录|记载)")
+_VERBATIM_ASK_RE = re.compile(r"知道吗|记得吗|会唱吗|能唱吗|是什么|是啥|唱|背|念|说一下|告诉我")
+
+
 def is_kb_covered(
     question: str,
     lore_hits: list[LorebookEntry],
     world_selection: WorldCanonSelection | None,
     min_shared_bigrams: int = 2,
     canon_hits: list[CanonEpisode] | None = None,
+    *,
+    verbatim_override: bool = False,
 ) -> bool:
     """Conservative KB coverage: entity/title hit AND content bigram overlap on asked detail."""
     q_bg = _salient_bigrams(question)
     if len(q_bg) < min_shared_bigrams:
         return False
 
+    verbatim = verbatim_override or bool(EXACT_VERBATIM_RE.search(question))
     for e in lore_hits:
         terms = [t for t in [e.title, *e.triggers] if t and len(t) >= 2 and t not in _GENERIC_KB_TERMS]
         if not any(t in question for t in terms):
             continue
+        if verbatim:
+            if _NEGATIVE_KB_RE.search(e.content):
+                continue
+            has_verbatim_content = any(
+                k in e.content for k in ("歌词", "歌詞", "原句", "原文")
+            ) and any(m in e.content for m in ("「", "『", "：", ":"))
+            if not has_verbatim_content:
+                continue
         e_bg = _salient_bigrams(f"{e.title} {e.content}")
         if len(q_bg & e_bg) >= min_shared_bigrams:
             return True
@@ -243,6 +262,8 @@ def is_kb_covered(
             if any(n and len(n) >= 2 and n in question for n in names):
                 mentioned_entity_ids.add(ent.id)
         for f in world_selection.facts:
+            if verbatim and not any(k in f.fact_text for k in ("歌词", "歌詞", "原句", "原文")):
+                continue
             kw_hit = any(k and len(k) >= 2 and k in question for k in f.keywords)
             if f.subject_entity_id not in mentioned_entity_ids and not kw_hit:
                 continue
@@ -250,6 +271,10 @@ def is_kb_covered(
             if len(q_bg & f_bg) >= min_shared_bigrams:
                 return True
     for ep in canon_hits or []:
+        if verbatim and not any(
+            k in f"{ep.title} {ep.summary}" for k in ("歌词", "歌詞", "原句", "原文")
+        ):
+            continue
         ep_bg = _salient_bigrams(f"{ep.title} {ep.summary} {' '.join(ep.keywords)}")
         if len(q_bg & ep_bg) >= min_shared_bigrams:
             return True
@@ -303,7 +328,11 @@ def should_auto_knowledge_lookup(
     lore_hits: list[LorebookEntry],
     world_selection: WorldCanonSelection | None,
     canon_hits: list[CanonEpisode] | None = None,
-    *, semantic: str = "",
+    *,
+    semantic: str = "",
+    knowledge_gap: bool = False,
+    raw_typed: str = "",
+    search_kind: str = "",
 ) -> tuple[str, str, str]:
     """Decide whether an external knowledge-gap lookup is warranted; returns (reason, q, context)."""
     settings = cfg.pipeline.web_search
@@ -311,26 +340,51 @@ def should_auto_knowledge_lookup(
     if not settings.enabled or not settings.auto_knowledge_lookup:
         return "disabled", "", ""
     main, _ = split_user_question_and_quote(text)
+    typed_check = split_user_question_and_quote(raw_typed)[0] if raw_typed else main
     if not main or len(main) < 3 or len(main) > settings.max_query_chars:
         return "length_or_empty", "", ""
-    if (re.search(gates.web_search_exclude, main) or re.search(gates.web_personal_skip, main)
-            or re.search(gates.web_subjective, main)):
+    if (
+        re.search(gates.web_search_exclude, main)
+        or re.search(gates.web_personal_skip, main)
+        or re.search(gates.web_subjective, main)
+        or re.search(gates.web_search_exclude, typed_check)
+        or re.search(gates.web_personal_skip, typed_check)
+        or re.search(gates.web_subjective, typed_check)
+    ):
         return "excluded", "", ""
-    if re.search(gates.web_search_sensitive, main):
+    if re.search(gates.web_search_sensitive, main) or re.search(
+        gates.web_search_sensitive, typed_check
+    ):
         return "sensitive", "", ""
     current = bool(re.search(gates.web_current_intent, main)) or semantic == "current_info"
     definition = definition_subject(main, cfg)
     if not current and re.fullmatch(gates.web_definition, main) and not definition:
         return "too_vague", "", ""
-    has_intent = (bool(definition) or current or semantic == "public_info" or bool(re.search(gates.web_question_intent, main))
-                  or main.rstrip().endswith(("?", "？")))
+    has_intent = (
+        bool(definition)
+        or current
+        or semantic == "public_info"
+        or knowledge_gap
+        or search_kind in {"lyrics", "fact", "term", "current_event"}
+        or bool(re.search(gates.web_question_intent, main))
+        or bool(EXACT_VERBATIM_RE.search(main) and _VERBATIM_ASK_RE.search(main))
+        or bool(EXACT_VERBATIM_RE.search(typed_check) and _VERBATIM_ASK_RE.search(typed_check))
+        or main.rstrip().endswith(("?", "？"))
+    )
     if not has_intent:
         return "no_intent", "", ""
-    if re.fullmatch(r"(?:真的|真的假的|是吗|对吧|对不对|为什么|为啥|然后呢|后来呢|那怎么办)[吗呢啊呀吧~～!！?？\s]*", main.strip()) or (
-        not definition and len(_salient_bigrams(main)) < settings.min_salient_bigrams_for_lookup
+    filler_re = r"(?:真的|真的假的|是吗|对吧|对不对|为什么|为啥|然后呢|后来呢|那怎么办)[吗呢啊呀吧~～!！?？\s]*"
+    if (
+        re.fullmatch(filler_re, typed_check.strip())
+        or re.fullmatch(filler_re, main.strip())
+        or (not definition and len(_salient_bigrams(main)) < settings.min_salient_bigrams_for_lookup)
     ):
         return "too_vague", "", ""
-    if not current and is_kb_covered(main, lore_hits, world_selection, settings.kb_min_shared_bigrams, canon_hits=canon_hits):
+    if not current and is_kb_covered(
+        typed_check, lore_hits, world_selection, settings.kb_min_shared_bigrams,
+        canon_hits=canon_hits,
+        verbatim_override=bool(search_kind == "lyrics" or EXACT_VERBATIM_RE.search(main)),
+    ):
         return "kb_covered", "", ""
     return (
         "knowledge_gap",

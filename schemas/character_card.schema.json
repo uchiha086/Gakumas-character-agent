@@ -138,6 +138,11 @@
           "default": false,
           "description": "Whether bracketed physical actions like (sigh) or *blush* are allowed."
         },
+        "reaction_cues": {
+          "type": "object",
+          "additionalProperties": {"type":"string","maxLength":180,"not":{"pattern":"[<>\\r\\n]"}},
+          "description": "Situational reactions selected only for the current user tail."
+        },
         "owner_private_register": {
           "type": "string",
           "default": "",

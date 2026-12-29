@@ -16,6 +16,7 @@ from backend.adapters.qq_bot.session_router import (
     build_session_id,
     parse_slash_command,
 )
+from backend.adapters.qq_bot.social_entry import is_bot_author
 from backend.adapters.qq_bot.telemetry import QQInvocationRecord
 from backend.engine.shared.errors import SessionConflictError, SessionNotFoundError
 from backend.engine.shared.models import STAGE_ORDER, CharacterState
@@ -134,7 +135,7 @@ class SessionCoordinator:
         return ok
 
     async def burst_limited(self, msg: QQIncomingMessage, audit: Decision) -> bool:
-        """Only short human bursts are limited. Peer bots are rejected upstream."""
+        """Limit short mention bursts. Peer bots are skipped silently without warning notices."""
         b = self.bridge
         if msg.simulated or not msg.mentioned or b.is_owner_openid(msg.actor_openid):
             return False
@@ -150,7 +151,12 @@ class SessionCoordinator:
             times.popleft()
         if len(times) >= opt.direct_burst_limit:
             audit.skip("human_burst_limit")
-            if key not in self._warned and not b._is_expired(msg) and b.config.reply_enabled:
+            if (
+                key not in self._warned
+                and not b._is_expired(msg)
+                and b.config.reply_enabled
+                and not is_bot_author(b, msg)
+            ):
                 self._warned.add(key)
                 sent = await self.notice(msg, "这条先没接到，等几秒把要补充的合成一条再发吧。", 1, "rate", audit)
                 audit.feedback = "sent" if sent else "unknown"

@@ -56,7 +56,20 @@ ROOM_CONTEXT_PIPELINE = "2fe7190e9b51a628e93629a811c9638cfab0c6cb7ed0b4dcc9e1022
 ROOM_CONTEXT_GATES = "906e5bf1b847c28013a46320afde79f8a12ae9da54d534a7f121e6379c225759"
 # Group naturalness tuning: max_tokens 160->96, group_memory ambient_limit 2->0, max_injected 6->3.
 GROUP_NATURAL_PIPELINE = "92a0652969b350d82499d50a66f4c417015e00a7bd583c0472cb28d2fbe7a5c7"
+# DM naturalness tuning: dialogue_generator temperature 1.2->0.95, max_tokens 320->160.
+DM_NATURAL_PIPELINE = "703009bc26008ff3ea5b90b6eeea7a4bb756dbf558064a245e48a5c6cf408673"
+# Hybrid lorebook semantic fallback: vector_fallback_enabled=true, min_cosine=0.46, max_entries=2.
+HYBRID_LORE_PIPELINE = "dfab98bc7e5cfcae9fbf42180851cda4d9d21d9ada3211c9090411bb09cf96c2"
+V42_PIPELINE = "a11d4aceacca27dd000ac921d3430cc7159941f4824d411657c82c580fb2ead6"
+V42_GATES = "632ea358117bb9301b0c4d795f38d5741ebe57dfd9a7f4c99e95375ab3ae70fc"
+V43_PIPELINE = "b26ec363d2c1a0048287752f1ae4cb8e5efb299ba4195f0e4079b3ad1d0a3ff4"
+V43_GATES = "43c3d88e0f001017d6a22aa231603591929be92b4f4f1f22bc9aff83c631bd2b"
+V44_PIPELINE = "c41989483ad3702adafb0ccaf79e2ebede64e51e06889345eb5e2a2eba26d1b0"
+V44_GATES = "94a5271124e6b076c5bd7583de476d36afc87ca4178ec554f6e9beb78edef9ab"
 GATE_REVISIONS = {
+    V44_GATES: "v44-interaction",
+    V43_GATES: "v43-work-dialogue",
+    V42_GATES: "v42-work-dialogue",
     ROOM_CONTEXT_GATES: "qq-room-context-v1",
     GROUP_EXPERIENCE_GATES: "qq-group-experience-v1",
     GROUP_VISUAL_GATES: "v4-group-visual-fields-v1",
@@ -77,6 +90,11 @@ GATE_REVISIONS = {
 }
 # Each entry is one reviewed (pipeline, rules) combination. Never mix revisions implicitly.
 CONFIG_REVISIONS = {
+    (V44_PIPELINE, V44_GATES): "v44-expressive",
+    (V43_PIPELINE, V43_GATES): "v43-bilingual",
+    (V42_PIPELINE, V42_GATES): "v42-bilingual",
+    (HYBRID_LORE_PIPELINE, ROOM_CONTEXT_GATES): "qq-hybrid-lore-v1",
+    (DM_NATURAL_PIPELINE, ROOM_CONTEXT_GATES): "qq-dm-natural-v1",
     (GROUP_NATURAL_PIPELINE, ROOM_CONTEXT_GATES): "qq-group-natural-v1",
     (ROOM_CONTEXT_PIPELINE, ROOM_CONTEXT_GATES): "qq-room-context-v1",
     (GROUP_VISUAL_PIPELINE, GROUP_EXPERIENCE_GATES): "qq-group-experience-v1",

@@ -252,6 +252,9 @@ class ConsoleOps(_ConsoleOpsGroupMixin, _ConsoleOpsSandboxMixin):
         self._audit_log: deque[dict[str, Any]] = deque(maxlen=600)
         self._sandbox_store: SQLiteSessionStore | None = None
         self._sandbox_orch: TurnOrchestrator | None = None
+        self._sim_store: SQLiteSessionStore | None = None
+        self._sim_orch: TurnOrchestrator | None = None
+        self._sim_bridge: Any = None
         self.fault_mode = ""
         self._sandbox_assets: FileSystemAssetProvider | None = None
         self._group_overrides: dict[str, Any] = {}
@@ -1362,16 +1365,7 @@ class ConsoleOps(_ConsoleOpsGroupMixin, _ConsoleOpsSandboxMixin):
         session_id: str = "",
         turn_index: int | None = None,
     ) -> dict[str, Any]:
-        store_any: Any = self.bridge.store
-        trace: TurnTrace | None = None
-        if trace_id:
-            trace = await store_any.get_trace_by_id(trace_id)
-        if trace is None and session_id:
-            if turn_index is not None:
-                trace = await store_any.get_trace_by_turn(session_id, turn_index)
-            else:
-                traces = await self.bridge.store.get_traces(session_id, limit=1)
-                trace = traces[0] if traces else None
+        store_any, trace = await self._find_trace_in_stores(trace_id, session_id, turn_index)
         if trace is None:
             raise SessionNotFoundError("未找到对应 TurnTrace（可能尚未生成或被重置）")
         prev_trace = (
@@ -1379,7 +1373,7 @@ class ConsoleOps(_ConsoleOpsGroupMixin, _ConsoleOpsSandboxMixin):
             if trace.turn_index > 0
             else None
         )
-        messages = await self.bridge.store.get_messages(trace.session_id)
+        messages = await store_any.get_messages(trace.session_id)
         snap = trace.state_snapshot
         prev_snap: dict[str, Any] = prev_trace.state_snapshot if prev_trace else {}
         state_diff: dict[str, Any] = {}

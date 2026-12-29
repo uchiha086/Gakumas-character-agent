@@ -27,7 +27,7 @@ class Reader(ScriptedLLMClient):
 
     async def understand_json(self, **kwargs: Any) -> tuple[str, dict[str, int]]:
         self.plans += 1
-        assert kwargs["max_tokens"] <= 256
+        assert kwargs["max_tokens"] <= 512
         return json.dumps(
             {
                 "intent": "followup",

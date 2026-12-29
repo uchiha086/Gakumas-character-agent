@@ -369,7 +369,10 @@ def test_group_voice_requires_the_correct_action_and_a_real_keyword() -> None:
     assert pick("你笑起来好可爱") == pick("你笑起来好可爱")
     assert len(pick("周末放假好无聊", enabled=False)) == cfg.top_k
     assert pick("我都选红的", room=None) == pick("我都选红的", enabled=False, room=None)
-    assert len(pick("我都选红的", room=None)) == cfg.top_k
+    assert pick("我都选红的", room=None) == []  # profile has no matching private example
+    base_cfg = cfg.model_copy(update={"private_library": "base"})
+    _, base_pairs = select_voice_anchors(pack=pack, query="我都选红的", turn_count=2, cfg=base_cfg)
+    assert len(base_pairs) == base_cfg.top_k
     casual = VoiceAnchorsPack(pairs=[p for p in pack.pairs if p.social_act == "casual_banter"])
     assert pick("这部动画太好看了", pool=casual) == []
 

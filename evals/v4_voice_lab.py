@@ -52,6 +52,9 @@ class CurrentAssets(ReplayAssets):
 
     def __init__(self) -> None:
         FileSystemAssetProvider.__init__(self, ROOT)
+        # Frozen v4 comparisons start from the pre-4.2 language and library.
+        voice = self.get_config().pipeline.context_budget.voice_anchor_rag
+        voice.natural_bilingual, voice.private_library = False, "base"
         card = FileSystemAssetProvider.get_character_card(self, CID)
         self.variants = {"A": card}
         self.base_card_sha256 = file_digest(PACK / "character_card.json")

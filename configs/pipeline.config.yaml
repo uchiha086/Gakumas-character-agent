@@ -84,11 +84,11 @@ sampling:
   dialogue_generator:
     enforce_json_object: false
     empty_response_fallback: true
-    temperature: 1.2                 # Phase 0A Spike 验证：1.0/1.2/1.3 均 6/6 干净，1.2 活人感与稳定性最优
+    temperature: 0.95                # 从 1.2 下调至 0.95，减少高温病句与绕圈加戏
     top_p: 0.9
     frequency_penalty: 0.15          # P2：降低重复惩罚避免模型刻意避开自身惯用句式导致措辞生硬
     presence_penalty: 0.10           # P2：降低主题漂移惩罚，减少强行换生僻词
-    max_tokens: 320                  # 日常闲聊物理防止长篇大论说教
+    max_tokens: 160                  # 日常闲聊短句约束（详细展开走 dialogue_generator_long 640）
   dialogue_generator_long:           # 用户明确要求写代码/详细展开时切换的采样档（配合 post_gate.max_output_chars_long）
     enforce_json_object: false
     empty_response_fallback: true
@@ -226,6 +226,11 @@ context_budget:
     min_trigger_chars: 2                  # 过滤单字高噪音触发词（如“初”）
     context_scan_depth: 0                 # 默认只匹配本轮 query，防跨话题旧触发词残留；条目可用 scan_depth 单独开启
     vector_min_cosine: 0.54               # vectorized=true 条目的语义激活下限
+    work_name_terms: [首歌, 首单曲, 个人曲, 那首, 这首, 歌名, 曲名, 哪首, 首支, 歌曲, 单曲, 出道曲]
+    work_aliases: {第一首歌: 第一首单曲, 第二首歌: 第二首单曲, 第1首歌: 第1首单曲, 第2首歌: 第2首单曲}
+    vector_fallback_enabled: true          # 关键词零命中时，对全部启用条目启用 BGE 语义兜底
+    vector_fallback_min_cosine: 0.46       # 实测信号 0.475~0.54 vs 日常闲聊 <=0.38
+    vector_fallback_max_entries: 2
   relationships:
     enabled: true
     max_entries: 3
@@ -414,7 +419,8 @@ context_budget:
   # P2：按社交动作桶检索完整「触发→回应」对话对（区别于 G1 已关闭的 60 字碎片 BGE 检索）
   voice_anchor_rag:
     # M2 仅私聊。edited 只换原条目的答句，reviewed 启用逐条审过的候选池。
-    private_library: base
+    natural_bilingual: true            # 中文主导，日系角色可用短日语回应
+    private_library: profile
     private_selective: false
     private_rhythm: false
     private_temperature: null          # 仅 private_rhythm 实验短私聊，显式调试覆盖优先
@@ -449,7 +455,7 @@ group_chat:
   native_history_enabled: true          # P1：原生 user/assistant 多轮群聊历史替代尾部日志列表（A/B 可关）
   native_history_max_messages: 60       # P1：原生 user/assistant 多轮群聊历史窗口
   sampling:                             # P1：群闲聊独立短句采样（long_form 详细展开请求仍走长采样档）
-    temperature: 1.05
+    temperature: 0.95
     top_p: 0.9
     frequency_penalty: 0.1
     presence_penalty: 0.05
@@ -603,7 +609,7 @@ understanding:
   typed_evidence_filter: true
   model: "deepseek-flash"
   timeout_seconds: 2.0
-  max_tokens: 256
+  max_tokens: 320
   topics_enabled: true
   event_routes: true
   web_planning: true
@@ -639,6 +645,7 @@ understanding:
   qq_receipt_window_hours: 24
   qq_delivery_timeout_seconds: 15
   consistency: true
+  expressive_interaction: true
   visual_guard: true
   # Only normalize printed work titles, never use a title to infer a pictured character.
   visual_titles:

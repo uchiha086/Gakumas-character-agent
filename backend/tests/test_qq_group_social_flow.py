@@ -322,7 +322,7 @@ async def test_recheck_author_and_mode_during_generation(room: _Room, change: st
         bridge._rng = lambda: 0.9999
         await room.receive(_group_msg("before", "新同学今天加入我们", mentioned=False, member_openid="peer"))
     text = "新同学终于进群了" if change == "topic_source" else "给个建议吧"
-    await bridge.handle_incoming(_group_msg("ask", text, mentioned=change in {"muted", "bot"}))
+    await bridge.handle_incoming(_group_msg("ask", text, mentioned=change == "muted"))
     await asyncio.wait_for(started.wait(), timeout=3)
     if change == "muted":
         bridge.config.reply_enabled = False
@@ -383,12 +383,43 @@ async def test_bot_reclassification_and_other_addressee_suppress_stickers(
     result = await room.receive(_group_msg("answer", "你可以准备个欢迎她的表情", mentioned=False))
     assert result["target"] == "other" and result["reason"] == "other_bot_question"
     assert result["status"] == "skipped" and result["linked"] == earlier.event_key
-    assert (await room.receive(_group_msg("again", "发个表情", member_openid="peer")))["detail"] == "bot_author"
-    another = _group_msg("new_bot", "发个表情", member_openid="other_bot")
+    assert (await room.receive(_group_msg("again", "发个表情", member_openid="peer", mentioned=False)))["detail"] == "bot_author"
+    another = _group_msg("new_bot", "发个表情", member_openid="other_bot", mentioned=False)
     another.author_is_bot = True
     assert (await room.receive(another))["detail"] == "bot_author"
     candidate.assert_not_called()
     assert not room.turns.calls and not room.sender.api.calls and not room.sender.sent
+
+
+async def test_explicit_at_from_peer_bot_replies_without_stickers_or_commands(room: _Room) -> None:
+    bridge = room.bridge
+    bridge.set_bot_identity(bot_id="self_bot", bot_name="藤田琴音")
+
+    # Self-echo must still be rejected even when mentioned=True
+    self_echo = _group_msg("self_echo", "你好呀", member_openid="self_bot", mentioned=True)
+    self_echo.author_is_bot = True
+    res_self = await room.receive(self_echo)
+    assert res_self["status"] == "skipped" and res_self["detail"] == "bot_author"
+    assert not room.turns.calls and not room.sender.sent
+
+    # Explicit @ from a peer bot with author_is_bot=True replies with text
+    peer_at = _group_msg("peer_at", "那个，接下来是什么呀？", member_openid="peer_bot", mentioned=True)
+    peer_at.author_is_bot = True
+    res_peer = await room.receive(peer_at)
+    assert res_peer["status"] == "sent" and res_peer["action"] == "text"
+    assert len(room.turns.calls) == 1 and len(room.sender.sent) == 1
+
+    # Explicit @ from a learned _known_bot_openids peer also replies, without triggering stickers
+    sticker_at = _group_msg("peer_sticker", "发个表情", member_openid="peer_bot", mentioned=True)
+    res_sticker = await room.receive(sticker_at)
+    assert res_sticker["status"] == "sent" and res_sticker["action"] == "text"
+    assert len(room.turns.calls) == 2 and not room.sender.api.calls
+
+    # Slash commands from a peer bot are not executed as commands
+    cmd_at = _group_msg("peer_cmd", "/reset", member_openid="peer_bot", mentioned=True)
+    res_cmd = await room.receive(cmd_at)
+    assert res_cmd["detail"] != "command" and res_cmd["action"] == "text"
+    assert len(room.turns.calls) == 3
 
 
 async def test_spoken_for_while_generating_drops_stale_reply(room: _Room) -> None:

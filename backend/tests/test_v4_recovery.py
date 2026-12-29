@@ -194,7 +194,33 @@ async def test_simulated_commands_cannot_change_durable_sessions(tmp_path: Path)
         with TestClient(app) as client:
             response = client.post("/api/qq/simulate", json={"channel_type": "c2c", "actor_openid": "a",
                                                              "content": "/reset"})
-            assert response.status_code == 409
+            assert response.status_code == 200
+            body = response.json()
+            assert body["isolated"] is True and body["accepted"] == 1
+        # Verify shutdown closed the isolated sim bridge cleanly.
+        assert rig.b.ops._sim_bridge is None
+        # Exercise a simulated chat turn in the current loop and inspect its telemetry and trace.
+        from backend.adapters.qq_bot.session_router import QQIncomingMessage
+        from backend.cli import MockLLMClient
+
+        rig.engine._llm = MockLLMClient()  # type: ignore[assignment]
+        await rig.b.ops.simulate_incoming(
+            QQIncomingMessage(
+                channel_type="c2c", msg_id="sim_live_1", content="早安呀",
+                user_openid="a", simulated=True,
+            )
+        )
+        assert rig.b.ops._sim_bridge is not None
+        await rig.b.ops._sim_bridge.drain_all()
         assert not await rig.store.list_sessions()
+        assert not rig.api.calls
+        assert rig.b.telemetry.get_stats().total_calls == 0
+        snap = rig.b.telemetry.get_snapshot()
+        sim_replies = [r for r in snap["records"] if r["simulated"] and r["kind"] == "reply"]
+        assert sim_replies and sim_replies[0]["body_hidden"] is False
+        assert sim_replies[0]["reply_preview"]
+        detail = await rig.b.ops.trace_detail(trace_id=sim_replies[0]["trace_id"])
+        assert detail["trace"]["trace_id"] == sim_replies[0]["trace_id"]
     finally:
+        await rig.b.ops.close_sandbox()
         await rig.close()

@@ -302,9 +302,11 @@ async def test_style_exemplar_retriever_and_query_vector_reuse() -> None:
     assert traces[0].raw_cosine > 0.9
 
 
-def test_prefix_cache_invariance_with_style_and_group_context() -> None:
+@pytest.mark.parametrize("bilingual", [False, True])
+def test_prefix_cache_invariance_with_style_and_group_context(bilingual: bool) -> None:
     assets = FileSystemAssetProvider(REPO_ROOT)
-    cfg = assets.get_config()
+    cfg = assets.get_config().model_copy(deep=True)
+    cfg.pipeline.context_budget.voice_anchor_rag.natural_bilingual = bilingual
     card = assets.list_characters()[0]
     state = assets.get_initial_state(card.id, "s_cache")
     ctx = ContextOrchestrator(
@@ -366,7 +368,7 @@ def test_prefix_cache_invariance_with_style_and_group_context() -> None:
         next_turn_anchor="",
     )
     assert p_dm.system_prompt_hash == p_grp.system_prompt_hash
-    assert "日本动画" in p_dm.messages[0]["content"]
+    assert ("日语不用逐句翻译" if bilingual else "日本动画") in p_dm.messages[0]["content"]
     assert "[本轮口语语感参考" in p_grp.ephemeral_tail
     assert "发言人：粉丝小凛" in p_grp.ephemeral_tail
     assert "路人甲: 排练室空调好凉" in p_grp.ephemeral_tail

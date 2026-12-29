@@ -13,6 +13,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from backend.adapters.qq_bot.bridge import QQBotBridge
+from backend.adapters.qq_bot.console_llm_routes import register_llm_routes
 from backend.adapters.qq_bot.console_page import console_page
 from backend.adapters.qq_bot.console_routes import register_debug_routes
 from backend.adapters.qq_bot.console_ui_html import CONSOLE_HTML as _CONSOLE_HTML
@@ -100,6 +101,7 @@ def create_qq_console_app(
     app = FastAPI(title="anime-character-agent QQ Bot Console", version="2.3.0")
     ops = bridge.ops
     register_debug_routes(app, bridge, ops)
+    register_llm_routes(app, bridge)
     register_sticker_routes(app, bridge, mode_label=mode_label)
     app.router.on_shutdown.append(ops.close_sandbox)
 
@@ -315,8 +317,7 @@ def create_qq_console_app(
 
     @app.post("/api/qq/simulate")
     async def simulate(req: SimulateRequest) -> dict[str, Any]:
-        if mode_label != "mock" or getattr(bridge.store, "db_file_path", None) is not None:
-            raise HTTPException(409, "模拟只允许使用独立的内存会话，请在另一个端口启动 --mock。")
+        use_isolated = mode_label != "mock" or getattr(bridge.store, "db_file_path", None) is not None
         msg_ids: list[str] = []
         for idx in range(req.burst):
             mid = f"sim_{uuid.uuid4().hex[:8]}_{idx + 1}"
@@ -331,9 +332,12 @@ def create_qq_console_app(
                 sender_name=req.sender_name,
                 simulated=True,
             )
-            await bridge.handle_incoming(incoming)
+            if use_isolated:
+                await ops.simulate_incoming(incoming)
+            else:
+                await bridge.handle_incoming(incoming)
             msg_ids.append(mid)
-        return {"accepted": len(msg_ids), "msg_ids": msg_ids}
+        return {"accepted": len(msg_ids), "msg_ids": msg_ids, "isolated": use_isolated}
 
     @app.post("/api/qq/sessions/{session_id}/reset")
     async def reset_session(session_id: str) -> dict[str, Any]:

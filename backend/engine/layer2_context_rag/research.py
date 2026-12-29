@@ -11,6 +11,7 @@ from backend.engine.layer1_perception.understanding import domain_of
 from backend.engine.layer2_context_rag.grounding import work_conflict
 from backend.engine.layer2_context_rag.public_facets import public_facets, retry_query
 from backend.engine.layer2_context_rag.web_retriever import (
+    EXACT_VERBATIM_RE,
     definition_subject,
     is_research_text_safe,
     lookup_text,
@@ -44,8 +45,19 @@ def _domain(hit: SearchHit) -> str:
         return ""
 
 
+_DISCOGRAPHY_ONLY_RE = re.compile(
+    r"DISCOGRAPHY|ディスコグラフィ|収録内容|発売日|税込|单曲发售|发售日",
+    re.IGNORECASE,
+)
+_NO_LYRICS_RE = re.compile(r"未查到歌词|没有歌词原文|暂无歌词")
+_LYRICS_LABEL_RE = re.compile(r"(?:歌词|歌詞)[：:\s]+.{4,}")
+_LYRICS_MOD_HINT_RE = re.compile(r"歌詞|歌词|lyrics?", re.IGNORECASE)
+_JP_KANA_RE = re.compile(r"[\u3040-\u30ff]")
+
+
 def _assess(
     brief: ResearchBrief, decision: FactDecision, cfg: RuntimeConfig, question: str, today: date,
+    *, search_kind: str = "",
 ) -> tuple[str, list[SearchHit]]:
     trusted = cfg.pipeline.web_search.trusted_domains
 
@@ -64,11 +76,20 @@ def _assess(
     if facts.subject and facts.benefits and not any(
             facts.subject.casefold() in s.casefold() for s in [brief.summary, *(hit.title for hit in sources)]):
         return "off_topic", sources
-    subject = definition_subject(question, cfg)
+    is_lyrics = search_kind == "lyrics" or bool(EXACT_VERBATIM_RE.search(question))
+    subject = "" if is_lyrics else definition_subject(question, cfg)
     if subject and subject.casefold() not in " ".join(
         [brief.summary, *(s.title + " " + s.snippet for s in sources)]
     ).casefold():
         return "off_topic", sources
+    if is_lyrics:
+        has_quote = any(mark in brief.summary for mark in ("「", "『")) or bool(
+            _LYRICS_LABEL_RE.search(brief.summary)
+        )
+        if _NO_LYRICS_RE.search(brief.summary) or (
+            _DISCOGRAPHY_ONLY_RE.search(brief.summary) and not has_quote
+        ):
+            return "incomplete", sources
     if work_conflict(brief.summary, decision, cfg.gates):
         return "conflict", sources
     if re.search(cfg.gates.web_weak_answer, brief.summary):
@@ -110,7 +131,7 @@ def _assess(
 async def research_public(
     client: ExternalResearchProtocol, cfg: RuntimeConfig, query: str, today: date,
     pack: WorldCanonPack, decision: FactDecision, *, image_check: bool = False,
-    turn_deadline: TurnDeadline | None = None,
+    turn_deadline: TurnDeadline | None = None, search_kind: str = "",
 ) -> ResearchOutcome:
     settings = cfg.pipeline.web_search
     out = ResearchOutcome()
@@ -123,7 +144,14 @@ async def research_public(
         return out
     terms = [word for key, words in settings.topic_terms.items() if key in question for word in words]
     terms += [e.name_ja for e in pack.entities if e.name_zh and e.name_zh in question and e.name_ja]
+    is_lyrics = search_kind == "lyrics" or bool(EXACT_VERBATIM_RE.search(question))
     context = f"今天日期：{today.isoformat()}。优先官方公告和原始资料，核对日期与主题。"
+    if is_lyrics:
+        context = (
+            "优先检索歌词原文（结合日文原名与歌詞），写明曲名、演唱角色并摘录紧邻的1~2句原歌词；"
+            "注意核对用户同音错字。仅搜到发售页无歌词时明确说明未查到歌词。"
+            + context
+        )
     opt = cfg.pipeline.understanding
     if opt.enabled and opt.web_planning:
         terms += opt.search_aliases.get(domain_of(question, opt), [])
@@ -151,6 +179,11 @@ async def research_public(
         hint = ("请只检索问题中的原词和实体，换用原文全名、日文和主办方公告交叉核实，排除同名歧义。"
                 if step else "") + context
         current_query = retry_query(question, cfg) if step else question
+        if step and is_lyrics and not _LYRICS_MOD_HINT_RE.search(current_query):
+            suffix = " 歌詞" if _JP_KANA_RE.search(current_query) else " 歌词"
+            cap = settings.external_query_max_chars
+            if len(current_query) + len(suffix) <= cap:
+                current_query = current_query + suffix
         if not is_research_text_safe(current_query, cfg):
             break
         try:
@@ -164,7 +197,7 @@ async def research_public(
             if not step:
                 out.status = status
             break
-        quality, sources = _assess(brief, decision, cfg, question, today)
+        quality, sources = _assess(brief, decision, cfg, question, today, search_kind=search_kind)
         out.rounds.append({
             "query": current_query, "quality": quality, "cache": brief.cache_hit, "searched": brief.searched,
             "domains": list(dict.fromkeys(_domain(s) for s in sources))[:settings.max_results],

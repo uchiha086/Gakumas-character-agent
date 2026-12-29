@@ -49,7 +49,8 @@ def test_active_kotone_card_keeps_private_voice_out_of_shared_examples(assets: F
 
     ctx, args = _context(assets), _args(assets)
     card: CharacterCard = args["card"]
-    register = card.speech_style.owner_private_register
+    library = assets.get_config().pipeline.context_budget.voice_anchor_rag.private_library
+    register = card.speech_style.private_cue(library, verified=True)
     assert register
     message = QQIncomingMessage(channel_type="c2c", user_openid="42", msg_id="rc", content=args["user_input"])
     proof = verified_qq_audience(message, session_id=SID, owner_lock=True, owner_match=True)
@@ -88,6 +89,9 @@ def test_private_register_is_one_verified_ephemeral_change(assets: FileSystemAss
     assert verified_qq_audience(msg, session_id=SID, owner_lock=False, owner_match=True) is None
     assert verified_qq_audience(msg.model_copy(update={"simulated": True}), session_id=SID,
                                 owner_lock=True, owner_match=True) is None
+    # This test edits the base card register. Production profile isolation is tested above.
+    assets = FileSystemAssetProvider(ROOT)
+    assets.get_config().pipeline.context_budget.voice_anchor_rag.private_library = "base"
     ctx, args = _context(assets), _args(assets)
     initial = ctx.assemble(**args, speaker_policy=policy)
     args["card"].speech_style.owner_private_register = REGISTER
@@ -167,7 +171,9 @@ async def test_private_policy_survives_real_bridge_and_revocation(tmp_path: Path
         sticker_dir=str(tmp_path / "stickers"), vision_enabled=False, send_bubbles_separately=False,
     )
     card = assets.get_character_card(cfg.default_character_id)
-    card.speech_style.owner_private_register = REGISTER
+    policy = assets.get_config().pipeline.context_budget.voice_anchor_rag
+    register = card.speech_style.private_cue(policy.private_library, verified=True)
+    assert register
     store = SQLiteSessionStore(":memory:")
     await store.initialize()
     client = ScriptedLLMClient()
@@ -183,8 +189,8 @@ async def test_private_policy_survives_real_bridge_and_revocation(tmp_path: Path
         await bridge.drain_all()
         assert len(client.recorded_messages) == idx
         request = client.recorded_messages[-1]
-        assert (REGISTER in request[-1]["content"]) is expected
-        assert not any(REGISTER in msg["content"] for msg in request[:-1])
+        assert (register in request[-1]["content"]) is expected
+        assert not any(register in msg["content"] for msg in request[:-1])
 
     try:
         await send("lead", True)

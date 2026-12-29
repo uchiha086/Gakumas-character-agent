@@ -28,14 +28,19 @@ import uvicorn
 
 from backend.adapters.asset_loader import FileSystemAssetProvider, load_dotenv_file
 from backend.adapters.canon_store import InMemoryCanonStore
-from backend.adapters.deepseek_client import DeepSeekLLMClient
 from backend.adapters.embedding_provider import FastEmbedProvider
 from backend.adapters.jieba_tokenizer import PerCharacterJiebaTokenizer
+from backend.adapters.llm_router_client import MultiProviderLLMClient
 from backend.adapters.qq_bot.botpy_client import run_botpy_client
 from backend.adapters.qq_bot.bridge import NoopReplySender, QQBotBridge
 from backend.adapters.qq_bot.config import QQBotConfig, load_qq_bot_config
 from backend.adapters.qq_bot.console import create_qq_console_app
 from backend.adapters.qq_bot.console_lease import ConsoleLease
+from backend.adapters.qq_bot.llm_provider_service import (
+    apply_stored_models,
+    build_runtime_endpoints,
+    load_llm_provider_file,
+)
 from backend.adapters.qq_bot.writer_lease import WriterConflict, writer_lease
 from backend.adapters.search_factory import build_external_research, build_web_search
 from backend.adapters.sqlite_store import SQLiteSessionStore
@@ -328,13 +333,37 @@ async def _start_locked(
         mode_label = "mock"
         orchestrator = TurnOrchestrator(assets=assets, store=store, llm_client=llm)
     else:
-        api_key = os.environ.get(pipe_cfg.llm_provider.api_key_env, "").strip()
-        if not api_key or api_key.startswith("sk-replace"):
-            print("DEEPSEEK_API_KEY not set. Use --mock for offline testing.", file=sys.stderr)
+        saved_llm_path = (
+            Path(qq_cfg.runtime_settings_file).parent / "qq_llm_provider.json"
+            if qq_cfg.runtime_settings_file
+            else None
+        )
+        saved_llm = load_llm_provider_file(saved_llm_path)
+        env_key = os.environ.get(pipe_cfg.llm_provider.api_key_env, "").strip()
+        if env_key.startswith("sk-replace"):
+            env_key = ""
+        default_base_url = os.environ.get("DEEPSEEK_BASE_URL") or pipe_cfg.llm_provider.base_url
+        endpoints, def_pid = build_runtime_endpoints(
+            saved_llm,
+            default_base_url=default_base_url,
+            env_key=env_key,
+        )
+        if not endpoints:
+            print("DEEPSEEK_API_KEY not set (and no saved console API key). Use --mock for offline testing.", file=sys.stderr)
             await store.close()
             return 2
-        base_url = os.environ.get("DEEPSEEK_BASE_URL") or pipe_cfg.llm_provider.base_url
-        llm = DeepSeekLLMClient(api_key=api_key, base_url=base_url)
+        apply_stored_models(
+            pipe_cfg,
+            saved_llm,
+            active_provider_ids=set(endpoints),
+            default_provider=def_pid,
+        )
+        llm = MultiProviderLLMClient(
+            endpoints,
+            default_provider=def_pid,
+            max_retries=pipe_cfg.llm_provider.max_retries,
+            trust_env=pipe_cfg.llm_provider.trust_env,
+        )
         embed = FastEmbedProvider(pipe_cfg.embeddings, base_dir=REPO_ROOT)
         embed_provider = embed
         canon_store = InMemoryCanonStore(
@@ -443,6 +472,8 @@ async def _start_locked(
                 task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         try:
+            if bridge._ops is not None:
+                await bridge._ops.close_sandbox()
             await bridge.shutdown()
             await orchestrator.shutdown()
         finally:
@@ -452,6 +483,8 @@ async def _start_locked(
         ws_client = getattr(orchestrator, "_web_search", None)
         if ws_client is not None and hasattr(ws_client, "aclose"):
             await ws_client.aclose()
+        if hasattr(llm, "close"):
+            await llm.close()
         await store.close()
         if listener is not None:
             listener.close()

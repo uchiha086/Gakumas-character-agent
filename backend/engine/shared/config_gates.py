@@ -42,6 +42,7 @@ class FastPathEscalationTriggersConfig(BaseModel):
 
 
 class GatesConfig(BaseModel):
+    work_dialogue: dict[str, str] = Field(default_factory=dict)
     private_voice: dict[str, str] = Field(default_factory=dict)
     group_everyday_exclude: str = "(?!)"
     group_everyday_wish: str = "(?!)"

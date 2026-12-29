@@ -56,6 +56,28 @@ def reference_index(rows: list[GroupMessageItem]) -> dict[str, int]:
     return {k: i for k, i in refs.items() if i >= 0}
 
 
+_INLINE_QUOTE_RE = re.compile(r"[（(]引用[：:]\s*(.*?)[）)]", re.DOTALL)
+_LEADING_AT_MENTION_RE = re.compile(r"^\[@[^\]]+\]\s*")
+
+
+def _extract_inline_quote(text: str) -> str:
+    m = _INLINE_QUOTE_RE.search(text or "")
+    return m.group(1).strip() if m else ""
+
+
+def _match_quote_parent(excerpt: str, rows: list[GroupMessageItem], limit: int) -> int:
+    cleaned = _LEADING_AT_MENTION_RE.sub("", (excerpt or "").strip()).strip("….\u3000 \t\r\n")
+    if len(cleaned) < 4:
+        return -1
+    for i in range(min(limit, len(rows)) - 1, -1, -1):
+        if rows[i].source == "backfill":
+            continue
+        body = _body(rows[i].content).strip("….\u3000 \t\r\n")
+        if len(body) >= 4 and (cleaned in body or body in cleaned):
+            return i
+    return -1
+
+
 def select_group_thread(
     question: str, group: GroupContext, now: datetime, cfg: RuntimeConfig,
     *, preferred: list[int], summary: bool = False,
@@ -71,6 +93,8 @@ def select_group_thread(
                           or re.search(gates.group_thread_wrong_target, question))
     refs = reference_index(rows)
     direct = refs.get(group.reply_to_message_id, -1)
+    if direct < 0 and group.reply_to_excerpt:
+        direct = _match_quote_parent(group.reply_to_excerpt, rows, len(rows))
     fresh = {i for i, m in enumerate(rows) if _current(m, now, opt.understanding.topic_ttl)}
     boundary = 0
     if not summary and direct < 0:
@@ -91,6 +115,10 @@ def select_group_thread(
         while index >= 0 and len(path) < cap:
             path.append(index)
             parent = refs.get(rows[index].reply_to_message_id, -1)
+            if not 0 <= parent < index:
+                inline_q = _extract_inline_quote(rows[index].content)
+                if inline_q:
+                    parent = _match_quote_parent(inline_q, rows, index)
             if not 0 <= parent < index:
                 break
             index = parent

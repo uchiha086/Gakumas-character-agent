@@ -127,7 +127,7 @@ async def test_private_policy_applies_only_to_opted_in_private_requests():
             assert "listening" in active["voice_trace"]["frame"]
             assert "别盘问" in prompt.ephemeral_tail
         assert base["system_hash"] == active["system_hash"]
-        assert base["sampling"]["temperature"] == 1.2
+        assert base["sampling"]["temperature"] == 0.95
 
 
 def test_newest_user_statement_limits_scheduling_and_cost_hints(assets):

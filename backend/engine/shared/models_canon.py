@@ -56,6 +56,7 @@ class SpeechStyle(BaseModel):
     stage_address_forms: dict[str, str] = Field(default_factory=dict)
     response_length_guideline: str
     use_action_narration: bool = False
+    reaction_cues: dict[str, str] = Field(default_factory=dict)
     group_register: str = ""
     owner_private_register: str = Field(default="", max_length=240, pattern=r"^[^<>\r\n]*$")
 

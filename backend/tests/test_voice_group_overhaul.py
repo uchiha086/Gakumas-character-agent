@@ -276,8 +276,14 @@ def test_voice_anchor_selector_buckets_rotation_and_tech_isolation() -> None:
     pack = assets.get_voice_anchors("fujita_kotone")
     assert len(pack.pairs) >= 100
     assert pack.split_policy == "train_only"
-    cfg = assets.get_config().pipeline.context_budget.voice_anchor_rag
+    cfg = assets.get_config().pipeline.context_budget.voice_anchor_rag.model_copy(deep=True)
+    _, selective = select_voice_anchors(
+        pack=pack, query="Python 代码报 TypeError 错误怎么修", turn_count=3, cfg=cfg
+    )
+    assert len(selective) == 1 and selective[0].social_act == "tech_calm"
 
+    # The base pool rotates two examples. The profile pool selects by intent.
+    cfg.private_library = "base"
     _, tech = select_voice_anchors(
         pack=pack, query="Python 代码报 TypeError 错误怎么修", turn_count=3, cfg=cfg
     )

@@ -73,6 +73,7 @@ class QQInvocationRecord(BaseModel):
     trace_turn_index: int = 0
     is_owner: bool = False
     speaker_role_label: str = ""
+    simulated: bool = False
     error: str | None = None
 
 
@@ -178,13 +179,16 @@ class QQTelemetryHub:
         self._expires = 0
         self._purge_timer = None
         for record in self._records:
-            self._hide(record)
+            if not record.simulated:
+                self._hide(record)
         for subscriber in self._subscribers:
             while not subscriber.empty():
                 subscriber.get_nowait()
         self._broadcast({"type": "diagnostic_expired"})
 
     def _retain(self, rec: QQInvocationRecord) -> None:
+        if rec.simulated:
+            return
         remaining = self._expires - time.monotonic()
         if remaining <= 0:
             self._hide(rec)
@@ -309,6 +313,18 @@ class QQTelemetryHub:
                 "record": rec.model_dump(mode="json"),
                 "stats": self.get_stats().model_dump(mode="json"),
                 "session": st.model_dump(mode="json"),
+            }
+        )
+
+    def record_simulated(self, rec: QQInvocationRecord) -> None:
+        """Append a simulated debug record and broadcast it without mutating live stats or sessions."""
+        rec.simulated = True
+        self._records.append(rec)
+        self._broadcast(
+            {
+                "type": "invocation",
+                "record": rec.model_dump(mode="json"),
+                "stats": self.get_stats().model_dump(mode="json"),
             }
         )
 

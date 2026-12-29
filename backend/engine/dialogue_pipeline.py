@@ -455,6 +455,17 @@ async def run_dialogue_stage(
             final_body = res.replaced_output if res.replaced_output is not None else res.flushed_body
             break
 
+        if not (aborted or used_fallback or used_moderation_fallback or final_body.strip()):
+            used_fallback = True
+            violations.append("empty_completion")
+            recent = {split_expr_and_body(m.content)[1].strip() for m in history[-4:] if m.role == "assistant"}
+            options = [split_expr_and_body(line) for line in card.fallback_lines]
+            final_expr, final_body = next((o for o in options if o[1].strip() not in recent), options[0])
+            visible_ttft_ms = max(1, int((time.perf_counter() - t_start) * 1000))
+            yield _make_expression_event(data={"expression": final_expr}, mood=working_state.mood,
+                                         td_info=td_info, fallback_used=True)
+            yield StreamEvent(event="message_replace", data={"final_text": final_body, "reason": "empty_completion"})
+
         if filler_retries > 0 and not aborted and not used_fallback and final_body.strip():
             yield StreamEvent(
                 event="message_replace",

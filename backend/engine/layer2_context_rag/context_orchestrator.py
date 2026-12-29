@@ -502,6 +502,7 @@ def _render_author_note_lines(
     canon_hits: list[CanonEpisode] | None,
     has_fact_context: bool,
     user_input: str,
+    is_qq_c2c: bool = False,
 ) -> list[str]:
     note_lines: list[str] = []
     if is_group and group_context is not None:
@@ -523,6 +524,7 @@ def _render_author_note_lines(
     else:
         cue = escape(private_register, quote=False) or "像平时给朋友发消息那样直接接话，说你的第一反应，别复述对方的话或总结道理。"
         note_lines.append(f"你现在心情{mood_zh}。{cue}")
+        note_lines.append("先答所问。没看到的场景、没说过的往事不要补。被纠正就改口，保留没改的细节。")
     if qq_stickers:
         note_lines.append(
             "启用表情包时，可按语境从图库自动选图，在文字回复后单独发送。"
@@ -534,11 +536,14 @@ def _render_author_note_lines(
         note_lines.append(f"纠偏提醒：{escape(next_turn_anchor.strip(), quote=False)}")
     if retry_feedback.strip():
         note_lines.append(f"重说提醒：{escape(retry_feedback.strip(), quote=False)}")
-    skip_group_opener_nag = bool(is_group and group_context is not None and group_context.social is not None)
-    if opener_avoid and not skip_group_opener_nag:
+    skip_opener_nag = bool(
+        (is_group and group_context is not None and group_context.social is not None)
+        or (not is_group and is_qq_c2c)
+    )
+    if opener_avoid and not skip_opener_nag:
         openers_esc = escape("」「".join(opener_avoid[:3]), quote=False)
         note_lines.append(f"口癖频率纠偏：最近「{openers_esc}」开头偏多，这次直接切入回应本身起句，别再拿感叹词拖长音顶替。")
-    if opener_streak and not skip_group_opener_nag:
+    if opener_streak and not skip_opener_nag:
         streak_esc = escape(opener_streak, quote=False)
         note_lines.append(f"开场变化：上一轮刚以「{streak_esc}」开头，这次换个开场（招牌口癖放到句中自然带即可）。")
     if reply_plan is not None and not deflect_in_character:
@@ -825,7 +830,7 @@ class ContextOrchestrator:
         # A preview may intentionally reuse a version. Bound the cache to one entry per pack.
         anchor_cfg = self._budget.voice_anchor_rag
         signature = (self._template_hash, self._budget.dialogue_few_shot_limit,
-                     anchor_cfg.enabled, anchor_cfg.contrast_limit, card.model_dump_json())
+                     anchor_cfg.enabled, anchor_cfg.contrast_limit, anchor_cfg.natural_bilingual, card.model_dump_json())
         digest = hashlib.sha256(repr(signature).encode()).digest()
         cached = self._system_cache.get(card.id)
         if cached and cached[0] == digest:
@@ -840,6 +845,7 @@ class ContextOrchestrator:
             if card.speech_style.use_action_narration
             else "严禁输出括号动作描写或星号旁白（如（叹气）、*脸红*）。"
         )
+        bilingual = anchor_cfg.natural_bilingual and card.source_culture == "ja" and card.output_language == "zh"
         replacements = {
             "{{CHARACTER_NAME}}": card.name,
             "{{CHARACTER_SUMMARY}}": card.identity.summary,
@@ -851,8 +857,12 @@ class ContextOrchestrator:
             "{{FIRST_PERSON_PRONOUN}}": card.speech_style.first_person_pronoun,
             "{{USER_ADDRESS_FORMS}}": " / ".join(card.speech_style.user_address_forms),
             "{{STAGE_ADDRESS_FORMS}}": _format_stage_address_forms(card),
-            "{{OUTPUT_LANGUAGE_RULE}}": render_output_language_rule(card),
-            "{{CULTURAL_VOICE_RULE}}": _render_cultural_voice_rule(card),
+            "{{OUTPUT_LANGUAGE_RULE}}": render_output_language_rule(card, bilingual=bilingual),
+            "{{CULTURAL_VOICE_RULE}}": (
+                "像用自己的话跟熟人聊，少用生硬译腔、网络套话和地域用语。日语不用逐句翻译，群里少夹用。"
+                "先回应他在意的细节。人家认真或难过时收起调侃，别急着建议、反问或讨回夸。"
+                if bilingual else _render_cultural_voice_rule(card)
+            ),
             "{{CATCHPHRASES}}": "、".join(card.speech_style.catchphrases),
             "{{RESPONSE_LENGTH_GUIDELINE}}": card.speech_style.response_length_guideline,
             "{{USE_ACTION_NARRATION_RULE}}": narration_rule,
@@ -1074,6 +1084,7 @@ class ContextOrchestrator:
             canon_hits=canon_hits,
             has_fact_context=has_fact_context,
             user_input=user_input,
+            is_qq_c2c=state.session_id.startswith("qq_c2c_"),
         )
         style_block = _render_style_block(
             style_hits=style_hits,
@@ -1085,12 +1096,22 @@ class ContextOrchestrator:
         world_section = _render_world_canon_section(world_canon)
         author_note_block = "<author_note>\n" + "\n".join(note_lines) + "\n</author_note>\n\n"
         ev_text = evidence_note.strip()
-        if (
+        is_casual_group_ev = bool(
             is_group
             and group_context is not None
             and not group_context.fact_check_mode
             and not group_context.recent_images
+        )
+        is_live_dm_ev = bool(
+            not is_group
+            and state.session_id.startswith("qq_c2c_")
+            and "旧图" not in "\n".join(note_lines)
+        )
+        if (
+            (is_casual_group_ev or is_live_dm_ev)
             and ev_text
+            and "\n" not in ev_text
+            and "image_ids=none" in ev_text
             and "has_image=false" in ev_text
             and "has_quote=false" in ev_text
             and "has_web_research=false" in ev_text

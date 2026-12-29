@@ -112,6 +112,9 @@ class ReplayAssets(FileSystemAssetProvider):
     def __init__(self) -> None:
         pair = reviewed_config_pair()
         super().__init__(ROOT)
+        # Frozen v4 comparisons start from the pre-4.2 language and library.
+        voice = self.get_config().pipeline.context_budget.voice_anchor_rag
+        voice.natural_bilingual, voice.private_library = False, "base"
         candidate = Candidate.model_validate_json(CANDIDATE.read_bytes())
         self.variants = prepare_cards(self, candidate, expected_config=pair)
         self.pipeline_config_sha256, self.gate_rules_sha256 = pair

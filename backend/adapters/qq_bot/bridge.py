@@ -14,9 +14,10 @@ from datetime import UTC, datetime
 from typing import Any, Protocol
 from weakref import WeakValueDictionary
 
+from backend.adapters.qq_bot import social_entry
 from backend.adapters.qq_bot.audience import speaker_policy_for_actor, verified_qq_audience
 from backend.adapters.qq_bot.bridge_admin import _BridgeAdminMixin
-from backend.adapters.qq_bot.bridge_delivery import PlatformRejected, TextDelivery
+from backend.adapters.qq_bot.bridge_delivery import PlatformRejected, TextDelivery, is_fallback_text
 from backend.adapters.qq_bot.bridge_media import (
     _INTERACTION_TAG,
     _BridgeMediaMixin,
@@ -54,7 +55,6 @@ from backend.adapters.qq_bot.session_router import (
     parse_session_id,
     parse_slash_command,
 )
-from backend.adapters.qq_bot.social_entry import choose_path, social_current
 from backend.adapters.qq_bot.sticker_service import StickerService
 from backend.adapters.qq_bot.telemetry import QQInvocationRecord, QQTelemetryHub
 from backend.adapters.usage_meter import collect_usage
@@ -467,7 +467,7 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
         Send failures (e.g. platform 404 invalid group_id) are recorded and swallowed
         so they can never kill the session worker or raise into console endpoints.
         """
-        if msg.channel_type == "group" and (msg.author_is_bot or msg.actor_openid in self._known_bot_openids):
+        if msg.channel_type == "group" and (social_entry.is_self_bot_author(self, msg) or (not msg.mentioned and social_entry.is_bot_author(self, msg))):
             return False
         sender = self._sim_sender if msg.simulated else self.sender
         try:
@@ -716,7 +716,7 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
             quoted_self = _quoted_self(
                 group_recent, msg.ref_msg_idx, parsed.quote_excerpt, parsed.quote_author_openid, room_bot_id
             )
-            if msg.mentioned:
+            if msg.mentioned and not social_entry.is_bot_author(self, msg):
                 try:
                     self_name = self.assets.get_character_card(char_id).name or char_id
                 except Exception:
@@ -742,7 +742,7 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
             if parsed.extra_notes and not hist_bits:
                 hist_bits.append(parsed.extra_notes[0][:60])
             self._observe_group(msg, " ".join(hist_bits) or clean_text, event_key=audit.key)
-            path, tag = choose_path(
+            path, tag = social_entry.choose_path(
                 self, msg, parsed, group_recent, audit, session_id, char_id,
                 quoted_self,
             )
@@ -788,8 +788,8 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
                 return
 
         # Destructive commands fence queued work and settle current sends.
-        # (never parse commands from randomly sampled plain group chatter)
-        cmd = parse_slash_command(clean_text) if not random_trigger else None
+        # (never parse commands from randomly sampled plain group chatter or peer bots)
+        cmd = parse_slash_command(clean_text) if not random_trigger and not social_entry.is_bot_author(self, msg) else None
         if cmd is not None:
             audit.mark("selected", "command", "command")
             try:
@@ -1126,7 +1126,7 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
         organic = bool(item.reaction_only or (item.random_trigger and opt.enabled and opt.social_enabled))
         audit = item.audit
         priority = bool(audit.social and audit.social.priority)
-        if msg.channel_type == "group" and not social_current(self, item, char_id):
+        if msg.channel_type == "group" and not social_entry.social_current(self, item, char_id):
             audit.skip("stale")
             return
         if organic:
@@ -1150,7 +1150,7 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
             card = self.assets.get_character_card(char_id)
             if not await self._prepare_pending_image(item, char_id, state.turn_count, abort_event):
                 return
-            if not self.ticket_current(item) or (priority and not social_current(self, item, char_id)):
+            if not self.ticket_current(item) or (priority and not social_entry.social_current(self, item, char_id)):
                 audit.skip("stale")
                 return
 
@@ -1331,8 +1331,7 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
                         speaker_id=f"bot:{char_id}", receipt=receipts[-1] if receipts else "",
                         event_key=audit.key + ".text",
                     )
-                    if (complete and not guarded and not blocked and clean_reply not in card.fallback_lines
-                            and clean_reply not in card.moderation_fallback_lines
+                    if (complete and not guarded and not blocked and not is_fallback_text(clean_reply, card)
                             and not (trace_obj and trace_obj.post_gate.used_fallback)):
                         self.social.delivered(audit, msg, session_id, char_id, row, self.assets.get_config())
                 # Keep a short reply chain linked even if a later user quotes our follow-up.
@@ -1343,8 +1342,7 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
 
             # Only a complete, confirmed text reply may be followed by optional media.
             if (complete and sent_count and not guarded and not blocked
-                    and clean_reply not in card.fallback_lines
-                    and clean_reply not in card.moderation_fallback_lines):
+                    and not is_fallback_text(clean_reply, card)):
                 try:
                     await self.stickers.after_text(
                         item, char_id, clean_reply, expr_seen, trace_obj, sent_count, abort_event
@@ -1457,7 +1455,7 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
                 )
             )
             if (not delivery.attempted and not item.random_trigger and not audit.segments and not self._is_expired(msg)
-                    and social_current(self, item, char_id)):
+                    and social_entry.social_current(self, item, char_id)):
                 await self.sessions.notice(msg, self.config.busy_reply_text, 1, "busy", audit)
         finally:
             if organic:

@@ -7,8 +7,13 @@ import time
 from dataclasses import dataclass, field
 from datetime import date
 
+from backend.engine.layer2_context_rag.public_anchor import (
+    resolve_public_anchor,
+    resolve_search_keywords,
+)
 from backend.engine.layer2_context_rag.research import ResearchOutcome, research_public
 from backend.engine.layer2_context_rag.web_retriever import (
+    EXACT_VERBATIM_RE,
     build_search_query,
     explicit_lookup,
     is_research_text_safe,
@@ -23,7 +28,9 @@ from backend.engine.shared.config import RuntimeConfig
 from backend.engine.shared.models import (
     CanonEpisode,
     FactDecision,
+    GroupContext,
     LorebookEntry,
+    RetrievalPlan,
     SearchHit,
     WorldCanonPack,
     WorldCanonSelection,
@@ -51,12 +58,20 @@ class ResearchTurn:
     projected: bool
     action: str
     evidence_route: str
+    knowledge_gap: bool = False
+    quote_text: str = ""
+    character_name: str = ""
+    understanding_plan: RetrievalPlan | None = None
+    linked_texts: list[str] = field(default_factory=list)
+    group_context: GroupContext | None = None
     mode: str = ""
     reason: str = ""
     query: str = ""
     entity: str = ""
     elapsed_ms: int = 0
     outcome: ResearchOutcome = field(default_factory=ResearchOutcome)
+    _resolved_entity: str = ""
+    _search_kind: str = ""
 
     @property
     def requested(self) -> bool:
@@ -111,7 +126,7 @@ class ResearchTurn:
         # Configured HTTP API owns explicit lookups. Automatic gap analysis still
         # uses the dedicated research transport, after verifying local coverage.
         if self.external is not None and not (
-            self.weather or (self.requested and self.cfg.pipeline.web_search.provider == "api")
+            self.requested and (self.weather or self.cfg.pipeline.web_search.provider == "api")
         ):
             return "not_requested", []
         if not self.requested:
@@ -139,8 +154,19 @@ class ResearchTurn:
     def _after_local(
         self, lore: list[LorebookEntry], world: WorldCanonSelection, stories: list[CanonEpisode],
         *, local_event: bool, correction: bool, semantic: str,
+        pack: WorldCanonPack | None = None,
     ) -> str:
         q, g, decision = self.question, self.cfg.gates, self.decision
+        if not self.requested and not self.knowledge_gap and re.search(
+            g.work_dialogue.get("performance", "(?!)"), self.typed
+        ):
+            self.reason = "performance"
+            return ""
+        plan_kind = self.understanding_plan.search_kind if self.understanding_plan else ""
+        if (not plan_kind and EXACT_VERBATIM_RE.search(self.typed)
+                and not re.search(g.work_dialogue.get("performance", "(?!)"), self.typed)):
+            plan_kind = "lyrics"
+        self._search_kind = plan_kind
         if self.requested:
             self.mode, self.reason = "explicit_research", "explicit_trigger"
             return q
@@ -164,9 +190,68 @@ class ResearchTurn:
         if self.action == "retry_event" and q:
             self.reason = self.mode = "public_followup"
             return self.typed
+        candidate_q = q
+        if not self.projected:
+            kw_query, kw_entity = resolve_search_keywords(
+                typed_question=self.typed,
+                plan=self.understanding_plan,
+                pack=pack,
+                character_name=self.character_name,
+                lore_hits=lore,
+                world_selection=world,
+                canon_hits=stories,
+                linked_texts=self.linked_texts,
+                quote_text=self.quote_text,
+                group_context=self.group_context,
+                cfg=self.cfg,
+                search_kind=plan_kind,
+                image=self.image,
+            )
+            if kw_query:
+                candidate_q = kw_query
+                self._resolved_entity = kw_entity or self.entity_hint
+            else:
+                anchor = resolve_public_anchor(
+                    typed_question=self.typed,
+                    plan=self.understanding_plan,
+                    decision=decision,
+                    lore_hits=lore,
+                    world_selection=world,
+                    canon_hits=stories,
+                    linked_texts=self.linked_texts,
+                    quote_text=self.quote_text,
+                    group_context=self.group_context,
+                    cfg=self.cfg,
+                    image=self.image,
+                )
+                self._resolved_entity = anchor.subject or self.entity_hint
+                if anchor.subject and anchor.subject.casefold() not in q.casefold():
+                    prefix = (
+                        f"{self.character_name} "
+                        if (
+                            anchor.from_character_pack
+                            and self.character_name
+                            and self.character_name not in anchor.subject
+                            and self.character_name not in q
+                            and is_research_text_safe(self.character_name, self.cfg)
+                        )
+                        else ""
+                    )
+                    cap = self.cfg.pipeline.web_search.external_query_max_chars
+                    candidate_q = f"{prefix}{anchor.subject} {q}".strip()[:cap]
+                if (
+                    plan_kind == "lyrics"
+                    and anchor.subject
+                    and not re.search(r"歌詞|歌词|lyrics?", candidate_q, re.IGNORECASE)
+                ):
+                    suffix = " 歌詞" if re.search(r"[\u3040-\u30ffA-Za-z]", anchor.subject) else " 歌词"
+                    cap = self.cfg.pipeline.web_search.external_query_max_chars
+                    if len(candidate_q) + len(suffix) <= cap:
+                        candidate_q = candidate_q + suffix
         self.reason, q, _ = should_auto_knowledge_lookup(
-            q, self.cfg, [] if self.projected else lore, None if self.projected else world,
+            candidate_q, self.cfg, [] if self.projected else lore, None if self.projected else world,
             canon_hits=[] if self.projected else stories, semantic=self.hint or semantic,
+            knowledge_gap=self.knowledge_gap, raw_typed=self.typed, search_kind=plan_kind,
         )
         if q:
             self.mode = "knowledge_gap"
@@ -180,21 +265,23 @@ class ResearchTurn:
         if self.reason or self.external is None:
             return status, sources
         q = self._after_local(lore, world, stories, local_event=local_event,
-                              correction=correction, semantic=semantic)
+                              correction=correction, semantic=semantic, pack=pack)
         if not q:
             return status, sources
+        effective_entity = self._resolved_entity or self.entity_hint
         if self.mode not in {"image_verification", "public_followup"}:
-            if has_unresolved_deictic(self.typed, entity_hint=self.entity_hint):
+            if has_unresolved_deictic(self.typed, entity_hint=effective_entity):
                 self.reason = "needs_entity"
                 return "needs_entity", []
-            q = enrich_query_with_entity(q, self.entity_hint)
+            q = enrich_query_with_entity(q, effective_entity)
         start = time.perf_counter()
         self.outcome = await research_public(
             self.external, self.cfg, q, self.today, pack, self.decision,
             image_check=self.mode == "image_verification", turn_deadline=self.deadline,
+            search_kind=self._search_kind,
         )
         self.elapsed_ms = int((time.perf_counter() - start) * 1000)
         if self.outcome.rounds:
             self.query = self.outcome.query
-            self.entity = self.entity_hint or self.query
+            self.entity = effective_entity or self.query
         return self.outcome.status, list(self.outcome.brief.sources)

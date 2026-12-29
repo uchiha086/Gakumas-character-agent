@@ -126,11 +126,36 @@ def _mock_pair(monkeypatch: pytest.MonkeyPatch, pipeline: str, gates: str) -> No
 
 def test_workspace_config_pair_matches_exact_context_revision(monkeypatch: pytest.MonkeyPatch) -> None:
     pair = cases.reviewed_config_pair()
-    assert pair == (cases.GROUP_NATURAL_PIPELINE, cases.ROOM_CONTEXT_GATES)
-    assert cases.CONFIG_REVISIONS[pair] == "qq-group-natural-v1"
-    assert cases.GATE_REVISIONS[pair[1]] == "qq-room-context-v1"
-    assert cases.file_digest(cases.ROOT / cases.PIPELINE_CONFIG) == cases.GROUP_NATURAL_PIPELINE
-    assert cases.file_digest(cases.ROOT / cases.GATE_RULES) == cases.ROOM_CONTEXT_GATES
+    assert pair == (cases.V44_PIPELINE, cases.V44_GATES)
+    assert cases.CONFIG_REVISIONS[pair] == "v44-expressive"
+    assert cases.GATE_REVISIONS[pair[1]] == "v44-interaction"
+    assert cases.file_digest(cases.ROOT / cases.PIPELINE_CONFIG) == cases.V44_PIPELINE
+    assert cases.file_digest(cases.ROOT / cases.GATE_RULES) == cases.V44_GATES
+    _mock_pair(monkeypatch, cases.V44_PIPELINE, cases.V43_GATES)
+    with pytest.raises(ValueError, match="Frozen experiment"):
+        cases.reviewed_config_pair()
+    _mock_pair(monkeypatch, cases.V43_PIPELINE, cases.V43_GATES)
+    pair = cases.reviewed_config_pair()
+    assert pair == (cases.V43_PIPELINE, cases.V43_GATES)
+    assert cases.CONFIG_REVISIONS[pair] == "v43-bilingual"
+    assert cases.GATE_REVISIONS[pair[1]] == "v43-work-dialogue"
+    assert cases.file_digest(cases.ROOT / cases.PIPELINE_CONFIG) == cases.V43_PIPELINE
+    assert cases.file_digest(cases.ROOT / cases.GATE_RULES) == cases.V43_GATES
+    _mock_pair(monkeypatch, cases.V42_PIPELINE, cases.V42_GATES)
+    assert cases.CONFIG_REVISIONS[cases.reviewed_config_pair()] == "v42-bilingual"
+    assert cases.GATE_REVISIONS[cases.V42_GATES] == "v42-work-dialogue"
+    _mock_pair(monkeypatch, cases.HYBRID_LORE_PIPELINE, cases.ROOM_CONTEXT_GATES)
+    assert cases.CONFIG_REVISIONS[cases.reviewed_config_pair()] == "qq-hybrid-lore-v1"
+
+    _mock_pair(monkeypatch, cases.DM_NATURAL_PIPELINE, cases.ROOM_CONTEXT_GATES)
+    prev_dm = cases.reviewed_config_pair()
+    assert prev_dm == (cases.DM_NATURAL_PIPELINE, cases.ROOM_CONTEXT_GATES)
+    assert cases.CONFIG_REVISIONS[prev_dm] == "qq-dm-natural-v1"
+
+    _mock_pair(monkeypatch, cases.GROUP_NATURAL_PIPELINE, cases.ROOM_CONTEXT_GATES)
+    prev_group = cases.reviewed_config_pair()
+    assert prev_group == (cases.GROUP_NATURAL_PIPELINE, cases.ROOM_CONTEXT_GATES)
+    assert cases.CONFIG_REVISIONS[prev_group] == "qq-group-natural-v1"
 
     _mock_pair(monkeypatch, cases.ROOM_CONTEXT_PIPELINE, cases.ROOM_CONTEXT_GATES)
     prev_pair = cases.reviewed_config_pair()

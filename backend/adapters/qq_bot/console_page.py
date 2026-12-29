@@ -14,6 +14,7 @@ from backend.adapters.qq_bot.console_debug_ui import (
     DEBUG_NAV_BUTTONS,
     DEBUG_TABS_HTML,
 )
+from backend.adapters.qq_bot.console_llm_ui import LLM_SETTINGS_HTML, LLM_SETTINGS_JS
 from backend.adapters.qq_bot.console_ui_html import CONSOLE_HTML
 
 UI_HEADERS = {
@@ -39,8 +40,12 @@ def console_page(mode_label: str, template: str = CONSOLE_HTML) -> HTMLResponse:
         + "\n"
         + (folder / "console_debug.css").read_text(encoding="utf-8"),
         "__DEBUG_NAV__": DEBUG_NAV_BUTTONS,
-        "<!--__DEBUG_TABS__-->": DEBUG_TABS_HTML + "\n" + DEBUG_MODAL_HTML,
-        "/*__DEBUG_JS__*/": DEBUG_JS,
+        "<!--__DEBUG_TABS__-->": (
+            DEBUG_TABS_HTML.replace("<!--__LLM_SETTINGS_HTML__-->", LLM_SETTINGS_HTML)
+            + "\n"
+            + DEBUG_MODAL_HTML
+        ),
+        "/*__DEBUG_JS__*/": DEBUG_JS + "\n" + LLM_SETTINGS_JS,
         "/*__CONSOLE_SHELL__*/": (folder / "console_shell.js").read_text(encoding="utf-8"),
         "__MODE__": escape(mode_label),
     }

@@ -61,6 +61,11 @@ class ReplyReview:
     prior_claim: str = ""
     clarify: bool = False
     private_deliverable: bool = False
+    work_task: str = ""
+    work_title: str = ""
+    work_resumed: bool = False
+    guard_scene: bool = False
+    acting: bool = False
     hits: list[str] = field(default_factory=list, init=False)
     observations: list[str] = field(default_factory=list, init=False)
     decision: Literal["pass", "observe", "repair", "replace", "hard"] = field(default="pass", init=False)
@@ -75,7 +80,7 @@ class ReplyReview:
     def check_stream(self) -> bool:
         # Let ordinary chat stream without running tone and follow-up checks on each token.
         return self.active and bool(
-            self.ledger.images or self.ledger.web_state != "not_requested" or self._has_group_evidence
+            self.work_task or self.work_title or self.guard_scene or self.ledger.images or self.ledger.web_state != "not_requested" or self._has_group_evidence
             or self.state.intent == "invitation" or self.expected or self.answer.facts.active
             or self.ledger.decision.other_works or self.answer.action in {"member_review", "unverified_review"}
         )
@@ -112,7 +117,9 @@ class ReplyReview:
 
     def withhold(self, text: str) -> bool:
         start = perf_counter_ns()
-        blocked = not _CORRECT.isdisjoint(self._facts(text, final=False))
+        blocked = bool(self.work_task or self._title_gate(text)) or self._invented_scene(text) or not _CORRECT.isdisjoint(
+            self._facts(text, final=False)
+        )
         self.elapsed_ns += perf_counter_ns() - start
         return blocked
 
@@ -182,6 +189,64 @@ class ReplyReview:
             return draft
         return result
 
+    def _title_gate(self, text: str) -> str:
+        if not self.work_title or self.work_task:
+            return ""
+        rules = self.cfg.gates.work_dialogue
+        if re.search(rules["title_only"], self.answer.question):
+            return "format:work_title"
+        if re.search(rules["unsolicited_quote"], text):
+            return "work:unsupported_quote"
+        return ""
+
+    def _invented_scene(self, text: str) -> bool:
+        pattern = self.cfg.gates.work_dialogue.get("false_scene")
+        if not self.guard_scene or not pattern:
+            return False
+        rules = self.cfg.gates.work_dialogue
+        if self.cfg.pipeline.understanding.expressive_interaction and "stated_fiction" in rules:
+            return any(re.search(pattern, line) and (re.search(rules["scene_reality"], line)
+                       or not (self.acting or re.search(rules["stated_fiction"], line)))
+                       for line in _SENTENCES.findall(text))
+        return bool(re.search(pattern, text) and not re.search(pattern, self.answer.question))
+
+    def _work_issue(self, draft: str) -> bool:
+        rules = self.cfg.gates.work_dialogue
+        if re.search(rules["fake_audio"], re.sub(rules["denied_audio"], "", draft)):
+            return True
+        if self.work_task == "supplied":
+            return False
+        if re.search(rules["excerpt_claim"], draft):
+            return True
+        return bool(self.work_task in {"performance", "excerpt"} and re.search(rules["quote_block"], draft)
+                    and not re.search(rules["fresh_text"], draft)
+                    and not re.search(rules["acknowledges_limit"], draft))
+
+    def _work_repair(self, draft: str) -> str:
+        rules = self.cfg.gates.work_dialogue
+        if not self.work_task:
+            return ""
+        if self.cfg.pipeline.understanding.expressive_interaction and "fake_audio" in rules:
+            if not self._work_issue(draft):
+                return ""
+            if self.work_task == "audio":
+                return "没发语音哦，刚刚只有文字。"
+            if self.work_task == "excerpt":
+                return "原句我就不凭印象乱接啦。"
+            title = f"《{self.work_title}》" if self.work_title and not self.work_resumed else ""
+            return title + ("这回轮到我给你鼓掌啦！" if self.work_resumed else "这次换我给你打气啦。")
+        if (re.search(rules["acknowledges_limit"], draft)
+                and not re.search(rules["unsafe_performance"], draft)):
+            return ""
+        title = f"《{self.work_title}》" if self.work_title else "这首歌"
+        if self.work_task == "excerpt":
+            if self.work_resumed:
+                return "再催我也不能把猜的当原句呀。"
+            return f"{title}的原句我没核实，不敢凭印象乱说。"
+        if self.work_resumed:
+            return "这么想听呀？可惜这里发不了歌声。你更想听我聊唱的时候怎么把握情绪，还是聊舞台？"
+        return f"我也想让你听听{title}呀。可隔着文字，连我最得意的那点语气都传不过去。"
+
     def finish(self, draft: str) -> str:
         start = perf_counter_ns()
         for tag in self._facts(draft, final=True):
@@ -199,6 +264,29 @@ class ReplyReview:
             self.decision = "repair"
         elif self.observations:
             self.decision = "observe"
+        if not self.hits and (reason := self._title_gate(text)):
+            title = f"《{self.work_title}》"
+            if title != text:
+                if reason.startswith("format:"):
+                    self.observations.append(reason)
+                else:
+                    self.hits.append(reason)
+                text, self.decision = title, "repair"
+        elif not self.hits and (safe := self._work_repair(text)):
+            self.hits.append("work:unverified_performance")
+            text = safe
+            rules = self.cfg.gates.work_dialogue
+            if (self.cfg.pipeline.understanding.expressive_interaction and "fake_audio" in rules
+                    and re.search(rules["fake_audio"], draft) and not re.search(rules["excerpt_claim"], draft)):
+                kept = "".join(line for line in _SENTENCES.findall(draft) if not self._work_issue(line)).strip()
+                if kept and not self._work_issue(kept) and not self._facts(kept, final=True):
+                    text = kept
+            self.decision = "replace" if text == safe else "repair"
+        elif not self.hits and self._invented_scene(text):
+            self.hits.append("scene:unsupported")
+            remainder = "".join(s for s in _SENTENCES.findall(text) if not self._invented_scene(s)).strip()
+            self.decision = "repair" if remainder else "replace"
+            text = remainder or "被你这么一说，我倒有点不好意思了。"
         if self.group_quote is not None:
             text, changed = screen_sticker_claims(
                 self.cfg.gates, text, self.answer.question, self.group_quote,

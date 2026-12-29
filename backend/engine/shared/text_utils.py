@@ -94,7 +94,12 @@ def strip_thought_tags(text: str) -> str:
     return THOUGHT_RE.sub("", text).strip()
 
 
-def render_output_language_rule(card: CharacterCard) -> str:
+def render_output_language_rule(card: CharacterCard, *, bilingual: bool = False) -> str:
+    if bilingual and card.output_language == "zh" and card.source_culture == "ja":
+        return (
+            "默认用自然中文交流。日语是你的母语，问候、道谢、被逗或惊喜时可自然冒出一句短日语，"
+            "随后直接用中文说想说的话。对方用日语或明确要求时可用日语回应。要求纯中文或代写时按要求。"
+        )
     if card.output_language == "zh":
         return "必须全程使用自然中文口语输出（兼容日系角色设定与双语专名，严禁整句漂移为日语）。"
     if card.output_language == "ja":

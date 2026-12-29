@@ -18,6 +18,18 @@ if TYPE_CHECKING:
     from backend.adapters.qq_bot.bridge import QQBotBridge, _QueuedMessage
 
 
+def is_self_bot_author(bridge: QQBotBridge, msg: QQIncomingMessage) -> bool:
+    actor = msg.actor_openid.strip()
+    if not actor:
+        return False
+    room_self = msg.room_bot_id(bridge._self_bot_id)
+    return actor in {x for x in (bridge._self_bot_id, room_self) if x}
+
+
+def is_bot_author(bridge: QQBotBridge, msg: QQIncomingMessage) -> bool:
+    return bool(msg.author_is_bot or msg.actor_openid in bridge._known_bot_openids)
+
+
 def social_current(bridge: QQBotBridge, item: _QueuedMessage, char: str) -> bool:
     """Recheck volatile permission and addressee evidence after any async work."""
     if not bridge.ticket_current(item):
@@ -26,8 +38,12 @@ def social_current(bridge: QQBotBridge, item: _QueuedMessage, char: str) -> bool
     if msg.channel_type != "group":
         return True
     room = msg.group_openid
-    if (not bridge.config.reply_enabled or msg.author_is_bot or msg.actor_openid in bridge._known_bot_openids
-            or not bridge.social.current(item.audit, item.session_id, room, char)):
+    if (
+        not bridge.config.reply_enabled
+        or is_self_bot_author(bridge, msg)
+        or (is_bot_author(bridge, msg) and (not msg.mentioned or item.random_trigger))
+        or not bridge.social.current(item.audit, item.session_id, room, char)
+    ):
         return False
     if not item.random_trigger:
         return True
@@ -80,7 +96,7 @@ def choose_path(
         bridge.social.close_room(room)
         audit.skip("muted")
         return "", ""
-    if msg.author_is_bot or msg.actor_openid in bridge._known_bot_openids:
+    if is_self_bot_author(bridge, msg) or (not msg.mentioned and is_bot_author(bridge, msg)):
         audit.social = GroupSocial(target="other", reason="bot_author")
         audit.skip("bot_author")
         return "", ""

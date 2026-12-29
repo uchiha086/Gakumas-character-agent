@@ -2,7 +2,7 @@
 
 **v3.0 开放域聊天**：保留《学园偶像大师》角色的原作知识、语气、心情、好感度与长期记忆。默认称你，不预设角色正在何处、正在做什么。支持按需联网核实、群聊分人记忆与增量气泡。详见 [架构](docs/ARCHITECTURE.md)、[V3 验收](docs/V3_EVAL_REPORT.md)。
 
-**开发进度**　[琴音 v4.1 日系私聊开发与盲测](docs/V41_PRIVATE_VOICE.md) · [琴音 v4.0 私聊 20 组新话题盲测](docs/V4_PRIVATE_TRANSFER.md) · [前轮私聊实测与修复](docs/V4_PRIVATE_EXPERIENCE.md) · [v4.0 本地开发交付与复跑](docs/V4_IMPLEMENTATION.md) · [开发计划](docs/V4_DEVELOPMENT_PLAN.md) · [验收手册](docs/V4_ACCEPTANCE.md)。当前版本支持私聊候选回放、会话代次、QQ 分段确认和失败恢复。正式 QQ 试用与发布仍需独立证据。
+**开发进度**　[琴音 v4.3 四模型实测](docs/V43_DIALOGUE.md) · [琴音 v4.2 四版私聊盲测](docs/V42_PRIVATE_DIALOGUE.md) · [琴音 v4.1 日系私聊开发与盲测](docs/V41_PRIVATE_VOICE.md) · [琴音 v4.0 私聊 20 组新话题盲测](docs/V4_PRIVATE_TRANSFER.md) · [前轮私聊实测与修复](docs/V4_PRIVATE_EXPERIENCE.md) · [v4.0 本地开发交付与复跑](docs/V4_IMPLEMENTATION.md) · [开发计划](docs/V4_DEVELOPMENT_PLAN.md) · [验收手册](docs/V4_ACCEPTANCE.md)。当前版本支持私聊候选回放、会话代次、QQ 分段确认和失败恢复。正式 QQ 试用与发布仍需独立证据。
 
 ## 核心架构亮点
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from backend.adapters.asset_loader import FileSystemAssetProvider
 from backend.engine.layer2_context_rag.context_orchestrator import ContextOrchestrator
 from backend.engine.layer2_context_rag.relationship_retriever import (
@@ -302,11 +303,13 @@ def test_group_social_posture_and_fuzzy_block_preserve_prefix_cache() -> None:
     assert "疑似提及的关联人物" in p_grp.ephemeral_tail
 
 
-def test_signature_phrase_triggers_and_zero_casual_fp() -> None:
+@pytest.mark.parametrize("bilingual", [False, True])
+def test_signature_phrase_triggers_and_zero_casual_fp(bilingual: bool) -> None:
     from backend.engine.layer2_context_rag.relationship_retriever import matched_signature_phrase
 
     assets = FileSystemAssetProvider(REPO_ROOT)
-    cfg = assets.get_config()
+    cfg = assets.get_config().model_copy(deep=True)
+    cfg.pipeline.context_budget.voice_anchor_rag.natural_bilingual = bilingual
     card = assets.get_character_card("fujita_kotone")
     state = assets.get_initial_state(card.id, "s_sig")
     pack = assets.get_relationships(card.id)
@@ -355,7 +358,7 @@ def test_signature_phrase_triggers_and_zero_casual_fp() -> None:
         next_turn_anchor="",
     )
     assert "★本轮命中对方招牌台词/梗「奇遇ですね」" in assembled.ephemeral_tail
-    assert "外语课" in assembled.messages[0]["content"]
+    assert ("日语是你的母语" if bilingual else "外语课") in assembled.messages[0]["content"]
 
 
 def test_ascii_word_boundary_aliases_and_peeled_tonkatsu() -> None:

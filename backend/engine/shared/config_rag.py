@@ -21,6 +21,11 @@ class LorebookBudgetConfig(BaseModel):
     min_trigger_chars: int = Field(default=2, ge=1, le=4)
     context_scan_depth: int = Field(default=0, ge=0, le=6)
     vector_min_cosine: float = Field(default=0.54, ge=0.0, le=1.0)
+    work_name_terms: list[str] = Field(default_factory=list)
+    work_aliases: dict[str, str] = Field(default_factory=dict)
+    vector_fallback_enabled: bool = False
+    vector_fallback_min_cosine: float = Field(default=0.46, ge=0.0, le=1.0)
+    vector_fallback_max_entries: int = Field(default=2, ge=1, le=5)
 
 
 class RelationshipsBudgetConfig(BaseModel):
@@ -262,6 +267,7 @@ class OutputBubblesConfig(BaseModel):
 
 
 class VoiceAnchorRagConfig(BaseModel):
+    natural_bilingual: bool = False
     private_library: Literal["base", "edited", "reviewed", "profile"] = "base"
     private_selective: bool = False
     private_rhythm: bool = False

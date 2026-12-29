@@ -7,7 +7,11 @@ from typing import Any
 
 from backend.engine.layer1_perception.group_reactions import group_reaction
 from backend.engine.layer2_context_rag.public_facets import public_facets
-from backend.engine.layer2_context_rag.web_retriever import explicit_lookup, lookup_text
+from backend.engine.layer2_context_rag.web_retriever import (
+    EXACT_VERBATIM_RE,
+    explicit_lookup,
+    lookup_text,
+)
 from backend.engine.shared.config import RuntimeConfig
 from backend.engine.shared.models import (
     ConversationProfile,
@@ -66,7 +70,15 @@ def public_question(
         return clean, "local_event"
     if re.search(gate.web_search_exclude, clean) or re.search(gate.web_search_sensitive, clean):
         return "", "private"
-    if plan and plan.intent == "canon" and not requested:
+    is_public_gap = bool(
+        plan
+        and plan.knowledge_gap
+        and (
+            plan.search_kind in {"lyrics", "fact", "term", "current_event"}
+            or EXACT_VERBATIM_RE.search(clean)
+        )
+    )
+    if plan and plan.intent == "canon" and not requested and not is_public_gap:
         return clean, "local_event"
     projection = public_facets(clean, cfg).project(plan, requested)
     if projection is not None:
@@ -106,8 +118,14 @@ def public_question(
         return "", "needs_entity"
     if re.match(gate.v6_follow, clean) and re.search(gate.v6_result, clean) and len(clean) <= 9:
         return "", "needs_entity"
-    if (plan and plan.knowledge_gap and plan.intent not in {"image", "canon", "memory"}
-            and not re.search(gate.web_gap_private, clean)):
+    if (
+        plan
+        and plan.knowledge_gap
+        and (
+            (plan.intent not in {"image", "canon", "memory"} and not re.search(gate.web_gap_private, clean))
+            or is_public_gap
+        )
+    ):
         return clean, "public_info"
     if re.search(gate.v6_fact, clean) or (
         plan and plan.intent == "public" and plan.confidence in {"high", "medium"}
