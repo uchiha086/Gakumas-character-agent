@@ -139,6 +139,7 @@ export function mountWorkshop(host, markup, onCount) {
   const dialog = $('review');
   const grid = $('grid');
   const drafts = new Map();
+  const labelDrafts = new Map();
   const albums = new Map();
   const charName = id => state.characters.find(c => c.id === id)?.name || id || '通用';
   const tagOptions = () => state.tags.map(t => [t, t]);
@@ -229,6 +230,7 @@ export function mountWorkshop(host, markup, onCount) {
         <div class="between"><b>${label}</b>${built ? '' : `<span class="ref">${id}</span>`}</div>
         <div class="mini">${scope(item)}</div>${origin(item)}
         ${built ? '' : `<select aria-label="用途标签" id="tag-${id}" data-tag="${id}">${options(tagOptions(), '选择用途')}</select>`}
+        ${built ? '' : `<input type="text" class="label-in" aria-label="人物或关键词备注" id="label-${id}" data-label="${id}" maxlength="48" placeholder="人物/关键词（如 有村麻央）">`}
         <div class="actions">${choices.map(action => button(action, item.id)).join('')}</div>
       </div>
     </div>`;
@@ -305,6 +307,8 @@ export function mountWorkshop(host, markup, onCount) {
       for (const it of items) {
         const select = $('tag-' + it.id);
         if (select) select.value = drafts.get(it.id) ?? it.tag;
+        const labelInput = $('label-' + it.id);
+        if (labelInput) labelInput.value = labelDrafts.get(it.id) ?? (it.label || '');
       }
     }
   }
@@ -327,6 +331,9 @@ export function mountWorkshop(host, markup, onCount) {
     $('libraryCount').textContent = state.problem ? '—' : state.items.length - pending;
     for (const [id, tag] of drafts) {
       if (!state.items.some(it => it.id === id) || (tag && !state.tags.includes(tag))) drafts.delete(id);
+    }
+    for (const id of labelDrafts.keys()) {
+      if (!state.items.some(it => it.id === id)) labelDrafts.delete(id);
     }
     const available = new Set(state.items.map(item => item.source));
     fill($('type'), Object.entries(sources).filter(([key]) => available.has(key)), '全部来源');
@@ -382,11 +389,16 @@ export function mountWorkshop(host, markup, onCount) {
   function inspect(item, action) {
     if (!item || busy || dialog.open) return;
     const tag = $('tag-' + item.id)?.value || '';
+    const label = $('label-' + item.id)?.value ?? item.label ?? '';
     const approve = action === 'approve';
     const view = action === 'view';
-    if ((approve || action === 'retag') && !tag) {
+    if (approve && !tag) {
       $('tag-' + item.id)?.focus();
       return toast('请先选择用途标签');
+    }
+    if (action === 'retag' && !tag && label === (item.label || '')) {
+      $('tag-' + item.id)?.focus();
+      return toast('请先选择用途标签或修改备注');
     }
     $('dlgtitle').textContent = view ? '查看表情' : `${actions[action]}表情 · ${tag || item.tag || '待标注'}`;
     $('meta').innerHTML = scope(item) + '　' + origin(item);
@@ -422,9 +434,12 @@ export function mountWorkshop(host, markup, onCount) {
       $('close').disabled = $('agree').disabled = true;
       await run($('commit'), async () => {
         await request('/review', {
-          id: item.id, action, tag: approve || action === 'retag' ? tag : '', confirmed: $('agree').checked,
+          id: item.id, action, tag: approve || action === 'retag' ? tag : '',
+          label: approve || action === 'retag' ? label : null,
+          confirmed: $('agree').checked,
         });
         drafts.delete(item.id);
+        labelDrafts.delete(item.id);
         deferred = null;
         dialog.close();
         return '已' + actions[action];
@@ -466,6 +481,10 @@ export function mountWorkshop(host, markup, onCount) {
   };
   $('album').oninput = () => albums.set(discoveryRole, $('album').value);
   $('refresh').onclick = refresh;
+  $('autoLabel').onclick = () => run($('autoLabel'), async () => {
+    const res = await request('/auto-label', {});
+    return `已自动标注 ${res.updated} 张（共 ${res.total_labeled} 张有备注）`;
+  });
   $('settings').oninput = () => {
     if (!state) return;
     dirty = true;
@@ -484,6 +503,10 @@ export function mountWorkshop(host, markup, onCount) {
     if (savedRevision === revision) dirty = false;
     return '已保存，立即生效';
   });
+  grid.oninput = event => {
+    const id = event.target.dataset.label;
+    if (id) labelDrafts.set(id, event.target.value);
+  };
   grid.onchange = event => {
     const id = event.target.dataset.tag;
     if (id) drafts.set(id, event.target.value);

@@ -46,9 +46,10 @@ h3 { font-size:15px }
 small, .hint { color:var(--dim); font-size:12px; line-height:1.8 }
 a, input, select, button { font:inherit; color:inherit; max-width:100%; min-width:0 }
 a { color:var(--green); text-underline-offset:3px }
-button, select, input[type=url] {
+button, select, input[type=url], input[type=text] {
   border:1px solid var(--line); border-radius:9px; background:var(--card); min-height:36px; padding:6px 11px
 }
+.label-in { width:100%; min-height:30px; font-size:12px; padding:4px 7px; border-radius:7px }
 button:enabled, summary, select, input[type=checkbox], input[type=range] { cursor:pointer }
 button:disabled { opacity:.55 }
 button:hover:enabled, select:hover { border-color:var(--green); color:var(--green) }
@@ -208,7 +209,10 @@ dialog p { margin:12px 0 }
         <button data-tab="discover" aria-pressed="false">发现素材</button>
         <button data-tab="log" aria-pressed="false">发送记录</button>
       </nav>
-      <button class="thin" id="refresh">刷新</button>
+      <div class="row">
+        <button class="thin" id="autoLabel">自动标人物</button>
+        <button class="thin" id="refresh">刷新</button>
+      </div>
     </div>
     <section class="between" id="filters">
       <b id="headline" role="status">读取中…</b>

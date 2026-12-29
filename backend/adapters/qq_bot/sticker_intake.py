@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 from backend.adapters.qq_bot import sticker_sources
 from backend.adapters.qq_bot.session_router import QQIncomingMessage, build_session_id
+from backend.adapters.qq_bot.sticker_labeler import guess_label
 from backend.adapters.qq_bot.sticker_library import Action, Sticker, StickerLibrary
 from backend.adapters.qq_bot.sticker_policy import EMOJI, canonical_tag, scope_key
 from backend.adapters.qq_bot.sticker_sources import AttachmentIndex
@@ -140,9 +141,16 @@ class StickerIntake:
             data = await asyncio.to_thread(sticker_sources.fetch, url, "qq", self.library.opt)
             if not self.library.controls().learning or (valid and not valid()):
                 raise ValueError("本次收图已失效")
-            return await asyncio.to_thread(
-                self.library.stage, data, room=room, character=char, source="group", tag=tag
-            )
+            root_path = getattr(self.bridge.assets, "root", None)
+            vis_cfg = self.bridge.assets.get_config().pipeline.visual_match
+
+            def _stage_group() -> Sticker:
+                lbl = guess_label(root_path, vis_cfg, data, animated=data.startswith(b"GIF"))
+                return self.library.stage(
+                    data, room=room, character=char, source="group", tag=tag, label=lbl
+                )
+
+            return await asyncio.to_thread(_stage_group)
 
     async def _command(
         self,

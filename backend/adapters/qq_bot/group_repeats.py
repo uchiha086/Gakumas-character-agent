@@ -17,6 +17,7 @@ from backend.adapters.qq_bot.formatter import sanitize_for_qq
 from backend.adapters.qq_bot.group_social import is_group_stop
 from backend.adapters.qq_bot.message_content import ParsedQQMessage, normalize_image_url
 from backend.adapters.qq_bot.session_router import QQIncomingMessage
+from backend.adapters.qq_bot.sticker_labeler import guess_label
 from backend.adapters.qq_bot.sticker_library import normalize
 from backend.engine.shared.sticker_config import StickerConfig
 
@@ -257,14 +258,23 @@ class GroupRepeats:
                 first.at = stamp
             elif not first.claimed and first.message != msg.msg_id:
                 try:
-                    await asyncio.to_thread(
-                        shelf.library.stage, raw, source="repeated", character=room.character,
-                        room=msg.group_openid, tag="",
-                        valid=lambda: (check.learning_epoch == self.learning_epoch
-                                       and b.config.collect_repeated_stickers
-                                       and self.rooms.get(msg.group_openid) is room
-                                       and not b._closing and b.config.reply_enabled),
-                    )
+                    root_path = getattr(b.assets, "root", None)
+                    vis_cfg = b.assets.get_config().pipeline.visual_match
+
+                    def _stage_repeated() -> None:
+                        lbl = guess_label(
+                            root_path, vis_cfg, clean, animated=clean.startswith(b"GIF")
+                        )
+                        shelf.library.stage(
+                            raw, source="repeated", character=room.character,
+                            room=msg.group_openid, tag="", label=lbl,
+                            valid=lambda: (check.learning_epoch == self.learning_epoch
+                                           and b.config.collect_repeated_stickers
+                                           and self.rooms.get(msg.group_openid) is room
+                                           and not b._closing and b.config.reply_enabled),
+                        )
+
+                    await asyncio.to_thread(_stage_repeated)
                 except (ValueError, OSError):
                     b._participation.stats["repeat_stage_skipped"] += 1
                 else:

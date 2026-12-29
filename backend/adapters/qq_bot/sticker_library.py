@@ -308,6 +308,7 @@ class StickerLibrary:
         origin: str = "",
         public_key: str = "",
         valid: Callable[[], bool] | None = None,
+        label: str = "",
     ) -> Sticker:
         if (
             source == "builtin"
@@ -362,6 +363,7 @@ class StickerLibrary:
                 origin=origin,
                 public_key=public_key,
                 digest=digest,
+                label=(label or "").strip()[:48],
                 format="gif" if image.startswith(b"GIF") else "png",
                 created=int(time.time()),
             )
@@ -374,6 +376,35 @@ class StickerLibrary:
                 raise
             return item
 
+    def auto_label_missing(self, labeler: Callable[[Sticker, bytes], str]) -> int:
+        """Populate empty Sticker.label entries atomically without overwriting existing labels."""
+        with self._lock:
+            candidates = [it for it in self._catalog.items if not it.label]
+        updates: dict[str, str] = {}
+        for item in candidates:
+            try:
+                data = self.image(item.id)
+                lbl = (labeler(item, data) or "").strip()[:48]
+            except (OSError, ValueError):
+                continue
+            if lbl:
+                updates[item.id] = lbl
+        if not updates:
+            return 0
+        with self._lock:
+            old = self._catalog
+            changed = 0
+            new_items: list[Sticker] = []
+            for it in old.items:
+                if not it.label and it.id in updates:
+                    new_items.append(it.model_copy(update={"label": updates[it.id]}))
+                    changed += 1
+                else:
+                    new_items.append(it)
+            if changed:
+                self._commit(old.model_copy(update={"items": new_items}))
+            return changed
+
     def review(
         self,
         sid: str,
@@ -381,6 +412,7 @@ class StickerLibrary:
         *,
         room: str | None = None,
         tag: str = "",
+        label: str | None = None,
         confirmed: bool = False,
         character: str = "",
     ) -> None:
@@ -445,13 +477,14 @@ class StickerLibrary:
                 target = "approved"
             elif action == "disable" and item.state == "approved":
                 target = "disabled"
-            elif action != "retag" or not tag:
+            elif action != "retag" or (not tag and label is None):
                 raise ValueError("不允许的状态转换")
             if not (tag or item.tag):
                 raise ValueError("请先指定用途标签")
             if target == "approved":
                 self.image(sid)
-            new = item.model_copy(update={"state": target, "tag": tag or item.tag})
+            new_label = item.label if label is None else label.strip()[:48]
+            new = item.model_copy(update={"state": target, "tag": tag or item.tag, "label": new_label})
             self._commit(
                 old.model_copy(update={"items": [new if v.id == sid else v for v in old.items]})
             )

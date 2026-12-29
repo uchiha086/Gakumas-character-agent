@@ -16,12 +16,14 @@ from backend.adapters.qq_bot.sticker_context import PreparedContext, prepare_con
 from backend.adapters.qq_bot.sticker_diagnostics import StickerDiagnostics
 from backend.adapters.qq_bot.sticker_emotion import solo_cue
 from backend.adapters.qq_bot.sticker_intake import StickerIntake
+from backend.adapters.qq_bot.sticker_labeler import filter_by_label_token, resolve_label_request
 from backend.adapters.qq_bot.sticker_library import Sticker
 from backend.adapters.qq_bot.sticker_picker import Selection, pick_tag, select_for_turn
 from backend.adapters.qq_bot.sticker_planning import plan_reply
 from backend.adapters.qq_bot.sticker_policy import (
     AUTO_TAG,
     EMOJI,
+    UNKNOWN_TAG,
     Cue,
     Mode,
     Quotas,
@@ -244,6 +246,10 @@ class StickerService(StickerIntake):
                     tail = re.sub(r"^[，,、\s]+", "", text[len(name) :])
                     if tail and (tag := requested_tag(cfg, tail)):
                         break
+        if tag in ("", UNKNOWN_TAG):
+            sid = build_session_id(msg, self.bridge.config.group_session_scope)
+            cands = self._candidates(msg, self.bridge.resolve_character_id(sid))
+            tag = resolve_label_request(cfg, text, cands) or tag
         if not tag and not re.fullmatch(cfg.gates.sticker_followup, text):
             return ""
         recent = recent_sticker_context(cfg, history or [])
@@ -420,7 +426,9 @@ class StickerService(StickerIntake):
         cfg = self.bridge.assets.get_config()
         room = self.scope(item.msg)
         excluded = self.quotas.excluded(room, cfg.pipeline.stickers)
-        candidates = self._candidates(item.msg, char, None if context or tag == AUTO_TAG else tag)
+        candidates = self._candidates(
+            item.msg, char, None if (context or tag == AUTO_TAG or tag.startswith("label:")) else tag
+        )
         if context:
             allowed = auto_tags(
                 cfg, context.text, context.reply, {s.tag for s in candidates},
@@ -456,7 +464,11 @@ class StickerService(StickerIntake):
                 actor=item.msg.actor_openid,
                 available=list({st.tag for st in eligible}),
             )
-        eligible = [st for st in eligible if st.tag == tag]
+        eligible = (
+            filter_by_label_token(eligible, tag)
+            if tag.startswith("label:")
+            else [st for st in eligible if st.tag == tag]
+        )
         if prefer_character:
             portraits = [
                 st for st in eligible if st.source == "web" and st.character == char

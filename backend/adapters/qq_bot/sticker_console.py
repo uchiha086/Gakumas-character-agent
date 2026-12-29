@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.adapters.qq_bot.bridge import QQBotBridge
 from backend.adapters.qq_bot.console_page import UI_HEADERS, console_page
+from backend.adapters.qq_bot.sticker_labeler import auto_label_library, guess_label
 from backend.adapters.qq_bot.sticker_library import Action
 from backend.adapters.qq_bot.sticker_policy import EMOJI, scope_key
 from backend.adapters.qq_bot.sticker_sources import (
@@ -55,6 +56,7 @@ class _Review(_Body):
     id: str = Field(max_length=40)
     action: Action
     tag: str = Field(default="", max_length=12)
+    label: str | None = Field(default=None, max_length=48)
     confirmed: bool = False
 
 
@@ -124,7 +126,7 @@ def register_sticker_routes(app: FastAPI, bridge: QQBotBridge, *, mode_label: st
             row["origin"] = item.origin if allowed(item.origin, "album") else ""
             entry = known.get(item.public_key)
             row["author"] = entry.author if entry else authors.get(item.origin, "")
-            if entry:
+            if entry and not row["label"]:
                 row["label"] = entry.label
             items.append(row)
         cfg = bridge.assets.get_config().pipeline.stickers
@@ -179,7 +181,7 @@ def register_sticker_routes(app: FastAPI, bridge: QQBotBridge, *, mode_label: st
     def review(body: _Review) -> dict[str, bool]:
         try:
             bridge.stickers.library.review(
-                body.id, body.action, tag=body.tag, confirmed=body.confirmed
+                body.id, body.action, tag=body.tag, label=body.label, confirmed=body.confirmed
             )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
@@ -241,8 +243,20 @@ def register_sticker_routes(app: FastAPI, bridge: QQBotBridge, *, mode_label: st
             raise HTTPException(400, "获取失败，可能已过期、内容变化、被拒绝或超出容量") from None
         return {"id": staged.id, "state": staged.state}
 
+    @router.post(_BASE + "/auto-label")
+    async def auto_label() -> dict[str, Any]:
+        root_path = getattr(bridge.assets, "root", None)
+        vis_cfg = bridge.assets.get_config().pipeline.visual_match
+        curated_labels = {k: v.label for k, v in sources().items() if v.label}
+        result = await asyncio.to_thread(
+            auto_label_library, bridge.stickers.library, root_path, vis_cfg, curated_labels
+        )
+        return {"ok": True, **result}
+
     @router.post(_BASE + "/upload")
-    async def upload(request: Request, character: str, tag: str = "") -> dict[str, str]:
+    async def upload(
+        request: Request, character: str, tag: str = "", label: str = ""
+    ) -> dict[str, str]:
         verify_character(character)
         if not bridge.stickers.controls.learning:
             raise HTTPException(400, "学习已暂停")
@@ -251,14 +265,20 @@ def register_sticker_routes(app: FastAPI, bridge: QQBotBridge, *, mode_label: st
             if len(data) + len(chunk) > bridge.stickers.library.opt.max_bytes:
                 raise HTTPException(413, "文件过大")
             data.extend(chunk)
+        raw = bytes(data)
         try:
-            staged = await asyncio.to_thread(
-                bridge.stickers.library.stage,
-                bytes(data),
-                source="local",
-                character=character,
-                tag=tag,
-            )
+            root_path = getattr(bridge.assets, "root", None)
+            vis_cfg = bridge.assets.get_config().pipeline.visual_match
+
+            def _stage_upload() -> Any:
+                lbl = label.strip() or guess_label(
+                    root_path, vis_cfg, raw, animated=raw.startswith(b"GIF")
+                )
+                return bridge.stickers.library.stage(
+                    raw, source="local", character=character, tag=tag, label=lbl
+                )
+
+            staged = await asyncio.to_thread(_stage_upload)
         except (ValueError, OSError):
             raise HTTPException(400, "请检查图片格式、文件大小及待审队列容量") from None
         return {"id": staged.id, "state": staged.state}
