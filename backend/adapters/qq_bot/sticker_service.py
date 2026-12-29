@@ -11,7 +11,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from backend.adapters.qq_bot.message_content import parse_qq_message
-from backend.adapters.qq_bot.session_router import QQIncomingMessage
+from backend.adapters.qq_bot.session_router import QQIncomingMessage, build_session_id
 from backend.adapters.qq_bot.sticker_context import PreparedContext, prepare_context
 from backend.adapters.qq_bot.sticker_diagnostics import StickerDiagnostics
 from backend.adapters.qq_bot.sticker_emotion import solo_cue
@@ -231,6 +231,19 @@ class StickerService(StickerIntake):
                 return ""
             return _RECEIPT_QUERY
         tag = requested_tag(cfg, text)
+        if not tag:
+            sid = build_session_id(msg, self.bridge.config.group_session_scope)
+            card = self.bridge.assets.get_character_card(self.bridge.resolve_character_id(sid))
+            names = [
+                n.strip()
+                for n in (card.name, *getattr(card, "aliases", ()), self.bridge._self_bot_name)
+                if n and n.strip()
+            ]
+            for name in sorted(set(names), key=len, reverse=True):
+                if text.startswith(name):
+                    tail = re.sub(r"^[，,、\s]+", "", text[len(name) :])
+                    if tail and (tag := requested_tag(cfg, tail)):
+                        break
         if not tag and not re.fullmatch(cfg.gates.sticker_followup, text):
             return ""
         recent = recent_sticker_context(cfg, history or [])

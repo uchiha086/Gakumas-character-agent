@@ -182,6 +182,25 @@ async def test_relaxed_group_guards_allow_picker_at_image_and_recent_images(
     assert isinstance(res3, Plan)
 
 
+def test_vocative_sticker_request_and_my_phone_not_false_blocked(chat: Any) -> None:  # noqa: F811
+    from backend.adapters.qq_bot.sticker_context import _line
+    from backend.adapters.qq_bot.sticker_policy import requested_tag, safe_reply_context
+
+    bridge, _, _ = chat
+    cfg = bridge.assets.get_config()
+    assert requested_tag(cfg, "宝宝发个表情包") == "auto"
+    assert requested_tag(cfg, "宝宝来张大笑的表情包") == "大笑"
+    assert requested_tag(cfg, "别给我发表情包") == ""
+
+    card = bridge.assets.get_character_card(bridge.config.default_character_id)
+    msg = _group_msg("voc_req", f"{card.name}发个表情包", mentioned=True)
+    assert bridge.stickers.explicit(msg, msg.content) == "auto"
+
+    assert safe_reply_context(cfg, "今天好开心", "我手机里可存了不少，先给你来一张乖乖营业的～") is True
+    assert _line("我手机里可存了不少", cfg, {}) == "我手机里可存了不少"
+    assert safe_reply_context(cfg, "我的手机号发给你", "好的") is False
+
+
 async def test_automatic_prefers_matching_portrait_without_retagging_or_bypassing_review(
     chat: Any,  # noqa: F811
 ) -> None:
