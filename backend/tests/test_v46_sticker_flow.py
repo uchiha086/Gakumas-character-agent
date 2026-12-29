@@ -116,8 +116,70 @@ async def test_final_admission_requires_positive_evidence(chat: Any, risk: str) 
     result = await plan_reply(bridge, item, send.char, t.final_output, "", t, {"震惊", "大笑"})
     if risk in {"single_meme", "self_quote"}:
         assert isinstance(result, Plan) and not result.first and result.context is None
+    elif risk in {"private", "other_speaker"}:
+        assert isinstance(result, Plan)
     else:
         assert isinstance(result, str)
+
+
+async def test_relaxed_group_guards_allow_picker_at_image_and_recent_images(
+    chat: Any,  # noqa: F811
+) -> None:
+    from backend.adapters.qq_bot.sticker_policy import auto_tags
+    from backend.engine.shared.models import GroupImageItem
+
+    bridge, _, _ = chat
+    bridge.set_bot_identity("self_bot", "琴音")
+    cfg = bridge.assets.get_config()
+    send, pending = await prepare(bridge)
+    item, t = send.item, pending.trace
+
+    # 1. search_status="skipped" / "excluded" + web_hint="private" + annoyed reply -> reaches picker
+    item.original_text = item.msg.content = "所以老妹是垃圾吗"
+    item.clean_text = item.original_text
+    t.search_status = "skipped"
+    t.search_reason = "excluded"
+    t.final_output = "老妹才不是垃圾，你这分类也太粗暴了吧！"
+    t.streaming_buffer_gate.expr_parsed = "annoyed"
+    t.rag_retrieval.retrieval_status["understanding"] = {
+        "status": "ok", "intent": "chat", "participation": "react", "web_hint": "private",
+    }
+    res = await plan_reply(bridge, item, send.char, t.final_output, "annoyed", t, {"嫌弃", "无语", "生气"})
+    assert isinstance(res, Plan) and res.context is not None
+    tags = auto_tags(cfg, item.original_text, t.final_output, {"嫌弃", "无语", "生气"}, multi=False, expression="annoyed")
+    assert {"嫌弃", "无语", "生气"}.issubset(set(tags))
+
+    # 2. @bot + text + gacha screenshot passes plan_reply instead of unverified_image
+    from dataclasses import replace
+
+    from backend.adapters.qq_bot.botpy_client import extract_botpy_mentions
+
+    item2 = replace(send.item, msg=send.item.msg.model_copy(deep=True))
+    t2 = pending.trace.model_copy(deep=True)
+    item2.msg.mentioned = True
+    item2.msg.content = "<@self_bot> 宝宝你真好30抽就出来了"
+    item2.msg.raw_mentions = [{"id": "self_bot", "bot": True, "is_you": True, "username": "琴音"}]
+    item2.msg.mentions = extract_botpy_mentions(None, {"mentions": item2.msg.raw_mentions})
+    item2.msg.msg_elements = [{"text": "宝宝你真好30抽就出来了"}]
+    item2.original_text = item2.clean_text = "宝宝你真好30抽就出来了"
+    t2.has_image = True
+    t2.final_output = "嘿嘿，30抽就把我接回家啦？"
+    t2.streaming_buffer_gate.expr_parsed = "happy"
+    item2.attachments = [ImageEvidence(visual="游戏抽卡出金画面，卡通角色登场", research_status="unknown")]
+    res2 = await plan_reply(bridge, item2, send.char, t2.final_output, "happy", t2, {"得意", "大笑", "喜欢"})
+    assert isinstance(res2, Plan)
+
+    # 3. Plain text turn with recent_images in room is not blocked by media_context
+    item3 = replace(send.item, msg=send.item.msg.model_copy(deep=True), attachments=[], recent_images=[])
+    t3 = pending.trace.model_copy(deep=True)
+    item3.original_text = item3.clean_text = "所以今天晚上吃啥呀"
+    item3.msg.content = item3.original_text
+    t3.has_image = False
+    t3.final_output = "嘿嘿，想吃拉面呀！"
+    t3.streaming_buffer_gate.expr_parsed = "happy"
+    item3.recent_images = [GroupImageItem(image_id="img1", msg_id="m1", caption="旧图")]
+    res3 = await plan_reply(bridge, item3, send.char, t3.final_output, "happy", t3, {"震惊", "大笑"})
+    assert isinstance(res3, Plan)
 
 
 async def test_automatic_prefers_matching_portrait_without_retagging_or_bypassing_review(

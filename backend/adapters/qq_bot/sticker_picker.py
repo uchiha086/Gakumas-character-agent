@@ -68,7 +68,7 @@ async def select_for_turn(
                     {"role": "system", "content": _AUTO_SYSTEM},
                     {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
                 ],
-                model=cfg.pipeline.models.dialogue_generator,
+                model=opt.model or cfg.pipeline.models.dialogue_generator,
                 temperature=0.0,
                 max_tokens=opt.max_tokens,
                 timeout_seconds=timeout,

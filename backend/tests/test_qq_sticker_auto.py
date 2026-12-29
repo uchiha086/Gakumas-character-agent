@@ -57,7 +57,7 @@ async def test_model_can_pick_without_a_local_label_or_send_to_a_peer(
     await run(bridge, msg)
     llm.complete_json.assert_awaited_once()
     call = llm.complete_json.call_args.kwargs
-    assert call["model"] == bridge.assets.get_config().pipeline.models.dialogue_generator
+    assert call["model"] == bridge.assets.get_config().pipeline.understanding.model
     payload = json.loads(call["messages"][-1]["content"])
     assert payload["multi"] is multi and tag in payload["available"]
     assert payload["expression"] == expression and payload["reply"]

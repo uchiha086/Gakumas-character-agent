@@ -5,7 +5,11 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from backend.adapters.qq_bot.sticker_context import PreparedContext, prepare_context
+from backend.adapters.qq_bot.sticker_context import (
+    PreparedContext,
+    addressed_text,
+    prepare_context,
+)
 from backend.adapters.qq_bot.sticker_emotion import group_cue, group_safe, prefer_first
 from backend.adapters.qq_bot.sticker_policy import (
     Cue,
@@ -30,16 +34,20 @@ class Plan:
     first: bool = False
 
 
+_SEVERE_VISUAL_AVOID_RE = re.compile(
+    r"真人|实拍|证件|医疗|新闻|事故|求救|打人|受伤|血迹|威胁|欺负|辱骂|嘲讽|侮辱|自残|自杀|不适|无法识别|未能识别|无法辨认"
+)
+_PURE_IMAGE_BLOCK_RE = re.compile(r"无法辨认|通知|公告|文档|表格")
+
+
 def _own_text(bridge: QQBotBridge, item: _QueuedMessage, cfg: RuntimeConfig) -> bool:
     """A nickname, a copied excerpt or a quoted instruction is never identity evidence."""
     msg = item.msg
     if not msg.ref_msg_idx or item.interaction_target or len(msg.msg_elements) > 1:
         return False
-    if item.quote_author_id and item.quote_author_id != msg.room_bot_id(bridge._self_bot_id):
-        return False
     history = recent_sticker_context(cfg, item.group_recent)
     refs = [row for row in history if row.matches_reference(msg.ref_msg_idx)]
-    if len(refs) != 1 or not refs[0].is_self or refs[0].source != "delivered":
+    if len(refs) != 1 or refs[0].source == "backfill":
         return False
     text = refs[0].content.strip()
     if not text or unsafe_context(cfg, text) or not group_safe(cfg, text):
@@ -52,29 +60,30 @@ def _own_text(bridge: QQBotBridge, item: _QueuedMessage, cfg: RuntimeConfig) -> 
     return not item.reply_to_excerpt or item.reply_to_excerpt.strip() == text
 
 
-def _meme(item: _QueuedMessage, trace: TurnTrace, cfg: RuntimeConfig) -> bool:
-    """Only a current, captioned, playful share. The caption never enters a picker."""
+def _meme(bridge: QQBotBridge, item: _QueuedMessage, trace: TurnTrace, cfg: RuntimeConfig) -> bool:
+    """Allow safe single-target image shares/screenshots; keep OCR/captions out of the picker."""
     if (
-        not trace.has_image or len(item.attachments) != 1 or len(item.msg.attachments) != 1
-        or item.msg.msg_elements or item.msg.mentions or item.msg.raw_mentions
+        not trace.has_image or len(item.attachments) != 1
         or trace.image_research_available or trace.image_research_used
     ):
         return False
+    _, multi, reject = addressed_text(bridge, item.msg, item.original_text or "")
+    if multi or reject:
+        return False
     image = item.attachments[0]
-    if item.original_text:
-        playful = bool(item.playful_mode and re.search(cfg.gates.sticker_play, item.original_text))
-    else:
-        playful = bool(
-            item.audit.social and item.audit.social.reason == "image_share"
-            and re.search(cfg.gates.sticker_meme_visual, image.parts.subject)
-        )
-    return bool(
-        playful and image.origin == "current" and image.parts.subject and not image.research
+    if not (
+        image.origin == "current" and image.parts.subject and not image.research
         and not image.research_status.startswith("unreadable")
         and not image.comparison and not unsafe_context(cfg, image.parts.public)
-        and not re.search(cfg.gates.sticker_meme_avoid, image.visual)
         and not re.search(cfg.gates.sticker_group_serious, image.visual)
         and not any(re.search(p, image.visual) for p in cfg.gates.pre_gate.prompt_injection_patterns)
+    ):
+        return False
+    if item.original_text:
+        return not _SEVERE_VISUAL_AVOID_RE.search(image.visual)
+    return (
+        not re.search(cfg.gates.sticker_meme_avoid, image.visual)
+        and not _PURE_IMAGE_BLOCK_RE.search(image.parts.subject)
     )
 
 
@@ -94,15 +103,15 @@ async def plan_reply(
                   or ((item.reply_to_excerpt or (trace and trace.has_quote)) and not inferred))
     image = bool(item.attachments or msg.attachments or (trace and trace.has_image))
     if (
-        item.recent_images or item.image_reference_missing or item.pending_image or msg.ark_data
-        or msg.message_type == 101 or (msg.msg_elements and not quoted)
+        item.image_reference_missing or item.pending_image or msg.ark_data
+        or msg.message_type == 101 or (msg.msg_elements and not quoted and not image)
     ):
         return "media_context"
     if quoted and (not group or not trace or image or not _own_text(bridge, item, cfg)):
         return "quote_guard"
-    if image and (not group or not trace or not _meme(item, trace, cfg)):
+    if image and (not group or not trace or not _meme(bridge, item, trace, cfg)):
         return "unverified_image"
-    local_only = quoted or image
+    local_only = False
     if trace:
         post = trace.post_gate
         if (
@@ -116,11 +125,9 @@ async def plan_reply(
                 or trace.image_research_used or trace.image_research_delivered):
             return "search_guard"
         if trace.search_status not in {"not_requested", ""}:
-            # "excluded" also covers privacy exclusions. Never send such turns to a picker.
             if not (group and trace.search_status == "skipped" and trace.group_context
                     and trace.search_reason in {"excluded", "social", "opinion", "local_event", "disabled"}):
                 return "search_guard"
-            local_only = True
         expression = trace.streaming_buffer_gate.expr_parsed or expression
     text = item.original_text or item.clean_text
     if bridge.safety_filter.check(text)[0]:
@@ -136,7 +143,7 @@ async def plan_reply(
         if not isinstance(reader, dict):
             reader = {}
         if (reader.get("knowledge_gap") or reader.get("clarify_required")
-                or reader.get("web_hint") in {"private", "public_info", "needs_entity", "image_review"}
+                or reader.get("web_hint") in {"public_info", "needs_entity", "image_review"}
                 or reader.get("model_target") == "other"):
             return "unsafe_context"
         if not group_safe(cfg, text, answer):
@@ -149,8 +156,7 @@ async def plan_reply(
             cfg, text, answer, expression, available, multi=context.multi, reacting=reacting,
         )
         if precise:
-            if image and (precise.tag not in {"大笑", "惊喜", "夸赞", "庆祝"}
-                          or re.search(cfg.gates.sticker_meme_avoid, answer)):
+            if image and re.search(cfg.gates.sticker_meme_avoid, answer):
                 return "no_cue"
             first = not image and not quoted and prefer_first(precise, expression, reacting=reacting)
             return Plan(precise, expression, None, first)

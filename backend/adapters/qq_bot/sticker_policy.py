@@ -248,12 +248,20 @@ def safe_reply_context(
 
 
 def auto_tags(
-    cfg: RuntimeConfig, text: str, reply: str, available: set[str], *, multi: bool
+    cfg: RuntimeConfig,
+    text: str,
+    reply: str,
+    available: set[str],
+    *,
+    multi: bool,
+    expression: str = "",
 ) -> list[str]:
     """Never turn a specific heart gesture into a random image or tease another target."""
     if "比心" in (_tag(cfg, text), _tag(cfg, reply)):
         return ["比心"] if "比心" in available else []
-    playful = not multi and re.search(cfg.gates.sticker_play, text)
+    playful = not multi and (
+        bool(re.search(cfg.gates.sticker_play, text)) or expression in _NEGATIVE
+    )
     return [tag for tag in EMOJI if tag in available and (tag not in PLAYFUL or playful)]
 
 

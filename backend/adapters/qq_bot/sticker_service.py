@@ -410,7 +410,8 @@ class StickerService(StickerIntake):
         candidates = self._candidates(item.msg, char, None if context or tag == AUTO_TAG else tag)
         if context:
             allowed = auto_tags(
-                cfg, context.text, context.reply, {s.tag for s in candidates}, multi=context.multi,
+                cfg, context.text, context.reply, {s.tag for s in candidates},
+                multi=context.multi, expression=expression,
             )
             candidates = [s for s in candidates if s.tag in allowed]
         eligible = [st for st in candidates if (st.digest or st.id) not in excluded]
