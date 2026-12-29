@@ -7,22 +7,25 @@ import os
 import re
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from backend.adapters.llm_client import UniversalLLMClient
-from backend.adapters.llm_router_client import MultiProviderLLMClient, ProviderEndpoint
+from backend.adapters.llm_router_client import GO_PROVIDER, MultiProviderLLMClient, ProviderEndpoint
 from backend.adapters.opencode_config import ApiFormat, parse_opencode_config
-
-MODEL_SLOT_KEYS: tuple[str, ...] = (
-    "dialogue_generator",
-    "understanding",
-    "post_turn_analyzer",
-    "router",
-    "planner_and_tools",
-    "critic_gate",
-    "canon_selector",
+from backend.adapters.qq_bot.opencode_mode import (
+    GO_MODELS,
+    GO_ROUTES,
+    mode_state,
+    project_slots,
+    require_go,
+    slot_values,
+    switch_mode,
 )
+from backend.engine.shared.config import SearchStrategy
+
+MODEL_SLOT_KEYS = tuple(GO_MODELS)
 VALID_API_FORMATS: tuple[ApiFormat, ...] = (
     "openai_chat",
     "openai_responses",
@@ -43,6 +46,8 @@ class ProviderProfile(BaseModel):
 
 
 class LLMProviderStoredConfig(BaseModel):
+    opencode_only: StrictBool = False
+    search_strategy: SearchStrategy = "auto"
     enabled: bool = False
     provider_name: str = "deepseek"
     api_format: ApiFormat = "openai_chat"
@@ -75,9 +80,10 @@ def load_llm_provider_file(path: Path | None) -> LLMProviderStoredConfig:
         raw = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(raw, dict):
             return LLMProviderStoredConfig.model_validate(raw)
-    except Exception:
-        pass
-    return LLMProviderStoredConfig()
+    except (OSError, ValueError):
+        # The last selection may have been Go-only. Never auto-enable official DS on corruption.
+        raise ValueError("模型配置文件无法读取或校验失败，已停止自动回退。") from None
+    raise ValueError("模型配置必须是 JSON 对象，已停止自动回退。")
 
 
 def save_llm_provider_file(path: Path, cfg: LLMProviderStoredConfig) -> None:
@@ -98,7 +104,15 @@ def _validate_base_url(url: str) -> str:
     u = (url or "").strip().rstrip("/")
     if u and not u.startswith(("http://", "https://")):
         raise ValueError("API Base URL 必须以 http:// 或 https:// 开头。")
+    parts = urlsplit(u)
+    if u and (not parts.hostname or parts.username is not None or parts.query or parts.fragment):
+        raise ValueError("请使用不含凭据、参数或片段的 API Base URL。")
     return u
+
+
+def _public_headers(headers: dict[str, str]) -> dict[str, str]:
+    return {k: "***" if re.search("auth|cookie|key|secret|token|session", k, re.I) else v
+            for k, v in headers.items()}
 
 
 def _resolve_draft_key(raw_key: str | None, stored_key: str, env_key: str) -> str:
@@ -111,13 +125,16 @@ def _resolve_draft_key(raw_key: str | None, stored_key: str, env_key: str) -> st
 
 
 def _clean_headers(raw: Any, fallback: dict[str, str] | None = None) -> dict[str, str]:
-    if isinstance(raw, dict):
-        return {
-            str(k).strip(): str(v).strip()
-            for k, v in raw.items()
-            if str(k or "").strip() and str(v or "").strip()
-        }
-    return dict(fallback or {})
+    if not isinstance(raw, dict):
+        return dict(fallback or {})
+    out: dict[str, str] = {}
+    for name, value in raw.items():
+        key, clean = str(name or "").strip(), str(value or "").strip()
+        if clean == "***":
+            clean = (fallback or {}).get(key, "")
+        if key and clean:
+            out[key] = clean
+    return out
 
 
 def _dedupe_models(raw: Any, fallback: list[str] | None = None) -> list[str]:
@@ -146,6 +163,8 @@ def build_runtime_endpoints(
     env_key: str,
 ) -> tuple[dict[str, ProviderEndpoint], str]:
     """Build active runtime endpoints from stored multi-provider config + .env DeepSeek fallback."""
+    if stored.opencode_only:
+        return {GO_PROVIDER: require_go(stored)}, GO_PROVIDER
     endpoints: dict[str, ProviderEndpoint] = {}
 
     ds_profile = stored.providers.get("deepseek")
@@ -214,8 +233,17 @@ def apply_stored_models(
     default_provider: str = "deepseek",
 ) -> None:
     """Apply saved unified/per-slot model names (with optional provider prefix) onto PipelineConfig."""
+    pipe.web_search._strategy = stored.search_strategy
+    if stored.opencode_only:
+        require_go(stored)
+        project_slots(pipe, GO_ROUTES, only=True)
+        return
+    if pipe.llm_provider.opencode_only:
+        project_slots(pipe, pipe.llm_provider._original_slots, only=False)
     if not stored.enabled and not stored.slot_providers:
         return
+    if not pipe.llm_provider._original_slots:
+        pipe.llm_provider._original_slots = slot_values(pipe)
     fallback = stored.unified_model.strip()
     multi = active_provider_ids is not None and len(active_provider_ids) > 1
     for slot in MODEL_SLOT_KEYS:
@@ -255,21 +283,15 @@ class LLMProviderService:
             self._path = Path(rt_file).parent / "qq_llm_provider.json" if rt_file else None
 
         pipe = bridge.assets.get_config().pipeline
-        self._default_models: dict[str, str] = {
-            slot: (
-                str(pipe.understanding.model)
-                if slot == "understanding"
-                else str(getattr(pipe.models, slot))
-            )
-            for slot in MODEL_SLOT_KEYS
-        }
+        self._probes = 0
+        self._default_models = dict(pipe.llm_provider._original_slots or slot_values(pipe))
         self._default_env_name = str(pipe.llm_provider.api_key_env or "DEEPSEEK_API_KEY")
         self._default_base_url = (
             os.environ.get("DEEPSEEK_BASE_URL", "").strip() or str(pipe.llm_provider.base_url)
         ).rstrip("/")
         self._stored = load_llm_provider_file(self._path)
         self._migrate_legacy_profile()
-        if self._stored.enabled or self._stored.providers or self._stored.slot_providers:
+        if self._stored.opencode_only or self._stored.enabled or self._stored.providers or self._stored.slot_providers:
             self.apply_to_runtime()
 
     def _migrate_legacy_profile(self) -> None:
@@ -297,7 +319,7 @@ class LLMProviderService:
         return build_runtime_endpoints(
             self._stored,
             default_base_url=self._default_base_url,
-            env_key=self._env_key(),
+            env_key="" if self._stored.opencode_only else self._env_key(),
         )
 
     def _effective_slot_provider(self, slot: str, endpoints: dict[str, ProviderEndpoint], def_pid: str) -> str:
@@ -308,6 +330,8 @@ class LLMProviderService:
 
     def _effective_models(self) -> tuple[dict[str, str], dict[str, str]]:
         endpoints, def_pid = self._active_endpoints()
+        if self._stored.opencode_only:
+            return dict(GO_ROUTES), dict.fromkeys(MODEL_SLOT_KEYS, GO_PROVIDER)
         active_ids = set(endpoints.keys())
         multi = len(active_ids) > 1
         fallback = self._stored.unified_model.strip()
@@ -348,6 +372,14 @@ class LLMProviderService:
         return "openai_chat", self._default_base_url, self._env_key(), {}
 
     def _public_providers(self) -> list[dict[str, Any]]:
+        if self._stored.opencode_only:
+            ep = require_go(self._stored)
+            return [{
+                "id": GO_PROVIDER, "name": "OpenCode Go", "builtin": False,
+                "api_format": ep.api_format, "base_url": ep.base_url, "has_api_key": True,
+                "api_key_masked": mask_api_key(ep.api_key), "api_key_source": "stored",
+                "headers": {}, "saved_models": sorted(set(GO_MODELS.values())),
+            }]
         env_key = self._env_key()
         ds_prof = self._stored.providers.get("deepseek")
         ds_key = (ds_prof.api_key if ds_prof else "") or env_key
@@ -366,7 +398,7 @@ class LLMProviderService:
                 "has_api_key": bool(ds_key),
                 "api_key_masked": mask_api_key(ds_key),
                 "api_key_source": ds_source,
-                "headers": dict(ds_prof.headers) if ds_prof else {},
+                "headers": _public_headers(ds_prof.headers) if ds_prof else {},
                 "saved_models": ds_models,
             }
         ]
@@ -383,7 +415,7 @@ class LLMProviderService:
                     "has_api_key": bool(prof.api_key),
                     "api_key_masked": mask_api_key(prof.api_key),
                     "api_key_source": "stored" if prof.api_key else "none",
-                    "headers": dict(prof.headers),
+                    "headers": _public_headers(prof.headers),
                     "saved_models": list(prof.saved_models),
                 }
             )
@@ -403,7 +435,7 @@ class LLMProviderService:
             "has_api_key": bool(key),
             "api_key_masked": mask_api_key(key),
             "api_key_source": key_source,
-            "headers": headers,
+            "headers": _public_headers(headers),
             "default_provider": def_pid,
             "active_providers": list(endpoints.keys()),
             "providers": self._public_providers(),
@@ -418,20 +450,28 @@ class LLMProviderService:
             "supported_formats": list(VALID_API_FORMATS),
             "supports_hot_reload": isinstance(llm_obj, (MultiProviderLLMClient, UniversalLLMClient)),
             "persisted": self._path is not None,
+            **mode_state(self),
         }
+
+    def set_opencode_only(self, enabled: bool) -> dict[str, Any]:
+        return switch_mode(self, enabled)
+
+    def set_search_strategy(self, strategy: str) -> dict[str, Any]:
+        return switch_mode(self, self._stored.opencode_only, search=strategy)
+
+    def _ensure_editable(self) -> None:
+        if self._stored.opencode_only:
+            raise ValueError("请先切回混合模式，再编辑或测试供应商。")
 
     def apply_to_runtime(self) -> None:
         pipe = self.bridge.assets.get_config().pipeline
         eff_models, providers = self._effective_models()
         llm_obj = getattr(self.bridge.orchestrator, "_llm", None)
-        for slot, model_name in eff_models.items():
-            # Only the router consumes the local endpoint prefix. The single client sends wire IDs.
-            if isinstance(llm_obj, UniversalLLMClient):
-                model_name = _strip_provider_prefix(model_name, providers[slot])
-            if slot == "understanding":
-                pipe.understanding.model = model_name
-            else:
-                setattr(pipe.models, slot, model_name)
+        # Only the router consumes the local endpoint prefix. The single client sends wire IDs.
+        if isinstance(llm_obj, UniversalLLMClient):
+            eff_models = {k: _strip_provider_prefix(v, providers[k]) for k, v in eff_models.items()}
+        pipe.web_search._strategy = self._stored.search_strategy
+        project_slots(pipe, eff_models, only=self._stored.opencode_only)
         endpoints, def_pid = self._active_endpoints()
         if isinstance(llm_obj, MultiProviderLLMClient) and endpoints:
             llm_obj.set_providers(endpoints, default_provider=def_pid)
@@ -443,15 +483,19 @@ class LLMProviderService:
     def _audit(self, action: str, note: str = "") -> None:
         ops = getattr(self.bridge, "ops", None)
         if ops is not None and hasattr(ops, "audit"):
+            only = self._stored.opencode_only
+            active, default = self._active_endpoints()
             ops.audit(
                 action,
-                target=self._stored.default_provider or self._stored.provider_name,
+                target=default,
                 after={
-                    "enabled": self._stored.enabled,
-                    "default_provider": self._stored.default_provider,
-                    "providers": sorted(self._stored.providers.keys()),
-                    "slot_mode": self._stored.slot_mode,
-                    "slot_providers": dict(self._stored.slot_providers),
+                    "enabled": only or self._stored.enabled,
+                    "opencode_only": only,
+                    "search_strategy": self._stored.search_strategy,
+                    "default_provider": default,
+                    "providers": sorted(active),
+                    "slot_mode": "per_slot" if only else self._stored.slot_mode,
+                    "slot_providers": self._effective_models()[1],
                 },
                 note=note,
             )
@@ -464,6 +508,7 @@ class LLMProviderService:
         return self.get_public_state()
 
     def upsert_provider(self, payload: dict[str, Any]) -> dict[str, Any]:
+        self._ensure_editable()
         pid = _normalize_provider_id(str(payload.get("id") or payload.get("provider_name") or ""))
         existing = self._stored.providers.get(pid)
         fmt_raw = str(payload.get("api_format") or (existing.api_format if existing else "openai_chat")).strip()
@@ -479,10 +524,11 @@ class LLMProviderService:
         if bool(payload.get("clear_api_key", False)):
             api_key = ""
         elif raw_key is None or str(raw_key).strip() == "" or "***" in str(raw_key):
-            api_key = existing.api_key if existing else ""
+            api_key = existing.api_key if existing and existing.base_url.rstrip("/") == base_url else ""
         else:
             api_key = str(raw_key).strip()
-        headers = _clean_headers(payload.get("headers"), existing.headers if existing else None)
+        same = existing is not None and existing.base_url.rstrip("/") == base_url
+        headers = _clean_headers(payload.get("headers"), existing.headers if existing and same else None)
         saved_models = _dedupe_models(payload.get("saved_models"), existing.saved_models if existing else None)
         name = str(payload.get("name") or (existing.name if existing else pid)).strip()[:48] or pid
 
@@ -505,6 +551,7 @@ class LLMProviderService:
         return self._persist_and_apply("llm.upsert_provider", f"保存供应商 {pid}")
 
     def delete_provider(self, provider_id: str) -> dict[str, Any]:
+        self._ensure_editable()
         pid = _normalize_provider_id(provider_id)
         if pid == "deepseek":
             raise ValueError("内置 deepseek 供应商不可删除，可修改其 Key 或清空配置。")
@@ -530,6 +577,7 @@ class LLMProviderService:
         return self._persist_and_apply("llm.delete_provider", f"删除供应商 {pid}")
 
     def update_routing(self, payload: dict[str, Any]) -> dict[str, Any]:
+        self._ensure_editable()
         slot_mode_raw = str(payload.get("slot_mode") or self._stored.slot_mode).strip()
         if slot_mode_raw not in ("unified", "per_slot"):
             raise ValueError("slot_mode 必须是 unified 或 per_slot。")
@@ -565,6 +613,7 @@ class LLMProviderService:
 
     def update_config(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Backward-compatible single-provider save that also syncs into ``providers``."""
+        self._ensure_editable()
         enabled = bool(payload.get("enabled", True))
         api_format_raw = str(payload.get("api_format") or self._stored.api_format).strip()
         if api_format_raw not in VALID_API_FORMATS:
@@ -578,11 +627,12 @@ class LLMProviderService:
         if bool(payload.get("clear_api_key", False)):
             api_key = ""
         elif raw_key is None or str(raw_key).strip() == "" or "***" in str(raw_key):
-            api_key = self._stored.api_key
+            api_key = self._stored.api_key if self._stored.base_url.rstrip("/") == base_url else ""
         else:
             api_key = str(raw_key).strip()
 
-        headers = _clean_headers(payload.get("headers"), self._stored.headers)
+        same = self._stored.base_url.rstrip("/") == base_url
+        headers = _clean_headers(payload.get("headers"), self._stored.headers if same else None)
         slot_mode_raw = str(payload.get("slot_mode") or self._stored.slot_mode).strip()
         if slot_mode_raw not in ("unified", "per_slot"):
             raise ValueError("slot_mode 必须是 unified 或 per_slot。")
@@ -616,6 +666,7 @@ class LLMProviderService:
             )
 
         self._stored = LLMProviderStoredConfig(
+            search_strategy=self._stored.search_strategy,
             enabled=enabled,
             provider_name=prov_name,
             api_format=api_format,
@@ -639,14 +690,19 @@ class LLMProviderService:
         return self._persist_and_apply("llm.update_config", "热更新 LLM 提供商与模型")
 
     def reset_config(self) -> dict[str, Any]:
-        self._stored = LLMProviderStoredConfig()
-        if self._path is not None and self._path.exists():
-            self._path.unlink(missing_ok=True)
+        self._ensure_editable()
+        self._stored = LLMProviderStoredConfig(search_strategy=self._stored.search_strategy)
+        if self._path is not None:
+            if self._stored.search_strategy == "auto":
+                self._path.unlink(missing_ok=True)
+            else:
+                save_llm_provider_file(self._path, self._stored)
         self.apply_to_runtime()
         self._audit("llm.reset_config", note="恢复 .env 与 pipeline.config.yaml 默认配置")
         return self.get_public_state()
 
     def _draft_client(self, payload: dict[str, Any]) -> tuple[UniversalLLMClient, str]:
+        self._ensure_editable()
         raw_pid = str(payload.get("provider_id") or payload.get("id") or "").strip()
         prof = self._stored.providers.get(raw_pid) if raw_pid else None
         fmt_raw = str(
@@ -666,8 +722,11 @@ class LLMProviderService:
         )
         if not base_url:
             raise ValueError("请先填写 API Base URL。")
-        stored_key = prof.api_key if prof else self._stored.api_key
-        fallback_env = self._env_key() if (not raw_pid or raw_pid == "deepseek") else ""
+        source = prof or self._stored
+        same = source.base_url.rstrip("/") == base_url and (prof is not None or not raw_pid)
+        stored_key = source.api_key if same else ""
+        allow_env = (not raw_pid or raw_pid == "deepseek") and base_url == self._default_base_url
+        fallback_env = self._env_key() if allow_env else ""
         key = _resolve_draft_key(
             payload.get("api_key") if "api_key" in payload else None,
             stored_key,
@@ -677,7 +736,7 @@ class LLMProviderService:
             raise ValueError("请先填写 API Key。")
         headers = _clean_headers(
             payload.get("headers"),
-            prof.headers if prof else self._stored.headers,
+            source.headers if same else None,
         )
         pipe = self.bridge.assets.get_config().pipeline
         client = UniversalLLMClient(
@@ -702,9 +761,11 @@ class LLMProviderService:
         if not model:
             await client.close()
             raise ValueError("请先填写要测试的模型名称。")
+        self._probes += 1
         try:
             return await client.test_connection(model=model)
         finally:
+            self._probes -= 1
             await client.close()
 
     async def discover_models(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -712,6 +773,7 @@ class LLMProviderService:
         prof = self._stored.providers.get(raw_pid) if raw_pid else None
         existing = list(prof.saved_models) if prof else list(self._stored.saved_models)
         client, _ = self._draft_client(payload)
+        self._probes += 1
         try:
             fetched = await client.list_models()
             merged = sorted(set(fetched) | set(existing))
@@ -724,6 +786,7 @@ class LLMProviderService:
                 "error": f"{type(exc).__name__}: {exc}"[:260],
             }
         finally:
+            self._probes -= 1
             await client.close()
 
     def parse_opencode(self, raw_text: str) -> dict[str, Any]:

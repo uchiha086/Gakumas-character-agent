@@ -142,7 +142,7 @@ def test_singing_followup_anchors_without_hardcoded_lyrics_regex() -> None:
             lore=[lore],
         )
         assert rt.reason == "knowledge_gap"
-        assert q == f"藤田琴音 世界一可愛い私 {followup}"
+        assert q == f"藤田琴音 世界一可愛い私 {followup} 歌詞"
 
 
 def test_public_anchor_zero_trust_blocks_hallucinated_peer_and_private_terms() -> None:
@@ -242,12 +242,12 @@ def test_live_qq_dm_skips_opener_nag_and_uses_compact_evidence_ledger() -> None:
     note = assembled.ephemeral_tail.split("<author_note>")[1].split("</author_note>")[0]
     assert "口癖频率纠偏" not in note
     assert "开场变化" not in note
-    assert "本轮无图片、引用或联网资料。" in assembled.ephemeral_tail
+    assert "<evidence_ledger>" not in assembled.ephemeral_tail
 
 
 def test_sampling_temperature_and_max_tokens_lowered() -> None:
     dg = CFG.pipeline.sampling.dialogue_generator
-    assert dg.temperature == 0.95
-    assert dg.max_tokens == 160
+    assert dg.temperature == 1.0
+    assert dg.max_tokens == 320
     assert CARD.sampling_overrides is not None
     assert CARD.sampling_overrides.temperature == 0.95

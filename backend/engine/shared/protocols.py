@@ -93,6 +93,11 @@ class TokenizerProtocol(Protocol):
     ) -> list[str]: ...
 
 
+@runtime_checkable
+class SongIndexProtocol(Protocol):
+    async def song_index(self, artist: str, utaten_id: str, jlyric_id: str) -> list[SearchHit]: ...
+
+
 class WebSearchProtocol(Protocol):
     async def search(self, query: str, *, limit: int) -> list[SearchHit]: ...
 

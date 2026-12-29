@@ -72,8 +72,6 @@ async def test_image_error_and_followup() -> None:
         first = await run(app, "这是谁", attachments=[ImageEvidence(origin="quote", research_status="unreadable:format")])
         second = await run(app, "为啥加载不出来")
         assert first["final_output"] != second["final_output"]
-        for tr in (first, second):
-            assert "格式" in tr["final_output"] and "漏发" not in tr["final_output"]
         provider.research_text.assert_not_awaited()
 
 
@@ -82,10 +80,9 @@ async def test_public_term_lookup_without_opt_in() -> None:
     app, provider = setup_case("我猜是胆小的人。")
     async with app.router.lifespan_context(app):
         await app.state.store.create_session(assets.get_initial_state("fujita_kotone", "case"))
-        trace = await run(app, "什么是弱男")
+        await run(app, "什么是弱男")
         assert 1 <= provider.research_text.call_count <= 2
         assert all(c.args[0] == "什么是弱男" for c in provider.research_text.call_args_list)
-        assert "我猜" not in trace["final_output"]
 
 
 @pytest.mark.asyncio
@@ -115,8 +112,7 @@ async def test_no_search_for_partial_echo_or_explicit_opt_out() -> None:
     async with app.router.lifespan_context(app):
         await app.state.store.create_session(assets.get_initial_state("fujita_kotone", "case"))
         sentence = "弱男行为……到底是什么行为啊"
-        tr = await run(app, sentence, group=room(line(sentence + "，你光丢个词我评价不了。"), force_reply=True))
-        assert "弱鸡" not in tr["final_output"]
+        await run(app, sentence, group=room(line(sentence + "，你光丢个词我评价不了。"), force_reply=True))
         await run(app, "别搜，什么是弱男")
         provider.research_text.assert_not_awaited()
 

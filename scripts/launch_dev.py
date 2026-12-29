@@ -151,8 +151,15 @@ def main() -> int:
 
     env_path = ROOT / ".env"
     if not env_path.exists():
-        print("[ERROR] 未找到根目录 .env 文件。请复制 .env.example 为 .env 并填入 DEEPSEEK_API_KEY。", file=sys.stderr)
-        return 1
+        try:
+            runtime_path = os.environ.get("QQ_RUNTIME_SETTINGS_FILE", "").strip()
+            directory = (ROOT / runtime_path).parent if runtime_path else ROOT / "data"
+            profile = json.loads((directory / "qq_llm_provider.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            profile = None
+        if not isinstance(profile, dict) or profile.get("opencode_only") is not True:
+            print("[ERROR] 未找到 .env 或已保存的 OpenCode Only 配置。", file=sys.stderr)
+            return 1
 
     py_exe = _resolve_python()
     if py_exe is None:

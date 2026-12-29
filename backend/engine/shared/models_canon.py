@@ -89,7 +89,14 @@ class SamplingOverrides(BaseModel):
     max_tokens: int | None = None
 
 
+class SongIndexRef(BaseModel, extra="forbid"):
+    artist: str = Field(min_length=1, max_length=80, pattern=r"^[^<>\r\n]+$")
+    utaten_id: str = Field(pattern=r"^[1-9][0-9]{0,8}$")
+    jlyric_id: str = Field(pattern=r"^a[0-9a-f]{6}$")
+
+
 class CharacterCard(BaseModel):
+    song_index: SongIndexRef | None = None
     id: str
     name: str
     version: str = "2.1.0"

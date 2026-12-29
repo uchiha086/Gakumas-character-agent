@@ -1,4 +1,4 @@
-"""Adapter-layer image -> factual text pre-pass using DeepSeek native vision (deepseek-flash).
+"""Adapter-layer image -> factual text pre-pass via a configured vision endpoint.
 
 Downloads images from QQ CDN only (SSRF allowlist + byte cap + Pillow decode verification),
 calls OpenAI-compatible chat completions with thinking disabled, and caches captions by URL.
@@ -14,7 +14,7 @@ import ipaddress
 import logging
 import re
 from collections import OrderedDict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
@@ -174,7 +174,7 @@ def _image_to_jpeg_b64_data_url(raw: bytes, *, max_pixels: int = 24_000_000) -> 
 
 
 class VisionCaptioner:
-    """Async image downloader + DeepSeek vision captioner with bounded LRU cache."""
+    """Async image downloader and vision captioner with a bounded per-endpoint cache."""
 
     def __init__(
         self,
@@ -182,6 +182,7 @@ class VisionCaptioner:
         api_key: str,
         base_url: str = "https://api.deepseek.com",
         model: str = "deepseek-flash",
+        provider_headers: dict[str, str] | None = None,
         timeout_seconds: float = 15.0,
         max_pixels: int = 24_000_000,
         max_image_bytes: int = 20 * 1024 * 1024,
@@ -189,7 +190,7 @@ class VisionCaptioner:
         client: httpx.AsyncClient | None = None,
         cache_size: int = 256,
         web_research: Any | None = None,
-        web_research_enabled: bool = False,
+        web_research_enabled: bool | Callable[[], bool] = False,
         web_research_timeout_seconds: float = 14.0,
         visual_index: VisualIndex | None = None,
         visual_root: Path | None = None,
@@ -202,6 +203,12 @@ class VisionCaptioner:
         self._api_key = api_key.strip()
         self._base_url = (base_url or "https://api.deepseek.com").rstrip("/")
         self._model = model.strip() or "deepseek-flash"
+        # Keep credentials on the model request only. This client also downloads QQ images.
+        self._model_headers = httpx.Headers(provider_headers)
+        self._model_headers["Authorization"] = f"Bearer {self._api_key}"
+        if urlsplit(self._base_url).hostname == "opencode.ai":
+            digest = hashlib.sha256(f"qqbot:{self._base_url}".encode()).hexdigest()[:32]
+            self._model_headers.setdefault("x-opencode-session", f"ses_{digest}")
         self._timeout = timeout_seconds
         self._max_pixels = max_pixels
         self._max_bytes = max(64 * 1024, int(max_image_bytes))
@@ -213,16 +220,23 @@ class VisionCaptioner:
         self._stage1_cache: OrderedDict[str, tuple[str, dict[str, str], str]] = OrderedDict()
         self._web_research = web_research
         self._owns_web_research = False
-        self._web_research_enabled = bool(web_research_enabled)
+        self._research_policy = web_research_enabled
         self._web_research_timeout = max(2.0, float(web_research_timeout_seconds))
         self._known_terms: tuple[str, ...] = tuple(
             sorted({t.strip() for t in (known_entity_terms or ()) if t and len(t.strip()) >= 2})
         )
 
+    @property
+    def _web_research_enabled(self) -> bool:
+        policy = self._research_policy
+        return policy() if callable(policy) else policy
+
     def _get_web_research(self) -> Any | None:
+        if not self._web_research_enabled:
+            return None
         if self._web_research is not None:
             return self._web_research
-        if not self._web_research_enabled or not self._api_key:
+        if not self._api_key:
             return None
         from backend.adapters.deepseek_research import DeepSeekResearchClient
 
@@ -382,8 +396,9 @@ class VisionCaptioner:
         resp = await self._client.post(
             f"{self._base_url}/chat/completions",
             json=payload,
-            headers={"Authorization": f"Bearer {self._api_key}"},
+            headers=self._model_headers,
             timeout=self._timeout,
+            follow_redirects=False,
         )
         if resp.status_code != 200:
             raise _VisionFailure(f"caption_{resp.status_code}")
@@ -448,7 +463,9 @@ class VisionCaptioner:
         from backend.engine.shared.models import ResearchBrief
 
         norm = url.strip()
-        final_key = hashlib.sha256(f"{norm}|{context_hint}".encode()).hexdigest()
+        # Share the first image read across modes, never the final web-enriched text.
+        allow_web = self._web_research_enabled and "[本轮禁止联网]" not in context_hint
+        final_key = hashlib.sha256(f"{allow_web}|{norm}|{context_hint}".encode()).hexdigest()
         if final_key in self._cache:
             self._cache.move_to_end(final_key)
             text, status = self._cache[final_key]
@@ -465,7 +482,7 @@ class VisionCaptioner:
             match = await self._comparison(clean, data_url) if status != "skipped_photo" else ""
             # A vague identification question does not warrant a second, unrelated internet guess.
             local_hint = match.startswith("外观候选（非确认）")
-            if (tags.get("类型") != "照片" and "[本轮禁止联网]" not in context_hint
+            if (allow_web and tags.get("类型") != "照片"
                     and (not local_hint or _IMG_PRICE_SOURCE_RE.search(question)
                          or _IMG_EXPLICIT_SEARCH_RE.search(question))
                     and self._should_web_research(tags, question, group_caption=clean if group else None)):
@@ -512,6 +529,9 @@ class VisionCaptioner:
 
             if match:
                 final_text = f"{match} {final_text}"[:720]
+            if allow_web and not self._web_research_enabled:
+                # The switch may have changed during the first model read or research.
+                return clean, "skipped"
             if group and status == "unavailable":
                 # A later turn may have enough budget for the missing research.
                 return final_text, status

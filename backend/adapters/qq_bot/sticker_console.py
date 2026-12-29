@@ -111,6 +111,7 @@ def register_sticker_routes(app: FastAPI, bridge: QQBotBridge, *, mode_label: st
     @router.get(_BASE)
     async def snapshot(response: Response) -> dict[str, Any]:
         response.headers.update(UI_HEADERS)
+        diagnostics = await bridge.stickers.diagnostics.snapshot()
         library = bridge.stickers.library
         known = sources()
         authors = {s.origin: s.author.split(" · ")[0] for s in known.values() if s.author}
@@ -140,6 +141,8 @@ def register_sticker_routes(app: FastAPI, bridge: QQBotBridge, *, mode_label: st
             "characters": [{"id": c.id, "name": c.name} for c in bridge.assets.list_characters()],
             "events": list(bridge.stickers.events),
             "stats": dict(bridge.stickers.stats),
+            "diagnostics": diagnostics,
+            "group_expression_enabled": cfg.group_expression_enabled,
             "limits": cfg.model_dump(
                 include={
                     "group_cooldown",
@@ -192,6 +195,7 @@ def register_sticker_routes(app: FastAPI, bridge: QQBotBridge, *, mode_label: st
             raise HTTPException(400, "无法保存，请核对开关和概率范围") from None
         if not updated.learning:
             bridge.stickers._index = None
+            bridge.repeats.reset_learning()
             extra.clear()
         return {"ok": True}
 

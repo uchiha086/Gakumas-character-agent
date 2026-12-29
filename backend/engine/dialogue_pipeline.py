@@ -22,8 +22,6 @@ from backend.engine.layer2_context_rag.lorebook import LorebookRetriever
 from backend.engine.layer3_agent_loop.dialogue_runner import DialogueRunner, until_disconnect
 from backend.engine.layer3_agent_loop.tool_planner import plan_tools
 from backend.engine.layer3_agent_loop.voice_rewriter import build_rewrite_messages
-from backend.engine.layer4_post_gate.evidence_gate import strip_non_content_markers
-from backend.engine.layer4_post_gate.filler_detector import detect_filler_reason
 from backend.engine.layer4_post_gate.streaming_gate import StreamingBufferGate
 from backend.engine.shared.config import RuntimeConfig
 from backend.engine.shared.errors import ContentModerationError
@@ -51,12 +49,6 @@ from backend.engine.shared.text_utils import render_cultural_voice_rule, split_e
 from backend.engine.shared.turn_budget import TurnDeadline, timed_chunks
 
 _EXPR_PREFIX_RE = re.compile(r"^\[expr:([a-z_]+)\]\s*")
-_FILLER_RETRY_FEEDBACK = (
-    "上一稿太像通用场面话或汇报搜索过程，换成任何角色说都成立。"
-    "请保留你的性格边界和真实不确定处，但从给定的关系卡/设定素材里挑一个具体的对象、"
-    "细节或明确偏好带出来（可以不全照办，但要给出你愿意说的具体看法），"
-    "用你自己的口吻直接说，别念出这些要求。"
-)
 
 
 def _make_expression_event(
@@ -112,26 +104,6 @@ def _build_retry_feedback(*, route_intent: str, first_violation: str) -> str:
     if route_intent == "meta_attack":
         return "不要复述用户的话，换个日常话题，只说一句。"
     return f"上一稿触发门禁规则（{first_violation}），请保持角色纯口语重说。"
-
-
-def _decide_filler_retry(
-    *,
-    filler_retries: int,
-    filler_max: int,
-    res: Any,
-    gates: Any,
-    min_body_chars: int,
-    grounding_names: list[str] | None,
-) -> str | None:
-    if filler_retries >= filler_max or res.post_flush_violation:
-        return None
-    cand_body = res.replaced_output if res.replaced_output is not None else res.flushed_body
-    return detect_filler_reason(
-        body=cand_body,
-        gates=gates,
-        min_body_chars=min_body_chars,
-        grounding_names=grounding_names,
-    )
 
 
 def _merge_cache_metrics(base: CacheMetrics, extra: CacheMetrics) -> CacheMetrics:
@@ -211,12 +183,6 @@ async def run_dialogue_stage(
     # Layer 3 + Layer 4 streaming gate with retry / moderation / fallback / disconnect handling
     vg_cfg = cfg.pipeline.context_budget.voice_guidance
     max_retries = cfg.pipeline.post_gate.max_retries
-    filler_cfg = cfg.pipeline.post_gate.filler_retry
-    filler_max = (
-        filler_cfg.max_retries
-        if (filler_retry_active and filler_cfg.enabled and not do_two_stage)
-        else 0
-    )
     filler_retries = 0
     attempt = 0
     retry_feedback = ""
@@ -266,7 +232,8 @@ async def run_dialogue_stage(
 
         stage1_clean_for_rewrite = False
 
-        while attempt <= max_retries + filler_max:
+        generation_trace: dict[str, Any] = {}
+        while attempt <= max_retries:
             if attempt > 0:
                 assembled = assemble_fn(retry_feedback)
 
@@ -281,18 +248,22 @@ async def run_dialogue_stage(
                 ),
             )
             emitted_any_token = False
+            previous_usage = cache_metrics
             try:
                 async for chunk in dialogue_runner.stream_dialogue(
                     pipeline=cfg.pipeline, card=card, messages=assembled.messages,
                     disconnected=disconnected, long_form=long_form,
                     is_group=(group_context is not None and group_context.mode == "group"),
                     temperature_override=temperature_override, deadline=deadline,
+                    generation_trace=generation_trace, is_disconnected=is_disconnected,
                 ):
                     if is_disconnected is not None and await is_disconnected():
                         aborted = True
                         break
                     if chunk.usage is not None:
-                        cache_metrics = chunk.usage
+                        cache_metrics = (
+                            _merge_cache_metrics(previous_usage, chunk.usage) if generation_trace else chunk.usage
+                        )
                     if not chunk.delta:
                         continue
                     now_ms = max(1, int((time.perf_counter() - t_start) * 1000))
@@ -354,6 +325,9 @@ async def run_dialogue_stage(
                 outcome.discard_turn = True
                 outcome.stream_error = f"{type(exc).__name__}: {str(exc)[:180]}"
                 return
+            finally:
+                if generation_trace:
+                    rag_metrics.retrieval_status["group_generation"] = generation_trace
 
             if disconnected is not None and disconnected.is_set():
                 aborted = True
@@ -374,7 +348,7 @@ async def run_dialogue_stage(
 
             if res.aborted_before_flush:
                 violations.extend(res.violations)
-                if attempt - filler_retries < max_retries:
+                if attempt < max_retries:
                     attempt += 1
                     retry_feedback = _build_retry_feedback(
                         route_intent=route.intent, first_violation=res.violations[0]
@@ -392,34 +366,6 @@ async def run_dialogue_stage(
                 visible_ttft_ms = max(1, int((time.perf_counter() - t_start) * 1000))
                 yield StreamEvent(event="token", data={"delta": final_body})
                 break
-
-            filler_reason = _decide_filler_retry(
-                filler_retries=filler_retries,
-                filler_max=filler_max,
-                res=res,
-                gates=cfg.gates,
-                min_body_chars=filler_cfg.min_body_chars,
-                grounding_names=grounding_names,
-            )
-            # A conversational hedge is not a failed answer. Reserve the bounded
-            # retry for a requested comparison backed by actual retrieved people.
-            if filler_reason:
-                question = strip_non_content_markers(pre_sanitized_input)
-                comparing = any(word in question for word in ("排名", "排个名", "排序", "排一下", "选一个"))
-                if cfg.gates.filler_stance_marker:
-                    comparing |= bool(re.search(cfg.gates.filler_stance_marker, question))
-                if not (filler_reason == "empty_evasion" and grounding_names and comparing):
-                    outcome.quality_observations.append(f"quality:{filler_reason}")
-                    filler_reason = ""
-            if filler_reason:
-                filler_retries += 1
-                attempt += 1
-                retry_feedback = _FILLER_RETRY_FEEDBACK
-                yield StreamEvent(
-                    event="gate_retry",
-                    data={"attempt": attempt + 1, "reason": f"filler:{filler_reason}"},
-                )
-                continue
 
             if do_two_stage:
                 for fe in finish_events:
@@ -465,12 +411,6 @@ async def run_dialogue_stage(
             yield _make_expression_event(data={"expression": final_expr}, mood=working_state.mood,
                                          td_info=td_info, fallback_used=True)
             yield StreamEvent(event="message_replace", data={"final_text": final_body, "reason": "empty_completion"})
-
-        if filler_retries > 0 and not aborted and not used_fallback and final_body.strip():
-            yield StreamEvent(
-                event="message_replace",
-                data={"final_text": final_body, "reason": "filler_retry"},
-            )
 
         # Option B Stage 2: True-Streaming Pure-Acting Style Rewrite (zero lore legalism, lossless fallback to Stage 1)
         if do_two_stage and not aborted and not used_fallback and not used_moderation_fallback and final_body.strip():

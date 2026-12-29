@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import suppress
 from typing import Any
 
@@ -86,6 +86,8 @@ class DialogueRunner:
         is_group: bool = False,
         temperature_override: float | None = None,
         deadline: TurnDeadline | None = None,
+        generation_trace: dict[str, Any] | None = None,
+        is_disconnected: Callable[[], Awaitable[bool]] | None = None,
     ) -> AsyncIterator[LlmChunk]:
         sampling = self.build_sampling_params(
             pipeline=pipeline, card=card, long_form=long_form, is_group=is_group
@@ -96,12 +98,20 @@ class DialogueRunner:
         timeout = pipeline.llm_provider.request_timeout_seconds
         if deadline:
             timeout = deadline.require(timeout, generating=True)
-        stream = self._llm.stream_chat(
-            messages=messages,
-            model=model,
-            sampling=sampling,
-            timeout_seconds=timeout,
-        )
+        fast_group = getattr(self._llm, "stream_group_chat", None)
+        first_text = pipeline.llm_provider.go_group_first_text_seconds
+        if (is_group and not long_form and pipeline.llm_provider.opencode_only
+                and first_text and callable(fast_group)):
+            stream = fast_group(
+                messages=messages, model=model, sampling=sampling, timeout_seconds=timeout,
+                first_text_seconds=first_text, backup_model=pipeline.understanding.model,
+                audit=generation_trace if generation_trace is not None else {},
+                disconnected=disconnected, is_disconnected=is_disconnected,
+            )
+        else:
+            stream = self._llm.stream_chat(
+                messages=messages, model=model, sampling=sampling, timeout_seconds=timeout,
+            )
         upstream = until_disconnect(stream, disconnected)
         try:
             async for chunk in timed_chunks(upstream, deadline):

@@ -44,9 +44,16 @@ from backend.engine.shared.visual_text import split_caption
 if TYPE_CHECKING:
     from backend.adapters.qq_bot.bridge import _QueuedMessage
     from backend.adapters.qq_bot.safety_filter import QQPlatformSafetyFilter
+    from backend.engine.orchestrator import TurnOrchestrator
 
 _INTERACTION_TAG = r"<@!?([A-Za-z0-9_-]{1,160})>"
 _INTERACTION_MEMBER = r"(?:<@!?(?P<oid>[A-Za-z0-9_-]{1,160})>|(?P<target>[^\s，。！？、,.!?@<>]{1,16}?))\s*"
+_GROUP_PING = re.compile(
+    r"(?:(?:请|麻烦)\s*)?(?:[你妳]\s*)?(?:(?:帮我|替我|快)\s*)?(?:(?:重新|再)\s*)?(?:去\s*)?"
+    r"(?:艾特\s*(?:一下|下)?\s*[＠@]?|[＠@]|(?=<@))\s*"
+    rf"{_INTERACTION_MEMBER}(?:(?:一下|一次|下)\s*)?"
+    r"(?:(?:试试(?:看)?|试一下|看看)[呢呀啊吧呗嘛啦]?[？?]?|[呢呀啊吧呗嘛啦]?)[。！!]*"
+)
 _GROUP_INTERACTION_PATTERNS = (
     re.compile(
         r"^(?:请|麻烦|能不能|可以)?\s*[你妳]?\s*(?:能不能|可以|能|帮我|替我|麻烦|快)?\s*"
@@ -106,6 +113,7 @@ class _BridgeMediaMixin:
     if TYPE_CHECKING:
         config: QQBotConfig
         assets: AssetProviderProtocol
+        orchestrator: TurnOrchestrator
         store: SessionStoreProtocol
         memory_store: MemoryStoreProtocol | None
         embedding_provider: EmbeddingProviderProtocol | None
@@ -149,28 +157,56 @@ class _BridgeMediaMixin:
         self._known_entity_terms_cache = terms
         return terms
 
+    def _native_image_research_allowed(self) -> bool:
+        # A YAML reload replaces the pipeline while the cached captioner stays alive.
+        pipe = self.assets.get_config().pipeline
+        return (
+            self.config.vision_web_research_enabled
+            and not pipe.llm_provider.opencode_only
+            and pipe.web_search.enabled
+            and pipe.web_search._strategy == "auto"
+        )
+
     def _get_vision_captioner(self) -> Any | None:
         if self._vision_captioner is not None:
             return self._vision_captioner
         if not self.config.vision_enabled:
             return None
-        api_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+        cfg = self.assets.get_config()
+        go_only = cfg.pipeline.llm_provider.opencode_only
+        headers: dict[str, str] = {}
+        if go_only:
+            from backend.adapters.llm_router_client import GO_VISION_MODEL, is_go_url
+
+            resolve = getattr(getattr(self.orchestrator, "_llm", None), "get_opencode_endpoint", None)
+            endpoint = resolve() if callable(resolve) else None
+            if (
+                endpoint is None
+                or not is_go_url(endpoint.base_url)
+                or endpoint.api_format not in {"openai_chat", "opencode_zen"}
+            ):
+                return None
+            api_key = endpoint.api_key.strip()
+            base_url = endpoint.base_url.strip().rstrip("/")
+            headers = dict(endpoint.headers)
+            model = GO_VISION_MODEL
+        else:
+            api_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+            base_url = os.environ.get("DEEPSEEK_BASE_URL", "").strip() or "https://api.deepseek.com"
+            model = self.config.vision_model
         if not api_key or api_key.startswith("sk-replace"):
             return None
         from backend.adapters.qq_bot.vision_caption import VisionCaptioner
-
-        base_url = os.environ.get("DEEPSEEK_BASE_URL", "").strip() or "https://api.deepseek.com"
         from backend.adapters.qq_bot.visual_index import VisualIndex
 
         visual_index = None
-        visual_config = self.assets.get_config().pipeline.visual_match
+        visual_config = cfg.pipeline.visual_match
         if visual_config.enabled:
             try:
                 visual_index = VisualIndex(getattr(self.assets, "root", Path.cwd()), visual_config)
             except (FileNotFoundError, ValueError, KeyError, OSError):
                 # An installation without the optional gallery retains baseline vision.
                 visual_index = None
-        cfg = self.assets.get_config()
         # Keep exclusion and sensitivity checks separate (patterns may carry inline flags).
         cap = VisionCaptioner(
             research_block_patterns=(cfg.gates.web_search_exclude, cfg.gates.web_search_sensitive,
@@ -179,9 +215,11 @@ class _BridgeMediaMixin:
             visual_index=visual_index, max_pixels=cfg.pipeline.vision_max_pixels,
             api_key=api_key,
             base_url=base_url,
-            model=self.config.vision_model,
+            model=model,
+            provider_headers=headers,
             timeout_seconds=float(self.config.vision_timeout_seconds),
-            web_research_enabled=self.config.vision_web_research_enabled and cfg.pipeline.web_search.enabled,
+            # A Go client must never use its credentials for native image research.
+            web_research_enabled=False if go_only else self._native_image_research_allowed,
             web_research_timeout_seconds=float(
                 self.config.vision_web_research_timeout_seconds
             ),
@@ -421,7 +459,7 @@ class _BridgeMediaMixin:
                 return False
         if group:
             self._remember_images(item.msg, parsed, caps, parsed.text)
-        item.clean_text = format_model_user_input(parsed, caps)
+        item.clean_text = format_model_user_input(parsed, caps, group_share=shared)
         item.pending_image = None
         return True
 
@@ -615,6 +653,50 @@ class _BridgeMediaMixin:
         name = self._resolve_mention_name(oid, peer.name)
         return (" ".join(name.split()), oid) if name else ("", "")
 
+    def _live_ping_target(self, msg: QQIncomingMessage, target: str) -> tuple[str, str]:
+        """A name may translate a live bot's label, never supply an ID or establish room membership."""
+        tags = re.findall(_INTERACTION_TAG, msg.content)
+        if len(tags) != msg.content.count("<@") or (tags and tags != [msg.room_bot_id(self._self_bot_id)]):
+            return "", ""
+        if msg.mentioned_peers(self._self_bot_id) or target in {
+            "她", "他", "它", "自己", "全体", "全体成员", "所有人", "所有成员", "大家", "别人",
+        }:
+            return "", ""
+        # Never apply fictional names to human accounts. Resolve only a unique
+        # canon translation, and only for a peer bot observed in this room.
+        labels = []
+        for ent in self.assets.get_world_canon().entities:
+            if ent.entity_type != "person":
+                continue
+            names = {n.casefold() for n in (ent.name_zh, ent.name_ja, *ent.aliases, *ent.speaker_names) if n}
+            if target.casefold() in names:
+                labels.append(names)
+        aliases = labels[0] if len(labels) == 1 else set()
+        limit = self.assets.get_config().pipeline.understanding.topic_ttl
+        matches: set[str] = set()
+        seen: set[str] = set()
+        for row in reversed(self._group_history.get(msg.group_openid, ())):
+            oid = row.speaker_id
+            if (row.source != "live" or row.is_self or not row.message_id or oid in seen
+                    or not re.fullmatch(r"[A-Za-z0-9_-]{1,160}", oid)):
+                continue
+            seen.add(oid)
+            try:
+                age = (msg.received_at - datetime.fromisoformat(row.timestamp)).total_seconds()
+            except (ValueError, TypeError):
+                continue
+            if not 0 <= age <= limit:
+                continue
+            names_seen = (row.speaker_name, self.aliases.get_member_alias(oid))
+            if target in names_seen or (row.is_bot and any(n.casefold() in aliases for n in names_seen)):
+                matches.add(oid)
+        if len(matches) != 1:
+            return "", ""
+        oid = matches.pop()
+        if oid in (msg.actor_openid, self._self_bot_id, msg.room_bot_id(self._self_bot_id)):
+            return "", ""
+        return target, oid
+
     def _detect_group_interaction_target(
         self, msg: QQIncomingMessage, text: str, self_name: str
     ) -> tuple[str, str]:
@@ -626,18 +708,16 @@ class _BridgeMediaMixin:
         if msg.channel_type != "group":
             return "", ""
         text = (text or "").strip()
-        text = re.sub(r"^(?:宝宝|宝贝|饱饱)[，,\s]*(?=[你妳]|和|跟|给|向)", "", text)
+        text = re.sub(r"^(?:宝宝|宝贝|饱饱)[，,\s]*(?=[你妳@＠]|和|跟|给|向|艾特)", "", text)
         # A bot name followed by a pause is an address, not reported speech.
         self_names = {n for n in (self_name, self._self_bot_name) if n}
         for name in self_names:
             if text.startswith(name) and text[len(name):].startswith(("，", ",", " ")):
                 text = text[len(name):].lstrip("，, ")
                 break
-        for pattern in _GROUP_INTERACTION_PATTERNS:
-            match = pattern.match(text)
-            if match:
-                break
-        else:
+        ping = _GROUP_PING.fullmatch(text)
+        match = ping or next((m for pattern in _GROUP_INTERACTION_PATTERNS if (m := pattern.match(text))), None)
+        if not match:
             return "", ""
         suffix = text[match.end():].lstrip()
         if re.match(r"^(?:天|话)?(?:过|了|的|着|完|什么|得|吗|记录|时|怎么样)", suffix):
@@ -658,6 +738,8 @@ class _BridgeMediaMixin:
         }
         if target in self_names or target in actor_names:
             return "", ""
+        if ping:
+            return self._live_ping_target(msg, target)
 
         explicit = self._resolve_reply_to_speaker(msg, self_name)
         if explicit and explicit != target:

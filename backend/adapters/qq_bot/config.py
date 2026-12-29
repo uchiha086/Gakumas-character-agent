@@ -15,6 +15,9 @@ RUNTIME_SETTING_KEYS: tuple[str, ...] = (
     "reply_enabled",
     "random_reply_enabled",
     "random_reply_probability",
+    "group_repeat_enabled",
+    "group_repeat_probability",
+    "collect_repeated_stickers",
     "avoid_group_at_reply",
 )
 
@@ -64,6 +67,8 @@ def load_runtime_settings_file(path: str | Path) -> dict[str, Any]:
         "send_bubbles_separately",
         "reply_enabled",
         "random_reply_enabled",
+        "group_repeat_enabled",
+        "collect_repeated_stickers",
         "avoid_group_at_reply",
     ):
         if key in raw and isinstance(raw[key], bool):
@@ -72,6 +77,9 @@ def load_runtime_settings_file(path: str | Path) -> dict[str, Any]:
         raw["random_reply_probability"], (int, float)
     ) and not isinstance(raw["random_reply_probability"], bool):
         out["random_reply_probability"] = max(0.0, min(1.0, float(raw["random_reply_probability"])))
+    rate = raw.get("group_repeat_probability")
+    if isinstance(rate, (int, float)) and not isinstance(rate, bool) and 0 <= rate <= 1:
+        out["group_repeat_probability"] = float(rate)
     return out
 
 
@@ -79,7 +87,7 @@ def save_runtime_settings_file(path: str | Path, settings: dict[str, Any]) -> No
     """Atomically persist runtime console settings to JSON."""
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    filtered = {k: settings[k] for k in RUNTIME_SETTING_KEYS if k in settings}
+    filtered = {k: settings[k] for k in RUNTIME_SETTING_KEYS if settings.get(k) is not None}
     tmp = target.with_suffix(f"{target.suffix}.tmp")
     tmp.write_text(json.dumps(filtered, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     os.replace(tmp, target)
@@ -106,6 +114,10 @@ class QQBotConfig(BaseModel):
     reply_enabled: bool = True
     random_reply_enabled: bool = False
     random_reply_probability: float = Field(default=0.1, ge=0.0, le=1.0)
+    group_repeat_enabled: bool = False
+    # A missing runtime override follows the current pipeline configuration.
+    group_repeat_probability: float | None = Field(default=None, strict=True, ge=0.0, le=1.0)
+    collect_repeated_stickers: bool = False
     avoid_group_at_reply: bool = True
     runtime_settings_file: str = "./data/qq_runtime_settings.json"
     safety_words_file: str = ""
@@ -129,6 +141,35 @@ class QQBotConfig(BaseModel):
     vision_total_timeout_seconds: float = Field(default=40.0, gt=5, le=120)
     vision_web_research_timeout_seconds: float = Field(default=14.0, gt=2, le=60)
 
+    def runtime_settings(self) -> dict[str, Any]:
+        return {key: getattr(self, key) for key in RUNTIME_SETTING_KEYS}
+
+    def apply_runtime_settings(self, updates: dict[str, Any]) -> set[str]:
+        """Validate and persist first. Keep inherited rates unset across unrelated edits."""
+        if not updates:
+            raise ValueError("settings 更新不能为空")
+        unknown = set(updates) - set(RUNTIME_SETTING_KEYS)
+        if unknown:
+            raise ValueError(f"未知的设置项: {', '.join(sorted(unknown))}")
+        validated: dict[str, Any] = {}
+        for key, value in updates.items():
+            if key in ("random_reply_probability", "group_repeat_probability"):
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    raise ValueError(f"{key} 必须是 0~1 之间的数值")
+                if not 0 <= value <= 1:
+                    raise ValueError(f"{key} 必须在 0.0~1.0 之间")
+                validated[key] = float(value)
+            elif isinstance(value, bool):
+                validated[key] = value
+            else:
+                raise ValueError(f"{key} 必须是布尔值")
+        if self.runtime_settings_file:
+            save_runtime_settings_file(self.runtime_settings_file, {**self.runtime_settings(), **validated})
+        changed = {key for key, value in validated.items() if getattr(self, key) != value}
+        for key in changed:
+            setattr(self, key, validated[key])
+        return changed
+
 
 def load_qq_bot_config() -> QQBotConfig:
     scope_raw = os.environ.get("QQ_GROUP_SESSION_SCOPE", "per_user").strip().lower()
@@ -139,6 +180,8 @@ def load_qq_bot_config() -> QQBotConfig:
         os.environ.get("QQ_RUNTIME_SETTINGS_FILE", "./data/qq_runtime_settings.json").strip()
         or "./data/qq_runtime_settings.json"
     )
+    # QQ, HTTP and CLI must load the same saved provider and billing policy from any working directory.
+    runtime_settings_file = str(Path(__file__).resolve().parents[3] / runtime_settings_file)
     persisted = load_runtime_settings_file(runtime_settings_file)
     return QQBotConfig(
         appid=os.environ.get("QQ_BOT_APPID", "").strip(),
@@ -210,6 +253,9 @@ def load_qq_bot_config() -> QQBotConfig:
                 _clamp_prob(os.environ.get("QQ_RANDOM_REPLY_PROBABILITY"), default=0.1),
             )
         ),
+        group_repeat_enabled=persisted.get("group_repeat_enabled", False),
+        group_repeat_probability=persisted.get("group_repeat_probability"),
+        collect_repeated_stickers=persisted.get("collect_repeated_stickers", False),
         avoid_group_at_reply=bool(
             persisted.get(
                 "avoid_group_at_reply",

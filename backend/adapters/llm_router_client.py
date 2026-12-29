@@ -2,16 +2,27 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
 
+from backend.adapters.group_generation import stream_fast_group
 from backend.adapters.llm_client import UniversalLLMClient
 from backend.adapters.opencode_config import ApiFormat
 from backend.engine.shared.models import LlmChunk, ToolCall
+
+GO_PROVIDER = "opencode-go"
+GO_VISION_MODEL = "deepseek-v4.1-flash"
+
+
+def is_go_url(url: str) -> bool:
+    return url.strip().removesuffix("/") in {
+        "https://opencode.ai/zen/go/v1", "https://opencode.ai/inference/go/v1",
+    }
 
 
 @dataclass
@@ -59,22 +70,43 @@ class MultiProviderLLMClient:
         endpoints: dict[str, ProviderEndpoint],
         *,
         default_provider: str = "",
+        before_activate: Callable[[], None] | None = None,
     ) -> None:
         new_routes: dict[str, UniversalLLMClient] = {}
+        new_endpoints: dict[str, ProviderEndpoint] = {}
         for pid, ep in endpoints.items():
             clean_id = (pid or "").strip()
             if not clean_id or not ep.base_url or not ep.api_key:
                 continue
             new_routes[clean_id] = self._build_client(ep)
+            new_endpoints[clean_id] = ep
         if not new_routes:
             raise ValueError("至少需要一个已配置 Base URL 和 API Key 的可用供应商。")
+        if before_activate is not None:
+            try:
+                before_activate()
+            except Exception:
+                self._retired.extend(new_routes.values())
+                raise
         self._retired.extend(self._routes.values())
         self._routes = new_routes
+        self._endpoints = new_endpoints
         candidate = (default_provider or self._default_id).strip()
         self._default_id = candidate if candidate in new_routes else next(iter(new_routes))
 
+    def take_idle_clients(self) -> list[UniversalLLMClient]:
+        """Called only at the idle-mode boundary. An injected transport is shared."""
+        if self._http_client is not None:
+            return []
+        clients, self._retired = self._retired, []
+        return clients
+
     def active_provider_ids(self) -> list[str]:
         return list(self._routes.keys())
+
+    def get_opencode_endpoint(self) -> ProviderEndpoint | None:
+        ep = self._endpoints.get(GO_PROVIDER)
+        return ep if ep and is_go_url(ep.base_url) else None
 
     @property
     def default_provider(self) -> str:
@@ -88,6 +120,7 @@ class MultiProviderLLMClient:
         api_format: ApiFormat,
         headers: dict[str, str] | None = None,
     ) -> None:
+        ep = ProviderEndpoint(self._default_id, api_key, base_url, api_format, dict(headers or {}))
         target = self._routes.get(self._default_id)
         if target is not None:
             target.reconfigure(
@@ -96,15 +129,9 @@ class MultiProviderLLMClient:
                 api_format=api_format,
                 headers=headers,
             )
-            return
-        ep = ProviderEndpoint(
-            provider_id=self._default_id,
-            api_key=api_key,
-            base_url=base_url,
-            api_format=api_format,
-            headers=dict(headers or {}),
-        )
-        self._routes[self._default_id] = self._build_client(ep)
+        else:
+            self._routes[self._default_id] = self._build_client(ep)
+        self._endpoints[self._default_id] = ep
 
     def _resolve_route(self, model: str) -> tuple[UniversalLLMClient, str]:
         raw = (model or "").strip()
@@ -112,6 +139,8 @@ class MultiProviderLLMClient:
             pid, rest = raw.split("/", 1)
             if pid in self._routes and rest:
                 return self._routes[pid], rest
+            if len(self._routes) == 1 and self.get_opencode_endpoint() and pid == "deepseek":
+                raise ValueError("OpenCode Go 当前未启用官方 DeepSeek 路由。")
         if self._default_id in self._routes:
             return self._routes[self._default_id], raw
         if self._routes:
@@ -135,6 +164,25 @@ class MultiProviderLLMClient:
             timeout_seconds=timeout_seconds,
         ):
             yield chunk
+
+    def stream_group_chat(
+        self, *, messages: list[dict[str, str]], model: str, sampling: dict[str, Any],
+        timeout_seconds: float, first_text_seconds: float, backup_model: str, audit: dict[str, Any],
+        disconnected: asyncio.Event | None, is_disconnected: Callable[[], Awaitable[bool]] | None,
+    ) -> AsyncIterator[LlmChunk]:
+        """Only the verified Go-only pair can reuse the same prompt on the same endpoint."""
+        ep = self.get_opencode_endpoint()
+        if (ep is None or len(self._routes) != 1 or ep.api_format not in {"openai_chat", "opencode_zen"}
+                or model != f"{GO_PROVIDER}/kimi-k3.1-pro"
+                or backup_model != f"{GO_PROVIDER}/deepseek-v4.1-flash-fast"):
+            return self.stream_chat(
+                messages=messages, model=model, sampling=sampling, timeout_seconds=timeout_seconds,
+            )
+        return stream_fast_group(
+            self._routes[GO_PROVIDER], messages=messages, model=model, sampling=sampling, timeout_seconds=timeout_seconds,
+            first_text_seconds=first_text_seconds, backup_model=backup_model, audit=audit,
+            disconnected=disconnected, is_disconnected=is_disconnected,
+        )
 
     async def complete_text(
         self,
@@ -212,6 +260,7 @@ class MultiProviderLLMClient:
     async def close(self) -> None:
         all_clients = list(self._routes.values()) + list(self._retired)
         self._routes.clear()
+        self._endpoints.clear()
         self._retired.clear()
         for client in all_clients:
             with suppress(Exception):

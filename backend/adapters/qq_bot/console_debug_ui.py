@@ -1,11 +1,13 @@
 """HTML/CSS/JS fragments for the console debug & ops toolkit."""
 
+from backend.adapters.qq_bot.console_search_ui import SEARCH_TRACE_CSS, SEARCH_TRACE_JS
+
 DEBUG_NAV_BUTTONS = """    <button class="tab-btn" id="tab-btn-gmem" onclick="switchTab('gmem')">群聊记忆</button>
     <button class="tab-btn" id="tab-btn-lab" onclick="switchTab('lab')">调试实验室</button>
     <button class="tab-btn" id="tab-btn-ops" onclick="switchTab('ops')">运行维护</button>
 """
 
-DEBUG_CSS = r"""
+DEBUG_CSS = SEARCH_TRACE_CSS + r"""
   .ops-hub [data-ops-section][hidden], #traceModalMask:not([open]) { display:none !important; }
 """
 
@@ -497,7 +499,7 @@ DEBUG_MODAL_HTML = r"""
 </dialog>
 """
 
-DEBUG_JS = r"""
+DEBUG_JS = SEARCH_TRACE_JS + r"""
 // ---------------- Debug toolkit shared helpers ----------------
 function opsSelectView(button) {
   const bar = button.parentElement;
@@ -951,6 +953,12 @@ function renderTcRunResults(res) {
 
 // ---- #11 #12 #16 sandbox ----
 let sbLastText = '';
+function sandboxTraceButton(turn) {
+  // A reset can remove the trace. Never fall back to the live session or a later turn.
+  return turn.trace_id ? `<button type="button" class="sm quiet" data-trace="${esc(turn.trace_id)}"
+    onclick="openTraceModal('',this.dataset.trace)">查看轮次诊断</button>` : '';
+}
+
 function opsRenderSandboxTurns(turns) {
   const box = document.getElementById('sandboxTranscript');
   turns.forEach(t => {
@@ -959,8 +967,8 @@ function opsRenderSandboxTurns(turns) {
     u.innerHTML = `<div style="font-size:12px;color:var(--muted);">${esc(t.sender_name || t.actor_openid || 'user')} ${t.is_owner ? '<span class="badge gold">制作人</span>' : ''}</div><div>${esc(t.inputText || '')}</div>`;
     const b = document.createElement('div');
     b.className = 'sandbox-bubble ' + (t.error ? 'err' : 'bot');
-    const meta = t.error ? esc(t.error) : `turn#${t.turn_index || '-'} · ${esc(t.speaker_role_label || '')} · 注入:${esc(JSON.stringify(t.injected_context_counts || {}))}`;
-    b.innerHTML = `<div style="font-size:12px;color:var(--muted);margin-bottom:4px;">角色回复 · ${meta}</div><div style="white-space:pre-wrap;">${esc(t.reply || (t.error ? '' : '(无文本输出，已走门控/降级路径)'))}</div>`;
+    const meta = t.error ? esc(t.error) : `turn#${esc(t.turn_index ?? '-')} · ${esc(t.speaker_role_label || '')} · 注入:${esc(JSON.stringify(t.injected_context_counts || {}))}`;
+    b.innerHTML = `<div style="font-size:12px;color:var(--muted);margin-bottom:4px;">角色回复 · ${meta}</div><div style="white-space:pre-wrap;">${esc(t.reply || (t.error ? '' : '(无文本输出，已走门控/降级路径)'))}</div>${sandboxTraceButton(t)}`;
     box.appendChild(u);
     box.appendChild(b);
   });
@@ -1028,7 +1036,7 @@ async function opsRunScript() {
     steps, reset_first: document.getElementById('scriptResetFirst').checked
   });
   const html = (res.steps || []).map(s =>
-    `<div class="item" style="margin-bottom:6px;"><div class="meta"><b>#${s.step_index} ${esc(s.sender_name)}</b>${s.is_owner ? '<span class="badge gold">制作人</span>' : '<span class="badge">群友</span>'}</div>` +
+    `<div class="item" style="margin-bottom:6px;"><div class="meta"><b>#${esc(s.step_index)} ${esc(s.sender_name)}</b>${s.is_owner ? '<span class="badge gold">制作人</span>' : '<span class="badge">群友</span>'}${sandboxTraceButton(s)}</div>` +
     `<div class="txt">入：${esc((steps[s.step_index-1] || {}).content || '')}</div><div class="txt" style="color:#34d399;">出：${esc(s.reply || s.error || '(空)')}</div></div>`
   ).join('');
   box.innerHTML = `<div style="font-size:13px;color:var(--muted);margin-bottom:6px;">${esc(res.note)}</div>` + html;
@@ -1041,10 +1049,7 @@ function renderTraceDetailHtml(d) {
   const cc = d.cache_compare || {};
   const status = (t.rag_retrieval || {}).retrieval_status || s.retrieval_status || {};
   const conv = status.conversation || {};
-  const web = status.research;
   const u = status.understanding;
-  const webLabels = {off_topic:'偏离主题',incomplete:'缺少关键结果',stale:'资料过期',official_source:'有官方来源',sourced:'附有来源',unverified:'无可核实来源',conflict:'与原作冲突',inconclusive:'说法不一',empty:'未返回资料',none:'无摘要'};
-  const participation = {silent:'保持沉默',react:'轻量接话',engage:'直接参与'};
   const intent = {correction:'重新核对', invitation:'未来邀请', followup:'追问', ordinary:'普通对话'};
   const certainty = {none:'无图片判断', unresolved:'线索不足', tentative:'仅有候选', disputed:'存在冲突或纠正'};
   const pg = t.post_gate || {};
@@ -1055,21 +1060,20 @@ function renderTraceDetailHtml(d) {
     : '<span class="badge">首轮/无前序 trace</span>';
   return `<div class="row" style="flex-wrap:wrap;">
     ${t.speaker_policy && t.speaker_policy.is_owner ? '<span class="badge gold">★ 制作人身份</span>' : '<span class="badge">非制作人/默认</span>'}
-    <span class="badge info">${esc(s.execution_path)}</span><span class="badge">turn #${t.turn_index}</span>
+    <span class="badge info">${esc(s.execution_path)}</span><span class="badge">turn #${esc(t.turn_index)}</span>
     <span class="badge ${t.aborted ? 'danger' : 'ok'}">${t.aborted ? '已中止' : '完成'}</span>${hashBadge}
   </div>
   <div class="ops-ids">会话 <code>${esc(t.session_id)}</code>　轮次 ID <code>${esc(t.trace_id)}</code></div>
   <div class="ops-hint">注入计数　${esc(JSON.stringify(s.injected_context_counts || {}))} · 缓存命中 ${(s.cache_metrics && s.cache_metrics.prompt_cache_hit_tokens) || 0} / ${(s.cache_metrics && s.cache_metrics.prompt_tokens) || 0}</div>
   ${u ? `<section class="card" style="padding:12px;margin:8px 0">
     <div><b>V6.0 · 对话理解</b>　${esc(u.status)} · ${esc(u.elapsed_ms)} ms · ${esc(u.intent)} · ${esc(u.confidence || '本地判断')}</div>
+    ${readerResilienceHtml(u.resilience)}
     <div>话题　${esc(u.domain || '开放话题')} · ${conv.topic_inherited?'已接续':'独立'} · 当前 ${esc(u.threads||0)} 个已识别话题</div>
     <div>检索改写　${esc(u.query || u.topic || '沿用原问')}</div>
     <div>证据　${esc((u.evidence||{}).source || '常规检索')} · ${esc(({covered:'已覆盖',missing:'依据不足',unknown:'未判定'})[(u.evidence||{}).coverage]||'—')}${(u.evidence||{}).conflict?' · 旧答与资料冲突':''}</div>
     <details><summary>相关消息、模型用量和判断依据</summary><pre class="ops-pre">${esc(JSON.stringify(u,null,2))}</pre></details>
   </section>` : ''}
-  ${web ? `<div>群聊 · ${esc(participation[(t.group_willingness||{}).participation] || '常规')} · 保留 ${esc(web.group_messages_kept)} 条 · 联网 ${esc(web.reason)} · ${(web.rounds||[]).length} 轮 · ${esc(webLabels[web.quality] || web.quality)}</div>
-  <div>联网证据 · ${web.delivered?'已送达模型':(t.trimmed_items||[]).includes('research:budget')?'预算不足，已移除':'未注入'} · 查询词 ${esc(web.query||'无')}</div>
-  <details><summary>查询记录、来源和裁剪</summary><pre class="ops-pre">${esc(JSON.stringify({research:web,queries:t.search_query_sent,sources:t.search_sources,trimmed:t.trimmed_items},null,2))}</pre></details>` : ''}
+  ${renderResearchTrace(t, status.research)}
   ${verdict ? `<div>回复检查 · ${esc(verdict)} · ${Number(pg.review_ms||0).toFixed(2)} ms · 命中 ${esc((pg.evidence_violations||[]).join(' / ')||'无')} · 仅记录 ${esc((pg.observations||[]).join(' / ')||'无')}</div>` : ''}
   <div>图片诊断 · 本轮 ${(t.image_ids||[]).length} 张 · 引用旧图 ${((t.group_context||{}).recent_images||[]).length} 张 · 图片研究 ${t.image_research_used?'有线索':'无'} · ${esc((t.evidence_sources||[]).join(' / '))}</div>
   ${conv.intent ? `<div>对话理解 · ${esc(intent[conv.intent] || conv.intent)} · 指代 ${esc(conv.ambiguous?'有歧义':(conv.focus||[]).join(' / ')||'无')} · ${esc(certainty[conv.identity]||'')} · 候选 ${esc((conv.candidates||[]).join(' / ')||'无')}</div>

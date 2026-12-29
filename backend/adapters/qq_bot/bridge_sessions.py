@@ -117,10 +117,12 @@ class SessionCoordinator:
 
     async def notice(
         self, msg: QQIncomingMessage, text: str, seq: int, kind: str, audit: Decision | None = None,
+        *, receipts: list[str] | None = None,
     ) -> bool:
         """Auxiliary replies have their own receipts and never confirm a primary task."""
         b = self.bridge
-        receipts: list[str] = []
+        if receipts is None:
+            receipts = []
         failures: list[str] = []
         b.delivery.notice(msg, kind, seq, "sending")
         if audit:
@@ -191,6 +193,7 @@ class SessionCoordinator:
         room = meta.get("group_openid", "")
         actor = b._resolve_actor_openid_for_session(sid)
         b.stickers.invalidate(room, actor)
+        b.repeats.invalidate(room)
         if not room:
             return
         pending = b._pending_group_turns.get(room)

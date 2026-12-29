@@ -354,7 +354,9 @@ def group_replacement(focus: GroupFocus, kept: list[int], rules: GatesConfig, dr
     return "群里有人提到" + "、".join(times) + "。这些是群里的说法，具体安排还得确认。"
 
 
-def delivery_notes(evidence_ledger: EvidenceLedger, search_status: str) -> dict[tuple[bool, bool], str]:
+def delivery_notes(
+    evidence_ledger: EvidenceLedger, search_status: str, *, homepage: bool = False,
+) -> dict[tuple[bool, bool], str]:
     """Build immutable note variants before the first budget pass or a retry."""
     def delivery_note(*, web: bool, images: bool) -> str:
         note = evidence_note(evidence_ledger.model_copy(update={
@@ -363,7 +365,8 @@ def delivery_notes(evidence_ledger: EvidenceLedger, search_status: str) -> dict[
             "search_status": "not_delivered" if not web and evidence_ledger.has_web_research else search_status,
         }))
         if web:
-            note += " 先回答资料能支持的部分，保留适用范围与时区；引用不等于官方确认，别照念网址或当成个人经历。"
+            note += " 先回答资料能支持的部分，保留适用范围与时区；引用不等于官方确认，不当成个人经历。"
+            note += " 对方要官网，原样附上资料里给出的主页地址，不推测其他链接。" if homepage else " 别照念网址。"
             if not evidence_ledger.web_searched:
                 note += " 不声称刚刚亲自搜索过。"
         elif evidence_ledger.web_quality == "conflict":

@@ -266,7 +266,6 @@ async def test_quote_with_rendered_mention_recovers_the_right_chart_across_speak
     original = photo("chart")
     assert (await room.receive(original))["status"] == "sent"
     prompt = room.reader.recorded_messages[-1][-1]["content"]
-    assert "标题" in prompt.split("<author_note>")[-1].split("</author_note>")[0]
     assert "辨认困难" not in prompt and "不照读图中文字" not in prompt
 
     # A different group member has posted a newer picture before the follow-up.

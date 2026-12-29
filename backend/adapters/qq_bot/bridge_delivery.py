@@ -74,6 +74,7 @@ async def send_final_text(
     bubbles: list[dict[str, Any]],
     receipts: list[str] | None = None,
     *, valid: Callable[[], bool] | None = None, delivery: TextDelivery | None = None,
+    prefix_trace: TurnTrace | None = None,
 ) -> tuple[int, bool, bool]:
     """Return (sent, expired, complete). Never replay a failed first bubble as full text."""
     parts = [
@@ -88,6 +89,21 @@ async def send_final_text(
     ]
     if delivery and delivery.turn:
         bridge.delivery.prepare(delivery.item, delivery.turn, [seg for seg, _ in segments])
+    # Recovery journals number *text parts* contiguously from one. Only the QQ
+    # transport sequence includes a leading image, even when its ACK was lost.
+    offset = 0
+    if (delivery and prefix_trace and msg.channel_type == "group" and 0 < len(segments) < 5
+            and delivery.valid() and not delivery.item.interaction_target_openid):
+        try:
+            offset = await bridge.stickers.before_text(
+                delivery.item, delivery.char, "\n".join(seg for seg, _ in segments),
+                prefix_trace.streaming_buffer_gate.expr_parsed or "", prefix_trace, len(segments), delivery.abort,
+                valid=valid,
+            )
+        except Exception:
+            delivery.item.sticker_decided = True
+            offset = int(delivery.item.prepend_attempted)
+            bridge.stickers.note("prepend", bridge.stickers.scope(msg), "error")
     sent = 0
     for seg, delay in segments:
         if sent and delay:
@@ -104,7 +120,7 @@ async def send_final_text(
         if delivery:
             delivery.attempted = True
             delivery.item.audit.metrics.attempts += 1
-        if not await bridge._safe_send(msg, seg, seq, receipts=receipts, failures=failures):
+        if not await bridge._safe_send(msg, seg, seq + offset, receipts=receipts, failures=failures):
             if delivery:
                 delivery.item.audit.metrics.rejection = failures[0] if failures else "unknown"
             if delivery and journal:
@@ -177,7 +193,8 @@ class TextDelivery(Settlement):
         )
         if self.guarded or (trace and "sticker:unconfirmed" in trace.post_gate.evidence_violations):
             self.guarded = True
-            b.stickers.note("append", b.stickers.scope(item.msg), "claim_blocked")
+            if not item.msg.simulated:
+                b.stickers.note("append", b.stickers.scope(item.msg), "claim_blocked")
         self.blocked, rule = b.safety_filter.check(clean)
         if not self.blocked and bubbles:
             self.blocked, rule = b.safety_filter.check("\n".join(str(v["text"]) for v in bubbles))
@@ -204,4 +221,5 @@ class TextDelivery(Settlement):
         with item.audit.metrics.duration("text_send"):
             _, self.expired, self.complete = await send_final_text(
                 b, msg, clean, bubbles, self.receipts, valid=self.valid, delivery=self,
+                prefix_trace=None if self.blocked or self.guarded or fallback else trace,
             )

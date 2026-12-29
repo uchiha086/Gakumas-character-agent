@@ -116,6 +116,8 @@ def create_app(
     from backend.adapters.deepseek_client import DeepSeekLLMClient
     from backend.adapters.embedding_provider import FastEmbedProvider
     from backend.adapters.jieba_tokenizer import PerCharacterJiebaTokenizer
+    from backend.adapters.llm_router_client import MultiProviderLLMClient
+    from backend.adapters.qq_bot.opencode_mode import standalone_go_client
     from backend.adapters.sqlite_store import SQLiteSessionStore
     from backend.adapters.style_store import InMemoryStyleStore
     from backend.adapters.voice_model_store import InMemoryVoiceModelStore
@@ -139,6 +141,8 @@ def create_app(
     resolved_llm: LLMClientProtocol
     if llm_client is not None:
         resolved_llm = llm_client
+    elif (go := standalone_go_client(root, cfg.pipeline)) is not None:
+        resolved_llm = go
     else:
         api_key = os.environ.get(cfg.pipeline.llm_provider.api_key_env, "").strip()
         base_url = os.environ.get("DEEPSEEK_BASE_URL") or cfg.pipeline.llm_provider.base_url
@@ -186,8 +190,11 @@ def create_app(
     resolved_web_search = web_search
     resolved_external_research = external_research
     if llm_client is None:
-        if resolved_web_search is None:
-            resolved_web_search = build_web_search(cfg.pipeline.web_search)
+        only = cfg.pipeline.llm_provider.opencode_only
+        if only:
+            resolved_external_research = None
+        if resolved_web_search is None or only:
+            resolved_web_search = build_web_search(cfg.pipeline.web_search, opencode_only=only)
         if resolved_external_research is None:
             resolved_external_research = build_external_research(cfg.pipeline)
 
@@ -222,7 +229,8 @@ def create_app(
             yield
         finally:
             await orchestrator.shutdown()
-            if web_search is None and resolved_web_search is not None and hasattr(resolved_web_search, "aclose"):
+            if (resolved_web_search is not None and resolved_web_search is not web_search
+                    and hasattr(resolved_web_search, "aclose")):
                 await resolved_web_search.aclose()
             if (
                 external_research is None
@@ -231,7 +239,7 @@ def create_app(
             ):
                 await resolved_external_research.aclose()
             await store.close()
-            if llm_client is None and isinstance(resolved_llm, DeepSeekLLMClient):
+            if llm_client is None and isinstance(resolved_llm, (DeepSeekLLMClient, MultiProviderLLMClient)):
                 await resolved_llm.close()
 
     app = FastAPI(title="Gakumas character chat", version="3.0.0", lifespan=lifespan)

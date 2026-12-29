@@ -7,17 +7,18 @@ import json
 import logging
 import re
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import suppress
 from typing import Any, Literal
 
 import httpx
+import openai
 from openai import AsyncOpenAI, BadRequestError, DefaultAsyncHttpxClient
 
 from backend.adapters.opencode_config import ApiFormat
-from backend.adapters.usage_meter import record_usage
+from backend.adapters.usage_meter import extract_cache_metrics, record_usage
 from backend.engine.shared.errors import ContentModerationError, ParallelToolCallsError
-from backend.engine.shared.models import CacheMetrics, LlmChunk, ToolCall
+from backend.engine.shared.models import LlmChunk, ToolCall
 
 EffectiveFormat = Literal["openai_chat", "openai_responses", "anthropic"]
 _CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*\n?(.*?)\n?```$", re.DOTALL | re.IGNORECASE)
@@ -41,31 +42,9 @@ def _strip_json_fences(text: str) -> str:
     return m.group(1).strip() if m else s
 
 
-def _is_content_moderation_error(exc: BadRequestError) -> bool:
+def _is_content_moderation_error(exc: openai.APIStatusError) -> bool:
     msg = str(exc).lower()
     return "content exists risk" in msg or "content_filter" in msg or "moderation" in msg
-
-
-def _extract_cache_metrics(usage_obj: Any) -> CacheMetrics:
-    if usage_obj is None:
-        return CacheMetrics()
-    get = usage_obj.get if isinstance(usage_obj, dict) else lambda k, d=None: getattr(usage_obj, k, d)
-    prompt = int(get("prompt_tokens") or get("input_tokens") or 0)
-    completion = int(get("completion_tokens") or get("output_tokens") or 0)
-    hit = int(get("prompt_cache_hit_tokens") or get("cache_read_input_tokens") or 0)
-    if not hit:
-        details = get("prompt_tokens_details") or get("input_tokens_details")
-        if details is not None:
-            dget = details.get if isinstance(details, dict) else lambda k, d=None: getattr(details, k, d)
-            hit = int(dget("cached_tokens") or 0)
-    miss_raw = get("prompt_cache_miss_tokens")
-    miss = int(miss_raw) if miss_raw is not None else max(0, prompt - hit)
-    return CacheMetrics(
-        prompt_tokens=prompt,
-        prompt_cache_hit_tokens=hit,
-        prompt_cache_miss_tokens=miss,
-        completion_tokens=completion,
-    )
 
 
 def _split_system_and_turns(messages: list[dict[str, str]]) -> tuple[str, list[dict[str, str]]]:
@@ -120,9 +99,13 @@ def _models_url(base_url: str) -> str:
 
 
 def _redact(text: str, secret: str) -> str:
-    if secret and len(secret) >= 6:
-        return text.replace(secret, "***")
-    return text
+    return text.replace(secret, "***") if secret and len(secret) >= 6 else text
+
+
+class _ProviderHTTPError(RuntimeError):
+    def __init__(self, provider: str, response: httpx.Response, key: str):
+        self.status_code = response.status_code
+        super().__init__(f"{provider} HTTP {self.status_code}: {_redact(response.text[:300], key)}")
 
 
 async def _observe_response(response: httpx.Response) -> None:
@@ -292,7 +275,9 @@ class UniversalLLMClient:
         model: str,
         sampling: dict[str, Any],
         timeout_seconds: float,
-    ) -> AsyncIterator[LlmChunk]:
+        *,
+        group_attempt: Literal["primary", "backup"] | None = None,
+    ) -> AsyncGenerator[LlmChunk]:
         stream: Any = None
         # GLM-5.3 can spend the entire 1536-token allowance before its first visible delta.
         # Only the dialogue stream needs the extra room. Leave JSON and non-GLM budgets alone.
@@ -310,25 +295,34 @@ class UniversalLLMClient:
             "max_tokens": allowance,
             "timeout": timeout_seconds,
         }
+        # A bounded group attempt is exactly one request, including on transient SDK errors.
+        client = self._openai.with_options(max_retries=0) if group_attempt else self._openai
+        if group_attempt == "primary":
+            base_kwargs["extra_body"] = {"thinking": {"type": "disabled"}}
         try:
             try:
-                stream = await self._openai.chat.completions.create(
+                stream = await client.chat.completions.create(
                     **base_kwargs, stream_options={"include_usage": True}
                 )
             except BadRequestError as exc:
                 if _is_content_moderation_error(exc):
                     raise ContentModerationError(str(exc)) from exc
-                if "stream_options" not in str(exc).lower():
+                if group_attempt or "stream_options" not in str(exc).lower():
                     raise
                 stream = await self._openai.chat.completions.create(**base_kwargs)
             async for event in stream:
                 usage_obj = getattr(event, "usage", None)
                 if usage_obj is not None:
                     record_usage("dialogue", usage_obj, model)
-                    yield LlmChunk(delta="", usage=_extract_cache_metrics(usage_obj))
+                    yield LlmChunk(delta="", usage=extract_cache_metrics(usage_obj))
                 choices = getattr(event, "choices", None)
                 if not choices:
                     continue
+                if group_attempt and (
+                    getattr(choices[0], "finish_reason", None) == "content_filter"
+                    or getattr(choices[0].delta, "refusal", None)
+                ):
+                    raise ContentModerationError("content_filter")
                 delta = getattr(choices[0].delta, "content", None)
                 if delta:
                     yield LlmChunk(delta=str(delta))
@@ -387,7 +381,7 @@ class UniversalLLMClient:
                     usage = (obj.get("response") or {}).get("usage")
                     if usage is not None:
                         record_usage("dialogue", usage, model)
-                        yield LlmChunk(delta="", usage=_extract_cache_metrics(usage))
+                        yield LlmChunk(delta="", usage=extract_cache_metrics(usage))
 
     async def _stream_anthropic(
         self,
@@ -434,7 +428,7 @@ class UniversalLLMClient:
                         usage_acc["output_tokens"] = int(u.get("output_tokens") or 0)
                 elif kind == "message_stop" and (usage_acc["input_tokens"] or usage_acc["output_tokens"]):
                     record_usage("dialogue", usage_acc, model)
-                    yield LlmChunk(delta="", usage=_extract_cache_metrics(usage_acc))
+                    yield LlmChunk(delta="", usage=extract_cache_metrics(usage_acc))
 
     # Non-streaming text / JSON / understanding / tools
     async def _post_responses(
@@ -478,7 +472,7 @@ class UniversalLLMClient:
             timeout=timeout_seconds,
         )
         if resp.status_code >= 400:
-            raise RuntimeError(f"Responses HTTP {resp.status_code}: {_redact(resp.text[:300], self._api_key)}")
+            raise _ProviderHTTPError("Responses", resp, self._api_key)
         data: dict[str, Any] = resp.json()
         return data
 
@@ -535,7 +529,7 @@ class UniversalLLMClient:
             timeout=timeout_seconds,
         )
         if resp.status_code >= 400:
-            raise RuntimeError(f"Anthropic HTTP {resp.status_code}: {_redact(resp.text[:300], self._api_key)}")
+            raise _ProviderHTTPError("Anthropic", resp, self._api_key)
         data: dict[str, Any] = resp.json()
         return data
 
@@ -643,6 +637,18 @@ class UniversalLLMClient:
             raise
 
     async def understand_json(self, **kwargs: Any) -> tuple[str, dict[str, int]]:
+        try:
+            return await self._read_understanding(**kwargs)
+        except (openai.APITimeoutError, httpx.TimeoutException) as exc:
+            raise TimeoutError("understanding request timed out") from exc
+        except (openai.APIStatusError, _ProviderHTTPError) as exc:
+            if exc.status_code == 408:
+                raise TimeoutError("understanding request timed out") from exc
+            if 400 <= exc.status_code < 500 and exc.status_code != 429:
+                raise ValueError("understanding request rejected") from exc
+            raise
+
+    async def _read_understanding(self, **kwargs: Any) -> tuple[str, dict[str, int]]:
         model = str(kwargs["model"])
         timeout = float(kwargs.pop("timeout_seconds"))
         messages = list(kwargs.get("messages") or [])
@@ -650,35 +656,21 @@ class UniversalLLMClient:
         max_tokens = self._effective_max_tokens(model, int(kwargs.get("max_tokens", 320)))
         kwargs["max_tokens"] = max_tokens
         fmt = resolve_effective_format(self._api_format, model)
-        if fmt == "openai_responses":
-            data = await self._post_responses(
-                messages, model=model, temperature=temperature, max_tokens=max_tokens, timeout_seconds=timeout
-            )
-            usage = record_usage("understanding", data.get("usage"), model)
-            return _strip_json_fences(self._extract_responses_text(data)) or "{}", usage
-        if fmt == "anthropic":
-            data = await self._post_anthropic(
-                messages, model=model, temperature=temperature, max_tokens=max_tokens, timeout_seconds=timeout
-            )
-            usage = record_usage("understanding", data.get("usage"), model)
-            return _strip_json_fences(self._extract_anthropic_text(data)) or "{}", usage
-        extra: dict[str, Any] = {}
-        if self._is_deepseek(model):
-            extra["extra_body"] = {"thinking": {"type": "disabled"}}
+        if fmt != "openai_chat":
+            post = self._post_responses if fmt == "openai_responses" else self._post_anthropic
+            extract = self._extract_responses_text if fmt == "openai_responses" else self._extract_anthropic_text
+            data = await post(messages, model=model, temperature=temperature, max_tokens=max_tokens,
+                              timeout_seconds=timeout)
+            return _strip_json_fences(extract(data)) or "{}", record_usage("understanding", data.get("usage"), model)
+        extra: dict[str, Any] = {"extra_body": {"thinking": {"type": "disabled"}}} if self._is_deepseek(model) else {}
         try:
             response: Any = await self._openai.with_options(max_retries=0).chat.completions.create(
-                **kwargs,
-                timeout=timeout,
-                stream=False,
-                response_format={"type": "json_object"},
-                **extra,
+                **kwargs, timeout=timeout, stream=False, response_format={"type": "json_object"}, **extra,
             )
         except BadRequestError as exc:
-            if _is_content_moderation_error(exc):
-                return "{}", {}
-            response = await self._openai.with_options(max_retries=0).chat.completions.create(
-                **kwargs, timeout=timeout, stream=False
-            )
+            if _is_content_moderation_error(exc) or not re.search("response_format|json_object|thinking", str(exc), re.I):
+                raise
+            response = await self._openai.with_options(max_retries=0).chat.completions.create(**kwargs, timeout=timeout)
         usage = record_usage("understanding", getattr(response, "usage", None), model)
         content = _strip_json_fences(str(response.choices[0].message.content or ""))
         return content or "{}", usage

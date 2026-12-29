@@ -14,6 +14,7 @@ from typing import Any
 
 from backend.adapters.qq_bot.performance import Measurements
 from backend.adapters.qq_bot.session_router import QQIncomingMessage
+from backend.adapters.qq_bot.telemetry import public_resilience
 from backend.engine.layer1_perception.group_address import SILENCE_REASONS, resolve_address
 from backend.engine.layer1_perception.group_motives import select_motive
 from backend.engine.shared.config import RuntimeConfig
@@ -138,6 +139,7 @@ class Decision:
     model_confidence: str = ""
     social_hold: str = ""
     understanding: str = ""
+    resilience: dict[str, Any] = field(default_factory=dict)
     verdict: str = ""
     participation: str = ""
     silence_reason: str = ""
@@ -192,6 +194,7 @@ class Decision:
         self.model_confidence = str(result.get("model_confidence", info.get("confidence", "")))
         self.social_hold = str(result.get("social_hold", info.get("social_hold", "")))
         self.understanding = str(result.get("understanding", info.get("status", "")))
+        self.resilience = public_resilience(info.get("resilience", result.get("resilience")))
         self.verdict = str(result.get("reason", ""))
         self.participation = str(result.get("participation", ""))
         raw_silence = str(result.get("silence_reason", info.get("silence_reason", "")))
@@ -238,7 +241,7 @@ class Decision:
 
     def picture(self, mode: str, outcome: str) -> None:
         self.media = outcome
-        if mode != "append":
+        if mode not in {"append", "prepend"}:
             status = {"sent": "sent", "uncertain": "unknown", "upload_failed": "failed"}
             self.mark(status.get(outcome, "skipped"), outcome, mode if mode in {"native", "quote"} else "sticker")
 
@@ -255,6 +258,7 @@ class Decision:
             "model_target": self.model_target, "participation": self.participation,
             "model_participation": self.model_participation, "model_confidence": self.model_confidence,
             "social_hold": self.social_hold, "verdict": self.verdict, "understanding": self.understanding,
+            **({"resilience": dict(self.resilience)} if self.resilience else {}),
             "silence_reason": self.silence_reason, "simulated": self.simulated,
         }
 
@@ -395,7 +399,7 @@ class SocialTracker:
         if idx < 0 or rows[idx].is_bot or len(rows) - idx - 1 > opt.social_interruption_limit:
             return False
         for later in rows[idx + 1:]:
-            if (later.is_self or later.speaker_id == msg.actor_openid
+            if (later.is_self or later.addressed_self or later.speaker_id == msg.actor_openid
                     or rows[idx].matches_reference(later.reply_to_message_id)
                     or _accepts(later.content, rows[idx], cfg)):
                 return False

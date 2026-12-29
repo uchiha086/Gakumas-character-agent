@@ -46,8 +46,7 @@ async def test_price_thread_and_gate_history() -> None:
         traces = sorted(await st.get_traces("case", limit=4), key=lambda t: t.turn_index)
         assert traces[0].state_gate["applied_affection_delta"] == 0
         assert traces[1].state_gate["interaction"] == "casual"
-        assert "心疼钱" in traces[1].ephemeral_tail
-        assert "补充" in traces[2].ephemeral_tail and not traces[2].injected_canon_ids
+        assert not traces[2].injected_canon_ids
         assert traces[3].state_gate["trust_after"] > 0
 
 
@@ -69,7 +68,7 @@ async def test_trust_repeat_and_full_level_audit() -> None:
             await engine.async_queue.drain_session("full")
         t2, t1 = await store.get_traces("full", limit=2)
         assert t1.state_gate["applied_affection_delta"] == 0
-        assert t1.state_gate["limited_delta"] == 0.5
+        assert t1.state_gate["limited_delta"] == 0.8
         assert t1.state_gate["trust_after"] == 0.3
         assert t2.state_gate["trust_rule"] == "repeat"
         meta = (await store.get_state("full")).affection_gate_meta

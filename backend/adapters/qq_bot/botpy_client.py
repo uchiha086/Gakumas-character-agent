@@ -104,7 +104,7 @@ def _obj_attachments_fallback(message: Any) -> list[dict[str, Any]]:
         else:
             d = {
                 k: getattr(att, k)
-                for k in ("content_type", "filename", "width", "height", "size", "url")
+                for k in ("content_type", "filename", "width", "height", "size", "url", "sub_type")
                 if getattr(att, k, None) is not None
             }
             if d:

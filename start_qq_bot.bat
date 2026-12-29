@@ -41,7 +41,8 @@ pause
 exit /b 1
 
 :no_env
-echo [ERROR] Missing .env file. Copy .env.example to .env and fill DEEPSEEK_API_KEY / QQ_BOT_APPID / QQ_BOT_SECRET.
+echo [ERROR] Missing .env file. Copy .env.example to .env and fill QQ_BOT_APPID / QQ_BOT_SECRET.
+echo For model access, use a saved OpenCode Go profile or DEEPSEEK_API_KEY.
 echo For offline console demo, run: start_qq_bot.bat --mock
 pause
 exit /b 1

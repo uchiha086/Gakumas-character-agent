@@ -181,12 +181,16 @@ async def _private_history(
 
 async def prepare_context(
     bridge: QQBotBridge, item: _QueuedMessage, char: str, reply: str, trace: TurnTrace | None = None,
+    *, local_image: bool = False,
 ) -> PreparedContext:
     msg = item.msg
     cfg = bridge.assets.get_config()
     if item.session_id != build_session_id(msg, bridge.config.group_session_scope):
         return PreparedContext(reason="guard")
-    text, multi, reject = addressed_text(bridge, msg, item.original_text or item.clean_text)
+    # A local-only image reaction must not copy OCR, identity hints or a caption
+    # into a text prompt. The short placeholder represents type, never intent.
+    actual = item.original_text or ("趣图" if local_image else item.clean_text)
+    text, multi, reject = addressed_text(bridge, msg, actual)
     if reject:
         return PreparedContext(reason="other_target")
     # Allow a full QQ text segment per side, independently of the shorter

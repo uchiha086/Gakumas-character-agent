@@ -8,12 +8,12 @@ from backend.engine.shared.config import RuntimeConfig
 from backend.engine.shared.models import GroupContext, TopicContext
 
 MUSIC = {
-    "audio": "只在文字里交流，没发过语音。直接回应这次疑问，不推给设备，也不约下次。",
-    "supplied": "对方提供了文本。按要求只处理给出的字句，分行、改字或翻译。直接交付，别补写缺失原词，不声称已发声音。",
-    "improv": "现在就按他的主题和句数写原创中文短唱词，用自己的口吻，要求两句时分成两行，直接交付。不要引用、续写已有歌曲，别讲设备限制。",
-    "song_chat": "对方在聊唱法、感受或含义。用自己的话回答具体问题，别引用歌词、编经历或讨论设备。",
-    "performance": "用文字回应点歌。问歌名先答准。用半句把界限讲明白：这里听不到原唱，下面是另给对方现编的应援，不属于原曲。另起两行直接送出，别套用原作或把曲名当作引文标题。只用对方讲过的事，不要编他的疲惫、表情、处境，别转成选项或反复解释设备。",
-    "excerpt": "不要复现或编造未提供的原词。简短说明，能说清主题就用自己的话聊，别冒充原文。",
+    "audio": "文字聊天不能真的发语音，顺着气氛自然接话就好。",
+    "supplied": "对方提供了文本，按要求自然处理并交付。",
+    "improv": "按对方的主题和句数自然写两句原创中文短唱词（可带♪）。",
+    "song_chat": "对方在聊唱法、感受或含义，用自己的话自然回答。",
+    "performance": "顺着兴致用文字自然唱出1~4句歌词（可带♪），别假装发了语音文件。",
+    "excerpt": "结合已知或联网资料自然接出歌词句（可带♪）。",
 }
 
 
@@ -54,7 +54,8 @@ def interaction(q: str, group: GroupContext | None, ctx: TopicContext, cfg: Runt
         return music("audio")
     if has("self_lyrics") and has("provided_song"):
         return music("supplied")
-    if has("improv") and has("music_style"):
+    if (has("improv") and has("music_style")
+            and not (cfg.pipeline.web_search.song_index_enabled and has("refuse_improv"))):
         return music("improv")
     if has("discuss_song") and not has("lookup"):
         return music("song_chat")
@@ -62,7 +63,8 @@ def interaction(q: str, group: GroupContext | None, ctx: TopicContext, cfg: Runt
         for i, line in prior():
             if has("self_lyrics", line) and has("provided_song", line):
                 return TaskFrame(kind="supplied", inherited=True, source=i, song_context=True)
-            if has("improv", line) and base.inherited:
+            if (has("improv", line) and base.inherited
+                    and not (cfg.pipeline.web_search.song_index_enabled and has("refuse_improv", line))):
                 return TaskFrame(kind="improv", inherited=True, source=i, song_context=True)
             if not has("edit_supplied", line):
                 break

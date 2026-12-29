@@ -11,6 +11,7 @@ from threading import Lock
 from typing import Any
 
 from backend.engine.shared.config import UnderstandingConfig
+from backend.engine.shared.models import CacheMetrics
 
 _lock = Lock()
 _day = ""
@@ -49,6 +50,28 @@ def _reset() -> str:
         _totals.clear()
         _day = day
     return day
+
+
+def extract_cache_metrics(usage_obj: Any) -> CacheMetrics:
+    if usage_obj is None:
+        return CacheMetrics()
+    get = usage_obj.get if isinstance(usage_obj, dict) else lambda k, d=None: getattr(usage_obj, k, d)
+    prompt = int(get("prompt_tokens") or get("input_tokens") or 0)
+    completion = int(get("completion_tokens") or get("output_tokens") or 0)
+    hit = int(get("prompt_cache_hit_tokens") or get("cache_read_input_tokens") or 0)
+    if not hit:
+        details = get("prompt_tokens_details") or get("input_tokens_details")
+        if details is not None:
+            dget = details.get if isinstance(details, dict) else lambda k, d=None: getattr(details, k, d)
+            hit = int(dget("cached_tokens") or 0)
+    miss_raw = get("prompt_cache_miss_tokens")
+    miss = int(miss_raw) if miss_raw is not None else max(0, prompt - hit)
+    return CacheMetrics(
+        prompt_tokens=prompt,
+        prompt_cache_hit_tokens=hit,
+        prompt_cache_miss_tokens=miss,
+        completion_tokens=completion,
+    )
 
 
 def record_usage(stage: str, usage: Any, model: str) -> dict[str, int]:

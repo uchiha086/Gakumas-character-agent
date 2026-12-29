@@ -78,6 +78,66 @@ def _match_quote_parent(excerpt: str, rows: list[GroupMessageItem], limit: int) 
     return -1
 
 
+def _parallel_exchange(
+    group: GroupContext, now: datetime, cfg: RuntimeConfig, active: set[int],
+    refs: dict[str, int], bodies: list[str], words: list[set[str]], topic: set[str],
+) -> set[int]:
+    """Hide a separate pair's directed exchange from both reader and generation.
+
+    A lack of matching words alone cannot establish a separate conversation. Require
+    a live caller thread, an actual reply between two bystanders, and disjoint topics.
+    """
+    opt = cfg.pipeline.understanding
+    if (not opt.group_social_enabled or not group.sampled or not group.speaker_id or not topic
+            or group.mentioned_bot or group.mentioned_ids or group.mentioned_names or group.interaction_target
+            or group.reply_to_message_id or group.reply_to_excerpt or group.reply_to_speaker
+            or group.reply_to_is_bot or group.recent_images or (group.social and group.social.priority)):
+        return set()
+    rows = group.recent_messages
+    live = [i for i in sorted(active) if i >= len(rows) - opt.history_size and rows[i].source == "live"]
+    recent = [i for i in live if _current(rows[i], now, opt.social_window_seconds)]
+    own = [i for i in recent if rows[i].speaker_id == group.speaker_id and words[i]]
+    if not own:
+        return set()
+    relevant = topic.union(*(words[i] for i in own))
+    foreign = set()
+    for i in live:
+        row = rows[i]
+        target = refs.get(row.reply_to_message_id)
+        if (not row.speaker_id or row.speaker_id == group.speaker_id or row.is_self
+                or row.addressed_self or group.speaker_id in row.addressed_ids
+                or (group.speaker_name and group.speaker_name == row.reply_to_speaker)
+                or (target is not None and (rows[target].is_self or rows[target].speaker_id == group.speaker_id))
+                or relevant & words[i]):
+            continue
+        foreign.add(i)
+    excluded: set[int] = set()
+    for i in recent:
+        if i not in foreign or i < own[0]:
+            continue
+        row = rows[i]
+        if row.reply_to_message_id:
+            parent = refs.get(row.reply_to_message_id, -1)
+        elif excerpt := _extract_inline_quote(row.content):
+            # QQ sometimes gives only rendered quote text. Never choose between duplicates.
+            quoted = _LEADING_AT_MENTION_RE.sub("", excerpt).strip()
+            matches = [j for j in recent if j < i and bodies[j] == quoted]
+            parent = matches[0] if len(matches) == 1 else -1
+        elif len(row.addressed_ids) == 1:
+            parent = next((j for j in reversed(recent) if j < i and rows[j].speaker_id == row.addressed_ids[0]), -1)
+        else:
+            continue
+        if parent not in recent or parent not in foreign or parent >= i or rows[parent].speaker_id == row.speaker_id:
+            continue
+        pair = {rows[parent].speaker_id, row.speaker_id}
+        evidence = words[i] | words[parent]
+        excluded.update((i, parent))
+        # The reader's window can reach farther back than participation. Do not restore
+        # older lines from these two speakers on precisely the same side topic.
+        excluded.update(j for j in foreign if rows[j].speaker_id in pair and words[j] & evidence)
+    return excluded
+
+
 def select_group_thread(
     question: str, group: GroupContext, now: datetime, cfg: RuntimeConfig,
     *, preferred: list[int], summary: bool = False,
@@ -129,8 +189,9 @@ def select_group_thread(
     if not target_dispute and re.search(gates.group_thread_clarify, question):
         prev = next((i for i in sorted(fresh, reverse=True) if rows[i].speaker_id == group.speaker_id), -1)
         target_dispute = prev >= 0 and bool(re.search(gates.group_thread_who_target, bodies[prev]))
-    words = [_terms(s, gates.group_topic_stop) for s in bodies]
-    topic = _terms(question, gates.group_topic_stop)
+    # Identifiers in face tags and signed URLs are not shared conversation topics.
+    words = [_terms(re.sub(gates.v6_marker, " ", s), gates.group_topic_stop) for s in bodies]
+    topic = _terms(re.sub(gates.v6_marker, " ", question), gates.group_topic_stop)
     for i in explicit:
         topic.update(words[i])
     overlap = [len(s & topic) for s in words]
@@ -139,6 +200,8 @@ def select_group_thread(
     if not explicit and rows[-1].reply_to_message_id and len(rows) - 1 in fresh and overlap[-1]:
         explicit = chain(len(rows) - 1)
     active = set(range(len(rows))) if summary else fresh
+    if not summary and not explicit and not target_dispute:
+        active -= _parallel_exchange(group, now, cfg, active, refs, bodies, words, topic)
     linked = list(dict.fromkeys(i for i in preferred if i in active))
     names: dict[str, set[str]] = defaultdict(set)
     if group.speaker_name and group.speaker_id:

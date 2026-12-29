@@ -367,6 +367,13 @@ class FileSystemAssetProvider:
 
     def reload(self) -> RuntimeConfig:
         new_cfg = self._load_config()
+        # Editing a card also reloads YAML. Preserve the bound client's runtime projection.
+        current = self._config.pipeline
+        new_cfg.pipeline.web_search._strategy = current.web_search._strategy
+        if current.llm_provider._original_slots:
+            from backend.adapters.qq_bot.opencode_mode import project_slots, slot_values
+
+            project_slots(new_cfg.pipeline, slot_values(current), only=current.llm_provider.opencode_only)
         new_prompts = self._load_prompts()
         self._load_characters()
         self._config = new_cfg

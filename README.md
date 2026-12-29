@@ -75,7 +75,11 @@ python -m evals.run_holdout
 
 ### 启动真实聊天
 
-首次在本地创建 `.env` 并填写 `DEEPSEEK_API_KEY`。不要覆盖已有配置。生成和外部服务可能产生费用。
+首次使用可选择 [OpenCode Only](docs/OPENCODE_ONLY.md)，或在本地 `.env` 中填写 `DEEPSEEK_API_KEY`。QQ 后台在「运行维护 → 模型与 API」切换模式。不要覆盖已有配置。生成和外部服务可能产生费用。
+
+[v4.5 多源联网与验收](docs/V45_FUSION_SEARCH.md) 支持独立切换免费、官方、融合和深度研究。默认跟随原有设置。选择付费搜索后，OpenCode Only 仍然用 OpenCode 跑模型，检索和网页读取会另外使用官方 DeepSeek 工具。
+
+[v4.6 群聊表情与真实记录回放](docs/V46_GROUP_STICKERS.md) 支持先图后文、文字后配图和独立回应。可以在[表情工坊](docs/QQ_STICKERS.md)查看命中、跳过和发送失败的原因。
 
 ```powershell
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }

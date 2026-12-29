@@ -27,6 +27,11 @@ BASELINE = ROOT / "docs/V4_M0_BASELINE.json"
 M0_MANIFEST_SHA256 = "02e65dff81dbfb1f02c5752ca30b3e16c0d2e5f0cf2c43800321b35b14086c87"
 PIPELINE_CONFIG = "configs/pipeline.config.yaml"
 GATE_RULES = "configs/gates.rules.yaml"
+DIALOGUE_PROMPT = "prompts/dialogue_generator.md"
+REVIEWED_DIALOGUE_PROMPTS = {
+    "12b2a03eae64d6446bdb58b8254012aad7136495b93545355331161480378d55",
+    "6d81d79295d8cfac121e9582ff2b11466afef13c9369e6ca722d790a8e55a502",
+}
 M0_PIPELINE = "ef1a43ad686f0528a97ead680ae34b697eabca22f3aecc84d05a14d3c383f91c"
 M0_GATES = "eff4145d74e4024f4fe7f071a32fc650a7d3435c3fe52b55570a744cbf5c7edb"
 TEXT_ONLY_GATES = "1ef4396a24e8a15365917652018df72726c815b7996f88694d6d1353e01baaa6"
@@ -66,7 +71,22 @@ V43_PIPELINE = "b26ec363d2c1a0048287752f1ae4cb8e5efb299ba4195f0e4079b3ad1d0a3ff4
 V43_GATES = "43c3d88e0f001017d6a22aa231603591929be92b4f4f1f22bc9aff83c631bd2b"
 V44_PIPELINE = "c41989483ad3702adafb0ccaf79e2ebede64e51e06889345eb5e2a2eba26d1b0"
 V44_GATES = "94a5271124e6b076c5bd7583de476d36afc87ca4178ec554f6e9beb78edef9ab"
+SONG_INDEX_PIPELINE = "74690f21889d8556276928944601bc0087267b27f844e90cfe2d63f42d58d34e"
+FUSION_PIPELINE = "7efaa11553ddbcde1fd9d6de08f83bcff14f33ff0a6f847943a8bf1d3a2458b7"
+GROUP_REPLY_PIPELINE = "4807dd1af117d3f8c99402e790aecacbb451232f7b4ababc003a5187a9413084"
+GROUP_REPLY_GATES = "8e6e5c8437caecf784dfaf40109f1b01c761e4ee0643414656d7132e8914dc85"
+V46_PIPELINE = "4b59072bb23771af0c9bc0a68f773d4967e90ea427d1eb8607d5f42994c4ce20"
+V46_GATES = "e97879b37b6454720cdd34dace448cf54a3f4fd5c0bd18a51741c3365e5a8d4f"
+OPENCODE_ONLY_PIPELINE = "a3df5f7a288dc718a173dfb9a6b99259c7ac667c124c39d98cfcee585bb64fbe"
+READER_RECOVERY_PIPELINE = "2c4b7054b1e3191425d0a32c0a7d91d9d0e5e928b45e9c0ee086cbbcd5f669f7"
+UNLEASHED_PIPELINE = "20325b9704dbd4eaca93e60251d404d178dab8baeb0837063fadb991f5b41147"
+SONG_INDEX_GATES = "cd55fe4aa982697da733e32b7f3fd337fdce68ff6f9173124b8eefa931ffd343"
+UNLEASHED_GATES = "30f05858f2fd0548364bfab784edccaac4590385a1eb0a43a808bc7bd9d1a7e4"
 GATE_REVISIONS = {
+    UNLEASHED_GATES: "v47-unleashed-lyrics",
+    V46_GATES: "v46-group-stickers",
+    GROUP_REPLY_GATES: "qq-group-replies-v1",
+    SONG_INDEX_GATES: "song-directory",
     V44_GATES: "v44-interaction",
     V43_GATES: "v43-work-dialogue",
     V42_GATES: "v42-work-dialogue",
@@ -90,6 +110,13 @@ GATE_REVISIONS = {
 }
 # Each entry is one reviewed (pipeline, rules) combination. Never mix revisions implicitly.
 CONFIG_REVISIONS = {
+    (UNLEASHED_PIPELINE, UNLEASHED_GATES): "v47-unleashed-lyrics",
+    (V46_PIPELINE, V46_GATES): "v46-group-stickers",
+    (GROUP_REPLY_PIPELINE, GROUP_REPLY_GATES): "qq-group-replies-v1",
+    (FUSION_PIPELINE, SONG_INDEX_GATES): "v45-fusion",
+    (OPENCODE_ONLY_PIPELINE, SONG_INDEX_GATES): "opencode-only",
+    (READER_RECOVERY_PIPELINE, SONG_INDEX_GATES): "reader-recovery",
+    (SONG_INDEX_PIPELINE, SONG_INDEX_GATES): "song-directory",
     (V44_PIPELINE, V44_GATES): "v44-expressive",
     (V43_PIPELINE, V43_GATES): "v43-bilingual",
     (V42_PIPELINE, V42_GATES): "v42-bilingual",
@@ -246,6 +273,10 @@ def prepare_cards(
         raise ValueError(f"Frozen experiment input changed: {slot}")
     for name, expected in hashes.items():
         if name in (slot, PIPELINE_CONFIG, GATE_RULES):
+            continue
+        if name == DIALOGUE_PROMPT:
+            if file_digest(ROOT / name) not in REVIEWED_DIALOGUE_PROMPTS:
+                raise ValueError(f"Frozen experiment input changed: {name}")
             continue
         if name.startswith(("characters/", "configs/", "prompts/")) and file_digest(ROOT / name) != expected:
             raise ValueError(f"Frozen experiment input changed: {name}")

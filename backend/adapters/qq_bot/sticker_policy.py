@@ -15,7 +15,7 @@ from backend.engine.shared.config import RuntimeConfig
 from backend.engine.shared.models import GroupMessageItem
 from backend.engine.shared.sticker_config import StickerConfig
 
-Mode = Literal["append", "solo", "native", "quote", "request"]
+Mode = Literal["prepend", "append", "solo", "native", "quote", "request", "repeat"]
 AUTO_TAG = "auto"
 UNKNOWN_TAG = "unknown"
 EMOJI = {

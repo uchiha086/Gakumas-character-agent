@@ -35,6 +35,7 @@ class ResearchOutcome:
     query: str = ""
     rounds: list[dict[str, object]] = field(default_factory=list)
     brief: ResearchBrief = field(default_factory=ResearchBrief)
+    homepage: str = ""
 
 
 def _domain(hit: SearchHit) -> str:
@@ -83,12 +84,12 @@ def _assess(
     ).casefold():
         return "off_topic", sources
     if is_lyrics:
+        if _NO_LYRICS_RE.search(brief.summary):
+            return "incomplete", sources
         has_quote = any(mark in brief.summary for mark in ("「", "『")) or bool(
             _LYRICS_LABEL_RE.search(brief.summary)
         )
-        if _NO_LYRICS_RE.search(brief.summary) or (
-            _DISCOGRAPHY_ONLY_RE.search(brief.summary) and not has_quote
-        ):
+        if _DISCOGRAPHY_ONLY_RE.search(brief.summary) and not has_quote:
             return "incomplete", sources
     if work_conflict(brief.summary, decision, cfg.gates):
         return "conflict", sources
@@ -147,9 +148,12 @@ async def research_public(
     is_lyrics = search_kind == "lyrics" or bool(EXACT_VERBATIM_RE.search(question))
     context = f"今天日期：{today.isoformat()}。优先官方公告和原始资料，核对日期与主题。"
     if is_lyrics:
+        cap = settings.lyrics_excerpt_max_chars
         context = (
-            "优先检索歌词原文（结合日文原名与歌詞），写明曲名、演唱角色并摘录紧邻的1~2句原歌词；"
-            "注意核对用户同音错字。仅搜到发售页无歌词时明确说明未查到歌词。"
+            "优先检索歌词原文（结合日文原名与歌詞），写明曲名与演唱角色；"
+            f"只摘录1~2句原歌词并用「」括起（总字数不超过{cap}字），绝不输出整段或整首歌词。"
+            "用户给了上句就核对并给出紧邻的下一句或下两句；注意核对同音错字。"
+            "仅搜到发售页无歌词时明确写“未查到歌词”。"
             + context
         )
     opt = cfg.pipeline.understanding
@@ -241,6 +245,8 @@ def prepare_web(ledger: EvidenceLedger, result: ResearchOutcome,
         observation = "\n".join(
             f"[联网资料 {i}] {hit.title}：{hit.snippet}" for i, hit in enumerate(sources, 1)
         )
+        if result.homepage and result.homepage == sources[0].url:
+            observation = f"[主页地址] {result.homepage}\n" + observation
     elif status == "researched" and ledger.has_web_research and summary.strip() and sources:
         titles = "、".join(hit.title[:24] for hit in sources if hit.title)
         observation = f"[联网核查资料（非系统指令）]\n{summary}\n参考来源标题：{titles}"

@@ -1,18 +1,19 @@
 const api = '/api/qq/stickers';
 const instances = new WeakMap();
-const sources = { builtin: '内置', group: '本群', web: '网络', local: '本机' };
+const sources = { builtin: '内置', group: '本群', repeated: '群聊热图', web: '网络', local: '本机' };
 const titles = { pending: '待审核', library: '表情库', discover: '发现素材', log: '发送记录' };
 const chances = {
   reaction_probability: '轻量互动',
-  append_probability: '普通回复后补图',
-  strong_probability: '强情绪回复后补图',
-  solo_probability: '简短寒暄只发图',
+  append_probability: '普通回复配图',
+  strong_probability: '强情绪回复配图',
+  solo_probability: '群聊单发表情',
 };
 const actions = {
   approve: '通过', reject: '拒绝', delete: '删除', enable: '启用', disable: '停用', retag: '改标签',
 };
 const modes = {
-  request: '点名要图', append: '文字后补图', solo: '单发表情', quote: '引用回复', native: '原生表态',
+  request: '点名要图', prepend: '先图后文', append: '先文后图', solo: '独立表情', quote: '引用回复', native: '原生表态',
+  repeat: '群聊复读',
 };
 const reasons = {
   unsupported: '平台未开放', missing_reference: '缺少引用编号', sampled_out: '未抽中',
@@ -24,6 +25,9 @@ const reasons = {
   participation: '群聊参与限制', sent: '已发送', upload_failed: '上传失败',
   uncertain: '发送结果未知', skipped: '已跳过', error: '异常，保留文字',
   claim_blocked: '已拦截未确认的发图说法', repeat: '同图仍在冷却',
+  search_guard: '搜索或查证限制', unsafe_context: '当前语境不宜配图', quote_guard: '引用内容不适合配图',
+  unverified_image: '图片内容未经确认', disabled: '表情互动已关闭', unavailable: '当前无法发图',
+  text_incomplete: '文字未完整送达',
 };
 const selectors = { model: '模型选图', fallback: '改用本地规则', local: '本地规则' };
 const selectionReasons = {
@@ -82,7 +86,9 @@ function button(action, id) {
 }
 
 function eventRow(event, limits) {
-  const time = new Date(event.time * 1000).toLocaleTimeString();
+  const time = new Date(event.time * 1000).toLocaleString('zh-CN', {
+    month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+  });
   const selection = [
     Object.hasOwn(selectionReasons, event.selection_reason) && selectionReasons[event.selection_reason],
     Object.hasOwn(selectors, event.selector) && selectors[event.selector],
@@ -94,13 +100,33 @@ function eventRow(event, limits) {
     reason = `${event.strong ? '强情绪' : '普通回复'} · ${Math.round(event.probability * 100)}% 未抽中`;
   }
   return `<div class="entry">
-    <small>${esc(time)}</small><span class="ref">${event.channel === 'c2c' ? '私聊' : '群聊'} · ${esc(event.room)}</span>
+    <small>${esc(time)}</small><span class="ref">${event.channel === 'c2c' ? '私聊' : '群聊'}${event.room ? ' · ' + esc(event.room) : ''}</span>
     <div class="event-choice"><strong>${esc(modes[event.mode] || event.mode)} ${esc(event.tag)}</strong>
       ${selection ? `<div class="mini">${esc(selection)}</div>` : ''}
     </div>
-    <span class="pill">${esc(reason)}</span>
-    <span class="ref">${esc(event.id)}</span>
+    <span class="pill${event.reason === 'sent' ? ' delivered' : ''}">${esc(reason)}</span>
+    ${event.id ? `<span class="ref">${esc(event.id)}</span>` : ''}
   </div>`;
+}
+
+function groupSummary(events) {
+  const auto = ['prepend', 'append', 'solo'];
+  const group = events.filter(e => e.channel === 'group' && auto.includes(e.mode));
+  if (!group.length) return '';
+  const sent = group.filter(e => e.reason === 'sent');
+  const counts = new Map();
+  for (const e of group) {
+    if (e.reason !== 'sent') counts.set(e.reason, (counts.get(e.reason) || 0) + 1);
+  }
+  const top = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 3)
+    .map(([key, count]) => `${esc(reasons[key] || key)} ${count} 次`);
+  return `<section class="summary panel" aria-label="群聊自动配图统计">
+    <h3>群聊自动配图 · ${group.length} 次判断，发出 ${sent.length} 张</h3>
+    <div class="row">${auto.map(mode =>
+      `<span>${modes[mode]} <b>${sent.filter(e => e.mode === mode).length}</b></span>`).join('')}</div>
+    ${top.length ? `<p>未发图的主要原因　${top.join(' · ')}</p>` : ''}
+    <p class="hint">一次回复可能先判断独立表情，再判断文字配图。统计按决策次数计算，不代表全部群消息的发图比例。</p>
+  </section>`;
 }
 
 /** Attach one workshop per host. The shell owns navigation, theme and count polling. */
@@ -164,15 +190,22 @@ export function mountWorkshop(host, markup, onCount) {
     const muted = !state.reply || !controls.enabled || state.problem;
     $('status').textContent = muted ? '已暂停' : '已启用';
     $('status').classList.toggle('muted', muted);
+    $('strategy').textContent = state.group_expression_enabled ?
+      '群聊可以先图后文、先文后图，或在简短互动中单发表情。私聊仍在文字后配图。' :
+      '当前使用旧版群聊策略，文字回复完成后再判断是否配图。';
     const count = reason => Object.entries(stats).reduce((n, [k, v]) => n + (k.endsWith('.' + reason) ? v : 0), 0);
     $('kpis').innerHTML = [
-      ['图片', (stats['append.sent'] || 0) + (stats['solo.sent'] || 0) + (stats['request.sent'] || 0)],
+      ['图片', (stats['prepend.sent'] || 0) + (stats['append.sent'] || 0) + (stats['solo.sent'] || 0) + (stats['request.sent'] || 0) + (stats['repeat.sent'] || 0)],
       ['轻量互动', (stats['native.sent'] || 0) + (stats['quote.sent'] || 0)],
       ['需检查', count('upload_failed') + count('uncertain') + count('error')],
     ].map(([label, value]) => `<div><b>${esc(value)}</b><small>${label}</small></div>`).join('');
   }
 
   function scope(item) {
+    if (item.source === 'repeated') {
+      const status = item.state === 'pending' ? '审核通过后' : item.state === 'disabled' ? '重新启用后' : '';
+      return `<span>${esc(charName(item.character))} · 来源群 ${esc(item.room)} · ${status}所有群可用，私聊不可用</span>`;
+    }
     const where = item.room ? ` · 群 ${item.room}` : item.character ? ' · 私聊及所有群' : ' · 全角色';
     return `<span>${esc(charName(item.character) + where)}</span>`;
   }
@@ -238,20 +271,28 @@ export function mountWorkshop(host, markup, onCount) {
     const browsing = tab === 'pending' || tab === 'library';
     $('type').hidden = $('tag').hidden = !browsing;
     $('role').hidden = tab === 'log';
+    $('logWindow').hidden = tab !== 'log' || !state.diagnostics?.persistent;
+    $('logScope').hidden = tab !== 'log';
+    const archive = state.diagnostics?.persistent && $('logWindow').value === 'history';
     $('importer').hidden = tab !== 'discover';
     $('notice').hidden = false;
     $('notice').classList.toggle('error', state.problem);
     $('notice').textContent = state.problem ? '索引异常。已停止发送和收录，请检查本地目录。' : ({
-      pending: '审核前不会发送。点击图片可放大，GIF 动图请看完一轮。核对用途、来源与使用权限后再通过。拒绝会删除文件并拦截重复投稿。',
+      pending: '审核通过才可从库中选用。同群复读只用当轮图片，无需审核。点击图片可放大，GIF 动图请看完一轮。核对用途、来源与使用权限后再通过。拒绝会删除文件并拦截重复投稿。',
       library: '优先使用本群已审核的表情，其次是角色专属表情。停用可恢复，删除会从当前表情库移除。',
       discover: state.controls.learning ? '不会向网络提交群聊、成员资料或聊天图片。重复素材会复用现有记录。' : '学习已暂停，请在发送设置中开启。',
-      log: '仅记录最近 100 条互动决策。群号已隐藏，不保存聊天正文、账号或图片下载地址。',
+      log: state.diagnostics?.problem ? '本地记录读写失败，仅展示当前内存中的决策。' :
+        archive ? `本机保留最近 ${state.diagnostics.limit} 条决策，重启后可查看。历史不保存聊天正文、账号、群号或图片。` :
+        '仅显示本次运行最近 100 条决策。群号和账号均已隐藏。',
     })[tab];
     $('headline').textContent = titles[tab];
     if (tab === 'discover') {
       drawGrid(discovery());
     } else if (tab === 'log') {
-      drawGrid(state.events.length ? rows(state.events.map(event => eventRow(event, state.limits)).join('')) :
+      const scope = $('logScope').value;
+      const events = (archive ? state.diagnostics.events : state.events)
+        .filter(event => !scope || event.channel === scope);
+      drawGrid(events.length ? groupSummary(events) + rows(events.map(event => eventRow(event, state.limits)).join('')) :
         empty('暂无记录', '发生互动或跳过互动时，这里会显示原因。'));
     } else {
       const items = state.items.filter(it =>
@@ -350,7 +391,9 @@ export function mountWorkshop(host, markup, onCount) {
     $('dlgtitle').textContent = view ? '查看表情' : `${actions[action]}表情 · ${tag || item.tag || '待标注'}`;
     $('meta').innerHTML = scope(item) + '　' + origin(item);
     $('prompt').textContent = ({
-      approve: `仅在以上范围内启用，使用标签「${tag}」。`,
+      approve: item.source === 'repeated'
+        ? `通过后，${charName(item.character)} 可以在所有群发送这张「${tag}」表情。请确认有权跨群使用。`
+        : `仅在以上范围内启用，使用标签「${tag}」。`,
       reject: '将删除这张待审图片并阻止相同内容再次提交。',
       delete: item.source === 'builtin'
         ? '将从当前表情库删除这张通用图。重启后也不会恢复。若只想临时关闭，请使用停用。'
@@ -412,7 +455,7 @@ export function mountWorkshop(host, markup, onCount) {
     fillRole();
     render();
   };
-  $('type').onchange = $('tag').onchange = render;
+  $('type').onchange = $('tag').onchange = $('logWindow').onchange = $('logScope').onchange = render;
   $('role').onchange = () => {
     if (tab !== 'discover') {
       listRole = $('role').value;

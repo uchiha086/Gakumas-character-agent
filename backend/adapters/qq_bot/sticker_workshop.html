@@ -145,6 +145,11 @@ input[type=checkbox] { accent-color:var(--green); height:18px; width:18px; margi
 .entry:last-child { border:0 }
 .entry>strong, .event-choice { flex:1 1 110px }
 .event-choice .mini { margin-top:3px }
+.summary { grid-column:1/-1; font-size:13px }
+.summary .row { margin-top:9px; gap:6px 20px }
+.summary b { font-variant-numeric:tabular-nums; color:var(--green); font-size:18px; margin-left:4px }
+.entry .pill { white-space:normal }
+.delivered { background:color-mix(in srgb,var(--positive) 12%,var(--card)); color:var(--positive) }
 #toast {
   position:fixed; bottom:25px; left:50%; transform:translateX(-50%); background:#173529; color:white;
   padding:13px 22px; border-radius:12px; box-shadow:0 4px 30px #0003; z-index:20; width:max-content; max-width:90%
@@ -211,6 +216,15 @@ dialog p { margin:12px 0 }
         <select id="type" aria-label="按来源筛选"></select>
         <select id="tag" aria-label="按用途筛选"></select>
         <select id="role" aria-label="按角色筛选"></select>
+        <select id="logWindow" aria-label="记录范围" hidden>
+          <option value="history">含重启前记录</option>
+          <option value="current">本次运行</option>
+        </select>
+        <select id="logScope" aria-label="按会话类型筛选" hidden>
+          <option value="">全部会话</option>
+          <option value="group">仅群聊</option>
+          <option value="c2c">仅私聊</option>
+        </select>
       </div>
     </section>
     <div id="error" class="error" role="alert" hidden></div>
@@ -247,18 +261,21 @@ dialog p { margin:12px 0 }
         </select>
         <p id="nativeHint" class="hint"></p>
         <div id="sliders"></div>
-        <p id="probabilityHint" class="hint">普通回复和强情绪回复分别抽样。设为 100% 时，轻松聊天会尽量配图。遇到严肃话题、冲突、缺图、冷却或额度用完，仍会跳过。原因见「发送记录」。</p>
+        <p id="probabilityHint" class="hint">只有适合配图的回复才抽样。普通回复和强情绪回复分别使用对应的概率。即使设为 100%，冷却、配额和选图结果仍会影响实际发送。详情见「发送记录」。</p>
         <button class="primary wide" id="save" disabled>保存设置</button>
       </div>
       <div class="section"><h3>防刷屏规则</h3><p id="limits" class="hint"></p></div>
       <div class="section"><h3>本次运行</h3><div id="kpis"></div></div>
       <div class="guide"><h3>自动配图与点名要图</h3>
-        <p class="hint">私聊和群聊发完文字后，模型结合最近对话和本轮回复选图。群聊先决定是否接话。和多名群友或其他机器人互动时，图片仍发在原群。</p>
+        <p id="strategy" class="hint"></p>
+        <p class="hint">群聊先决定是否接话。选图会考虑当前话题和角色语气。严肃求助、冲突和事实查证时优先使用文字。</p>
         <p class="hint">也可以在私聊里说「来张大笑的表情包」，或在群里单独 @ 机器人点图。群内投稿仅在原群使用。</p>
       </div>
       <div class="guide"><h3>群内收录</h3>
         <p class="hint">群友附上自己的单图，提及机器人并发送 <b>/投稿表情 大笑</b>。管理员也可引用本群单图发送 <b>/收藏表情 大笑</b>。</p>
-        <p class="hint">图片通过审核才会使用。群内素材只在原群、原角色下生效，公开素材与本机上传按角色生效。</p>
+        <p class="hint">手动投稿和收藏只供原角色在原群使用。公开素材和本机上传按角色生效。</p>
+        <p class="hint"><b>群聊复读</b>只在本群跟发当轮图片，无需审核，也不会因此收录。跟发仍受安全检查和限频约束。</p>
+        <p class="hint">同时开启「自动收表情」和「接受新素材」后，同群多人发过的表情才会作为<b>群聊热图</b>送审。请在本机工坊核对图片和跨群使用权限，选择标签后再通过。审核通过才入库，供该角色在所有群选用，私聊不可用。</p>
       </div>
     </details>
   </aside>

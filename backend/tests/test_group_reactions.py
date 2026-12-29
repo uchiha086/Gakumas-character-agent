@@ -6,7 +6,6 @@ from backend.adapters.asset_loader import FileSystemAssetProvider
 from backend.adapters.qq_bot.bridge import _quoted_self
 from backend.engine.layer2_context_rag.grounding import review_action
 from backend.engine.layer2_context_rag.voice_anchor_selector import select_voice_anchors
-from backend.engine.layer3_agent_loop.reply_plan import followup_cues
 from backend.engine.layer4_post_gate.research_followup import corrected_reply, followup_issue
 from backend.engine.shared.models import (
     EvidenceLedger,
@@ -61,7 +60,6 @@ def test_reaction_provenance_and_non_escalation() -> None:
     ctx = room(line(draft), reply_to_excerpt=draft, reply_to_is_bot=True)
     act = classify("还真有这样的人。", ctx)
     assert act == "hypothesis_reply"
-    assert followup_cues(act)
     assert followup_issue("他摔倒又站起来了。", act, EvidenceLedger(), cfg.gates)
     assert not followup_issue("真有？我刚才只是开玩笑。", act, EvidenceLedger(), cfg.gates)
     assert classify("我亲眼看见他摔倒了。", ctx) != act

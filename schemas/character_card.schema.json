@@ -25,6 +25,16 @@
       "type": "string",
       "description": "Display name of the character."
     },
+    "song_index": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["artist", "utaten_id", "jlyric_id"],
+      "properties": {
+        "artist": {"type":"string","minLength":1,"maxLength":80,"pattern":"^[^<>\\r\\n]+$"},
+        "utaten_id": {"type":"string","pattern":"^[1-9][0-9]{0,8}$"},
+        "jlyric_id": {"type":"string","pattern":"^a[0-9a-f]{6}$"}
+      }
+    },
     "version": {
       "type": "string",
       "default": "2.1.0"

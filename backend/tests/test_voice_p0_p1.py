@@ -121,10 +121,7 @@ def test_assemble_renders_opener_cues_even_without_voice_plan() -> None:
         deflect_in_character=False, next_turn_anchor="", voice_plan=None,
         opener_avoid=["嗯", "诶"], opener_streak="真是",
     ).ephemeral_tail
-    assert "开头偏多" in tail and "换个开场" in tail
-    assert "嗯" in tail and "诶" in tail and "真是" in tail
-    assert tail.index("开头偏多") > tail.index("</trusted_canon_context>")
-    assert tail.index("换个开场") > tail.index("</trusted_canon_context>")
+    assert "开头偏多" not in tail and "换个开场" not in tail
 
 
 def _orchestrator_ctx(assets: Any) -> ContextOrchestrator:
@@ -173,9 +170,7 @@ def test_single_stage_voice_section_and_opener_boundary() -> None:
     tail = p_voice.ephemeral_tail
     assert "16" in tail and "短促嘴硬" in tail
     assert "还、还好啦，你才是吧" in tail
-    assert "开头偏多" in tail and "诶" in tail
-    trusted_end = tail.index("</trusted_canon_context>")
-    assert tail.index("开头偏多") > trusted_end  # history-derived data outside canon trust block
+    assert "开头偏多" not in tail
 
 
 def test_select_opener_cues_calibrates_to_canon() -> None:

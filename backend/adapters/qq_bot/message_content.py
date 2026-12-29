@@ -54,6 +54,17 @@ class ParsedQQMessage:
     def quote_text_joined(self) -> str:
         return "\n".join(self.quote_lines).strip()
 
+    def group_history_text(self) -> str:
+        """Compact representation of an ordinary group message for the recent history."""
+        parts = [self.text] if self.text else []
+        if self.images:
+            parts.append(f"[附带{len(self.images)}张图片]")
+        if self.quote_excerpt:
+            parts.append(f"（引用：{self.quote_excerpt[:60]}）")
+        if not parts and self.extra_notes:
+            return self.extra_notes[0][:60]
+        return " ".join(parts)
+
 
 def normalize_image_url(raw_url: str) -> str:
     u = (raw_url or "").strip()
@@ -333,6 +344,7 @@ def format_model_user_input(
     captions: list[str],
     *,
     max_chars: int = 1800,
+    group_share: bool = False,
 ) -> str:
     """Compose bounded user turn text keeping user text first and untrusted provenance explicit."""
     if not parsed.images and not parsed.quote_lines and not parsed.extra_notes:
@@ -364,6 +376,12 @@ def format_model_user_input(
             rm = research_re.search(cap)
             research = rm.group(1).strip() if rm else ""
             visual_raw = research_re.sub("", cap)
+            if group_share:
+                # A gallery miss is not the subject of a shared picture. Keep
+                # the comparison in structured evidence for identity checks.
+                scene, comparison = split_comparison(visual_raw)
+                if comparison.startswith("参考图匹配不足") and "冲突" not in comparison:
+                    visual_raw = scene
             is_casual_share = (
                 not parsed.image_text
                 and not parsed.quote_lines

@@ -342,6 +342,39 @@ async def test_recheck_author_and_mode_during_generation(room: _Room, change: st
     assert decision["detail"] == "stale_before_send"
 
 
+@pytest.mark.parametrize("change", ["answered", "topic", "new_mention", "self_reply", "aside", "direct"])
+async def test_sampled_text_rechecks_the_opening_at_delivery(room: _Room, change: str) -> None:
+    started, release = asyncio.Event(), asyncio.Event()
+    room.turns.wait = started, release
+    bridge = room.bridge
+    bridge._rng = lambda: 0.0
+    direct = change == "direct"
+    await bridge.handle_incoming(_group_msg("start", "附近的烤肉店周末有折扣呢", mentioned=direct))
+    await asyncio.wait_for(started.wait(), timeout=3)
+    first = bridge.social.snapshot()[0]
+    assert not first["priority"] and first["selected"]
+    bridge._rng = lambda: 0.9999
+    cfg = bridge.assets.get_config().pipeline.understanding
+    if change == "self_reply":
+        bridge._observe_group(_group_msg("earlier", "先前的提问"), "刚刚答过了。", is_bot=True)
+    elif change == "new_mention":
+        bridge._observe_group(_group_msg("direct", "先回答这个", member_openid="u2"), "先回答这个")
+    elif change == "answered":
+        answer = _group_msg("answer", "已经订好啦", member_openid="u2", mentioned=False)
+        answer.ref_msg_idx = "start"
+        await bridge.handle_incoming(answer)
+    else:
+        for i in range(1 if change == "aside" else cfg.social_interruption_limit + 1):
+            await bridge.handle_incoming(_group_msg(f"other{i}", "刚才的下载链接好了", member_openid="u2", mentioned=False))
+    release.set()
+    await bridge.drain_all()
+    if change in {"direct", "aside"}:
+        assert room.sender.sent == [OFFER]
+    else:
+        assert not room.sender.sent and not room.sender.api.calls
+        assert bridge.social.snapshot()[0]["detail"] == "stale_before_send"
+
+
 async def test_simulator_cannot_supply_live_history(room: _Room) -> None:
     fake = _group_msg("fake", "今天有新人要加入我们")
     fake.simulated = True

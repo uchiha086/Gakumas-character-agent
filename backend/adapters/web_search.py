@@ -5,6 +5,7 @@ Relative dates are resolved to YYYY-MM-DD upstream in web_retriever; never uses 
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
@@ -16,6 +17,9 @@ from urllib.parse import quote, urlsplit
 import httpx
 from defusedxml import ElementTree
 
+from backend.adapters.public_snippets import duckduckgo_snippets
+from backend.adapters.song_index import SongIndex
+from backend.engine.layer2_context_rag.public_search import related_snippet
 from backend.engine.layer2_context_rag.web_retriever import extract_weather_city
 from backend.engine.shared.config import WebSearchConfig
 from backend.engine.shared.errors import SearchClientError
@@ -38,15 +42,26 @@ def _build_client(timeout: float = 5.0) -> httpx.AsyncClient:
 
 
 class PublicSearch:
-    """Keyless Bing RSS + wttr.in fallback with a persistent connection pool."""
+    """Keyless Bing RSS + wttr.in. OpenCode-only mode also checks DuckDuckGo."""
 
     def __init__(
         self,
         timeout_seconds: float = 5.0,
         client: httpx.AsyncClient | None = None,
+        *,
+        cache_ttl_seconds: float = 0.0,
+        opencode_only: bool = False,
     ) -> None:
         self._timeout_seconds = timeout_seconds
         self._client = client
+        self._songs = SongIndex(timeout_seconds, cache_ttl_seconds)
+        self._opencode_only = opencode_only
+
+    async def song_index(self, artist: str, utaten_id: str, jlyric_id: str) -> list[SearchHit]:
+        try:
+            return await self._songs.search(self._get_client(), artist, utaten_id, jlyric_id)
+        except httpx.InvalidURL as exc:
+            raise SearchClientError("Invalid artist directory client") from exc
 
     def _get_client(self) -> httpx.AsyncClient:
         if self._client is None:
@@ -132,9 +147,48 @@ class PublicSearch:
             # Weather intent with placeholder/absent city: do not guess geolocation.
             return []
 
-        response = await client.get(
-            "https://www.bing.com/search", params={"q": query, "format": "rss", "cc": "cn"}
-        )
+        if self._opencode_only:
+            return await self._combined_search(client, query, limit)
+        return await self._bing(client, query, limit)
+
+    async def _combined_search(
+        self, client: httpx.AsyncClient, query: str, limit: int,
+    ) -> list[SearchHit]:
+        # Both channels filter unrelated results before returning. Keep the first useful page
+        # and cancel the other transport, including when the outer turn budget expires.
+        tasks = [
+            asyncio.create_task(duckduckgo_snippets(client, query, limit)),
+            asyncio.create_task(self._bing(client, query, limit)),
+        ]
+        searched = timed_out = False
+        try:
+            for response in asyncio.as_completed(tasks, timeout=self._timeout_seconds):
+                try:
+                    hits = await response
+                except (TimeoutError, httpx.TimeoutException):
+                    timed_out = True
+                except Exception as exc:
+                    logger.warning("keyless_search_failed type=%s", type(exc).__name__)
+                else:
+                    if hits:
+                        return hits
+                    searched = True
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        if searched:
+            return []
+        if timed_out:
+            raise TimeoutError("Public search timed out")
+        raise SearchClientError("Public search unavailable")
+
+    async def _bing(
+        self, client: httpx.AsyncClient, query: str, limit: int, *, prefilter: bool = True,
+    ) -> list[SearchHit]:
+        endpoint = "https://www.bing.com/search" if prefilter else "https://cn.bing.com/search"
+        market = {"cc": "cn"} if prefilter else {"mkt": "zh-CN"}
+        response = await client.get(endpoint, params={"q": query, "format": "rss", **market})
         response.raise_for_status()
         hits: list[SearchHit] = []
         for item in ElementTree.fromstring(response.content).iter("item"):
@@ -145,7 +199,9 @@ class PublicSearch:
             title = _plain(item.findtext("title", ""))[:120]
             snippet = _plain(item.findtext("description", ""))
             if title and snippet and all(hit.url != link for hit in hits):
-                hits.append(SearchHit(title=title, url=link[:1000], snippet=snippet))
+                hit = SearchHit(title=title, url=link[:1000], snippet=snippet)
+                if not prefilter or not self._opencode_only or related_snippet(query, hit):
+                    hits.append(hit)
             if len(hits) >= limit:
                 break
         return hits

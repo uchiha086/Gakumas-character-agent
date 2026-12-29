@@ -87,8 +87,11 @@ def build_live_orchestrator(
         embedding_provider=embed,
         canon_store=canon_store,
         style_store=style_store,
-        web_search=build_web_search(assets.get_config().pipeline.web_search),
-        external_research=external_research,
+        web_search=build_web_search(
+            assets.get_config().pipeline.web_search,
+            opencode_only=assets.get_config().pipeline.llm_provider.opencode_only,
+        ),
+        external_research=None if assets.get_config().pipeline.llm_provider.opencode_only else external_research,
     )
 
 
@@ -338,18 +341,23 @@ async def _start_locked(
             if qq_cfg.runtime_settings_file
             else None
         )
-        saved_llm = load_llm_provider_file(saved_llm_path)
-        env_key = os.environ.get(pipe_cfg.llm_provider.api_key_env, "").strip()
-        if env_key.startswith("sk-replace"):
-            env_key = ""
-        default_base_url = os.environ.get("DEEPSEEK_BASE_URL") or pipe_cfg.llm_provider.base_url
-        endpoints, def_pid = build_runtime_endpoints(
-            saved_llm,
-            default_base_url=default_base_url,
-            env_key=env_key,
-        )
+        try:
+            saved_llm = load_llm_provider_file(saved_llm_path)
+            env_key = default_base_url = ""
+            if not saved_llm.opencode_only:
+                env_key = os.environ.get(pipe_cfg.llm_provider.api_key_env, "").strip()
+                if env_key.startswith("sk-replace"):
+                    env_key = ""
+                default_base_url = os.environ.get("DEEPSEEK_BASE_URL") or pipe_cfg.llm_provider.base_url
+            endpoints, def_pid = build_runtime_endpoints(
+                saved_llm, default_base_url=default_base_url, env_key=env_key,
+            )
+        except ValueError as exc:
+            print(f"[QQBot] {exc}", file=sys.stderr)
+            await store.close()
+            return 2
         if not endpoints:
-            print("DEEPSEEK_API_KEY not set (and no saved console API key). Use --mock for offline testing.", file=sys.stderr)
+            print("未配置模型密钥。请保存 OpenCode Go 配置或设置 DEEPSEEK_API_KEY，详见 docs/OPENCODE_ONLY.md。", file=sys.stderr)
             await store.close()
             return 2
         apply_stored_models(
@@ -478,6 +486,7 @@ async def _start_locked(
             await orchestrator.shutdown()
         finally:
             bridge.delivery.close()
+        research_client = getattr(orchestrator, "_external_research", None)
         if research_client is not None and hasattr(research_client, "aclose"):
             await research_client.aclose()
         ws_client = getattr(orchestrator, "_web_search", None)

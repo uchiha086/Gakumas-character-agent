@@ -4,16 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import functools
-import hashlib
 import json
-import os
 import re
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
-from importlib import metadata as importlib_metadata
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -94,7 +91,6 @@ from backend.engine.layer2_context_rag.relationship_retriever import (
 from backend.engine.layer2_context_rag.research import prepare_web
 from backend.engine.layer2_context_rag.style_retriever import StyleExemplarRetriever
 from backend.engine.layer2_context_rag.turn_planning import (
-    alternate,
     check_claim,
     event_question,
     followup_retrieval_query,
@@ -103,7 +99,6 @@ from backend.engine.layer2_context_rag.turn_planning import (
 from backend.engine.layer2_context_rag.voice_anchor_selector import select_voice_anchors
 from backend.engine.layer2_context_rag.voice_guidance import VoiceGuidanceEngine
 from backend.engine.layer2_context_rag.web_retriever import (
-    EXACT_VERBATIM_RE,
     definition_subject,
     split_user_question_and_quote,
     strip_web_research_notes,
@@ -189,29 +184,12 @@ from backend.engine.shared.protocols import (
     WebSearchProtocol,
 )
 from backend.engine.shared.text_utils import strip_thought_tags
+from backend.engine.shared.trace_metadata import config_hash, resolve_build_id
 from backend.engine.shared.turn_budget import TurnDeadline, current_budget
+from backend.engine.shared.understanding_health import UnderstandingHealth
 from backend.engine.turn_research import ResearchTurn
 
 _EXPR_PREFIX_RE = re.compile(r"^\[expr:([a-z_]+)\]\s*")
-
-
-def _resolve_build_id() -> str:
-    for key in ("APP_BUILD_ID", "QQ_BUILD_ID", "GIT_COMMIT_SHA"):
-        value = os.environ.get(key, "").strip()
-        if value:
-            return value[:64]
-    try:
-        return importlib_metadata.version("anime-character-agent-workspace")[:64]
-    except Exception:
-        return "3.0.0"
-
-
-def _config_hash(cfg: Any) -> str:
-    try:
-        payload = cfg.model_dump_json()
-    except Exception:
-        payload = repr(cfg)
-    return hashlib.sha256(payload.encode("utf-8", errors="ignore")).hexdigest()[:12]
 
 
 def _split_expr_and_body(line: str, default_expr: str = "neutral") -> tuple[str, str]:
@@ -424,6 +402,7 @@ class TurnOrchestrator:
         self._assets = assets
         self._store = store
         self._llm = llm_client
+        self._reader_health = UnderstandingHealth()
         self._mem = memory_store
         self._embed = embedding_provider
         self._canon_store = canon_store
@@ -979,6 +958,7 @@ class TurnOrchestrator:
                 private_image = None if is_group else attachments[0] if attachments else prior_image
                 understood, match = await asyncio.gather(
                     interpret(self._llm, card.name, typed_question, topic_ctx, cfg,
+                              private=not is_group, health=self._reader_health,
                               work=profile.work, quote=quote_context, images=attachments if is_group else None,
                               visual=private_image.parts.subject if private_image else "", deadline=deadline),
                     match_local(),
@@ -1047,6 +1027,8 @@ class TurnOrchestrator:
             group_context, willingness_payload, understood, social_candidate, cfg, current_time, motive=motive,
             banter=banter_kind(group_context, typed_question, profile, cfg) if motive else "",
         ):
+            if v6.telemetry and understood.resilience:
+                willingness_payload["resilience"] = understood.resilience
             if v6.telemetry and group_context.social:
                 willingness_payload["understanding_usage"] = understood.usage
             yield StreamEvent(event="reply_skipped", data=willingness_payload)
@@ -1069,7 +1051,25 @@ class TurnOrchestrator:
         if focus.target or focus.summary or focus.emotion or (action and action != "retry_event"):
             planned_question, web_hint = "", "private"
         everyday = bool(social and social.reason == "everyday" and social_candidate and motive)
-        if prior_image or prior_issue or everyday or work.local:
+        index_title = work.index_title if not (is_group or ov.dry_run_only or prior_image or prior_issue) else ""
+        if index_title:
+            planned_question, web_hint = index_title, "song_index"
+        elif (
+            work.lyrics_lookup
+            and not (ov.dry_run_only or prior_image or prior_issue)
+            and web_hint in {"", "local_event", "public_info"}
+            and not re.search(cfg.gates.web_search_exclude, planned_question)
+            and not re.search(cfg.gates.web_search_sensitive, planned_question)
+        ):
+            # Construct a clean song-title + artist + lyrics query instead of bare chat text.
+            if work.title:
+                artist = card.song_index.artist.split("(", 1)[0] if card.song_index and card.song_index.artist else card.name
+                planned_question = f"{artist} {work.title} 歌詞".strip()
+            else:
+                base = planned_question or typed_question
+                planned_question = base if re.search(r"歌词|歌詞|lyrics?", base, re.I) else f"{base} 歌词"
+            web_hint = "public_info"
+        elif prior_image or prior_issue or everyday or work.local:
             planned_question, web_hint = "", "private"
         route_question = event_question(typed_question, topic_ctx, profile, cfg)
         if group_context and any(im.origin == "adjacent" for im in group_context.recent_images):
@@ -1247,7 +1247,7 @@ class TurnOrchestrator:
             canon_query = f"{canon_query} {usable.query}"
         exp_cfg = cfg.pipeline.llm_query_expansion
         if (
-            exp_cfg.enabled and not v6.enabled
+            exp_cfg.enabled and not v6.enabled and not ov.dry_run_only
             and want_canon
             and event_match is None and not conversation.topic
             and self._llm is not None
@@ -1473,7 +1473,7 @@ class TurnOrchestrator:
                 kept_ids = {ep.id for ep in chits}
                 ctraces = [tr for tr in ctraces if tr.episode_id in kept_ids]
 
-            if canon_cfg.guided_selection_enabled and gs_pool_pairs:
+            if canon_cfg.guided_selection_enabled and gs_pool_pairs and not ov.dry_run_only:
                 pool_eps = [ep for ep, _ in gs_pool_pairs]
                 cos_map = {ep.id: rc for ep, rc in gs_pool_pairs}
                 try:
@@ -1581,7 +1581,8 @@ class TurnOrchestrator:
         )
         ws_cfg = cfg.pipeline.web_search
         search = ResearchTurn(
-            cfg=cfg, provider=self._web_search, external=self._external_research,
+            cfg=cfg, provider=self._web_search, external=self._external_research, dry_run=ov.dry_run_only,
+            index_title=index_title, song_index=card.song_index, pack=world_pack, llm=self._llm,
             today=current_time.date(), deadline=deadline, decision=decision,
             typed=typed_question, question=planned_question, hint=web_hint,
             safety_text=model_input.split("[被引用的原消息内容")[0], phatic=phatic,
@@ -1589,6 +1590,7 @@ class TurnOrchestrator:
             sampled=bool(group_context and group_context.sampled and not group_context.mentioned_bot),
             image=image_turn, projected=projected_public, action=action, evidence_route=evidence.reason,
             knowledge_gap=bool(understanding_plan and understanding_plan.knowledge_gap),
+            lyrics=work.lyrics_lookup,
             quote_text=quote_context,
             character_name=card.name,
             understanding_plan=understanding_plan,
@@ -1783,7 +1785,7 @@ class TurnOrchestrator:
         image_available = evidence_ledger.image_research_used
         image_observations, image_labels = image_hints(evidence_ledger)
         web = prepare_web(evidence_ledger, research_result, search_sources, research_summary)
-        notes = delivery_notes(evidence_ledger, search_status)
+        notes = delivery_notes(evidence_ledger, search_status, homepage=bool(research_result.homepage))
         research_audit: dict[str, Any] = {
             "followup": action, "choice": facets.choice, "benefits": facets.benefits,
             "term_protected": bool(facets.literal),
@@ -1803,7 +1805,7 @@ class TurnOrchestrator:
             or (search_status == "researched" and ws_cfg.knowledge_research_preserve_voice_rewrite)
         )
         do_two_stage = (voice_plan is not None and rewrite_enabled and not phatic
-                        and allow_voice_with_search)
+                        and allow_voice_with_search and not work.lyrics_lookup)
         sup_rel_hits: list[RelationshipEntry] = []
         rel_cfg = cfg.pipeline.context_budget.relationships
         if (
@@ -1831,14 +1833,8 @@ class TurnOrchestrator:
                     if r.target_name not in known_names:
                         rag_metrics.relationship_hits.append(r.target_name)
                         known_names.add(r.target_name)
-        spack = self._style_store.get_pack(card.id) if self._style_store is not None else None
-        canon_lines = [ex.zh_exemplar for ex in spack.exemplars if ex.enabled] if spack else []
-        opener_avoid, opener_streak = select_opener_cues(
-            history, canon_lines=canon_lines, catchphrases=card.speech_style.catchphrases,
-            room=group_context.recent_messages if is_group and group_context else None,
-            window=vg_cfg.opener_window, min_count=vg_cfg.opener_min_count,
-            excess_factor=vg_cfg.opener_excess_factor, excess_margin=vg_cfg.opener_excess_margin,
-        )
+        opener_avoid: list[str] = []
+        opener_streak = ""
 
         assemble_history = [] if is_group else history
         native_group_history = bool(is_group and cfg.pipeline.group_chat.native_history_enabled)
@@ -1926,19 +1922,6 @@ class TurnOrchestrator:
                 reply_plan.cues.extend(group_notes(
                     group_context, typed_question, profile, cfg, current_time, topic_ctx, motive=motive, phatic=phatic,
                 ))
-            if is_group and conv_cfg.rhythm and willingness_payload and not action and not clarify:
-                if willingness_payload["participation"] == "react":
-                    direct = group_context and (group_context.mentioned_bot or (social and social.target == "self"))
-                    if not (group_context and group_context.interaction_target):
-                        reply_plan.cues.append("直接回对方这句话，讲你自己的反应。" if direct else
-                                               "你在旁边顺口接一句。只说自己有把握、有兴趣的一点，别代别人回答。")
-                    bubbles.config = bubbles.config.model_copy(update={"max_bubbles": 1})
-            if is_group and conv_cfg.rhythm and not image_turn and (
-                conversation.supplement or (reply_plan.mode == "brief" and (
-                    conversation.shopping or conversation.repeated_multiline or conversation.repeated_question
-                ))
-            ) and not re.search(cfg.gates.multi_bubble_request, typed_question):
-                bubbles.config = bubbles.config.model_copy(update={"max_bubbles": 1})
 
         if prior_image:
             reply_plan.interpretation = (
@@ -1962,51 +1945,10 @@ class TurnOrchestrator:
             reply_plan.cues.extend(group_cues(focus, current_time.strftime("%Y-%m-%d %H:%M"), action))
             prompt_group = focus.for_prompt(group_context, cfg.pipeline.temporal_hook.timezone)
         if v6.enabled and conv_active and not phatic:
-            if not action and web_hint == "needs_entity" and not image_turn and not event_match and not conversation.topic:
-                reply_plan.cues.append("缺少指代对象时确认一句，别编对象或假装忘了。")
-            if v6.expression and is_group and not action and not clarify and not image_turn and (
-                not re.search(cfg.gates.conversation_detail, typed_question) and reply_plan.mode != "brief"
-            ):
-                reply_plan.cues.append("随口聊天说到有意思的地方就停，有具体问题再讲清楚。")
-            if topic_ctx.domain and topic_ctx.inherited and not action:
-                reply_plan.cues.append(f"注意这句在接续{topic_ctx.domain}话题，旁边的闲聊可忽略。")
-            if clarify:
-                reply_plan.cues.append("引用中的疑问本身不能证明答案。只追问一个能辨认对象的细节，别断言它叫什么。")
-            elif usable and usable.intent == "clarify" and not event_match and not action and not web.attempted and not image_turn:
-                reply_plan.cues.append("存在多种解释，只确认一个关键点，别擅自选定。")
             if event_match and event_match.route:
                 reply_plan.expected_result = event_match.result
-                reply_plan.cues.append("只谈本路线，分清赛季和结果，不补未经证实的细节。")
-                if event_match.result == "unknown":
-                    reply_plan.cues.append("有参赛资料但赛果未核实，不要报出冠军。")
-            if alternate(profile, typed_question + quote_context) or re.search(
-                cfg.gates.v6_foreign_claim, typed_question
-            ):
-                reply_plan.cues.append("他人自述可能是另一条剧情，不能替对方确认，也不能据此改变自己的赛果。")
-            if topic_ctx.prior_claim:
-                reply_plan.cues.append("核实自己此前的回答，错了就明说。别否认说过、也别用开玩笑搪塞。")
-            if v6.visual_guard and image_turn:
-                if decision.identity != "none":
-                    reply_plan.cues.append("以当前图和明确引用为准，区分旧图。只凭发色、转述或相似周边不能确认身份。")
-                elif group_context and group_context.recent_images:
-                    reply_plan.cues.append("区分当前图与引用的旧图。可以用上次读到的细节，别说刚重看了。")
-        verbatim_ask = bool(
-            EXACT_VERBATIM_RE.search(typed_question)
-            or (
-                conversation.intent == "followup"
-                and understanding_plan is not None
-                and EXACT_VERBATIM_RE.search(understanding_plan.query or "")
-            )
-        )
         reply_plan.cues.extend(work.cues)
-        reaction = card.speech_style.reaction_cues.get(work.task.reaction, "")
-        if reaction and not work.task.kind and not work.title and not re.search(cfg.pipeline.routing.long_form_request_regex, typed_question):
-            reply_plan.cues.append(reaction)
-            voice_audit["reaction"] = work.task.reaction
-        if verbatim_ask and not work.local and not canon_line_hits and not evidence_ledger.has_web_research:
-            reply_plan.cues.append(
-                "没有核实原文就别编，片段不等于作品名。可以确认对方指哪部作品，不要虚构忘词的经历。"
-            )
+        reply_plan.cues = reply_plan.cues[:2]
 
         long_form = bool(re.search(cfg.pipeline.routing.long_form_request_regex, typed_question))
         window = project_window(
@@ -2085,6 +2027,7 @@ class TurnOrchestrator:
         if v6.enabled and v6.telemetry:
             rag_metrics.retrieval_status["understanding"] = {
                 "version": "6.0", "status": understood.status, "elapsed_ms": understood.elapsed_ms,
+                "resilience": understood.resilience,
                 "intent": understanding_plan.intent if understanding_plan else conversation.intent,
                 "participation": understanding_plan.participation if understanding_plan else "",
                 "confidence": understanding_plan.confidence if understanding_plan else "",
@@ -2191,8 +2134,8 @@ class TurnOrchestrator:
                 image_research_used=evidence_ledger.image_research_used,
                 **image_trace(evidence_ledger, image_available, len(image_observations), assembled.image_delivered_ids),
                 evidence_sources=list(evidence_ledger.evidence_sources),
-                build_id=_resolve_build_id(),
-                config_hash=_config_hash(cfg),
+                build_id=resolve_build_id(),
+                config_hash=config_hash(cfg),
                 group_scope=group_context.group_scope if group_context is not None else "",
                 group_willingness=willingness_payload,
                 latency_ms=LatencyMetrics(
@@ -2250,6 +2193,8 @@ class TurnOrchestrator:
             work_task=work.task.kind, work_title=work.title, work_resumed=work.task.inherited,
             guard_scene=bool(work.task.reaction or work.cues) and not work.title,
             acting=work.task.reaction == "play",
+            song_link=work.source_link(search_sources, cfg, typed_question)
+            if (index_title or work.lyrics_lookup) else "",
         )
         if conversation.intent == "invitation":
             review.trusted = assembled.ephemeral_tail.partition("<trusted_canon_context>")[2].partition(
@@ -2340,6 +2285,8 @@ class TurnOrchestrator:
         # Streaming safety owns hard failures. Never expose those drafts to a softer repair.
         if used_fallback or used_moderation_fallback or last_gate_metrics.replaced_output is not None:
             if withheld and final_body.strip():
+                if violations == ["empty_completion"] and not used_moderation_fallback and not aborted:
+                    final_body = review.empty_song_reply() or final_body
                 yield StreamEvent(event="message_replace", data={"final_text": final_body, "reason": "hard"})
             review.decision = "hard"
         elif not aborted and final_body.strip():
@@ -2387,7 +2334,8 @@ class TurnOrchestrator:
         )
         if temperature is not None:
             sampling["temperature"] = float(temperature)
-        model = cfg.pipeline.models.dialogue_generator
+        generation_info = rag_metrics.retrieval_status.get("group_generation", {})
+        model = generation_info.get("model", cfg.pipeline.models.dialogue_generator)
         trace = TurnTrace(
             group_context=original_group if scope.match else group_context,
             speaker_policy=speaker_policy,
@@ -2422,8 +2370,8 @@ class TurnOrchestrator:
             image_research_used=evidence_ledger.image_research_used,
             **image_trace(evidence_ledger, image_available, len(image_observations), assembled.image_delivered_ids, final_body),
             evidence_sources=list(evidence_ledger.evidence_sources),
-            build_id=_resolve_build_id(),
-            config_hash=_config_hash(cfg),
+            build_id=resolve_build_id(),
+            config_hash=config_hash(cfg),
             group_scope=group_context.group_scope if group_context is not None else "",
             memory_journal=True,
             trace_id=f"tr_{uuid.uuid4().hex[:12]}",

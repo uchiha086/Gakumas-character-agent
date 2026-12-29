@@ -23,9 +23,17 @@ def task_frame(
 ) -> TaskFrame:
     rules = cfg.gates.work_dialogue
     frame = TaskFrame()
+    indexed = (cfg.pipeline.understanding.expressive_interaction and cfg.pipeline.web_search.song_index_enabled
+               and "song_request" in rules)
 
     def has(key: str, text: str = question) -> bool:
         return bool(re.search(rules[key], text, re.I))
+
+    def action_in(line: str) -> bool:
+        return has("performance", line) or has("perform_direct", line) or (indexed and has("song_request", line))
+
+    def verbatim(line: str) -> bool:
+        return has("verbatim_song", line) or (indexed and (has("song_original", line) or has("song_source", line)))
 
     def reset(line: str) -> bool:
         return bool(re.search(cfg.gates.conversation_reset, line) or has("cancel", line)
@@ -58,8 +66,10 @@ def task_frame(
     if reset(question):
         return frame
     frame.song_context = has("song_material") or has("song_material", quote)
-    action = has("performance") or has("perform_direct")
-    specific = has("verbatim_song")
+    action = action_in(question)
+    specific = verbatim(question)
+    if indexed and has("song_original"):
+        frame.song_context = True
     if action:
         frame.kind = "performance"
     elif specific and frame.song_context:
@@ -71,13 +81,13 @@ def task_frame(
     for idx, line in prior:
         if has("external_owner", line):
             break
-        if has("song_material", line):
+        if has("song_material", line) or (indexed and has("song_original", line)):
             frame.song_context = True
         if specific and frame.song_context:
             frame.kind = "excerpt"
             break
-        prev_action = has("performance", line) or has("perform_direct", line)
-        prev_excerpt = has("verbatim_song", line) and frame.song_context
+        prev_action = action_in(line)
+        prev_excerpt = verbatim(line) and frame.song_context
         if prev_action or prev_excerpt:
             if not frame.kind:
                 frame.kind = "performance" if prev_action else "excerpt"

@@ -6,6 +6,7 @@ import asyncio
 import time
 from collections.abc import AsyncIterator
 from datetime import date
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -69,9 +70,6 @@ async def test_typed_birthday_survives_invitation_and_rejects_false_planner_term
                 assert birthday in row["ephemeral_tail"]
                 assert not row["injected_canon_ids"] and not row["injected_canon_scene_ids"]
                 assert not row["injected_canon_line_ids"]
-                if mixed:
-                    assert "别替任何人答应" in row["ephemeral_tail"]
-                    assert "先表态，再想" not in row["ephemeral_tail"]
         invite = await trace("invite", "想请手毬吃饭")
         assert not invite["injected_canon_ids"] and not invite["injected_canon_scene_ids"]
         casual = await trace("social", "最近练习的时候，什么最让你有成就感？")
@@ -142,7 +140,9 @@ async def test_provider_selection_fallback_and_release(monkeypatch: pytest.Monke
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["public", "api"])
-async def test_qq_and_http_ingress_share_public_route(monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+async def test_qq_and_http_ingress_share_public_route(
+    monkeypatch: pytest.MonkeyPatch, kind: str, tmp_path: Path,
+) -> None:
     from backend.qq_bot import build_live_orchestrator
 
     class LocalModel(ScriptedLLMClient):
@@ -159,6 +159,7 @@ async def test_qq_and_http_ingress_share_public_route(monkeypatch: pytest.Monkey
         return [SearchHit(title="测试乐团", url="https://example.org/", snippet="周六演出")]
 
     monkeypatch.setattr("backend.adapters.asset_loader.load_dotenv_file", lambda root: None)
+    monkeypatch.setenv("QQ_RUNTIME_SETTINGS_FILE", str(tmp_path / "runtime.json"))
     monkeypatch.setattr("backend.adapters.deepseek_client.DeepSeekLLMClient", LocalModel)
     for cls in (PublicSearch, ApiSearchProvider):
         monkeypatch.setattr(cls, "search", lookup)
@@ -168,6 +169,7 @@ async def test_qq_and_http_ingress_share_public_route(monkeypatch: pytest.Monkey
             "provider": kind, "endpoint": "https://example.org/search", "auto_knowledge_lookup": False,
         }},
     )
+    assert isinstance(app.state.orchestrator._llm, LocalModel)
     msg = "帮我核实测试乐团的演出时间<faceType=31><@123456>\n\n[被引用的原消息内容]\n私人标记"
     async with app.router.lifespan_context(app):
         qq = build_live_orchestrator(app.state.assets, app.state.store, LocalModel(), None, None, None)

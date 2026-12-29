@@ -12,6 +12,9 @@ from typing import Any
 
 from backend.adapters.asset_loader import FileSystemAssetProvider, load_dotenv_file
 from backend.adapters.deepseek_client import DeepSeekLLMClient
+from backend.adapters.llm_router_client import MultiProviderLLMClient
+from backend.adapters.qq_bot.opencode_mode import standalone_go_client
+from backend.adapters.search_factory import build_web_search
 from backend.adapters.sqlite_store import SQLiteSessionStore
 from backend.adapters.web_search import PublicSearch
 from backend.engine.orchestrator import TurnOrchestrator
@@ -124,6 +127,11 @@ async def _main_async(args: argparse.Namespace) -> int:
         print("No character packs found under characters/.", file=sys.stderr)
         return 1
     char_id = args.character or chars[0].id
+    try:
+        go = None if args.mock else standalone_go_client(REPO_ROOT, cfg.pipeline)
+    except ValueError as exc:
+        print(f"[CLI] {exc}", file=sys.stderr)
+        return 2
     db_target = ":memory:" if args.mock else str(REPO_ROOT / cfg.pipeline.storage.sqlite_path)
     store = SQLiteSessionStore(db_target, wal_mode=cfg.pipeline.storage.wal_mode)
     await store.initialize()
@@ -131,6 +139,8 @@ async def _main_async(args: argparse.Namespace) -> int:
     llm: Any
     if args.mock:
         llm = MockLLMClient()
+    elif go is not None:
+        llm = go
     else:
         api_key = os.environ.get(cfg.pipeline.llm_provider.api_key_env, "").strip()
         if not api_key or api_key.startswith("sk-replace"):
@@ -142,8 +152,14 @@ async def _main_async(args: argparse.Namespace) -> int:
                                 max_retries=cfg.pipeline.llm_provider.max_retries,
                                 trust_env=cfg.pipeline.llm_provider.trust_env)
 
-    orchestrator = TurnOrchestrator(assets=assets, store=store, llm_client=llm,
-                                    web_search=None if args.mock else PublicSearch())
+    search: Any = None
+    if not args.mock and cfg.pipeline.web_search.enabled:
+        only = cfg.pipeline.llm_provider.opencode_only
+        if only or cfg.pipeline.web_search._strategy != "auto":
+            search = build_web_search(cfg.pipeline.web_search, opencode_only=only)
+        else:
+            search = PublicSearch()
+    orchestrator = TurnOrchestrator(assets=assets, store=store, llm_client=llm, web_search=search)
     session_id = args.session or "cli_default"
     try:
         await store.get_state(session_id)
@@ -179,7 +195,9 @@ async def _main_async(args: argparse.Namespace) -> int:
     finally:
         await orchestrator.shutdown()
         await store.close()
-        if isinstance(llm, DeepSeekLLMClient):
+        if hasattr(search, "aclose"):
+            await search.aclose()
+        if isinstance(llm, (DeepSeekLLMClient, MultiProviderLLMClient)):
             await llm.close()
     return 0
 

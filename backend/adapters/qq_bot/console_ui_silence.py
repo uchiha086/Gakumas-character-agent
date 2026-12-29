@@ -39,6 +39,36 @@ const SILENCE_REASON_LABELS = {
 function silenceReasonLabel(code) {
   if (!code) return '';
   return SILENCE_REASON_LABELS[code] ? SILENCE_REASON_LABELS[code] + ' (' + code + ')' : code;
+}
+
+function readerResilienceText(d) {
+  if (!d || !['primary','fallback','degraded'].includes(d.route)) return '';
+  const states = {ok:'成功', timeout:'超时', unavailable:'不可用', invalid:'返回无效', skipped:'未调用',
+    budget:'预算不足', open:'熔断跳过', disabled:'无独立备用'};
+  const attempt = (label, name, status, ms) =>
+    [label, name, states[status] || '未知', ms + ' ms'].filter(Boolean).join(' ');
+  const bothFailed = ['timeout','unavailable','invalid'].includes(d.primary_status) &&
+    ['timeout','unavailable','invalid'].includes(d.fallback_status);
+  const route = d.route === 'degraded' ? (bothFailed ? '主备均失败，已降级' : '已降级')
+    : d.route === 'fallback' ? '备用接管' : '主模型成功';
+  const parts = ['前置理解 · ' + route + ' · 共 ' + d.elapsed_ms + ' ms',
+    attempt('主', d.primary, d.primary_status, d.primary_ms)];
+  if (d.fallback_status !== 'skipped') parts.push(attempt('备用', d.fallback, d.fallback_status, d.fallback_ms));
+  if (d.probe) parts.push(d.primary_status === 'ok' ? '探测成功，主模型已恢复' : '主模型恢复探测未成功');
+  if (d.circuit === 'open') parts.push('熔断中，' + d.retry_after_ms + ' ms 后可重试');
+  if (d.circuit === 'half_open') parts.push('半开探测中');
+  if (d.failures) parts.push('连续失败 ' + d.failures + ' 次');
+  return parts.join(' · ');
+}
+
+function readerResilienceHtml(d) {
+  const text = readerResilienceText(d);
+  if (!text) return '';
+  const badge = d.route === 'primary' ? 'ok' : d.route === 'fallback' ? 'warn' : 'danger';
+  const [label, status, ...detail] = text.split(' · ');
+  return '<div class="context-line" data-reader-route="' + esc(d.route) + '">' +
+    '<span class="badge ' + badge + '">' + esc(label + ' · ' + status) + '</span> ' +
+    esc(detail.join(' · ')) + '</div>';
 }"""
 
 SILENCE_DECISIONS_JS = r"""function setRecentDecisionFilter(val) {
@@ -80,6 +110,7 @@ function renderRecentDecisionsSection(decisions) {
     const route = [d.reason, d.detail].filter(Boolean).join(' / ') || '—';
     const sub = d.silence_reason ? silenceReasonLabel(d.silence_reason) : '—';
     const modelBits = [
+      readerResilienceText(d.resilience),
       d.understanding ? 'u:' + d.understanding : '',
       d.model_target ? 't:' + d.model_target : '',
       d.model_participation ? 'p:' + d.model_participation : '',

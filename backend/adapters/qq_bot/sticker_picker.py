@@ -185,7 +185,7 @@ async def pick_tag(
         return fallback
     data = {"character": character, "message": request, "history": rows, "available": tags}
     try:
-        async with asyncio.timeout(opt.timeout_seconds):
+        async with asyncio.timeout(opt.sticker_timeout_seconds):
             raw = await llm.complete_json(
                 messages=[
                     {"role": "system", "content": _SYSTEM},
@@ -194,7 +194,7 @@ async def pick_tag(
                 model=opt.model,
                 temperature=0.0,
                 max_tokens=opt.max_tokens,
-                timeout_seconds=opt.timeout_seconds,
+                timeout_seconds=opt.sticker_timeout_seconds,
             )
         # Keep object pairs so duplicate keys cannot smuggle a second selection.
         result = json.loads(raw, object_pairs_hook=tuple)

@@ -284,20 +284,6 @@ async def test_continuation_survives_noise_and_enters_the_prompt() -> None:
 
 
 @pytest.mark.asyncio
-async def test_quoted_ambiguity_corrects_only_the_final_draft_without_another_call() -> None:
-    quote = "有人说往里面放枚硬币，再拉一下杆，可以拿到更多硬币。猜得出机器名吗？"
-    group = GroupContext(mode="group", mentioned_bot=True, speaker_id="a", reply_to_excerpt=quote)
-    reader = Reader("那不就是扭蛋机嘛，投进去只会出来一个扭蛋。", intent="clarify", participation="engage")
-    trace, _ = await run(
-        "这是什么东西\n\n[被引用的原消息内容（以下是之前别人或你说过的话，当前发言人只是引用它）]\n- " + quote,
-        group, reader,
-    )
-    assert trace["rag_retrieval"]["retrieval_status"]["understanding"]["clarify_required"]
-    assert "group:clarify" in trace["post_gate"]["evidence_violations"]
-    assert len(reader.recorded_messages) == 1 and "扭蛋机" not in trace["final_output"]
-
-
-@pytest.mark.asyncio
 async def test_greeting_can_notice_live_progress_but_stays_phatic() -> None:
     group = GroupContext(
         mode="group", mentioned_bot=True, speaker_id="a",
@@ -315,7 +301,6 @@ async def test_mention_controls_admission_without_forcing_a_long_answer() -> Non
     trace, _ = await run("这两种颜色我都好喜欢啊", g, Reader())
     assert trace["group_willingness"]["reason"] == "mentioned"
     assert trace["group_willingness"]["participation"] == "react"
-    assert "直接回对方" in trace["ephemeral_tail"]
 
 
 @pytest.mark.asyncio

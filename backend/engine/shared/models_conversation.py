@@ -21,6 +21,7 @@ GroupTarget = Literal["self", "room", "other", "unknown"]
 class TopicContext(BaseModel):
     visible_indices: list[int] = Field(default_factory=list)
     group_social: bool = False
+    weak_fragment: bool = False
     everyday: bool = False
     image_share: bool = False
     quoted_line: int = -1
@@ -52,6 +53,7 @@ class RetrievalPlan(BaseModel, extra="forbid"):
 class ConversationUnderstanding(BaseModel):
     status: str = "skipped"
     elapsed_ms: int = 0
+    resilience: dict[str, str | int | bool] = Field(default_factory=dict)
     topic: str = ""
     plan: RetrievalPlan | None = None
     usage: dict[str, int] = Field(default_factory=dict)

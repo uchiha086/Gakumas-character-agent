@@ -2,14 +2,41 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from typing import Any
 
+import httpx
+import pytest
 from backend.engine.shared.errors import ContentModerationError
 from backend.engine.shared.models import CacheMetrics, LlmChunk
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+
+
+@pytest.fixture(scope="session", autouse=True)
+def offline_transports(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """Keep saved model settings and real outbound HTTP out of the offline suite."""
+    sync_send = httpx.HTTPTransport.handle_request
+    async_send = httpx.AsyncHTTPTransport.handle_async_request
+
+    def local_only(request: httpx.Request) -> None:
+        if request.url.host not in {"localhost", "127.0.0.1", "::1"}:
+            pytest.fail("External HTTP denied in offline suite. Inject a mock transport.")
+
+    def sync(self: httpx.HTTPTransport, request: httpx.Request) -> httpx.Response:
+        local_only(request)
+        return sync_send(self, request)
+
+    async def asynchronous(self: httpx.AsyncHTTPTransport, request: httpx.Request) -> httpx.Response:
+        local_only(request)
+        return await async_send(self, request)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("QQ_RUNTIME_SETTINGS_FILE", str(tmp_path_factory.mktemp("qq-offline") / "settings.json"))
+        patch.setattr(httpx.HTTPTransport, "handle_request", sync)
+        patch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", asynchronous)
+        yield
 
 
 class ScriptedLLMClient:

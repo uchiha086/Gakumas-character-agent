@@ -25,6 +25,7 @@ from backend.adapters.asset_loader import FileSystemAssetProvider
 from backend.adapters.qq_bot.audience import speaker_policy_for_actor
 from backend.adapters.qq_bot.console_ops_group import _ConsoleOpsGroupMixin
 from backend.adapters.qq_bot.console_ops_sandbox import _ConsoleOpsSandboxMixin
+from backend.adapters.qq_bot.telemetry import public_reader_trace
 from backend.adapters.sqlite_store import SQLiteSessionStore
 from backend.engine.layer2_context_rag.canon_retriever import is_producer_episode
 from backend.engine.orchestrator import TurnOrchestrator
@@ -148,11 +149,17 @@ class FaultInjectingLLM:
         if mode == "llm_400_risk":
             raise ContentModerationError("injected llm_400_risk: simulated 400 risk control")
 
+    def active_provider_ids(self) -> list[str]:
+        return list(getattr(self._inner, "active_provider_ids", lambda: [])())
+
+    async def understand_json(self, **kwargs: Any) -> tuple[str, dict[str, int]]:
+        self._maybe_raise()
+        if hasattr(self._inner, "understand_json"):
+            return cast(tuple[str, dict[str, int]], await self._inner.understand_json(**kwargs))
+        return await self._inner.complete_json(**kwargs), {}
+
     def stream_chat(
-        self,
-        *,
-        messages: list[dict[str, str]],
-        model: str,
+        self, *, messages: list[dict[str, str]], model: str,
         sampling: dict[str, Any],
         timeout_seconds: float,
     ) -> AsyncIterator[Any]:
@@ -165,10 +172,7 @@ class FaultInjectingLLM:
         )
 
     async def complete_text(
-        self,
-        *,
-        messages: list[dict[str, str]],
-        model: str,
+        self, *, messages: list[dict[str, str]], model: str,
         temperature: float,
         max_tokens: int,
         timeout_seconds: float,
@@ -183,10 +187,7 @@ class FaultInjectingLLM:
         )
 
     async def complete_json(
-        self,
-        *,
-        messages: list[dict[str, str]],
-        model: str,
+        self, *, messages: list[dict[str, str]], model: str,
         temperature: float,
         max_tokens: int,
         timeout_seconds: float,
@@ -1382,8 +1383,9 @@ class ConsoleOps(_ConsoleOpsGroupMixin, _ConsoleOpsSandboxMixin):
                 state_diff[k] = {"before": prev_snap.get(k), "after": snap.get(k)}
         same_prefix = bool(prev_trace and prev_trace.system_prompt_hash == trace.system_prompt_hash)
         rag = trace.rag_retrieval
+        exposed = public_reader_trace(trace.model_dump(mode="json"))
         return {
-            "trace": trace.model_dump(mode="json"),
+            "trace": exposed,
             "cache_compare": {
                 "has_previous_turn": prev_trace is not None,
                 "previous_hash": prev_trace.system_prompt_hash if prev_trace else "",
@@ -1403,7 +1405,7 @@ class ConsoleOps(_ConsoleOpsGroupMixin, _ConsoleOpsSandboxMixin):
                 "speaker_role_label": trace.speaker_policy.role_label if trace.speaker_policy else "",
                 "injected_context_counts": trace.injected_context_counts,
                 "canon_candidates_count": len(rag.canon_top_candidates),
-                "retrieval_status": rag.retrieval_status,
+                "retrieval_status": exposed["rag_retrieval"]["retrieval_status"],
                 "cache_metrics": trace.cache_metrics.model_dump(mode="json"),
                 "state_gate": trace.state_gate,
                 "post_gate": trace.post_gate.model_dump(mode="json"),

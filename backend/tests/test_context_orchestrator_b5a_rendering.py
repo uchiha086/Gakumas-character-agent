@@ -379,23 +379,18 @@ def test_b5a_sections_and_escaping() -> None:
     # bilingual scene excerpt contains 〔原文：...〕
     assert "〔原文：" in full
     assert "〔原文：" not in replays["dm_full_zh_only_missing_req"]
-    assert "依据不完整" in replays["dm_full_zh_only_missing_req"]
-    assert "核对当前角色本路线的这场结果为获胜" in full
 
     g_non = replays["group_non_native_non_owner"]
     assert "群聊模式与最近对话流" in g_non
     assert "<thought>" not in g_non
     assert "隐藏" not in g_non
     assert "群内近期图片索引" in g_non
-    assert "事实核验语境" in g_non
 
     g_nat = replays["group_native_owner_playful"]
     assert "群聊模式与最近对话流" not in g_nat
     assert "群内近期图片索引" in g_nat
-    assert "轻松玩梗语境" in g_nat
 
     assert "不应出现" not in replays["deflect_in_character"]
-    assert "本轮没检索到可核实的相关记录" in replays["empty_fact_miss"]
 
     # Trust-boundary counterexample: raw fake tag never appears inside trusted_canon_context
     inj_tail = replays["trust_boundary_injection"]

@@ -54,6 +54,10 @@ def social_current(bridge: QQBotBridge, item: _QueuedMessage, char: str) -> bool
     if cfg.pipeline.group_chat.mode == "quiet" and not (hint and hint.reason in {"called", "quoted_self"}):
         return False
     history = list(bridge._group_history.get(room, ()))
+    if item.prepend_attempted:
+        # Only this reply's confirmed leading image is part of our own turn.
+        # A different speaker interrupting during the upload still closes the opening.
+        history = [m for m in history if not (m.is_self and m.event_key == item.audit.key + ".prepend")]
     if hint and hint.priority:
         if hint.reason == "image_share" and not bridge.config.vision_enabled:
             return False
@@ -68,6 +72,12 @@ def social_current(bridge: QQBotBridge, item: _QueuedMessage, char: str) -> bool
                 target="room", now=msg.received_at, speaker_id=msg.actor_openid,
             )
     elif hint:
+        # The live room can move on while the reader or generator is running.
+        # Explicit calls retain their own stop handling. Reactions and repeats
+        # have separate admission and delivery checks.
+        if (hint.reason not in {"called", "quoted_self", "continuation"} and not msg.simulated
+                and not item.repeat and not item.reaction_only):
+            return bridge.social.still_open(msg, item.audit, history, cfg)
         for row in reversed(history):
             if row.event_key == item.audit.key:
                 break
@@ -85,6 +95,8 @@ def choose_path(
     session: str,
     char: str,
     quoted_self: bool,
+    *,
+    repeat: bool = False,
 ) -> tuple[str, str]:
     """Skip means silence at *all* exits, including native and solo reactions."""
     cfg = bridge.assets.get_config()
@@ -119,6 +131,8 @@ def choose_path(
     if not bridge.config.random_reply_enabled:
         audit.skip("passive_disabled")
         return "", ""
+    if repeat:
+        return "repeat", ""
     priority = bool(audit.social and audit.social.priority)
     everyday = False
     shared_image = False
@@ -206,4 +220,17 @@ def choose_path(
         if (queue is None or queue.empty()) and session not in bridge._in_flight:
             audit.mark("selected", "reaction", "reaction")
             return "reaction", ""
+    # A brief public celebration can receive a standalone picture without also
+    # winning the much rarer ambient text draw. Never undo a policy refusal.
+    if (enabled and opt.group_social_enabled and not priority and not directed and not named
+            and not quoted_self and detail.startswith("sampled_out:")
+            and opt.probabilities.get(detail.split(":", 1)[1], opt.passive_baseline) > 0
+            and audit.social and audit.social.target in {"room", "unknown"}
+            and not (parsed.images or parsed.quote_lines or parsed.extra_notes)
+            and session not in bridge._in_flight and room not in bridge._group_in_flight
+            and room not in bridge._pending_group_turns
+            and (session not in bridge._queues or bridge._queues[session].empty())
+            and bridge.stickers.solo_candidate(msg, text, recent)):
+        audit.mark("selected", "solo", "sticker")
+        return "solo", ""
     return "", ""

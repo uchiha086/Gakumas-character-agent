@@ -13,9 +13,12 @@ from typing import TYPE_CHECKING, Any
 from backend.adapters.qq_bot.message_content import parse_qq_message
 from backend.adapters.qq_bot.session_router import QQIncomingMessage
 from backend.adapters.qq_bot.sticker_context import PreparedContext, prepare_context
+from backend.adapters.qq_bot.sticker_diagnostics import StickerDiagnostics
+from backend.adapters.qq_bot.sticker_emotion import solo_cue
 from backend.adapters.qq_bot.sticker_intake import StickerIntake
 from backend.adapters.qq_bot.sticker_library import Sticker
 from backend.adapters.qq_bot.sticker_picker import Selection, pick_tag, select_for_turn
+from backend.adapters.qq_bot.sticker_planning import plan_reply
 from backend.adapters.qq_bot.sticker_policy import (
     AUTO_TAG,
     EMOJI,
@@ -26,12 +29,11 @@ from backend.adapters.qq_bot.sticker_policy import (
     followup_tag,
     light_cue,
     recent_sticker_context,
-    reply_sticker_cue,
     requested_tag,
-    safe_reply_context,
     scope_key,
     unsafe_context,
 )
+from backend.adapters.qq_bot.sticker_sources import curated
 from backend.adapters.qq_bot.sticker_transport import QQStickerTransport
 from backend.adapters.usage_meter import usage_purpose
 from backend.engine.shared.models import GroupMessageItem, TurnTrace
@@ -69,6 +71,12 @@ class StickerService(StickerIntake):
         self.quotas = Quotas()
         self.stats: Counter[str] = Counter()
         self.events: deque[dict[str, Any]] = deque(maxlen=100)
+        self.diagnostics = StickerDiagnostics(getattr(getattr(bridge, "store", None), "db_file_path", None))
+        # This index is local. It cannot import, approve, relabel or enable an image.
+        try:
+            self._portrait_tags = {(v.character, v.key): v.tag for v in curated()}
+        except (OSError, TypeError, ValueError, KeyError):
+            self._portrait_tags = {}
         # Ephemeral transport results only. No chat text, media or private IDs in telemetry.
         self._receipts: OrderedDict[tuple[str, str], tuple[float, str, str]] = OrderedDict()
 
@@ -113,6 +121,8 @@ class StickerService(StickerIntake):
             }
         )
 
+        self.diagnostics.note(self.events[0])
+
     @staticmethod
     def scope(msg: QQIncomingMessage) -> str:
         """Use a distinct key for each private chat, never the shared empty group ID."""
@@ -151,7 +161,7 @@ class StickerService(StickerIntake):
         )
 
     def _casual(
-        self, msg: QQIncomingMessage, text: str, history: list[GroupMessageItem]
+        self, msg: QQIncomingMessage, text: str, history: list[GroupMessageItem], *, solo: bool = False,
     ) -> Cue | None:
         if (
             not self._available(msg)
@@ -170,6 +180,8 @@ class StickerService(StickerIntake):
         cfg = self.bridge.assets.get_config()
         if history and (history[-1].is_bot or unsafe_context(cfg, history[-1].content)):
             return None
+        if solo and cfg.pipeline.stickers.group_expression_enabled:
+            return solo_cue(cfg, text)
         return light_cue(cfg, text)
 
     def _addresses_other(self, msg: QQIncomingMessage) -> bool:
@@ -241,7 +253,7 @@ class StickerService(StickerIntake):
                 return ""
         return tag or followup_tag(cfg, text, recent, msg.actor_openid)
 
-    def _observe(self, msg: QQIncomingMessage, char: str, content: str) -> None:
+    def _observe(self, msg: QQIncomingMessage, char: str, content: str, *, event_key: str = "") -> None:
         if msg.channel_type != "group":
             return
         self.bridge._observe_group(
@@ -250,6 +262,7 @@ class StickerService(StickerIntake):
             is_bot=True,
             speaker_name=self.bridge.assets.get_character_card(char).name,
             speaker_id=f"bot:{char}",
+            event_key=event_key,
         )
 
     def invalidate(self, room: str, actor: str) -> None:
@@ -333,6 +346,16 @@ class StickerService(StickerIntake):
         elif query:
             item.audit.skip("receipt_unavailable")
 
+    def solo_candidate(self, msg: QQIncomingMessage, text: str, history: list[GroupMessageItem]) -> bool:
+        cfg = self.bridge.assets.get_config()
+        if not cfg.pipeline.stickers.group_expression_enabled or msg.message_type in (101, 103):
+            return False
+        cue = self._casual(msg, text, history, solo=True)
+        if not cue or cue.tag not in {"大笑", "夸赞", "庆祝", "震惊", "惊喜"}:
+            return False
+        ctl = self.controls
+        return ctl.enabled and ctl.solo_probability > 0
+
     def reaction_candidate(
         self,
         msg: QQIncomingMessage,
@@ -378,6 +401,7 @@ class StickerService(StickerIntake):
     async def _choose(
         self, item: _QueuedMessage, char: str, tag: str,
         context: PreparedContext | None, expression: str,
+        *, prefer_character: bool = False,
     ) -> tuple[Sticker | None, str, Selection | None]:
         """Freeze eligible images before asking the model. It can only narrow this set."""
         cfg = self.bridge.assets.get_config()
@@ -419,8 +443,15 @@ class StickerService(StickerIntake):
                 available=list({st.tag for st in eligible}),
             )
         eligible = [st for st in eligible if st.tag == tag]
-        # Prefer reviewed in-room material, then character-specific public stickers.
-        for sources in ({"group"}, {"web", "local"}, {"builtin"}):
+        if prefer_character:
+            portraits = [
+                st for st in eligible if st.source == "web" and st.character == char
+                and self._portrait_tags.get((char, st.public_key)) == st.tag
+            ]
+            if portraits:
+                return portraits[min(int(self.roll() * len(portraits)), len(portraits) - 1)], "", selection
+        # A room's own submissions outrank images shared with all group chats.
+        for sources in ({"group"}, {"repeated"}, {"web", "local"}, {"builtin"}):
             pool = [st for st in eligible if st.source in sources]
             if pool:
                 return pool[min(int(self.roll() * len(pool)), len(pool) - 1)], "", selection
@@ -437,13 +468,18 @@ class StickerService(StickerIntake):
         *,
         context: PreparedContext | None = None,
         expression: str = "",
+        repeat_digest: str = "",
+        valid: Callable[[], bool] | None = None,
     ) -> tuple[str, str]:
         msg = item.msg
         room = self.scope(msg)
         reaction = mode in ("quote", "native")
+        live = item.repeat if mode == "repeat" else None
         if msg.channel_type == "c2c" and mode not in {"append", "request"}:
             return "skipped", ""
         opt = self.bridge.assets.get_config().pipeline.stickers
+        if mode == "prepend":
+            opt = opt.model_copy(update={"timeout_seconds": min(opt.timeout_seconds, opt.prepend_timeout_seconds)})
         transport = self.transport
         if cancelled.is_set() or not transport or not self._available(msg) or not 1 <= seq <= 5:
             return "skipped", ""
@@ -465,13 +501,21 @@ class StickerService(StickerIntake):
                 or not self.controls.enabled
                 or self.bridge.resolve_character_id(item.session_id) != char
                 or not self._current(item, char)
-                or (item.random_trigger and not self.bridge.config.random_reply_enabled)
+                or (mode in {"prepend", "solo"} and valid is not None and not valid())
+                or ((item.random_trigger or mode == "repeat") and not self.bridge.config.random_reply_enabled)
+                or (mode == "repeat" and (not repeat_digest or valid is None or not valid()))
             ):
                 return False
             if reaction:
                 return self.controls.reaction_mode == mode
+            if live is not None:
+                return bool(
+                    live.image and live.run and live.run.key == repeat_digest
+                    and live.message_id == msg.msg_id and self.bridge.repeats.rooms.get(room) is live.room
+                    and self.library.allows_echo(room, char, repeat_digest)
+                )
             # The operator may have removed the item while QQ was uploading it.
-            return sticker is None or sticker in self.library.items()
+            return sticker is None or sticker in self._candidates(msg, char, sticker.tag)
 
         # Reserve before the first await, including optional model selection. Re-check
         # the actual sticker before reading it and again before posting the file.
@@ -484,6 +528,8 @@ class StickerService(StickerIntake):
             nonlocal uploading, sending
             if step == "sending":
                 self.bridge.delivery.media(item, mode, step, seq)
+                if mode == "prepend":
+                    item.prepend_attempted = True
                 metrics.attempts += 1
                 metrics.offset("media_send_start")
                 sending = True
@@ -500,27 +546,51 @@ class StickerService(StickerIntake):
                     progress("sending")
                     result = await transport.react(msg, EMOJI[cue.tag], mode, opt)
             elif allowed():
-                with metrics.duration("sticker_picker"), usage_purpose("sticker_picker"):
-                    sticker, result, selection = await self._choose(item, char, tag, context, expression)
+                data = b""
+                if mode == "repeat":
+                    if repeat_digest in self.quotas.excluded(room, opt):
+                        result = "repeat"
+                    elif live is not None:
+                        # The current group supplied the bytes. No library read or approval.
+                        data = live.image
+                    else:
+                        # A digest alone still requires an approved image in this scope.
+                        sticker = next(
+                            (s for s in self._candidates(msg, char) if s.digest == repeat_digest), None
+                        )
+                        if sticker is None:
+                            result = "no_match"
+                else:
+                    with metrics.duration("sticker_picker"), usage_purpose("sticker_picker"):
+                        sticker, result, selection = await self._choose(
+                            item, char, tag, context, expression,
+                            prefer_character=(
+                                opt.group_expression_enabled and msg.channel_type == "group"
+                                and mode in {"append", "prepend", "solo"}
+                            ),
+                        )
+                    if context is None and mode in {"append", "prepend", "solo"}:
+                        selection = Selection(tag, "local")
                 if selection:
                     tag = selection.tag
                 if sticker and allowed():
                     sid, tag = sticker.id, sticker.tag
                     data = await asyncio.to_thread(self.library.image, sid, approved=True)
+                elif sticker:
+                    result = "skipped"
+                if data:
                     if allowed():
                         progress("uploading")
                         result = await transport.picture(msg, data, seq, opt, allowed, progress)
                     else:
                         result = "skipped"
-                elif sticker:
-                    result = "skipped"
             if result == "sent":
                 self.quotas.delivered(
-                    room, msg.actor_openid, (sticker.digest or sid) if sticker else "", opt
+                    room, msg.actor_openid, (sticker.digest or sid) if sticker else repeat_digest, opt
                 )
         except Exception:
             # Removal can also race the worker reading the image before upload.
-            result = (
+            result = "uncertain" if sending else (
                 "skipped"
                 if sticker is not None and sticker not in self.library.items()
                 else "upload_failed"
@@ -538,8 +608,28 @@ class StickerService(StickerIntake):
         self.note(mode, room, result, tag, sid, selection=selection)
         return result, tag
 
+    async def repeat(
+        self,
+        item: _QueuedMessage,
+        char: str,
+        digest: str,
+        cancelled: asyncio.Event,
+        valid: Callable[[], bool],
+    ) -> bool:
+        """Report only confirmed delivery. The bridge owns the shared participation budget."""
+        result, tag = await self._deliver(
+            item, char, "repeat", Cue(""), 1, cancelled, repeat_digest=digest, valid=valid,
+        )
+        item.audit.picture("repeat", result)
+        item.audit.segments = int(result == "sent")
+        if result in {"sent", "uncertain", "upload_failed"}:
+            self._remember(item, char, result)
+        if result == "sent" and self._current(item, char):
+            self._observe(item.msg, char, f"[表情包·{tag}]" if tag else "[表情包]")
+        return result == "sent"
+
     async def light(self, item: _QueuedMessage, char: str, cancelled: asyncio.Event) -> bool:
-        """A solo image replaces only an otherwise sampled, clearly phatic ambient turn."""
+        """Ordinary samples can fall back to text. Standalone reactions never can."""
         msg = item.msg
         if msg.channel_type != "group" or not item.random_trigger or not self._available(msg):
             return item.reaction_only
@@ -553,7 +643,7 @@ class StickerService(StickerIntake):
             or item.image_reference_missing
         ):
             return item.reaction_only
-        cue = self._casual(msg, text, item.group_recent)
+        cue = self._casual(msg, text, item.group_recent, solo=not item.reaction_only)
         ctl = self.controls
         if not cue or not ctl.enabled:
             return item.reaction_only
@@ -571,7 +661,19 @@ class StickerService(StickerIntake):
             if context.reason:
                 self.note(mode, msg.group_openid, context.reason)
                 return False
-        result, tag = await self._deliver(item, char, mode, cue, 1, cancelled, context=context)
+            # Newly eligible public jokes use only the local intent, never a second model call.
+            if item.solo_only or not light_cue(self.bridge.assets.get_config(), text):
+                context = None
+        valid = None
+        if item.solo_only:
+            from backend.adapters.qq_bot.social_entry import social_current
+
+            def standalone_open() -> bool:
+                return (self.controls.solo_probability > 0 and social_current(self.bridge, item, char)
+                        and self.bridge.assets.get_config().pipeline.stickers.group_expression_enabled)
+
+            valid = standalone_open
+        result, tag = await self._deliver(item, char, mode, cue, 1, cancelled, context=context, valid=valid)
         item.audit.picture(mode, result)
         if mode == "solo" and result in {"sent", "uncertain", "upload_failed"}:
             self._remember(item, char, result)
@@ -581,6 +683,29 @@ class StickerService(StickerIntake):
                 self._observe(msg, char, EMOJI[tag] if mode == "quote" else f"[表情包·{tag}]")
         # Never fall through to text if the upload was sent or the send result is unknown.
         return item.reaction_only or result in {"sent", "uncertain"} or cancelled.is_set()
+
+    async def before_text(
+        self,
+        item: _QueuedMessage,
+        char: str,
+        reply: str,
+        expression: str,
+        trace: TurnTrace | None,
+        sent: int,
+        cancelled: asyncio.Event,
+        *, valid: Callable[[], bool] | None = None,
+    ) -> int:
+        """Reserve QQ sequence 1 only if an image could actually have reached QQ."""
+        if not trace or not trace.group_context or item.msg.channel_type != "group":
+            return 0
+        opt = self.bridge.assets.get_config().pipeline.stickers
+        if not opt.group_expression_enabled:
+            return 0
+        ttl = self.bridge.config.passive_reply_ttl_seconds
+        if time.time() - item.msg.received_at.timestamp() + opt.prepend_timeout_seconds >= ttl:
+            return 0
+        await self._automatic(item, char, reply, expression, trace, sent, cancelled, first=True, valid=valid)
+        return int(item.prepend_attempted)
 
     async def after_text(
         self,
@@ -592,80 +717,51 @@ class StickerService(StickerIntake):
         sent: int,
         cancelled: asyncio.Event,
     ) -> None:
-        """Called only after successful completion of all final, moderated text segments."""
+        """Only complete, confirmed text may be followed by optional media."""
+        await self._automatic(item, char, reply, expression, trace, sent, cancelled, first=False)
+
+    async def _automatic(
+        self, item: _QueuedMessage, char: str, reply: str, expression: str,
+        trace: TurnTrace | None, sent: int, cancelled: asyncio.Event, *, first: bool,
+        valid: Callable[[], bool] | None = None,
+    ) -> None:
         msg = item.msg
-        # A solo attempt that abstained or failed may fall through to text.
-        # Its decision and receipt remain authoritative for this incoming event.
-        if item.audit.media or cancelled.is_set() or not self._available(msg) or not self.controls.enabled:
+        if item.audit.media or item.sticker_decided or cancelled.is_set() or msg.simulated:
             return
         room = self.scope(msg)
-        if not 1 <= sent < 5 or item.fact_check_mode:
-            self.note("append", room, "context")
-            return
-        # A selected interaction may have an inferred last line from its target.
-        # Do not mistake that bridge hint for quoted user-supplied media.
-        inferred = bool(item.interaction_target and not item.quote_author_id)
-        if (
-            item.attachments
-            or item.recent_images
-            or item.image_reference_missing
-            or (item.reply_to_excerpt and not inferred)
-            or msg.ref_msg_idx
-            or msg.message_type in (101, 103)
-            or msg.attachments
-            or msg.msg_elements
-            or msg.ark_data
-        ):
-            self.note("append", room, "media_context")
-            return
-        if trace:
-            post = trace.post_gate
-            if (
-                not post.passed
-                or post.used_fallback
-                or post.used_moderation_fallback
-                or trace.streaming_buffer_gate.post_flush_violation
-                or post.evidence_gate_triggered
-                or trace.pre_gate.get("deflect_in_character")
-                or trace.search_status not in {"not_requested", ""}
-                or trace.has_web_research
-                or trace.has_image
-                or (trace.has_quote and not inferred)
-                or trace.dry_run
-            ):
-                self.note("append", room, "guard")
-                return
-            expression = trace.streaming_buffer_gate.expr_parsed or expression
-        text = item.original_text or item.clean_text
-        cfg = self.bridge.assets.get_config()
-        if self.bridge.safety_filter.check(text)[0]:
-            self.note("append", room, "guard")
-            return
-        context = await prepare_context(self.bridge, item, char, reply, trace)
-        if context.reason:
-            self.note("append", room, context.reason)
-            return
-        if not safe_reply_context(cfg, context.text, context.reply):
-            self.note("append", room, "guard")
-            return
-        available = {st.tag for st in self._candidates(msg, char)}
-        fallback = reply_sticker_cue(
-            cfg, context.text, context.reply, expression, item.group_recent, msg.actor_openid, available
-        )
-        # A keyword is only a fallback. An ordinary turn can qualify with no lexical cue.
-        cue = fallback or Cue("", bool(re.search(cfg.gates.sticker_strong, text + "\n" + reply)))
         ctl = self.controls
+        if not ctl.enabled or not self._available(msg):
+            if not first:
+                self.note("append", room, "unavailable" if ctl.enabled else "disabled")
+            return
+        if not 1 <= sent < 5:
+            if not first:
+                self.note("append", room, "context")
+            return
+        available = {s.tag for s in self._candidates(msg, char)}
+        plan = await plan_reply(self.bridge, item, char, reply, expression, trace, available)
+        if isinstance(plan, str):
+            if not first:
+                self.note("append", room, plan)
+            return
+        if first and not plan.first:
+            return
+        # There is only one draw per reply, including declines and failed uploads.
+        item.sticker_decided = True
+        mode: Mode = "prepend" if first else "append"
+        cue = plan.cue
         probability = ctl.strong_probability if cue.strong else ctl.append_probability
         if self.roll() >= probability:
-            self.note(
-                "append", room, "sampled_out", cue.tag, strong=cue.strong, probability=probability
-            )
+            self.note(mode, room, "sampled_out", cue.tag, strong=cue.strong, probability=probability)
             return
         result, tag = await self._deliver(
-            item, char, "append", cue, sent + 1, cancelled, context=context, expression=expression,
+            item, char, mode, cue, 1 if first else sent + 1, cancelled,
+            context=plan.context, expression=plan.expression, valid=valid,
         )
-        item.audit.picture("append", result)
+        if first and result in {"sent", "uncertain"}:
+            item.prepend_attempted = True
+        item.audit.picture(mode, result)
         if result in {"sent", "uncertain", "upload_failed"}:
             self._remember(item, char, result)
         if result == "sent" and self._current(item, char):
-            self._observe(msg, char, f"[表情包·{tag}]")
+            self._observe(msg, char, f"[表情包·{tag}]", event_key=item.audit.key + "." + mode)

@@ -4,61 +4,92 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field
+from fastapi import Depends, FastAPI, HTTPException
+from pydantic import BaseModel, Field, StrictBool
 
 from backend.adapters.qq_bot.bridge import QQBotBridge
 from backend.adapters.qq_bot.llm_provider_service import LLMProviderService
+from backend.engine.shared.config import SearchStrategy
 
 
 class OpenCodeParseBody(BaseModel):
     raw_text: str = Field(min_length=1)
 
 
+class ModeBody(BaseModel, extra="forbid"):
+    opencode_only: StrictBool
+
+
+class SearchModeBody(BaseModel, extra="forbid"):
+    strategy: SearchStrategy
+
+
 def register_llm_routes(app: FastAPI, bridge: QQBotBridge) -> LLMProviderService:
     service = LLMProviderService(bridge)
     app.state.llm_service = service
+
+    async def require_mixed_mode() -> None:
+        # A different console tab may have switched mode since this form was loaded.
+        if service.get_public_state().get("opencode_only"):
+            raise HTTPException(status_code=409, detail="OpenCode Only 已锁定供应商和路由。请先切回混合模式。")
+
+    mixed = [Depends(require_mixed_mode)]
 
     @app.get("/api/qq/ops/llm/config")
     async def get_llm_config() -> dict[str, Any]:
         return service.get_public_state()
 
-    @app.post("/api/qq/ops/llm/config")
+    @app.post("/api/qq/ops/llm/mode")
+    async def update_llm_mode(body: ModeBody) -> dict[str, Any]:
+        try:
+            return service.set_opencode_only(body.opencode_only)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/qq/ops/llm/search-mode")
+    async def update_search_mode(body: SearchModeBody) -> dict[str, Any]:
+        # Search is independent of model routing, including when the model editor is locked.
+        try:
+            return service.set_search_strategy(body.strategy)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/qq/ops/llm/config", dependencies=mixed)
     async def update_llm_config(payload: dict[str, Any]) -> dict[str, Any]:
         try:
             return service.update_config(payload)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @app.post("/api/qq/ops/llm/providers")
+    @app.post("/api/qq/ops/llm/providers", dependencies=mixed)
     async def upsert_llm_provider(payload: dict[str, Any]) -> dict[str, Any]:
         try:
             return service.upsert_provider(payload)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @app.delete("/api/qq/ops/llm/providers/{provider_id}")
+    @app.delete("/api/qq/ops/llm/providers/{provider_id}", dependencies=mixed)
     async def delete_llm_provider(provider_id: str) -> dict[str, Any]:
         try:
             return service.delete_provider(provider_id)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @app.post("/api/qq/ops/llm/routing")
+    @app.post("/api/qq/ops/llm/routing", dependencies=mixed)
     async def update_llm_routing(payload: dict[str, Any]) -> dict[str, Any]:
         try:
             return service.update_routing(payload)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @app.post("/api/qq/ops/llm/test")
+    @app.post("/api/qq/ops/llm/test", dependencies=mixed)
     async def test_llm_connection(payload: dict[str, Any]) -> dict[str, Any]:
         try:
             return await service.test_connection(payload)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @app.post("/api/qq/ops/llm/models")
+    @app.post("/api/qq/ops/llm/models", dependencies=mixed)
     async def discover_llm_models(payload: dict[str, Any]) -> dict[str, Any]:
         try:
             return await service.discover_models(payload)
@@ -72,8 +103,11 @@ def register_llm_routes(app: FastAPI, bridge: QQBotBridge) -> LLMProviderService
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @app.post("/api/qq/ops/llm/reset")
+    @app.post("/api/qq/ops/llm/reset", dependencies=mixed)
     async def reset_llm_config() -> dict[str, Any]:
-        return service.reset_config()
+        try:
+            return service.reset_config()
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     return service

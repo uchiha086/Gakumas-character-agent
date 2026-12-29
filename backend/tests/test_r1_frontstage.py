@@ -184,10 +184,10 @@ def test_long_form_sampling_tier_and_output_cap() -> None:
     runner = DialogueRunner(ScriptedLLMClient())
     short_p = runner.build_sampling_params(pipeline=cfg.pipeline, card=card, long_form=False)
     long_p = runner.build_sampling_params(pipeline=cfg.pipeline, card=card, long_form=True)
-    assert short_p["max_tokens"] == 160
+    assert short_p["max_tokens"] == 320
     assert long_p["max_tokens"] == 640
 
-    long_text = "字" * 700
+    long_text = "字" * 900
     gate_short = StreamingBufferGate(config=cfg, card=card, execution_path="fast_path", long_form=False)
     gate_short.feed(f"[expr:neutral]{long_text}")
     _, r_short = gate_short.finish()

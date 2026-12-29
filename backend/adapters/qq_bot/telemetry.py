@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import math
+import re
 import time
 from collections import OrderedDict, deque
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from backend.adapters.qq_bot.performance import PerformanceBook
 from backend.engine.shared.config import UnderstandingConfig
@@ -19,6 +20,44 @@ InvocationKind = Literal["reply", "command", "overflow", "expired", "error", "ca
 
 def _utc_now() -> datetime:
     return datetime.now(UTC)
+
+
+_READER_STATES = ("ok", "timeout", "unavailable", "invalid", "skipped", "budget", "open", "disabled")
+
+
+def _public_model(value: Any) -> str:
+    """Keep route IDs, never provider URLs, account IDs or pasted secrets."""
+    if (not isinstance(value, str) or len(value) > 128
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]*(?:/[A-Za-z0-9][A-Za-z0-9_.:-]*){0,2}", value)
+            or re.search(r"(?i)(?:^|/)(?:sk[-_]|gh[pousr]_|github_pat_|bearer|token:)|[0-9]{10,}|[a-z0-9]{32,}", value)):
+        return ""
+    return value
+
+
+def public_resilience(value: Any) -> dict[str, Any]:
+    """Allow only bounded, content-free understanding diagnostics in the QQ console."""
+    if (not isinstance(value, dict) or value.get("route") not in ("primary", "fallback", "degraded")
+            or value.get("circuit") not in ("closed", "open", "half_open")):
+        return {}
+    result: dict[str, Any] = {"route": value["route"], "circuit": value["circuit"],
+                              "probe": value.get("probe") is True}
+    for key in ("primary", "fallback"):
+        result[key] = _public_model(value.get(key))
+        status = value.get(key + "_status")
+        result[key + "_status"] = status if status in _READER_STATES else ""
+    for key in ("primary_ms", "fallback_ms", "elapsed_ms", "retry_after_ms", "failures"):
+        n = value.get(key)
+        result[key] = n if type(n) is int and 0 <= n <= 2**31 - 1 else 0
+    return result
+
+
+def public_reader_trace(trace: dict[str, Any]) -> dict[str, Any]:
+    """Filter new reader diagnostics in the JSON copy, never mutate a saved trace."""
+    info = trace["rag_retrieval"]["retrieval_status"].get("understanding")
+    for record in (info, trace.get("group_willingness")):
+        if isinstance(record, dict) and "resilience" in record:
+            record["resilience"] = public_resilience(record["resilience"])
+    return trace
 
 
 class QQInvocationRecord(BaseModel):
@@ -56,6 +95,7 @@ class QQInvocationRecord(BaseModel):
     reply_segments_count: int = 0
     reply_preview: str = ""
     group_decision: dict[str, Any] = Field(default_factory=dict)
+    resilience: dict[str, Any] = Field(default_factory=dict)
     delivery_result: str = ""
     timings_ms: dict[str, float] = Field(default_factory=dict)
     body_hidden: bool = False
@@ -75,6 +115,11 @@ class QQInvocationRecord(BaseModel):
     speaker_role_label: str = ""
     simulated: bool = False
     error: str | None = None
+
+    @field_validator("resilience", mode="before")
+    @classmethod
+    def _public_reader(cls, value: Any) -> dict[str, Any]:
+        return public_resilience(value)
 
 
 class QQSessionStatus(BaseModel):

@@ -1,5 +1,7 @@
 """Standalone HTML/CSS/JS asset for the QQ Bot debug console (B8b)."""
 
+from pathlib import Path
+
 from backend.adapters.qq_bot.console_ui_silence import (
     SILENCE_DECISIONS_JS,
     SILENCE_LABELS_JS,
@@ -156,6 +158,28 @@ _CONSOLE_HTML_TEMPLATE = r"""<!doctype html>
               </div>
             </fieldset>
           </form>
+        </section>
+        <section class="card" id="repeatTools" aria-labelledby="repeatTitle">
+          <div class="card-head">
+            <span class="panel-title" id="repeatTitle"><span data-icon="repeat"></span>复读与收录</span>
+            <button class="sm quiet" type="button" onclick="switchTab('stickers')">表情工坊<span data-icon="arrow"></span></button>
+          </div>
+          <div class="card-body toggles">
+            <div class="toggle-line">
+              <div><b>群聊复读</b><small id="repeatHint">两人连续发相同文字或表情，每轮只抽一次。<br>仅在本群跟发当轮图片，无需审核，不入库。</small></div>
+              <button type="button" id="btnGroupRepeat" role="switch" aria-label="群聊复读" aria-describedby="repeatHint repeatStatus" disabled onclick="toggleRuntimeSetting('group_repeat_enabled')"></button>
+            </div>
+            <form id="repeatForm" class="scene-rate repeat-rate" onsubmit="event.preventDefault(); saveRepeatRate()">
+              <label for="groupRepeatRate">复读概率</label>
+              <span class="percent"><input id="groupRepeatRate" type="number" inputmode="decimal" min="0" max="100" step="any" required disabled aria-label="复读概率（%）" oninput="updateRepeatRate()"/><span>%</span></span>
+              <button type="submit" class="sm primary" id="saveGroupRepeat" aria-label="保存复读概率" disabled>保存</button>
+            </form>
+            <small id="repeatStatus" role="status"></small>
+            <div class="toggle-line">
+              <div><b>自动收表情</b><small id="collectHint"><span>开启后，同群多人发过的表情送审。</span><span>审核通过才入库，供各群选用。</span><span>需在工坊开启「接受新素材」。</span></small></div>
+              <button type="button" id="btnCollectRepeatedStickers" role="switch" aria-label="自动收表情" aria-describedby="collectHint repeatStatus" disabled onclick="toggleRuntimeSetting('collect_repeated_stickers')"></button>
+            </div>
+          </div>
         </section>
         <details class="card tools-fold" id="simulationTools">
           <summary class="card-head"><span class="panel-title"><span data-icon="lab"></span>交互模拟器</span></summary>
@@ -361,6 +385,7 @@ function renderFeed() {
       ${r.body_hidden?'<div class="context-line">诊断正文已关闭</div>':`<div class="exchange"><span>收到</span><div class="txt">${esc(r.user_input||'（无文本）')}</div></div>`}
       ${r.body_hidden&&!r.error&&!r.group_skipped?'':`<div class="exchange reply"><span>${r.group_skipped?'原因':'回复'}</span><div class="txt">${esc(r.reply_preview || r.error || '—')}</div></div>`}
       ${milestones?`<div class="context-line">${milestones}</div>`:''}
+      ${readerResilienceHtml(r.resilience || r.group_decision?.resilience)}
       ${inject||r.search_reason?`<div class="context-line">${inject?'引用 '+inject:''}${r.search_reason?' · 联网判定='+esc(r.search_reason):''}</div>`:''}
       ${r.trimmed_items?.length?`<div class="context-line warn">已裁剪 ${esc(r.trimmed_items.join('、'))}</div>`:''}
       <div class="trace-row"><span>#${esc(r.event_id)} · 排队 ${esc(r.queue_wait_ms)} ms · 总耗时 ${esc(r.total_ms)} ms · 缓存 ${hit}</span>
@@ -373,6 +398,7 @@ function renderFeed() {
           tokens: {prompt: r.prompt_tokens, cache_hit: r.prompt_cache_hit_tokens, cache_miss: r.prompt_cache_miss_tokens, completion: r.completion_tokens},
           visible_ttft_ms: r.visible_ttft_ms, lorebook_hits: r.lorebook_hits,
           delivery_result: r.delivery_result, timings_ms: r.timings_ms,
+          resilience: r.resilience?.route ? r.resilience : undefined,
           search_status: r.search_status, search_reason: r.search_reason, search_sources: r.search_sources,
           injected_context_counts: r.injected_context_counts,
           injected_canon_ids: r.injected_canon_ids,
@@ -1237,177 +1263,7 @@ function connectSSE() {
   };
 }
 
-let runtimeSettings = null;
-let sceneSampling = true;
-let inheritedRates = {};
-let quietGroup = false;
-const controlKeys = {
-  btnSplitBubbles:'send_bubbles_separately', btnMentionSender:'avoid_group_at_reply',
-  btnReplyEnabled:'reply_enabled', btnRandomReply:'random_reply_enabled',
-};
-const replyScenes = {
-  conversation: {direct:'叫名字或引用', continuation:'接着聊'},
-  related: {personal:'重要事件', familiar:'熟悉人物'},
-  casual: {ambient:'闲聊', meme:'玩梗', open:'开放提问'},
-};
-
-function renderReplyNote() {
-  if (!runtimeSettings) return;
-  byId('replyNote').textContent = !runtimeSettings.reply_enabled ? '群聊回复已关闭。可先保存设置，开启群聊回复后生效。'
-    : !runtimeSettings.random_reply_enabled ? '主动接话已关闭。群里仍可 @ 机器人。'
-    : !sceneSampling ? '当前未启用场景判断，所有未 @ 的消息共用一个概率。'
-    : quietGroup ? '安静模式下，未 @ 时只考虑叫名字或引用机器人的消息。'
-    : '未 @ 时按场景接话，明确邀约等单独判断。';
-}
-
-function renderRuntimeSettings(settings) {
-  runtimeSettings = settings;
-  for (const [id, key] of Object.entries(controlKeys)) {
-    const btn = byId(id);
-    btn.disabled = false;
-    const enabled = key === 'avoid_group_at_reply' ? !settings[key] : settings[key];
-    btn.setAttribute('aria-checked',String(enabled));
-    btn.title = enabled ? '已开启，点击立即关闭' : '已关闭，点击立即开启';
-  }
-  renderReplyNote();
-}
-
-async function toggleRuntimeSetting(key) {
-  const id = Object.keys(controlKeys).find(k => controlKeys[k] === key);
-  if (!id || byId(id).disabled) return;
-  byId(id).disabled = true;
-  try {
-    const r = await fetch('/api/qq/settings', {
-      method:'PATCH', headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({[key]: !runtimeSettings[key]})
-    });
-    if (!r.ok) throw new Error('settings');
-    renderRuntimeSettings(await r.json());
-    toast('开关已即时生效');
-  } catch {
-    toast('未能保存开关，请检查本机服务',true);
-  } finally { byId(id).disabled = false; }
-}
-
-function percentText(probability) {
-  return String(Number((probability * 100).toFixed(10)));
-}
-
-function renderReplySettings(data) {
-  const {participation, understanding, runtime_settings} = data;
-  sceneSampling = participation.enabled && participation.social_enabled;
-  quietGroup = data.group_chat.mode === 'quiet';
-  const rates = understanding.probabilities;
-  const ambient = rates.ambient ?? understanding.passive_baseline;
-  // Sparse legacy tables inherit the casual rate. Keep other scenes at their
-  // previous effective rate if the user changes only the casual group.
-  inheritedRates = {};
-  const form = byId('replyForm');
-  let hasMixed = false;
-  for (const [group, scenes] of Object.entries(replyScenes)) {
-    const input = byId(group+'Rate');
-    const visible = sceneSampling || group === 'casual';
-    input.closest('.scene-rate').hidden = input.disabled = !visible;
-    if (!visible) continue;
-    const entries = Object.entries(scenes);
-    if (sceneSampling && group !== 'casual') {
-      for (const [key] of entries) if (rates[key] == null) inheritedRates[key] = ambient;
-    }
-    const values = sceneSampling ? entries.map(([key]) => rates[key] ?? ambient)
-      : [runtime_settings.random_reply_probability];
-    const mixed = new Set(values).size > 1;
-    hasMixed ||= mixed;
-    // A mixed group has no single editable value until the user supplies one.
-    input.required = !mixed;
-    input.placeholder = mixed ? '分项' : '';
-    input.defaultValue = mixed ? '' : percentText(values[0]);
-    const hint = byId(group+'Hint');
-    if (!sceneSampling) hint.textContent = '';
-    else if (mixed) {
-      const parts = entries.map(([,name], i) => name+'\u00a0'+percentText(values[i])+'%');
-      hint.textContent = parts.join(' · ');
-    } else {
-      hint.textContent = group === 'conversation' ? '包括引用机器人的消息' : Object.values(scenes).join('、');
-    }
-  }
-  byId('casualLabel').textContent = sceneSampling ? '日常闲聊' : '接话概率';
-  byId('casualRate').setAttribute('aria-label', byId('casualLabel').textContent+'（%）');
-  byId('mixedNote').hidden = !hasMixed;
-  byId('replyLimits').hidden = !sceneSampling;
-  for (const input of form.querySelectorAll('#replyLimits input')) {
-    input.disabled = !sceneSampling;
-    input.defaultValue = understanding[input.name];
-  }
-  byId('replyFields').hidden = byId('replyFields').disabled = false;
-  resetReplyForm();
-  renderReplyNote();
-}
-
-function resetReplyForm() {
-  byId('replyForm').reset();
-  updateReplyForm();
-}
-
-function replyChanges() {
-  const probabilities = {}, understanding = {};
-  for (const [group, scenes] of Object.entries(replyScenes)) {
-    const input = byId(group+'Rate');
-    if (input.disabled || !input.value || input.value === input.defaultValue) continue;
-    const rate = input.valueAsNumber / 100;
-    if (!sceneSampling) return {runtime_settings:{random_reply_probability:rate}};
-    for (const key of Object.keys(scenes)) probabilities[key] = rate;
-  }
-  if (Object.keys(probabilities).length) {
-    understanding.probabilities = 'ambient' in probabilities ? {...inheritedRates, ...probabilities} : probabilities;
-  }
-  for (const input of byId('replyLimits').querySelectorAll('input')) {
-    if (!input.disabled && input.value !== input.defaultValue) understanding[input.name] = input.valueAsNumber;
-  }
-  return {understanding};
-}
-
-function replyLimitText(seconds, windowSeconds, limit) {
-  const duration = windowSeconds % 60 ? windowSeconds+' 秒' : (windowSeconds/60)+' 分钟';
-  return '至少间隔 '+seconds+' 秒，'+duration+'内最多 '+limit+' 次';
-}
-
-function updateReplyForm() {
-  const form = byId('replyForm');
-  const dirty = [...form.querySelectorAll('input')].some(input =>
-    !input.disabled && (input.value !== input.defaultValue || input.validity.badInput));
-  byId('discardReply').hidden = !dirty;
-  byId('applyReply').disabled = !dirty;
-  if (!sceneSampling) return;
-  const limits = byId('replyLimits');
-  byId('limitSummary').textContent = limits.querySelector(':invalid') ? '时间和次数都需要填写正整数'
-    : replyLimitText(byId('ppCooldown').valueAsNumber, byId('ppWindow').valueAsNumber, byId('ppQuota').valueAsNumber);
-}
-
-async function loadSettings() {
-  byId('retrySettings').hidden = true;
-  try {
-    const data = await opsApi('/group-params');
-    renderRuntimeSettings(data.runtime_settings);
-    renderReplySettings(data);
-  } catch {
-    byId('replyNote').textContent = '无法读取回复设置，请检查本机服务。';
-    byId('retrySettings').hidden = false;
-  }
-}
-
-async function saveReplySettings() {
-  const fields = byId('replyFields');
-  if (fields.disabled || byId('applyReply').disabled) return;
-  const data = replyChanges();
-  fields.disabled = true;
-  try {
-    const saved = await opsApi('/group-params', 'POST', {data});
-    renderReplySettings(saved);
-    toast('接话设置已保存并生效');
-  } catch {
-    toast('接话设置未保存，请检查输入或连接后重试',true);
-  } finally { fields.disabled = false; }
-}
+/*__REPLY_SETTINGS_JS__*/
 
 /*__DEBUG_JS__*/
 /*__CONSOLE_SHELL__*/
@@ -1423,6 +1279,8 @@ setInterval(async () => {
 </html>"""
 
 CONSOLE_HTML = _CONSOLE_HTML_TEMPLATE.replace(
+    "/*__REPLY_SETTINGS_JS__*/", Path(__file__).with_name("console_reply_settings.js").read_text(encoding="utf-8"), 1
+).replace(
     "/*__SILENCE_LABELS_JS__*/", SILENCE_LABELS_JS, 1
 ).replace("/*__SILENCE_DECISIONS_JS__*/", SILENCE_DECISIONS_JS, 1)
 

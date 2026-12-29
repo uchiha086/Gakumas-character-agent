@@ -58,6 +58,7 @@ def assets_for(arm: str) -> FileSystemAssetProvider:
     assets = FileSystemAssetProvider(ROOT)
     pipe = assets.get_config().pipeline
     pipe.understanding.expressive_interaction = False
+    pipe.web_search.song_index_enabled = False
     pipe.models.dialogue_generator = "opencode-go/" + ARMS[arm]
     pipe.llm_provider.request_timeout_seconds = pipe.turn_budget.total_seconds
     pipe.group_chat.sampling.temperature = 0.95

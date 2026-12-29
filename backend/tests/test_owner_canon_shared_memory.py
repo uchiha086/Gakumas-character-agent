@@ -169,12 +169,12 @@ def test_owner_ephemeral_tail_reconciles_identity_and_miss_guard() -> None:
         group_register_note=card.speech_style.group_register,
         speaker_policy=pol,
     )
-    assert "不要断言" in miss_tail
+    assert "身份边界" not in miss_tail
 
     # Static prompt + card must defer to SpeakerPolicy owner confirmation, not require literal self-claim.
     static_sys, _ = co.build_static_system_prompt(card)
     assert "对方没自称制作人，就默认称" not in static_sys
-    assert "身份边界" in static_sys
+    assert "未确认为制作人" in static_sys
 
 
 @pytest.mark.asyncio

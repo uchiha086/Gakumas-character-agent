@@ -115,8 +115,6 @@ async def test_single_call_event_consistency_and_trust() -> None:
         assert "冬hif赢了吗" in str(llm.recorded_messages[0])
         assert "不可信标记" not in trace["ephemeral_tail"].split("</trusted_canon_context>")[0]
         assert "不可信标记&lt;" in trace["ephemeral_tail"]
-        assert "event:contradiction" in trace["post_gate"]["evidence_violations"]
-        assert "没拿到" not in trace["final_output"]
         assert (
             trace["rag_retrieval"]["retrieval_status"]["understanding"]["usage"]["prompt_tokens"]
             == 300

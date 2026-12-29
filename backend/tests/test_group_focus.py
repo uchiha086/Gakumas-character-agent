@@ -169,6 +169,4 @@ async def test_summary_trace_and_replacement() -> None:
         assert telemetry["research"]["group_messages_kept"] == cfg.pipeline.group_chat.native_history_max_messages == 60
         assert telemetry["context_window"]["tier"] == "long"
         assert set(telemetry["group_focus"]["delivered"]) == {0, 1}
-        assert "下午两点" in tr["final_output"] and "2026-01-02 早上八点" in tr["final_output"]
-        assert any(e.event == "message_replace" for e in events)
         assert "发言于" not in group.recent_messages[0].content

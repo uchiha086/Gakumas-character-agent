@@ -1,0 +1,630 @@
+{
+  "baseline": "frozen_v4.5_worktree",
+  "current": "v4.6",
+  "timezone": "Asia/Shanghai",
+  "model_picker": false,
+  "qq_delivery": "simulation",
+  "group_expression_controls": {
+    "append": 0.5,
+    "strong": 0.8,
+    "solo": 0.3
+  },
+  "daily": [
+    {
+      "sample": {
+        "evidence": "trace_only",
+        "window": [
+          "2026-12-27T00:00:00+08:00",
+          "2026-12-27T23:59:59.999999+08:00"
+        ],
+        "history": {
+          "unique_messages": 947,
+          "peer_image": 1,
+          "peer_text": 146,
+          "self_text": 77,
+          "self_image": 2,
+          "peer_text_within_5s": 1,
+          "peer_text_delay_median_s": 3.45
+        },
+        "receipts": null,
+        "replayed_replies": 43,
+        "sampled_replies": 35
+      },
+      "baseline": {
+        "seeds": 128,
+        "model": "disabled_local_fallback",
+        "turns_with_any_image": 1,
+        "images_per_run": 0.461,
+        "min_max": [
+          0,
+          1
+        ],
+        "image_message_pct": 1.05,
+        "mode_per_run": {
+          "append": 0.461
+        },
+        "skip_per_run": {
+          "media_context": 26.0,
+          "guard": 15.0,
+          "other_target": 1.0,
+          "sampled_out": 0.539
+        },
+        "solo_coverage": {
+          "observed_human_plain_text": 336,
+          "lexical_candidates_before_participation": 0
+        },
+        "standalone_probe": {
+          "unanswered_plain_matches": 0,
+          "routed_mean": 0.0,
+          "solo_mean_if_text_lost_and_idle": 0.0
+        }
+      },
+      "current": {
+        "seeds": 128,
+        "model": "disabled_local_fallback",
+        "turns_with_any_image": 1,
+        "images_per_run": 0.789,
+        "min_max": [
+          0,
+          1
+        ],
+        "image_message_pct": 1.79,
+        "mode_per_run": {
+          "prepend": 0.789
+        },
+        "skip_per_run": {
+          "quote_guard": 4.0,
+          "unverified_image": 20.0,
+          "search_guard": 1.0,
+          "no_cue": 9.0,
+          "unsafe_context": 4.0,
+          "guard": 2.0,
+          "other_target": 1.0,
+          "media_context": 1.0,
+          "sampled_out": 0.211
+        },
+        "solo_coverage": {
+          "observed_human_plain_text": 336,
+          "lexical_candidates_before_participation": 0
+        },
+        "standalone_probe": {
+          "unanswered_plain_matches": 0,
+          "routed_mean": 0.0,
+          "solo_mean_if_text_lost_and_idle": 0.0
+        }
+      }
+    },
+    {
+      "sample": {
+        "evidence": "trace_only",
+        "window": [
+          "2026-12-28T00:00:00+08:00",
+          "2026-12-28T23:59:59.999999+08:00"
+        ],
+        "history": {
+          "unique_messages": 723,
+          "peer_text": 102,
+          "self_text": 47,
+          "self_image": 5,
+          "peer_image": 6,
+          "peer_text_within_5s": 5,
+          "peer_text_delay_median_s": 3.38
+        },
+        "receipts": null,
+        "replayed_replies": 43,
+        "sampled_replies": 29
+      },
+      "baseline": {
+        "seeds": 128,
+        "model": "disabled_local_fallback",
+        "turns_with_any_image": 1,
+        "images_per_run": 0.477,
+        "min_max": [
+          0,
+          1
+        ],
+        "image_message_pct": 1.08,
+        "mode_per_run": {
+          "append": 0.477
+        },
+        "skip_per_run": {
+          "media_context": 23.0,
+          "other_target": 1.0,
+          "guard": 14.0,
+          "unsafe_history": 1.0,
+          "no_cue": 1.43,
+          "sampled_out": 2.094
+        },
+        "solo_coverage": {
+          "observed_human_plain_text": 330,
+          "lexical_candidates_before_participation": 4
+        },
+        "standalone_probe": {
+          "unanswered_plain_matches": 4,
+          "routed_mean": 0.0,
+          "solo_mean_if_text_lost_and_idle": 0.0
+        }
+      },
+      "current": {
+        "seeds": 128,
+        "model": "disabled_local_fallback",
+        "turns_with_any_image": 2,
+        "images_per_run": 1.062,
+        "min_max": [
+          0,
+          2
+        ],
+        "image_message_pct": 2.39,
+        "mode_per_run": {
+          "append": 1.062
+        },
+        "skip_per_run": {
+          "unverified_image": 17.0,
+          "quote_guard": 5.0,
+          "other_target": 1.0,
+          "search_guard": 2.0,
+          "no_cue": 8.945,
+          "sampled_out": 1.992,
+          "guard": 1.0,
+          "unsafe_context": 4.0,
+          "unsafe_history": 1.0
+        },
+        "solo_coverage": {
+          "observed_human_plain_text": 330,
+          "lexical_candidates_before_participation": 4
+        },
+        "standalone_probe": {
+          "unanswered_plain_matches": 4,
+          "routed_mean": 0.0,
+          "solo_mean_if_text_lost_and_idle": 0.0
+        }
+      }
+    },
+    {
+      "sample": {
+        "evidence": "trace_and_confirmed_receipt",
+        "window": [
+          "2026-12-29T00:00:00+08:00",
+          "2026-12-29T21:24:00+08:00"
+        ],
+        "history": {
+          "unique_messages": 1279,
+          "self_text": 49,
+          "peer_text": 246,
+          "peer_image": 31,
+          "self_image": 1,
+          "peer_text_within_5s": 23,
+          "peer_text_delay_median_s": 3.16
+        },
+        "receipts": {
+          "text": 63,
+          "notice.command": 1,
+          "media.append": 1
+        },
+        "replayed_replies": 62,
+        "sampled_replies": 38
+      },
+      "baseline": {
+        "seeds": 128,
+        "model": "disabled_local_fallback",
+        "turns_with_any_image": 0,
+        "images_per_run": 0,
+        "min_max": [
+          0,
+          0
+        ],
+        "image_message_pct": 0.0,
+        "mode_per_run": {},
+        "skip_per_run": {
+          "guard": 32.0,
+          "other_target": 1.0,
+          "media_context": 25.0,
+          "sampled_out": 1.422,
+          "unavailable": 1.0,
+          "no_cue": 1.578
+        },
+        "solo_coverage": {
+          "observed_human_plain_text": 565,
+          "lexical_candidates_before_participation": 6
+        },
+        "standalone_probe": {
+          "unanswered_plain_matches": 6,
+          "routed_mean": 0.0,
+          "solo_mean_if_text_lost_and_idle": 0.0
+        }
+      },
+      "current": {
+        "seeds": 128,
+        "model": "disabled_local_fallback",
+        "turns_with_any_image": 8,
+        "images_per_run": 5.797,
+        "min_max": [
+          2,
+          8
+        ],
+        "image_message_pct": 8.53,
+        "mode_per_run": {
+          "append": 3.312,
+          "prepend": 2.484
+        },
+        "skip_per_run": {
+          "unsafe_context": 10.0,
+          "no_cue": 16.055,
+          "other_target": 1.0,
+          "quote_guard": 15.0,
+          "search_guard": 1.0,
+          "guard": 1.0,
+          "unverified_image": 8.0,
+          "sampled_out": 3.148,
+          "unavailable": 1.0
+        },
+        "solo_coverage": {
+          "observed_human_plain_text": 565,
+          "lexical_candidates_before_participation": 6
+        },
+        "standalone_probe": {
+          "unanswered_plain_matches": 6,
+          "routed_mean": 2.0,
+          "solo_mean_if_text_lost_and_idle": 0.664
+        }
+      }
+    }
+  ],
+  "dec29_tuning_windows": [
+    {
+      "sample": {
+        "evidence": "trace_and_confirmed_receipt",
+        "window": [
+          "2026-12-29T00:00:00+08:00",
+          "2026-12-29T19:46:00+08:00"
+        ],
+        "history": {
+          "unique_messages": 1142,
+          "self_text": 42,
+          "peer_text": 217,
+          "peer_image": 22,
+          "self_image": 1,
+          "peer_text_within_5s": 21,
+          "peer_text_delay_median_s": 2.88
+        },
+        "receipts": {
+          "text": 53,
+          "notice.command": 1,
+          "media.append": 1
+        },
+        "replayed_replies": 52,
+        "sampled_replies": 31
+      },
+      "baseline": {
+        "seeds": 128,
+        "model": "disabled_local_fallback",
+        "turns_with_any_image": 0,
+        "images_per_run": 0,
+        "min_max": [
+          0,
+          0
+        ],
+        "image_message_pct": 0.0,
+        "mode_per_run": {},
+        "skip_per_run": {
+          "guard": 26.0,
+          "other_target": 1.0,
+          "media_context": 21.0,
+          "sampled_out": 1.422,
+          "unavailable": 1.0,
+          "no_cue": 1.578
+        },
+        "solo_coverage": {
+          "observed_human_plain_text": 512,
+          "lexical_candidates_before_participation": 6
+        },
+        "standalone_probe": {
+          "unanswered_plain_matches": 6,
+          "routed_mean": 0.0,
+          "solo_mean_if_text_lost_and_idle": 0.0
+        }
+      },
+      "current": {
+        "seeds": 128,
+        "model": "disabled_local_fallback",
+        "turns_with_any_image": 6,
+        "images_per_run": 4.891,
+        "min_max": [
+          2,
+          6
+        ],
+        "image_message_pct": 8.58,
+        "mode_per_run": {
+          "append": 2.406,
+          "prepend": 2.484
+        },
+        "skip_per_run": {
+          "unsafe_context": 10.0,
+          "no_cue": 12.055,
+          "other_target": 1.0,
+          "quote_guard": 12.0,
+          "search_guard": 1.0,
+          "guard": 1.0,
+          "unverified_image": 7.0,
+          "sampled_out": 2.055,
+          "unavailable": 1.0
+        },
+        "solo_coverage": {
+          "observed_human_plain_text": 512,
+          "lexical_candidates_before_participation": 6
+        },
+        "standalone_probe": {
+          "unanswered_plain_matches": 6,
+          "routed_mean": 2.0,
+          "solo_mean_if_text_lost_and_idle": 0.664
+        }
+      }
+    },
+    {
+      "sample": {
+        "evidence": "trace_and_confirmed_receipt",
+        "window": [
+          "2026-12-29T19:46:00+08:00",
+          "2026-12-29T21:24:00+08:00"
+        ],
+        "history": {
+          "unique_messages": 137,
+          "peer_image": 9,
+          "peer_text": 29,
+          "self_text": 7,
+          "peer_text_within_5s": 2,
+          "peer_text_delay_median_s": 6.06
+        },
+        "receipts": {
+          "text": 10
+        },
+        "replayed_replies": 10,
+        "sampled_replies": 7
+      },
+      "baseline": {
+        "seeds": 128,
+        "model": "disabled_local_fallback",
+        "turns_with_any_image": 0,
+        "images_per_run": 0,
+        "min_max": [
+          0,
+          0
+        ],
+        "image_message_pct": 0.0,
+        "mode_per_run": {},
+        "skip_per_run": {
+          "guard": 6.0,
+          "media_context": 4.0
+        },
+        "solo_coverage": {
+          "observed_human_plain_text": 53,
+          "lexical_candidates_before_participation": 0
+        },
+        "standalone_probe": {
+          "unanswered_plain_matches": 0,
+          "routed_mean": 0.0,
+          "solo_mean_if_text_lost_and_idle": 0.0
+        }
+      },
+      "current": {
+        "seeds": 128,
+        "model": "disabled_local_fallback",
+        "turns_with_any_image": 2,
+        "images_per_run": 0.93,
+        "min_max": [
+          0,
+          2
+        ],
+        "image_message_pct": 8.12,
+        "mode_per_run": {
+          "append": 0.93
+        },
+        "skip_per_run": {
+          "sampled_out": 1.07,
+          "no_cue": 4.0,
+          "unverified_image": 1.0,
+          "quote_guard": 3.0
+        },
+        "solo_coverage": {
+          "observed_human_plain_text": 53,
+          "lexical_candidates_before_participation": 0
+        },
+        "standalone_probe": {
+          "unanswered_plain_matches": 0,
+          "routed_mean": 0.0,
+          "solo_mean_if_text_lost_and_idle": 0.0
+        }
+      }
+    }
+  ],
+  "post_tuning_check": {
+    "sample": {
+      "evidence": "trace_and_confirmed_receipt",
+      "window": [
+        "2026-12-29T21:24:00+08:00",
+        "2026-12-29T21:31:30+08:00"
+      ],
+      "history": {
+        "unique_messages": 31,
+        "self_text": 3,
+        "peer_text_within_5s": 0,
+        "peer_text_delay_median_s": null
+      },
+      "receipts": {
+        "text": 4
+      },
+      "replayed_replies": 4,
+      "sampled_replies": 4
+    },
+    "baseline": {
+      "seeds": 128,
+      "model": "disabled_local_fallback",
+      "turns_with_any_image": 0,
+      "images_per_run": 0,
+      "min_max": [
+        0,
+        0
+      ],
+      "image_message_pct": 0.0,
+      "mode_per_run": {},
+      "skip_per_run": {
+        "guard": 4.0
+      },
+      "solo_coverage": {
+        "observed_human_plain_text": 22,
+        "lexical_candidates_before_participation": 0
+      },
+      "standalone_probe": {
+        "unanswered_plain_matches": 0,
+        "routed_mean": 0.0,
+        "solo_mean_if_text_lost_and_idle": 0.0
+      }
+    },
+    "current": {
+      "seeds": 128,
+      "model": "disabled_local_fallback",
+      "turns_with_any_image": 0,
+      "images_per_run": 0,
+      "min_max": [
+        0,
+        0
+      ],
+      "image_message_pct": 0.0,
+      "mode_per_run": {},
+      "skip_per_run": {
+        "no_cue": 4.0
+      },
+      "solo_coverage": {
+        "observed_human_plain_text": 22,
+        "lexical_candidates_before_participation": 0
+      },
+      "standalone_probe": {
+        "unanswered_plain_matches": 0,
+        "routed_mean": 0.0,
+        "solo_mean_if_text_lost_and_idle": 0.0
+      }
+    }
+  },
+  "probability_sensitivity": [
+    {
+      "window": [
+        "2026-12-28T00:00:00+08:00",
+        "2026-12-28T23:59:59.999999+08:00"
+      ],
+      "ordinary": 0.65,
+      "strong": 0.9,
+      "seeds": 128,
+      "images_per_run": 1.414,
+      "image_message_pct": 3.17,
+      "mode_per_run": {
+        "append": 1.414
+      }
+    },
+    {
+      "window": [
+        "2026-12-28T00:00:00+08:00",
+        "2026-12-28T23:59:59.999999+08:00"
+      ],
+      "ordinary": 1.0,
+      "strong": 1.0,
+      "seeds": 128,
+      "images_per_run": 2,
+      "image_message_pct": 4.44,
+      "mode_per_run": {
+        "append": 2.0
+      }
+    },
+    {
+      "window": [
+        "2026-12-29T00:00:00+08:00",
+        "2026-12-29T21:24:00+08:00"
+      ],
+      "ordinary": 0.65,
+      "strong": 0.9,
+      "seeds": 128,
+      "images_per_run": 6.562,
+      "image_message_pct": 9.55,
+      "mode_per_run": {
+        "append": 3.836,
+        "prepend": 2.727
+      }
+    },
+    {
+      "window": [
+        "2026-12-29T00:00:00+08:00",
+        "2026-12-29T21:24:00+08:00"
+      ],
+      "ordinary": 1.0,
+      "strong": 1.0,
+      "seeds": 128,
+      "images_per_run": 8,
+      "image_message_pct": 11.43,
+      "mode_per_run": {
+        "append": 5.0,
+        "prepend": 3.0
+      }
+    },
+    {
+      "window": [
+        "2026-12-29T19:46:00+08:00",
+        "2026-12-29T21:24:00+08:00"
+      ],
+      "ordinary": 0.65,
+      "strong": 0.9,
+      "seeds": 128,
+      "images_per_run": 1.258,
+      "image_message_pct": 10.82,
+      "mode_per_run": {
+        "append": 1.258
+      }
+    },
+    {
+      "window": [
+        "2026-12-29T19:46:00+08:00",
+        "2026-12-29T21:24:00+08:00"
+      ],
+      "ordinary": 1.0,
+      "strong": 1.0,
+      "seeds": 128,
+      "images_per_run": 2,
+      "image_message_pct": 16.67,
+      "mode_per_run": {
+        "append": 2.0
+      }
+    }
+  ],
+  "peer_adjacent_within_5s": [
+    {
+      "window": [
+        "2026-12-29T00:00:00+08:00",
+        "2026-12-29T21:24:00+08:00"
+      ],
+      "between": 2,
+      "image_then_text": 21,
+      "neither": 8,
+      "median_next_length": 17,
+      "median_delay_among_5s": 2.727
+    },
+    {
+      "window": [
+        "2026-12-29T00:00:00+08:00",
+        "2026-12-29T19:46:00+08:00"
+      ],
+      "between": 2,
+      "image_then_text": 19,
+      "neither": 1,
+      "median_next_length": 16,
+      "median_delay_among_5s": 2.87
+    },
+    {
+      "window": [
+        "2026-12-29T19:46:00+08:00",
+        "2026-12-29T21:24:00+08:00"
+      ],
+      "image_then_text": 2,
+      "neither": 7,
+      "median_next_length": 17.5,
+      "median_delay_among_5s": 2.657
+    }
+  ]
+}

@@ -49,7 +49,7 @@ async def test_uses_recent_anonymous_public_text_and_restricted_candidates() -> 
     assert await pick_tag(llm=llm, **args) == "庆祝"
     params = llm.complete_json.call_args.kwargs
     assert params["model"] == opt.model
-    assert params["timeout_seconds"] == opt.timeout_seconds
+    assert params["timeout_seconds"] == opt.sticker_timeout_seconds == 2.0
     assert params["max_tokens"] == opt.max_tokens
     assert params["temperature"] == 0
     assert [item["role"] for item in params["messages"]] == ["system", "user"]
@@ -169,7 +169,7 @@ async def test_deadline_and_cancellation_with_current_request_priority() -> None
     llm = AsyncMock()
     llm.complete_json.side_effect = hang
     args = request(recent("哈哈哈哈，真有趣"))
-    args["cfg"].pipeline.understanding.timeout_seconds = 0.01
+    args["cfg"].pipeline.understanding.sticker_timeout_seconds = 0.01
     args["text"] = "发个加油的表情给她吧"
     args["available"].append("加油")
     assert await pick_tag(llm=llm, **args) == "加油"

@@ -25,16 +25,13 @@ from backend.adapters.qq_bot.bridge_media import (
     quoted_reply_words,
 )
 from backend.adapters.qq_bot.bridge_sessions import SessionCoordinator
-from backend.adapters.qq_bot.config import (
-    RUNTIME_SETTING_KEYS,
-    QQBotConfig,
-    save_runtime_settings_file,
-)
+from backend.adapters.qq_bot.config import QQBotConfig
 from backend.adapters.qq_bot.delivery_ledger import DeliveryLedger
 from backend.adapters.qq_bot.formatter import (
     group_reply_text,
     split_qq_segments,
 )
+from backend.adapters.qq_bot.group_repeats import GroupRepeats, RepeatCheck
 from backend.adapters.qq_bot.group_social import Decision, SocialTracker
 from backend.adapters.qq_bot.message_content import (
     ParsedQQMessage,
@@ -137,6 +134,10 @@ class _QueuedMessage:
     group_recent: list[GroupMessageItem] = field(default_factory=list)
     random_trigger: bool = False
     reaction_only: bool = False
+    solo_only: bool = False
+    sticker_decided: bool = False
+    prepend_attempted: bool = False
+    repeat: RepeatCheck | None = None
     request_tag: str = ""
     quote_author_id: str = ""
     reply_to_speaker_fallback: str = ""
@@ -234,6 +235,7 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
         self._participation = Participation()
         self.social = SocialTracker()
         self.stickers = StickerService(self, sticker_llm)
+        self.repeats = GroupRepeats(self)
         self._room_character: dict[str, str] = {}
         self.sessions = SessionCoordinator(self)
         self._pending_group_turns: dict[str, _PendingGroupTurn] = {}
@@ -274,44 +276,16 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
         return bool(resolved_name and resolved_name in self_names)
 
     def get_runtime_settings(self) -> dict[str, Any]:
-        return {
-            "send_bubbles_separately": bool(self.config.send_bubbles_separately),
-            "reply_enabled": bool(self.config.reply_enabled),
-            "random_reply_enabled": bool(self.config.random_reply_enabled),
-            "random_reply_probability": float(self.config.random_reply_probability),
-            "avoid_group_at_reply": bool(self.config.avoid_group_at_reply),
-        }
+        return {**self.config.runtime_settings(), "group_repeat_probability": self.repeat_probability}
+
+    @property
+    def repeat_probability(self) -> float:
+        rate = self.config.group_repeat_probability
+        return rate if rate is not None else self.assets.get_config().pipeline.understanding.group_repeat_probability
 
     def update_runtime_settings(self, updates: dict[str, Any]) -> dict[str, Any]:
-        if not updates:
-            raise ValueError("settings 更新不能为空")
-        unknown = set(updates) - set(RUNTIME_SETTING_KEYS)
-        if unknown:
-            raise ValueError(f"未知的设置项: {', '.join(sorted(unknown))}")
-        validated: dict[str, Any] = {}
-        for k, v in updates.items():
-            if k in (
-                "send_bubbles_separately",
-                "reply_enabled",
-                "random_reply_enabled",
-                "avoid_group_at_reply",
-            ):
-                if not isinstance(v, bool):
-                    raise ValueError(f"{k} 必须是布尔值")
-                validated[k] = v
-            elif k == "random_reply_probability":
-                if isinstance(v, bool) or not isinstance(v, (int, float)):
-                    raise ValueError("random_reply_probability 必须是 0~1 之间的数值")
-                prob = float(v)
-                if not (0.0 <= prob <= 1.0):
-                    raise ValueError("random_reply_probability 必须在 0.0~1.0 之间")
-                validated[k] = prob
-        for k, v in validated.items():
-            setattr(self.config, k, v)
-        current = self.get_runtime_settings()
-        if self.config.runtime_settings_file:
-            save_runtime_settings_file(self.config.runtime_settings_file, current)
-        return current
+        self.repeats.settings_changed(self.config.apply_runtime_settings(updates))
+        return self.get_runtime_settings()
 
     def _learn_mentions(self, msg: QQIncomingMessage) -> None:
         if msg.author_is_bot and msg.actor_openid:
@@ -550,6 +524,8 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
             return
         item.audit.metrics.queued = True
         item.audit.metrics.offset("admission")
+        if item.repeat:
+            item.repeat.enqueue()
         queue.put_nowait(item)
         self._update_queue_telemetry(session_id, msg, char_id)
 
@@ -681,14 +657,15 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
         if not self.sessions.valid(session_id, msg.actor_openid, audit.generation, audit.auth_version):
             audit.skip("stale")
             return
+        char_id = self.resolve_character_id(session_id)
+        repeat = self.repeats.observe(msg, parsed, char_id)
         if await self.stickers.intake(msg, clean_text, audit):
             if audit.status == "observed":
                 audit.skip("sticker_intake")
             return
-        if not parsed.has_any_content:
+        if not parsed.has_any_content and not repeat:
             audit.skip("empty")
             return
-        char_id = self.resolve_character_id(session_id)
         self.aliases.record_member_name(msg.actor_openid, msg.sender_name)
         self.aliases.record_session_meta(
             session_id,
@@ -732,20 +709,17 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
                     clean_text = parsed.text = re.sub(
                         _INTERACTION_TAG, lambda _: interaction_target, clean_text, count=1,
                     )
-            hist_bits: list[str] = []
-            if clean_text:
-                hist_bits.append(clean_text)
-            if parsed.images:
-                hist_bits.append(f"[附带{len(parsed.images)}张图片]")
-            if parsed.quote_excerpt:
-                hist_bits.append(f"（引用：{parsed.quote_excerpt[:60]}）")
-            if parsed.extra_notes and not hist_bits:
-                hist_bits.append(parsed.extra_notes[0][:60])
-            self._observe_group(msg, " ".join(hist_bits) or clean_text, event_key=audit.key)
-            path, tag = social_entry.choose_path(
-                self, msg, parsed, group_recent, audit, session_id, char_id,
-                quoted_self,
-            )
+            # Never place the transient sticker's filename or signed link in history.
+            live_sticker = bool(repeat and repeat.url)
+            history_text = "[群聊表情]" if live_sticker else parsed.group_history_text()
+            self._observe_group(msg, history_text, event_key=audit.key)
+            if live_sticker:
+                path, tag = "repeat", ""
+            else:
+                path, tag = social_entry.choose_path(
+                    self, msg, parsed, group_recent, audit, session_id, char_id,
+                    quoted_self, repeat=repeat is not None,
+                )
             if parsed.images:
                 img_text, gates = parsed.image_text or clean_text, self.assets.get_config().gates
                 directed = bool(
@@ -776,6 +750,8 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
                     msg=msg, session_id=session_id, clean_text=clean_text, audit=audit,
                     enqueued_at=time.perf_counter(), group_recent=group_recent,
                     request_tag=tag, random_trigger=random_trigger, reaction_only=path == "reaction",
+                    solo_only=path == "solo",
+                    repeat=repeat if path == "repeat" else None,
                 ))
                 return
         elif not (parsed.images or parsed.quote_lines or parsed.extra_notes):
@@ -1038,6 +1014,10 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
                 if item and item.audit.status == "selected":
                     item.audit.skip("cancelled_or_unavailable")
                 if item:
+                    if item.repeat:
+                        item.repeat.finish()
+                        # Observation-only and sampled-out items never enter a flight.
+                        self._update_queue_telemetry(session_id, item.msg, "")
                     self._finish_sample(item.msg, item.audit)
                 queue.task_done()
 
@@ -1075,6 +1055,8 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
         )
 
     async def _process_item(self, item: _QueuedMessage) -> None:
+        if item.repeat:
+            await item.repeat.wait_turn()
         async with self.sessions.work(item.session_id):
             if not self.ticket_current(item):
                 item.audit.skip("stale")
@@ -1123,7 +1105,9 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
             return
 
         opt = self.assets.get_config().pipeline.understanding
-        organic = bool(item.reaction_only or (item.random_trigger and opt.enabled and opt.social_enabled))
+        if item.repeat and not await self.repeats.prepare(item.repeat, item):
+            return
+        organic = bool(item.repeat or item.reaction_only or (item.random_trigger and opt.enabled and opt.social_enabled))
         audit = item.audit
         priority = bool(audit.social and audit.social.priority)
         if msg.channel_type == "group" and not social_entry.social_current(self, item, char_id):
@@ -1141,10 +1125,18 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
         self._update_queue_telemetry(session_id, msg, char_id)
         delivery = TextDelivery(self, item, char_id, abort_event)
         try:
+            if item.repeat:
+                await self.repeats.deliver(item.repeat, item, abort_event)
+                return
             if item.request_tag:
                 await self.stickers.requested(item,char_id,abort_event)
                 return
-            if item.random_trigger and not priority and await self.stickers.light(item, char_id, abort_event):
+            if item.random_trigger and not priority:
+                if await self.stickers.light(item, char_id, abort_event):
+                    return
+            if item.solo_only:
+                # A declined picture never grants permission to generate unsolicited text.
+                audit.skip("solo_declined")
                 return
             state = await self._ensure_session_exists(session_id, char_id)
             card = self.assets.get_character_card(char_id)
@@ -1285,6 +1277,7 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
                         delivery_result="silent",
                         timings_ms=audit.metrics.ms,
                         group_skipped=True,
+                        resilience=audit.resilience if opt.telemetry else {},
                         group_decision=audit.public() if opt.telemetry else {},
                     ),
                     turn_count=trace_obj.turn_index if trace_obj else None,
@@ -1350,6 +1343,8 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
                 except Exception:
                     # A media error must never replay the already delivered text.
                     self.stickers.note("append", self.stickers.scope(msg), "error")
+            elif not guarded and not msg.simulated and self.stickers.controls.enabled:
+                self.stickers.note("append", self.stickers.scope(msg), "text_incomplete")
 
             turn_count = trace_obj.turn_index if trace_obj else None
             self.telemetry.record(
@@ -1408,6 +1403,7 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
                     timings_ms=audit.metrics.ms,
                     reply_segments_count=sent_count,
                     reply_preview=clean_reply[:160],
+                    resilience=audit.resilience if opt.telemetry else {},
                     group_decision=audit.public() if opt.telemetry and msg.channel_type == "group" else {},
                     raw_content=msg.content,
                     raw_mentions=msg.raw_mentions,
@@ -1542,6 +1538,7 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
 
     async def shutdown(self, timeout_seconds: float = 15.0) -> None:
         self._closing = True
+        self.repeats.rooms.clear()
         timers = []
         for pending in self._pending_group_turns.values():
             pending.item.audit.skip("shutdown")
@@ -1572,6 +1569,7 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
             except Exception:
                 pass
             self._vision_captioner = None
+        await self.stickers.diagnostics.flush()
 
     # ---- Member Memory CRUD (Profile / Milestone / Episodic) ----
 

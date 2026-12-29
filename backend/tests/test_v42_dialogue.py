@@ -78,7 +78,7 @@ def test_newest_reply_beats_stale_reader_links_unless_explicitly_overridden():
                         search_keywords=["Yellow Big Bang！"])
     work = resolve_work("怎么唱", group, topic, book, cfg)
     plan = work.bind(bad, topic)
-    assert work.ordinal == 1 and work.local and plan and plan.links == [3]
+    assert work.ordinal == 1 and work.lyrics_lookup and not work.local and plan and plan.links == [3]
     assert plan.query == "世界一可愛い私" and not plan.search_keywords
     assert bad.links == [0, 1]
     assert resolve_work("最开始问的那首", group, topic, book, cfg).ordinal == 2
@@ -112,13 +112,13 @@ def test_resolving_a_title_is_not_evidence_for_its_credits():
     mapped = work.bind(plan, topic)
     assert work.ordinal == 1 and not work.local and mapped and mapped.knowledge_gap
     assert not mapped.search_keywords
-    assert resolve_work("这首歌叫什么", group, topic, book, cfg).local
+    assert resolve_work("这首歌叫什么", group, topic, book, cfg).title == "世界一可愛い私"
 
 
 def test_ambiguous_fragments_do_not_become_titles_or_live_observations():
-    for text in ("窗外在下雨吗", "窗外的天气下一句", "能再唱两句吗"):
+    for text in ("窗外在下雨吗", "窗外的天气下一句"):
         work = resolve_work(text, None, TopicContext(), book, cfg)
-        assert work.local and work.cues and not work.title
+        assert work.cues and not work.title
     assert not resolve_work("假如窗外下雨了，写一段故事", None, TopicContext(), book, cfg).local
 
 

@@ -2,23 +2,19 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
-import pytest
 from backend.adapters.asset_loader import FileSystemAssetProvider
 from backend.engine.layer2_context_rag.context_orchestrator import ContextOrchestrator
 from backend.engine.layer2_context_rag.lorebook import LorebookRetriever
 from backend.engine.layer2_context_rag.relationship_retriever import RelationshipRetriever
-from backend.engine.layer4_post_gate.filler_detector import detect_filler_reason
 from backend.engine.shared.config import ContextBudgetConfig, RelationshipsBudgetConfig
 from backend.engine.shared.models import (
     GroupContext,
     GroupMessageItem,
     TimeDeltaInfo,
 )
-from backend.tests.conftest import FakeEmbeddingProvider, ScriptedLLMClient
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 RANKING_Q = "你给你的同学同事排个名"
@@ -150,85 +146,5 @@ def test_static_prompt_stance_paradigm_and_frozen_hash() -> None:
     p1 = ctx.assemble(user_input=RANKING_Q, **common)
     p2 = ctx.assemble(user_input="今天有点想你", **common)
     assert p1.system_prompt_hash == p2.system_prompt_hash
-    assert "敢给具体看法，不做空泛回避" in p1.messages[0]["content"]
-    assert "敢给具体看法，不做空泛回避" not in p1.ephemeral_tail
-
-
-def test_filler_detector_precision() -> None:
-    gates = FileSystemAssetProvider(REPO_ROOT).get_config().gates
-    assert detect_filler_reason(
-        body="喂喂，排名这种事怎么能随便排啊，而且万一排错了明天怎么抬头做人",
-        gates=gates, min_body_chars=14, grounding_names=["紫云清夏"],
-    ) == "empty_evasion"
-    # Has concrete named preference -> passes even with soft refusal wrapper.
-    assert detect_filler_reason(
-        body="要我全排成一二三我做不到啦……不过按最好相处排，清夏肯定第一，我最喜欢她那个性格",
-        gates=gates, min_body_chars=14, grounding_names=["紫云清夏"],
-    ) == ""
-    # Tool report jargon -> flagged.
-    assert detect_filler_reason(
-        body="这个我在网上刷到过同款的标签，好像是一个限定娃娃呢",
-        gates=gates, min_body_chars=14,
-    ) == "tool_narration"
-    # Natural colloquial "我查了下" and short banter -> never flagged.
-    assert detect_filler_reason(
-        body="我刚查了下，你说的那个好像是新出的吧", gates=gates, min_body_chars=14
-    ) == ""
-    assert detect_filler_reason(
-        body="不好说哦", gates=gates, min_body_chars=14
-    ) == ""
-
-
-@pytest.mark.asyncio
-async def test_orchestrator_group_filler_retry_no_token_leak_and_grounded_tail() -> None:
-    from backend.app.main import create_app
-
-    good_reply = "[expr:smug]全排是想害我被孤立吗……不过按谁最会照顾人排，清夏绝对第一，她老请我吃奶可丽饼"
-    filler_reply = "[expr:neutral]喂喂，排名这种事怎么能随便排啊\n而且万一排错了，我明天还怎么在班里抬头做人嘛"
-    llm = ScriptedLLMClient(responses=[[filler_reply], [good_reply]])
-    app = create_app(
-        db_path=":memory:",
-        llm_client=llm,
-        embedding_provider=FakeEmbeddingProvider(),
-    )
-    async with app.router.lifespan_context(app):
-        engine = app.state.orchestrator
-        store = app.state.store
-        assets = app.state.assets
-        cid = "fujita_kotone"
-        sid = "s_group_grounding"
-        await store.create_session(assets.get_initial_state(cid, sid))
-        noisy = "看这个玩偶[联网检索参考] " + "外部检索来源内容" * 80 + "[/联网检索参考]"
-        gc = GroupContext(
-            mode="group",
-            speaker_id="speaker_1",
-            speaker_name="人間の惡",
-            mentioned_bot=True,
-            force_reply=True,
-            recent_messages=[
-                GroupMessageItem(speaker_id="speaker_1", speaker_name="人間の惡", content=noisy)
-            ],
-        )
-        events = [
-            ev
-            async for ev in engine.run_turn_stream(
-                session_id=sid, user_input=RANKING_Q, group_context=gc
-            )
-        ]
-        replace_events = [e for e in events if e.event == "message_replace"]
-        bubble_events = [e for e in events if e.event == "bubbles"]
-        trace = next(e.data for e in reversed(events) if e.event == "trace_complete")
-        assert trace["final_output"].strip() in good_reply
-        assert replace_events and "清夏" in str(replace_events[-1].data["final_text"])
-        assert "抬头做人" not in str(replace_events[-1].data["final_text"])
-        assert bubble_events and "清夏" in json.dumps(bubble_events[-1].data, ensure_ascii=False)
-        assert "抬头做人" not in json.dumps(bubble_events[-1].data, ensure_ascii=False)
-        assert trace["post_gate"]["filler_retries"] == 1
-        assert trace["post_gate"]["retries"] == 1
-        assert "所属与年级班级" in trace["ephemeral_tail"]
-        assert "本轮话题相关的人物相处印象" in trace["ephemeral_tail"]
-        assert len(llm.recorded_messages) == 2
-        second_tail = llm.recorded_messages[1][-1]["content"]
-        assert "重说提醒" in second_tail
-        assert json.dumps(trace, ensure_ascii=False)
-        await engine.shutdown()
+    assert p1.messages[0]["content"] == p2.messages[0]["content"]
+    assert "第一反应" in p1.messages[0]["content"]

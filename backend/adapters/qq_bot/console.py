@@ -84,6 +84,9 @@ class RuntimeSettingsPatch(BaseModel):
     reply_enabled: bool | None = None
     random_reply_enabled: bool | None = None
     random_reply_probability: float | None = Field(default=None, ge=0.0, le=1.0)
+    group_repeat_enabled: bool | None = Field(default=None, strict=True)
+    group_repeat_probability: float | None = Field(default=None, strict=True, ge=0.0, le=1.0)
+    collect_repeated_stickers: bool | None = Field(default=None, strict=True)
     avoid_group_at_reply: bool | None = None
 
 

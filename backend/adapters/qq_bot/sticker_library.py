@@ -7,6 +7,7 @@ import io
 import os
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -18,7 +19,7 @@ from backend.adapters.qq_bot.sticker_art import CAPTIONS, CAST, render
 from backend.adapters.qq_bot.sticker_policy import EMOJI, scope_key
 from backend.engine.shared.sticker_config import StickerConfig, StickerControls
 
-Source = Literal["group", "web", "builtin", "local"]
+Source = Literal["group", "repeated", "web", "builtin", "local"]
 Action = Literal["approve", "reject", "disable", "enable", "delete", "retag"]
 
 
@@ -69,6 +70,11 @@ def _builtins() -> dict[str, Sticker]:
 _ART = _builtins()
 
 
+def _repeat_key(character: str, digest: str) -> str:
+    """One denial per character across all rooms, separate from the legacy room keys."""
+    return scope_key("repeated\0" + character + digest)
+
+
 def _write_gif(im: Image.Image, buf: io.BytesIO, opt: StickerConfig) -> None:
     """Rebuild composited frames, preserving timing and transparency but no private metadata."""
     if max(im.size) > opt.max_side:
@@ -109,7 +115,7 @@ def _write_gif(im: Image.Image, buf: io.BytesIO, opt: StickerConfig) -> None:
 
 
 def normalize(data: bytes, opt: StickerConfig, *, allow_gif: bool = False) -> bytes:
-    """Only operator uploads may carry animation. Always discard source metadata."""
+    """Discard source metadata and enforce the image and animation limits."""
     if not data or len(data) > opt.max_bytes:
         raise ValueError("图片为空或过大")
     buf = io.BytesIO()
@@ -119,7 +125,7 @@ def normalize(data: bytes, opt: StickerConfig, *, allow_gif: bool = False) -> by
                 raise ValueError("图片尺寸不合适")
             if getattr(im, "is_animated", False):
                 if not allow_gif or im.format != "GIF" or not data.endswith(b";"):
-                    raise ValueError("仅本机上传支持完整 GIF 动图")
+                    raise ValueError("仅本机上传和群聊热图支持完整 GIF 动图")
                 _write_gif(im, buf, opt)
             else:
                 oriented = ImageOps.exif_transpose(im)
@@ -168,8 +174,8 @@ class StickerLibrary:
                         it.source == "builtin"
                         or it.id in _ART
                         or not it.digest
-                        or (it.format == "gif" and it.source != "local")
-                        or (it.source == "group" and not it.room)
+                        or (it.format == "gif" and it.source not in ("local", "repeated"))
+                        or (it.source in ("group", "repeated") and not it.room)
                         or not it.character
                         or (it.tag not in EMOJI and it.state != "pending")
                     ):
@@ -221,18 +227,43 @@ class StickerLibrary:
             raise ValueError("未找到对应表情")
         return found
 
+    def allows_echo(self, room: str, character: str, digest: str) -> bool:
+        """Check operator vetoes only. This never authorizes reading a library image."""
+        if not room or room.startswith("c2c:") or not character or not digest or self.problem:
+            return False
+        key = scope_key(room)
+        with self._lock:
+            dismissed = self._catalog.dismissed
+            if (scope_key(key + character + digest) in dismissed
+                    or scope_key(character + digest) in dismissed
+                    or _repeat_key(character, digest) in dismissed):
+                return False
+            return not any(
+                st.digest == digest and st.character == character and st.state == "disabled"
+                and (st.source == "repeated" or not st.room or st.room == key)
+                for st in self._catalog.items
+            )
+
     def candidates(self, room: str, character: str, tag: str | None = None) -> list[Sticker]:
-        if not room or not character or self.problem:
+        if not room or room.startswith("c2c:") or not character or self.problem:
             return []
         key = scope_key(room)
-        return [
-            st
-            for st in self.items()
-            if (tag is None or st.tag == tag)
-            and st.state == "approved"
-            and (not st.room or st.room == key)
-            and (not st.character or st.character == character)
-        ]
+        with self._lock:
+            # A repeated item's room identifies its origin. A legacy rejection
+            # in the destination room must still win over an all-group approval.
+            dismissed = set(self._catalog.dismissed)
+            return [
+                st
+                for st in self.items()
+                if (tag is None or st.tag == tag)
+                and st.state == "approved"
+                and (not st.character or st.character == character)
+                and (
+                    scope_key(key + character + st.digest) not in dismissed
+                    if st.source == "repeated"
+                    else not st.room or st.room == key
+                )
+            ]
 
     def private_candidates(self, character: str, tag: str | None = None) -> list[Sticker]:
         """A private reply cannot borrow submissions from any group."""
@@ -242,7 +273,7 @@ class StickerLibrary:
             st
             for st in self.items()
             if st.state == "approved"
-            and st.source != "group"
+            and st.source not in ("group", "repeated")
             and not st.room
             and (not st.character or st.character == character)
             and (tag is None or st.tag == tag)
@@ -276,11 +307,12 @@ class StickerLibrary:
         room: str = "",
         origin: str = "",
         public_key: str = "",
+        valid: Callable[[], bool] | None = None,
     ) -> Sticker:
         if (
             source == "builtin"
             or not character
-            or (source == "group" and not room)
+            or (source in ("group", "repeated") and not room)
             or (tag and tag not in EMOJI)
             or (source == "web" and not origin)
             or (source != "web" and (origin or public_key))
@@ -288,21 +320,36 @@ class StickerLibrary:
             raise ValueError("来源、角色、群或标签无效")
         if not self.controls().learning:
             raise ValueError("学习已暂停")
-        image = normalize(data, self.opt, allow_gif=source == "local")
+        image = normalize(data, self.opt, allow_gif=source in ("local", "repeated"))
         key = scope_key(room)
         digest = hashlib.sha256(image).hexdigest()
         with self._lock:
-            if not self.controls().learning:
+            if not self.controls().learning or (valid is not None and not valid()):
                 raise ValueError("学习已暂停")
             old = self._catalog
-            if scope_key(key + character + digest) in old.dismissed:
-                raise ValueError("该图片已拒绝")
-            scoped = [v for v in old.items if v.room == key and v.character == character]
-            for item in scoped:
-                if item.digest == digest:
-                    return item
             if (
-                sum(st.state == "pending" for st in scoped) >= self.opt.max_pending
+                scope_key(key + character + digest) in old.dismissed
+                or (source == "repeated" and scope_key(character + digest) in old.dismissed)
+                or (source in ("repeated", "group") and _repeat_key(character, digest) in old.dismissed)
+            ):
+                raise ValueError("该图片已拒绝")
+            same_char = [it for it in old.items if it.character == character]
+            for item in same_char:
+                if item.digest != digest:
+                    continue
+                if source == "repeated" or item.source == "repeated":
+                    if item.source != source:
+                        # Never convert an existing room-only grant or disabled
+                        # record to another audience, even in a different room.
+                        raise ValueError("该图片已有其他使用范围，请在表情工坊核对")
+                    return item
+                if item.room == key:
+                    return item
+            pending = [it for it in same_char if it.state == "pending"]
+            if (
+                sum(it.room == key for it in pending) >= self.opt.max_pending
+                or (source == "repeated"
+                    and sum(it.source == "repeated" for it in pending) >= self.opt.max_pending)
                 or len(old.items) >= self.opt.max_items
             ):
                 raise ValueError("表情库或待审队列已满")
@@ -372,9 +419,11 @@ class StickerLibrary:
                     raise ValueError("只能拒绝待审项")
                 denied = old.dismissed
                 if action == "reject":
-                    denied = [*denied, scope_key(item.room + item.character + item.digest)][
-                        -self.opt.max_items :
-                    ]
+                    denial = (
+                        _repeat_key(item.character, item.digest) if item.source == "repeated"
+                        else scope_key(item.room + item.character + item.digest)
+                    )
+                    denied = [*denied, denial][-self.opt.max_items :]
                 self._commit(
                     old.model_copy(
                         update={
@@ -389,6 +438,8 @@ class StickerLibrary:
             if action == "approve" and item.state == "pending":
                 if item.source == "web" and not confirmed:
                     raise ValueError("请先确认素材来源及使用权限")
+                if item.source == "repeated" and not confirmed:
+                    raise ValueError("请在本机表情工坊确认该角色有权在所有群使用此图")
                 target = "approved"
             elif action == "enable" and item.state == "disabled":
                 target = "approved"

@@ -179,15 +179,10 @@ def test_empty_fact_context_no_denial_author_note_and_prefix_frozen() -> None:
         deflect_in_character=False, next_turn_anchor="",
     )
     p_empty = ctx.assemble(user_input="你以前答应过给我写诗吗", **kw)
-    assert "不要断言" in p_empty.ephemeral_tail and "从来没说过" in p_empty.ephemeral_tail
-
     p_code = ctx.assemble(user_input="帮我解释一下 Python 递归为什么栈溢出", **kw)
-    assert "不要断言" not in p_code.ephemeral_tail
-
     lore_entry = LorebookEntry(id="le_t", title="测试条目", triggers=["写诗"], content="这是设定事实。")
     kw_with_lore = {k: v for k, v in kw.items() if k != "lorebook_hits"}
     p_lore = ctx.assemble(user_input="你以前答应过给我写诗吗", lorebook_hits=[lore_entry], **kw_with_lore)
-    assert "不要断言" not in p_lore.ephemeral_tail
     assert p_empty.system_prompt_hash == p_code.system_prompt_hash == p_lore.system_prompt_hash
 
 

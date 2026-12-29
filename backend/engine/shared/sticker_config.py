@@ -21,6 +21,8 @@ class StickerControls(BaseModel):
 
 
 class StickerConfig(StickerControls):
+    group_expression_enabled: bool = True
+    prepend_timeout_seconds: float = Field(default=2.0, gt=0, le=5)
     group_cooldown: int = Field(default=15, ge=1)
     speaker_cooldown: int = Field(default=60, ge=1)
     reaction_hourly: int = Field(default=3, ge=1, le=60)

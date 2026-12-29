@@ -72,6 +72,20 @@ class GatesConfig(BaseModel):
     sticker_topic: str = "(?!)"
     sticker_continue: str = "(?!)"
     sticker_light: str = "(?!)"
+    sticker_group_serious: str = "(?!)"
+    sticker_group_tease: str = "(?!)"
+    sticker_group_praise: str = "(?!)"
+    sticker_solo_lines: dict[str, str] = Field(default_factory=dict)
+    sticker_reply_emotions: dict[str, str] = Field(default_factory=dict)
+    sticker_emotive_reply: str = "(?!)"
+    sticker_chat_reaction: dict[str, str] = Field(default_factory=dict)
+    sticker_chat_doubt: str = "(?!)"
+    sticker_correction: str = "(?!)"
+    sticker_relief: str = "(?!)"
+    sticker_effort: str = "(?!)"
+    sticker_meme_visual: str = "(?!)"
+    sticker_meme_avoid: str = "(?!)"
+    sticker_emotion_block: str = "(?!)"
     sticker_strong: str = "(?!)"
     sticker_cues: dict[str, str] = Field(default_factory=dict)
     sticker_claim_placeholder: str = "(?!)"
@@ -215,6 +229,8 @@ class GatesConfig(BaseModel):
     group_first: str = "(?!)"
     group_conflate: str = "(?!)"
     group_repeat: str = "(?!)"
+    group_weak_fragment: str = "(?!)"
+    group_repeat_unsafe: str = "(?!)"
     v6_winner_question: str = "(?!)"
     v6_answer_result: str = "(?!)"
     v6_address: str = "(?!)"

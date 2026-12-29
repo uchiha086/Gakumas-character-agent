@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 
 from backend.engine.shared.config_gates import (
     FastPathEscalationTriggersConfig,
@@ -44,6 +44,13 @@ class PipelineTargetsConfig(BaseModel):
 
 
 class LLMProviderConfig(BaseModel):
+    # Runtime projection of the console's persisted provider selection.
+    _opencode_only: bool = PrivateAttr(default=False)
+    _original_slots: dict[str, str] = PrivateAttr(default_factory=dict)
+    go_backup_model: str = "opencode-go/glm-5.3-flash"
+    go_reader_seconds: float = Field(default=6, gt=0, le=30)
+    go_backup_seconds: float = Field(default=9, gt=0, le=30)
+    go_group_first_text_seconds: float = Field(default=6.0, ge=0, le=15)
     max_retries: int = Field(default=2, ge=0, le=4)
     name: str = "deepseek"
     base_url: str = "https://api.deepseek.com"
@@ -53,6 +60,14 @@ class LLMProviderConfig(BaseModel):
     stream_options_include_usage: bool = True
     moderation_fallback_enabled: bool = True
     request_timeout_seconds: float = 15.0
+
+    @property
+    def opencode_only(self) -> bool:
+        return self._opencode_only
+
+    @opencode_only.setter
+    def opencode_only(self, enabled: bool) -> None:
+        self._opencode_only = enabled
 
 
 class SamplingSlotConfig(BaseModel):
@@ -256,7 +271,32 @@ class AsyncPostProcessingConfig(BaseModel):
     persist_turn_trace: bool = True
 
 
+SearchStrategy = Literal["auto", "free", "official", "fusion", "deep"]
+
+
+class FusionConfig(BaseModel):
+    candidates: int = Field(default=6, ge=2, le=10)
+    per_channel_seconds: float = Field(default=4.5, gt=0, le=10)
+    merge_grace_seconds: float = Field(default=0.65, ge=0, le=5)
+    normal_seconds: float = Field(default=8.0, gt=0, le=15)
+    deep_seconds: float = Field(default=15.0, gt=0, le=30)
+    review_seconds: float = Field(default=4.0, gt=0, le=8)
+    max_pages: int = Field(default=2, ge=0, le=3)
+    min_sources: int = Field(default=2, ge=1, le=4)
+    min_coverage: float = Field(default=0.6, gt=0, le=1)
+    duplicate_overlap: float = Field(default=0.8, gt=0, le=1)
+    cache_entries: int = Field(default=96, ge=0, le=256)
+    circuit_failures: int = Field(default=3, ge=1, le=10)
+    cooldown_seconds: float = Field(default=60, gt=0, le=900)
+
+
 class WebSearchConfig(BaseModel):
+    # The console owns the runtime selection. YAML only owns thresholds.
+    _strategy: SearchStrategy = PrivateAttr(default="auto")
+    fusion: FusionConfig = Field(default_factory=FusionConfig)
+    song_index_enabled: bool = False
+    lyrics_excerpt_enabled: bool = False
+    lyrics_excerpt_max_chars: int = Field(default=90, ge=20, le=240)
     research_max_rounds: int = Field(default=2, ge=1, le=2)
     research_min_retry_seconds: float = Field(default=2.0, ge=0)
     trusted_domains: list[str] = Field(default_factory=list)
@@ -346,7 +386,13 @@ class UnderstandingConfig(BaseModel):
     reject_topics: dict[str, list[str]] = Field(default_factory=dict)
     enabled: bool = True
     model: str = 'deepseek-flash'
-    timeout_seconds: float = Field(default=2.0, gt=0, le=2.0)
+    timeout_seconds: float = Field(default=4.0, gt=0, le=15)
+    private_timeout_seconds: float = Field(default=5.0, gt=0, le=15)
+    fallback_model: str = Field(default="", max_length=160)
+    fallback_timeout_seconds: float = Field(default=5.0, gt=0, le=15)
+    failure_threshold: int = Field(default=3, ge=1, le=20)
+    recovery_seconds: float = Field(default=60, gt=0, le=3600)
+    sticker_timeout_seconds: float = Field(default=2.0, gt=0, le=10)
     max_tokens: int = Field(default=256, ge=1, le=512)
     topics_enabled: bool = True
     event_routes: bool = True
@@ -372,6 +418,8 @@ class UnderstandingConfig(BaseModel):
     social_topic_limit: int = Field(default=2, ge=1, le=8)
     social_candidate_limit: int = Field(default=3, ge=0, le=30)
     social_audit_size: int = Field(default=256, ge=1, le=4096)
+    group_repeat_probability: float = Field(default=0.3, ge=0, le=1)
+    group_repeat_max_chars: int = Field(default=48, ge=1, le=120)
     direct_burst_limit: int = Field(default=6, ge=1, le=100)
     direct_burst_seconds: float = Field(default=15, gt=0, le=3600)
     qq_receipt_window_hours: int = Field(default=24, ge=1, le=168)

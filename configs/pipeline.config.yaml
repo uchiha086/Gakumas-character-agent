@@ -9,6 +9,10 @@ pipeline:
 
 # LLM 供应商与模型分层槽位
 llm_provider:
+  go_backup_model: "opencode-go/glm-5.3-flash"
+  go_reader_seconds: 6  # 仅 OpenCode Only 模式，包含半开探测
+  go_backup_seconds: 9
+  go_group_first_text_seconds: 6  # Go 独占模式的短群聊等待首字的秒数，0 关闭快速策略
   name: "deepseek"
   base_url: "https://api.deepseek.com"
   api_key_env: "DEEPSEEK_API_KEY"
@@ -26,6 +30,23 @@ turn_budget:
   generation_reserve_seconds: 5
 web_search:
   enabled: true
+  fusion:
+    candidates: 6              # 每路召回上限，最终仅取 max_results 条
+    per_channel_seconds: 4.5
+    merge_grace_seconds: 0.65  # 融合已收齐官方和至少一路免费有效资料后再等的时间
+    normal_seconds: 8
+    deep_seconds: 15
+    review_seconds: 4
+    max_pages: 2               # 每轮额外 Fetch 调用上限，优先复用 Search 自带正文
+    min_sources: 2
+    min_coverage: 0.6
+    duplicate_overlap: 0.8
+    cache_entries: 96
+    circuit_failures: 3
+    cooldown_seconds: 60
+  song_index_enabled: false  # 点歌统一走联网查歌词原文，不再截流到无原词的目录页
+  lyrics_excerpt_enabled: true  # 歌词文本请求改走联网核查：支持自然摘录1~4句歌词并附出处
+  lyrics_excerpt_max_chars: 240  # 单次引用歌词总字数上限（不含标点/空格）
   provider: "public"            # "public"/"bing_rss" 免Key兜底 或 "api" HTTPS JSON API
   endpoint: ""
   api_key_env: ""
@@ -40,7 +61,7 @@ web_search:
   timeout_seconds: 5
   max_results: 3
   max_query_chars: 120
-  max_snippet_chars: 240
+  max_snippet_chars: 420
   # 知识缺口联网预研究（DeepSeek 原生 deepseek_web_search 服务端搜索/按图搜索；非 deep_tool function tools）
   auto_knowledge_lookup: true        # 本地 lorebook/world_canon 未覆盖的信息型提问自动联网；寒暄/情绪互动不搜
   research_max_rounds: 2
@@ -72,7 +93,7 @@ web_search:
   research_model: "deepseek-flash"
   research_timeout_seconds: 14       # 单次非思考联网研究预算（实测文本搜索约 2s、图片搜索约 4s）
   research_max_tokens: 650
-  research_brief_max_chars: 420
+  research_brief_max_chars: 560
   research_context_max_chars: 240
   research_cache_ttl_seconds: 600    # 同一问题 10 分钟内复用核查结果，防刷屏重复检索
   kb_min_shared_bigrams: 2           # 本地知识库条目与问题共享内容二元组数达到该值才视为“已覆盖”
@@ -84,11 +105,11 @@ sampling:
   dialogue_generator:
     enforce_json_object: false
     empty_response_fallback: true
-    temperature: 0.95                # 从 1.2 下调至 0.95，减少高温病句与绕圈加戏
+    temperature: 1.0                 # 适度放宽采样温度，让日常表达更鲜活自然
     top_p: 0.9
     frequency_penalty: 0.15          # P2：降低重复惩罚避免模型刻意避开自身惯用句式导致措辞生硬
     presence_penalty: 0.10           # P2：降低主题漂移惩罚，减少强行换生僻词
-    max_tokens: 160                  # 日常闲聊短句约束（详细展开走 dialogue_generator_long 640）
+    max_tokens: 320                  # 日常私聊充足容量（详细展开走 dialogue_generator_long 640）
   dialogue_generator_long:           # 用户明确要求写代码/详细展开时切换的采样档（配合 post_gate.max_output_chars_long）
     enforce_json_object: false
     empty_response_fallback: true
@@ -442,8 +463,8 @@ context_budget:
 group_chat:
   enabled: true
   mode: "normal"                       # P1 三档发言模式：quiet（仅@/引用bot/叫名字）| normal | active（活跃接梗）
-  reply_threshold: 0.55
-  active_reply_threshold: 0.40          # active 档有机发言阈值
+  reply_threshold: 0.45
+  active_reply_threshold: 0.32          # active 档有机发言阈值
   mention_score: 1.0
   direct_reply_score: 0.90
   topic_relevance_weight: 0.45
@@ -454,12 +475,12 @@ group_chat:
   max_recent_group_messages: 12
   native_history_enabled: true          # P1：原生 user/assistant 多轮群聊历史替代尾部日志列表（A/B 可关）
   native_history_max_messages: 60       # P1：原生 user/assistant 多轮群聊历史窗口
-  sampling:                             # P1：群闲聊独立短句采样（long_form 详细展开请求仍走长采样档）
-    temperature: 0.95
+  sampling:                             # P1：群聊采样（long_form 详细展开请求仍走长采样档）
+    temperature: 1.0
     top_p: 0.9
     frequency_penalty: 0.1
     presence_penalty: 0.05
-    max_tokens: 96
+    max_tokens: 220
 
 # P2: 轻量群公共记忆（公开群聊事实，按 character x group 隔离；不含私聊/画像/关系推断）
 group_memory:
@@ -493,7 +514,7 @@ relationship_growth:
   trust_cooldown_seconds: 300
   repeat_window_turns: 6
   trust_deltas: {understanding: 0.2, support: 0.3, respect: 0.5, deception: -1}
-  affection_caps: {casual: 0, gift_claim: 0, praise: 0.2, understanding: 0.3, support: 0.5, respect: 0.2, milestone: 1}
+  affection_caps: {casual: 0.2, gift_claim: 0, praise: 0.5, understanding: 0.6, support: 0.8, respect: 0.4, milestone: 1}
 
 conversation:
   target_excerpt_chars: 30
@@ -578,8 +599,8 @@ post_gate:
   max_retries: 1
   fallback_strategy: "clean_or_preset_line"
   filler_retry:
-    enabled: true                        # 非寒暄轮通用“纯套话回避/工具汇报腔”检测，最多重说一次
-    max_retries: 1                       # 已流出片段通过 message_replace 整体替换（保持流式断连取消可用）
+    enabled: false                       # 已移除场面话打回重说，保持自然发挥
+    max_retries: 0
     min_body_chars: 14
   streaming_buffer_gate:
     enabled: true
@@ -608,7 +629,13 @@ understanding:
   short_chat_bypass: false  # 仅限无图、无引用、无继承话题的短私聊，待实测后再启用
   typed_evidence_filter: true
   model: "deepseek-flash"
-  timeout_seconds: 2.0
+  timeout_seconds: 4.0          # 群聊前置理解
+  private_timeout_seconds: 5.0
+  fallback_model: "dialogue_generator"  # 复用已启用的异供应商主对话槽。也可填供应商/模型，空值关闭
+  fallback_timeout_seconds: 5.0        # 每轮最多一次，遵守整轮时限和生成预留
+  failure_threshold: 3          # 连续超时或服务不可用
+  recovery_seconds: 60          # 到期后仅放行一条正常理解请求探测
+  sticker_timeout_seconds: 2.0  # 避免表情选择随前置理解放宽
   max_tokens: 320
   topics_enabled: true
   event_routes: true
@@ -627,7 +654,7 @@ understanding:
   group_visual_field_chars: 120
   image_candidate_limit: 2
   banter_exchange_seconds: 15
-  everyday_max_chars: 48
+  everyday_max_chars: 80
   everyday_candidate_limit: 2
   group_continuation_enabled: true
   group_voice_filter_enabled: true
@@ -639,6 +666,9 @@ understanding:
   social_topic_limit: 2
   social_candidate_limit: 3
   social_audit_size: 256
+  # 复读默认关闭。短句与已审核表情共用概率，连续串复用 social_window_seconds。
+  group_repeat_probability: 0.30
+  group_repeat_max_chars: 48
   direct_burst_limit: 6  # 每群每人明确提及的短时上限，独立于主动参与配额
   direct_burst_seconds: 15
   qq_worker_idle_seconds: 60
@@ -659,9 +689,9 @@ understanding:
   max_topics: 5
   topic_ttl: 600
   topic_messages: 12
-  cooldown_seconds: 45
+  cooldown_seconds: 20
   quota_window: 600
-  quota_limit: 3
+  quota_limit: 8
   passive_baseline: 0.02
   probabilities: {direct: 1.0, continuation: 0.8, personal: 0.70, familiar: 0.40, meme: 0.30, open: 0.08, ambient: 0.01}
   flash_rates: [1.0, 0.02, 4.0]
@@ -685,17 +715,20 @@ understanding:
 
 # R6 QQ group presentation only. Native reactions are capability-gated. No implicit quote.
 stickers:
+  # v4.6 group-only presentation. Disable to restore the v4.5 admission and order.
+  group_expression_enabled: true
+  prepend_timeout_seconds: 2.0
   enabled: true
   learning: true
   reaction_mode: native
-  reaction_probability: 0.05
-  append_probability: 0.12
-  strong_probability: 0.25
+  reaction_probability: 0.08
+  append_probability: 0.18
+  strong_probability: 0.32
   solo_probability: 0.05
-  group_cooldown: 15
+  group_cooldown: 10
   speaker_cooldown: 60
   reaction_hourly: 3
-  sticker_hourly: 6
+  sticker_hourly: 10
   repeat_seconds: 21600
   max_light_chars: 18
   max_input_chars: 64

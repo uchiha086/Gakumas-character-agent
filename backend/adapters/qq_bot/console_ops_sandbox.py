@@ -89,6 +89,12 @@ class _ConsoleOpsSandboxMixin:
         if isinstance(root_attr, Path):
             sb_assets: Any = FileSystemAssetProvider(root_attr)
             self._sandbox_assets = sb_assets
+            from backend.adapters.qq_bot.opencode_mode import project_slots, slot_values
+
+            live = self.bridge.assets.get_config().pipeline
+            sb_assets.get_config().pipeline.web_search._strategy = live.web_search._strategy
+            if live.llm_provider.opencode_only:
+                project_slots(sb_assets.get_config().pipeline, slot_values(live), only=True)
         else:
             sb_assets = self.bridge.assets
         from backend.adapters.qq_bot.console_ops import FaultEmbedProvider, FaultInjectingLLM

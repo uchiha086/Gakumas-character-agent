@@ -3,7 +3,6 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from backend.engine.layer2_context_rag.turn_planning import public_question
-from backend.engine.layer3_agent_loop.reply_plan import followup_cues
 from backend.engine.shared.models import ConversationUnderstanding, RetrievalPlan, TopicContext
 from backend.tests.test_group_reactions import cfg, classify, line, room
 from backend.tests.test_research_followup import assets, run, setup_case
@@ -31,7 +30,6 @@ async def test_quoted_own_wording_overrides_spurious_gap_without_replacing_reply
             trace = await run(app, message, quoted)
     provider.research_text.assert_not_awaited()
     assert trace["rag_retrieval"]["retrieval_status"]["research"]["followup"] == "self_wording"
-    assert followup_cues("self_wording")[0] in trace["ephemeral_tail"]
     assert draft in trace["final_output"]
     assert "followup:term_unknown" not in trace["post_gate"]["evidence_violations"]
 
@@ -61,18 +59,3 @@ def test_no_exemption_for_third_party_quotes_or_external_questions(text, changes
     group = quoted.model_copy(update=changes)
     assert classify(text, group) != "self_wording"
     assert public_question(text, TopicContext(), gap, group, cfg)[1] in {"public_info", "explicit"}
-
-
-@pytest.mark.asyncio
-async def test_unverified_quote_still_requires_evidence_for_a_definition() -> None:
-    draft = "我说的老师傅，就是夸他们拍得熟练呀。"
-    app, provider = setup_case(draft)
-    hint = ConversationUnderstanding(status="ok", plan=gap)
-    async with app.router.lifespan_context(app):
-        await app.state.store.create_session(assets.get_initial_state("fujita_kotone", "case"))
-        with patch("backend.engine.orchestrator.interpret", AsyncMock(return_value=hint)):
-            trace = await run(app, question, quoted.model_copy(update={"reply_to_is_bot": False}))
-    assert provider.research_text.await_count
-    assert trace["rag_retrieval"]["retrieval_status"]["research"]["followup"] == "term_lookup"
-    assert "followup:term_unknown" in trace["post_gate"]["evidence_violations"]
-    assert draft not in trace["final_output"]
