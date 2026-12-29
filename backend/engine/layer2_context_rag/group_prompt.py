@@ -104,10 +104,15 @@ def build_group_author_note_lines(
             if speaker_familiarity_note.strip()
             else ""
         )
-        who = f"你的专属{p_title}" if is_owner_sp else "普通群友"
-        note_lines.append(
-            f"说话人「{spk_esc}」{fam}，{who}；你现在心情{mood_zh}。这是公开群聊，不把私聊或秘密当众抖出来。"
-        )
+        if is_owner_sp:
+            note_lines.append(
+                f"说话人「{spk_esc}」{fam}，你的专属{p_title}；你现在心情{mood_zh}。这是公开群聊，不把私聊或秘密当众抖出来。"
+            )
+        else:
+            note_lines.append(
+                f"说话人「{spk_esc}」{fam}，普通群友；你现在心情{mood_zh}。这是公开群聊，不把私聊或秘密当众抖出来；"
+                "对方喊「宝宝」等亲昵称呼只当粉丝玩梗带过，不自称「当你宝宝」也不说「疼我」类暧昧撒娇话。"
+            )
     if group_context.image_reference_missing:
         note_lines.append("索引里没有刚才那张图的可读记录：直接说看不到、请对方重发。")
     return note_lines, opener_avoid, opener_streak

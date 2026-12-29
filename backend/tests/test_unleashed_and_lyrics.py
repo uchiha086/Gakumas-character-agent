@@ -297,3 +297,43 @@ async def test_e2e_singing_fetches_lyrics_and_delivers_untouched() -> None:
         assert not any(ev["event"] == "message_replace" for ev in events)
         assert trace.post_gate.passed
         assert not trace.post_gate.evidence_gate_triggered
+
+
+def test_non_owner_group_intimacy_boundary() -> None:
+    from backend.adapters.qq_bot.audience import speaker_policy_for_actor
+
+    guest = speaker_policy_for_actor(is_owner=False, member_alias="秋至")
+    owner = speaker_policy_for_actor(is_owner=True)
+    assert "当你宝宝" in guest.role_directive and "疼我" in guest.role_directive
+    assert "当你宝宝" not in owner.role_directive and "疼我" not in owner.role_directive
+
+    assets = FileSystemAssetProvider(REPO_ROOT)
+    card = assets.get_character_card("fujita_kotone")
+    state = assets.get_initial_state(card.id, "qq_grp_boundary")
+    ctx = ContextOrchestrator(
+        budget_config=assets.get_config().pipeline.context_budget,
+        dialogue_template=assets.get_prompt_template("dialogue_generator"),
+        eviction_template=assets.get_prompt_template("block_eviction_summarizer"),
+    )
+    gc = GroupContext(mode="group", speaker_id="u2", speaker_name="秋至")
+    ts = datetime(2026, 12, 29, 23, 48, tzinfo=UTC)
+    out_guest = ctx.assemble(
+        card=card, state=state, history=[], user_input="宝宝没骂你",
+        time_delta=TimeDeltaInfo(elapsed_seconds=0), time_delta_text="晚上",
+        execution_path="fast_path", lorebook_hits=[], episodic_hits=[],
+        deflect_in_character=False, next_turn_anchor="",
+        group_context=gc, speaker_policy=guest, now=ts,
+    )
+    out_owner = ctx.assemble(
+        card=card, state=state, history=[], user_input="宝宝没骂你",
+        time_delta=TimeDeltaInfo(elapsed_seconds=0), time_delta_text="晚上",
+        execution_path="fast_path", lorebook_hits=[], episodic_hits=[],
+        deflect_in_character=False, next_turn_anchor="",
+        group_context=gc, speaker_policy=owner, now=ts,
+    )
+    assert out_guest.system_prompt_hash == out_owner.system_prompt_hash
+
+    guest_note = out_guest.ephemeral_tail.split("<author_note>")[1].split("</author_note>")[0]
+    owner_note = out_owner.ephemeral_tail.split("<author_note>")[1].split("</author_note>")[0]
+    assert "当你宝宝" in guest_note and "疼我" in guest_note
+    assert "当你宝宝" not in owner_note and "疼我" not in owner_note
