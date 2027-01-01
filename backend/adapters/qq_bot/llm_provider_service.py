@@ -7,13 +7,22 @@ import os
 import re
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, StrictBool
 
 from backend.adapters.llm_client import UniversalLLMClient
 from backend.adapters.llm_router_client import GO_PROVIDER, MultiProviderLLMClient, ProviderEndpoint
 from backend.adapters.opencode_config import ApiFormat, parse_opencode_config
+from backend.adapters.qq_bot.console_reliability import restore_reliability
+from backend.adapters.qq_bot.llm_url_guard import (
+    mask_api_key as mask_api_key,
+)
+from backend.adapters.qq_bot.llm_url_guard import (
+    validate_base_url as _validate_base_url,
+)
+from backend.adapters.qq_bot.llm_url_guard import (
+    write_secret_json_atomic,
+)
 from backend.adapters.qq_bot.opencode_mode import (
     GO_MODELS,
     GO_ROUTES,
@@ -64,15 +73,6 @@ class LLMProviderStoredConfig(BaseModel):
     slot_providers: dict[str, str] = Field(default_factory=dict)
 
 
-def mask_api_key(raw: str) -> str:
-    s = (raw or "").strip()
-    if not s:
-        return ""
-    if len(s) > 10:
-        return f"{s[:4]}***{s[-4:]}"
-    return "***"
-
-
 def load_llm_provider_file(path: Path | None) -> LLMProviderStoredConfig:
     if path is None or not path.is_file():
         return LLMProviderStoredConfig()
@@ -81,16 +81,12 @@ def load_llm_provider_file(path: Path | None) -> LLMProviderStoredConfig:
         if isinstance(raw, dict):
             return LLMProviderStoredConfig.model_validate(raw)
     except (OSError, ValueError):
-        # The last selection may have been Go-only. Never auto-enable official DS on corruption.
         raise ValueError("模型配置文件无法读取或校验失败，已停止自动回退。") from None
     raise ValueError("模型配置必须是 JSON 对象，已停止自动回退。")
 
 
 def save_llm_provider_file(path: Path, cfg: LLMProviderStoredConfig) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(f"{path.suffix}.tmp")
-    tmp.write_text(cfg.model_dump_json(indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    write_secret_json_atomic(path, cfg.model_dump_json(indent=2) + "\n")
 
 
 def _normalize_provider_id(raw: str) -> str:
@@ -98,16 +94,6 @@ def _normalize_provider_id(raw: str) -> str:
     if not cleaned or not _PROVIDER_ID_RE.match(cleaned):
         raise ValueError("供应商 ID 仅支持字母、数字、- 和 _，且不能为空。")
     return cleaned[:48]
-
-
-def _validate_base_url(url: str) -> str:
-    u = (url or "").strip().rstrip("/")
-    if u and not u.startswith(("http://", "https://")):
-        raise ValueError("API Base URL 必须以 http:// 或 https:// 开头。")
-    parts = urlsplit(u)
-    if u and (not parts.hostname or parts.username is not None or parts.query or parts.fragment):
-        raise ValueError("请使用不含凭据、参数或片段的 API Base URL。")
-    return u
 
 
 def _public_headers(headers: dict[str, str]) -> dict[str, str]:
@@ -283,6 +269,8 @@ class LLMProviderService:
             self._path = Path(rt_file).parent / "qq_llm_provider.json" if rt_file else None
 
         pipe = bridge.assets.get_config().pipeline
+        if self._path is not None and pipe.web_search._reliability_override is None:
+            restore_reliability(pipe.web_search, self._path.parent)
         self._probes = 0
         self._default_models = dict(pipe.llm_provider._original_slots or slot_values(pipe))
         self._default_env_name = str(pipe.llm_provider.api_key_env or "DEEPSEEK_API_KEY")
@@ -475,6 +463,9 @@ class LLMProviderService:
         endpoints, def_pid = self._active_endpoints()
         if isinstance(llm_obj, MultiProviderLLMClient) and endpoints:
             llm_obj.set_providers(endpoints, default_provider=def_pid)
+            from backend.adapters.qq_bot.opencode_mode import retire_clients
+
+            retire_clients(llm_obj.take_idle_clients())
         elif isinstance(llm_obj, UniversalLLMClient):
             fmt, url, key, headers = self._effective_default_endpoint()
             if url and key:

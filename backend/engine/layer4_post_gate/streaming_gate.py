@@ -109,6 +109,9 @@ class StreamingBufferGate:
         self._raw = ""
         self._stage = "init"  # init | in_thought | expr | buffer | streaming | aborted
         self._thought_buf = ""
+        self._thought_overflow = False
+        self._thought_discarded = 0
+        self._thought_hard_cap = max(4000, self._thought_max_chars * 10)
         self._expr_buf = ""
         self._body_buf = ""
         self._pending_tag = ""
@@ -233,36 +236,54 @@ class StreamingBufferGate:
             if self._stage == "in_thought":
                 end_idx = self._raw.find("</thought>")
                 if end_idx != -1:
-                    self._thought_buf += self._raw[:end_idx]
+                    if not self._thought_overflow:
+                        self._thought_buf += self._raw[:end_idx]
+                        self.result.thought = self._thought_buf[: self._thought_max_chars].strip()
+                        if len(self._thought_buf) > self._thought_max_chars:
+                            self.result.thought_capped = True
+                        if not self.result.thought_stripped_in_fast_path:
+                            out.append(
+                                GateOutputEvent("thought_complete", {"thought": self.result.thought})
+                            )
                     self._raw = self._raw[end_idx + len("</thought>") :]
-                    self.result.thought = self._thought_buf[: self._thought_max_chars].strip()
-                    if not self.result.thought_stripped_in_fast_path:
-                        out.append(
-                            GateOutputEvent("thought_complete", {"thought": self.result.thought})
-                        )
+                    self._thought_overflow = False
                     self._stage = "expr"
                     continue
                 keep_tail = 0 if final else len("</thought>") - 1
                 safe_len = max(0, len(self._raw) - keep_tail)
                 if safe_len > 0:
-                    self._thought_buf += self._raw[:safe_len]
+                    chunk_part = self._raw[:safe_len]
                     self._raw = self._raw[safe_len:]
-                if len(self._thought_buf) >= self._thought_max_chars:
+                    if self._thought_overflow:
+                        self._thought_discarded += len(chunk_part)
+                    else:
+                        self._thought_buf += chunk_part
+                if not self._thought_overflow and len(self._thought_buf) >= self._thought_max_chars:
                     self.result.thought = self._thought_buf[: self._thought_max_chars].strip()
                     self.result.thought_capped = True
+                    self._thought_overflow = True
+                    self._thought_discarded = max(0, len(self._thought_buf) - self._thought_max_chars)
+                    self._thought_buf = self._thought_buf[: self._thought_max_chars]
                     if not self.result.thought_stripped_in_fast_path:
                         out.append(
                             GateOutputEvent("thought_complete", {"thought": self.result.thought})
                         )
-                    self._stage = "expr"
-                    continue
-                if final:
-                    self.result.thought = self._thought_buf.strip()
+                if self._thought_discarded >= self._thought_hard_cap:
                     self.result.thought_capped = True
-                    if self.result.thought and not self.result.thought_stripped_in_fast_path:
-                        out.append(
-                            GateOutputEvent("thought_complete", {"thought": self.result.thought})
-                        )
+                    self.result.aborted_before_flush = True
+                    self.result.violations.append("thought_runaway_cap")
+                    self._raw = ""
+                    self._stage = "aborted"
+                    return out
+                if final:
+                    if not self._thought_overflow:
+                        self.result.thought = self._thought_buf.strip()
+                        self.result.thought_capped = True
+                        if self.result.thought and not self.result.thought_stripped_in_fast_path:
+                            out.append(
+                                GateOutputEvent("thought_complete", {"thought": self.result.thought})
+                            )
+                    self._raw = ""
                     self._stage = "expr"
                     continue
                 return out

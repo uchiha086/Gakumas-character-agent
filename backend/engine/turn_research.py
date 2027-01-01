@@ -21,6 +21,7 @@ from backend.engine.layer2_context_rag.public_anchor import (
 from backend.engine.layer2_context_rag.public_search import assess_public_hits
 from backend.engine.layer2_context_rag.research import ResearchOutcome, research_public
 from backend.engine.layer2_context_rag.song_index import lookup_song_index
+from backend.engine.layer2_context_rag.web_continuity import with_current_facets
 from backend.engine.layer2_context_rag.web_retriever import (
     EXACT_VERBATIM_RE,
     build_search_query,
@@ -29,10 +30,6 @@ from backend.engine.layer2_context_rag.web_retriever import (
     is_research_text_safe,
     lookup_public,
     should_auto_knowledge_lookup,
-)
-from backend.engine.layer4_post_gate.evidence_gate import (
-    enrich_query_with_entity,
-    has_unresolved_deictic,
 )
 from backend.engine.shared.config import RuntimeConfig
 from backend.engine.shared.fusion import FusionProvider
@@ -51,6 +48,10 @@ from backend.engine.shared.protocols import (
     ExternalResearchProtocol,
     LLMClientProtocol,
     WebSearchProtocol,
+)
+from backend.engine.shared.text_utils import (
+    enrich_query_with_entity,
+    has_unresolved_deictic,
 )
 from backend.engine.shared.turn_budget import TurnDeadline
 
@@ -91,6 +92,7 @@ class ResearchTurn:
     outcome: ResearchOutcome = field(default_factory=ResearchOutcome)
     _resolved_entity: str = ""
     _search_kind: str = ""
+    scoped_followup: str = ""
     pack: WorldCanonPack | None = None
     llm: LLMClientProtocol | None = None
     dry_run: bool = False
@@ -129,6 +131,15 @@ class ResearchTurn:
             return "not_requested"
         if not cfg.pipeline.web_search.enabled:
             self.reason = "disabled"
+            return "skipped"
+        checks = g.web_claim_rules
+        if cfg.pipeline.web_search.reliability_mode in {"guide", "balanced", "enforce"} and checks and (
+            re.search(checks["stop_query"], self.typed)
+            or re.search(checks["untrusted"], self.typed)
+            or (not self.requested and re.search(checks["hypothetical"], self.typed)
+                and not re.search(g.web_question_intent, self.typed))
+        ):
+            self.reason = "excluded"
             return "skipped"
         if (self.sampled or self.hint == "private" or not is_research_text_safe(self.typed, cfg)
                 or re.search(g.web_search_exclude, self.safety_text)
@@ -224,6 +235,8 @@ class ResearchTurn:
                 return "disabled", []
             query = build_search_query(text, ws, self.today, self.cfg)
             query = focus_query(query, self.typed, ws)
+            if not self.lyrics and not self.image and not self.projected:
+                query = with_current_facets(query, self.typed, self.cfg)
             budget = ws.fusion.deep_seconds if ws._strategy == "deep" else ws.fusion.normal_seconds
             self.mode = "web_" + ws._strategy
             try:
@@ -279,6 +292,9 @@ class ResearchTurn:
         if (not plan_kind and EXACT_VERBATIM_RE.search(self.typed)):
             plan_kind = "lyrics"
         self._search_kind = plan_kind
+        if self.scoped_followup:
+            self.reason = self.mode = "public_followup"
+            return self.scoped_followup
         if self.lyrics and q:
             self.mode, self.reason = "knowledge_gap", "lyrics_lookup"
             return q

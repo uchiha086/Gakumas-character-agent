@@ -315,6 +315,30 @@ async def test_plain_request_sends_one_real_picture_and_explains_cooldown(chat: 
 
 
 @pytest.mark.asyncio
+async def test_cleanup_prepared_sticker_releases_quota_pending_on_failure(chat: Any) -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    from backend.adapters.qq_bot.bridge_delivery import TextDelivery
+
+    bridge, _sender, _orch = chat
+    msg = _group_msg("q_deadlock", "哈哈哈")
+    room = bridge.stickers.scope(msg)
+    bridge.stickers.quotas.pending.add(room)
+    item = SimpleNamespace(session_id="s_q", generation=0, msg=msg, auth_version=0)
+    delivery = TextDelivery(bridge, item, "fujita_kotone", asyncio.Event())  # type: ignore[arg-type]
+
+    async def _done_prepare() -> Any:
+        return SimpleNamespace(reserved_room=room)
+
+    delivery.prepared_sticker = asyncio.create_task(_done_prepare())
+    await delivery.prepared_sticker  # already completed before bubble 2 fails
+    await delivery.cleanup_prepared_sticker()
+    assert delivery.prepared_sticker is None
+    assert room not in bridge.stickers.quotas.pending
+
+
+@pytest.mark.asyncio
 async def test_contextual_fallback_for_another_bots_reaction(chat: Any) -> None:
     bridge, sender, orch = chat
     prior = _group_msg(
@@ -491,3 +515,33 @@ async def test_ambient_continuation_needs_participation_then_sampling_and_confir
             "太好了！",
             "[表情包·庆祝]",
         ]
+
+
+@pytest.mark.asyncio
+async def test_v49_submission_is_not_a_send_receipt(chat: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    bridge, sender, orch = chat
+    attach = [{"url": "https://gchat.qpic.cn/first.png", "content_type": "image/png", "sub_type": 1}]
+    monkeypatch.setattr("backend.adapters.qq_bot.sticker_sources.fetch", lambda *args: sample())
+    submit = _group_msg("submit", "/投稿表情 大笑", attachments=attach)
+    await bridge.handle_incoming(submit)
+    svc = bridge.stickers
+    char = bridge.config.default_character_id
+    original = svc.submission(submit, char)
+    assert original and original.state == "pending"
+    assert svc.submission_status(submit, char)[0] == "pending"
+    assert not svc.submission(_group_msg("new", "", member_openid="u2"), char)
+    assert not svc.submission(submit, "different")
+    other = _group_msg("elsewhere", "")
+    other.group_openid = "elsewhere"
+    assert not svc.submission(other, char)
+    await bridge.handle_incoming(_group_msg("check", "我刚才投稿的那张通过了吗"))
+    await bridge.drain_all()
+    assert not orch.calls and not sender.api.calls
+    svc.library.review(original.id, "approve")
+    assert svc.submission_status(submit, char)[0] == "approved"
+    await bridge.handle_incoming(_group_msg("resend", "把我刚才投稿的那张发回来"))
+    await bridge.drain_all()
+    assert len(sender.api.calls) == 1 and not orch.calls
+    assert svc.events[0]["id"] == original.id
+    svc.invalidate(submit.group_openid, submit.actor_openid)
+    assert svc.submission_status(submit, char)[0] == "missing"

@@ -81,8 +81,17 @@ OPENCODE_ONLY_PIPELINE = "a3df5f7a288dc718a173dfb9a6b99259c7ac667c124c39d98cfcee
 READER_RECOVERY_PIPELINE = "2c4b7054b1e3191425d0a32c0a7d91d9d0e5e928b45e9c0ee086cbbcd5f669f7"
 UNLEASHED_PIPELINE = "20325b9704dbd4eaca93e60251d404d178dab8baeb0837063fadb991f5b41147"
 SONG_INDEX_GATES = "cd55fe4aa982697da733e32b7f3fd337fdce68ff6f9173124b8eefa931ffd343"
-UNLEASHED_GATES = "30f05858f2fd0548364bfab784edccaac4590385a1eb0a43a808bc7bd9d1a7e4"
+UNLEASHED_GATES = "73afcc8d9bf0390156ae89ccdd4e208df87307488b077456c10a372379a61073"
+V48_PIPELINE = "54ad0a4c61a116677397b8073713b140e9e725b562156c4fa61d0f647b1b4479"
+V48_GATES = "c274bcaac734acff4d958b0a3d3096d3c46cf924ea4f0e4b5a59517de8803d3d"
+V49_GATES = "f7971667feb79abc43527f1a45e0d04c88c6238c00ea9a8aa2bec0fce630cdb7"
+V49_PIPELINE = "93bf9e3469382acc4bdcb4c58ee31debda15c28e5c0a2d00910d86fc6d4c0882"
+V410_PIPELINE = "25d7ea70e914e6641ffd37391880e5fc793edcbf6042abf2f6cc56ed85f942a3"
+V410_GATES = "6d9d02bade761975a0747435df7c9a98d3f807cb88864bdb5e3f26381efb99dd"
 GATE_REVISIONS = {
+    V410_GATES: "v410-group-grounding-speed",
+    V49_GATES: "v49-group",
+    V48_GATES: "v48-web-reliability",
     UNLEASHED_GATES: "v47-unleashed-lyrics",
     V46_GATES: "v46-group-stickers",
     GROUP_REPLY_GATES: "qq-group-replies-v1",
@@ -110,6 +119,9 @@ GATE_REVISIONS = {
 }
 # Each entry is one reviewed (pipeline, rules) combination. Never mix revisions implicitly.
 CONFIG_REVISIONS = {
+    (V410_PIPELINE, V410_GATES): "v410-group-grounding-speed",
+    (V49_PIPELINE, V49_GATES): "v49-group",
+    (V48_PIPELINE, V48_GATES): "v48-web-reliability",
     (UNLEASHED_PIPELINE, UNLEASHED_GATES): "v47-unleashed-lyrics",
     (V46_PIPELINE, V46_GATES): "v46-group-stickers",
     (GROUP_REPLY_PIPELINE, GROUP_REPLY_GATES): "qq-group-replies-v1",

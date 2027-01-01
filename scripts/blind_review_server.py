@@ -541,23 +541,25 @@ async function unlockScore() {
       'NO_CLEAR_WINNER_SINGLE_STAGE_DEFAULT': '无明确单一胜出臂（维持当前单阶段默认，不采用二段改写）',
       'KEEP_B1_NON_DEFAULT_ONLY': '二段式 B1 优势显著（保留为非默认特殊模式）',
     };
+    const escHtml = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     const desc = res.decision.startsWith('LOCK_SINGLE_STAGE')
       ? descMap['LOCK_SINGLE_STAGE'] : (descMap[res.decision] || '');
     document.getElementById('modalBody').innerHTML = `
       <h2 style="margin-top:0">G1 人类盲评裁决结果</h2>
-      <p style="font-size:20px;font-weight:800;color:#4f46e5">${res.decision}</p>
-      <p>${desc}</p>
+      <p style="font-size:20px;font-weight:800;color:#4f46e5">${escHtml(res.decision)}</p>
+      <p>${escHtml(desc)}</p>
       <table>
         <thead><tr><th>单阶段方案</th><th>人类胜率(含半平)</th><th>OOC 率(本方案 vs B1)</th><th>自一致率</th><th>G1 综合条件</th></tr></thead>
         <tbody>${rowsHtml}</tbody>
       </table>
-      <p style="font-size:13px;color:#6b7280">裁决文档已写入：${res.decision_doc}<br/>结构化结果：${res.decision_json}<br/>现在可以查看 blind_key.json 或把裁决结果发给我继续收口。</p>
+      <p style="font-size:13px;color:#6b7280">裁决文档已写入：${escHtml(res.decision_doc)}<br/>结构化结果：${escHtml(res.decision_json)}<br/>现在可以查看 blind_key.json 或把裁决结果发给我继续收口。</p>
       <button class="btn btn-primary" onclick="document.getElementById('modalMask').style.display='none'">关闭</button>
     `;
     document.getElementById('modalMask').style.display = 'flex';
   } catch (e) {
+    const escErr = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     showToast(e.message || '评分未完成');
-    document.getElementById('modalBody').innerHTML = `<h3>暂时不能生成裁决</h3><p>${e.message || '评分未完成'}</p><button class="btn btn-primary" onclick="document.getElementById('modalMask').style.display='none'">返回检查</button>`;
+    document.getElementById('modalBody').innerHTML = `<h3>暂时不能生成裁决</h3><p>${escErr(e.message || '评分未完成')}</p><button class="btn btn-primary" onclick="document.getElementById('modalMask').style.display='none'">返回检查</button>`;
     document.getElementById('modalMask').style.display = 'flex';
   }
 }

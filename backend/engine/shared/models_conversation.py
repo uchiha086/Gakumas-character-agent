@@ -266,6 +266,7 @@ class GroupContext(BaseModel):
     interaction_target: str = ""  # Verified addressee of a direct request, never the memory owner.
     mentioned_names: list[str] = Field(default_factory=list)
     mentioned_ids: list[str] = Field(default_factory=list)
+    mentioned_map: dict[str, str] = Field(default_factory=dict)
     mentioned_bot: bool = False
     force_reply: bool = False
     sampled: bool = False
@@ -273,6 +274,7 @@ class GroupContext(BaseModel):
     recent_images: list[GroupImageItem] = Field(default_factory=list)
     image_reference_missing: bool = False
     trigger_message_id: str = ""
+    trigger_timestamp: str = ""
     reply_to_message_id: str = ""
     reply_to_is_bot: bool = False
     reply_to_excerpt: str = ""

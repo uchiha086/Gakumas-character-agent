@@ -7,11 +7,6 @@ from collections.abc import Collection, Sequence
 from typing import TYPE_CHECKING, Protocol
 
 from backend.adapters.qq_bot.vision_caption import _PRIVATE_IMAGE
-from backend.engine.layer1_perception.understanding import (
-    _group_visual,
-    _visible_subject,
-    _visual_field,
-)
 from backend.engine.shared.config import RuntimeConfig
 from backend.engine.shared.models import (
     GroupImageItem,
@@ -20,7 +15,13 @@ from backend.engine.shared.models import (
 )
 from backend.engine.shared.protocols import TokenizerProtocol
 from backend.engine.shared.text_utils import normalize_cjk_glyphs
-from backend.engine.shared.visual_text import split_caption, split_comparison
+from backend.engine.shared.visual_text import (
+    _group_visual,
+    _visible_subject,
+    _visual_field,
+    split_caption,
+    split_comparison,
+)
 
 if TYPE_CHECKING:
     from backend.adapters.qq_bot.safety_filter import QQPlatformSafetyFilter

@@ -132,7 +132,11 @@ async def test_console_live_simulation_cold_start_and_rollback(
         for b, cap in zip([bridge, sim], old_caps, strict=True):
             b._vision_captioner = cap
             b._owns_vision_captioner = True
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://console") as http:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 50000)),
+            base_url="http://127.0.0.1:8088",
+            headers={"X-QQ-Console": "llm"},
+        ) as http:
             turn_on = {"opencode_only": True}
             mixed = await http.get(API + "/config")
             assert mixed.json()["opencode_available"] and "sensitive-header" not in mixed.text

@@ -12,6 +12,8 @@ llm_provider:
   go_backup_model: "opencode-go/glm-5.3-flash"
   go_reader_seconds: 6  # 仅 OpenCode Only 模式，包含半开探测
   go_backup_seconds: 9
+  go_private_social_fast: false
+  go_private_social_cue: true
   go_group_first_text_seconds: 6  # Go 独占模式的短群聊等待首字的秒数，0 关闭快速策略
   name: "deepseek"
   base_url: "https://api.deepseek.com"
@@ -29,6 +31,10 @@ turn_budget:
   total_seconds: 45
   generation_reserve_seconds: 5
 web_search:
+  # v4.8 facts only. Console overrides are independent of the selected search provider.
+  reliability_mode: balanced
+  reliability_fresh_days: 30
+  reliability_hint_chars: 210
   enabled: true
   fusion:
     candidates: 6              # 每路召回上限，最终仅取 max_results 条
@@ -478,9 +484,9 @@ group_chat:
   sampling:                             # P1：群聊采样（long_form 详细展开请求仍走长采样档）
     temperature: 1.0
     top_p: 0.9
-    frequency_penalty: 0.1
-    presence_penalty: 0.05
-    max_tokens: 220
+    frequency_penalty: 0.25
+    presence_penalty: 0.15
+    max_tokens: 150
 
 # P2: 轻量群公共记忆（公开群聊事实，按 character x group 隔离；不含私聊/画像/关系推断）
 group_memory:
@@ -625,8 +631,20 @@ async_post_processing:
   persist_turn_trace: true
 
 understanding:
+  # v4.9 A 原始 / B 限时 / C 限时及同一发言人补充。切换需重载。
+  image_strategy: C
+  image_open_seconds: 10
+  image_reserve_seconds: 5
+  image_merge_seconds: 6
+  field_observation_hours: 168
+  room_focus: true
+  room_voice: false  # 维持已验收语气，独立测试群聊选例
+  shared_channel_guard: true
+  date_grounding: true
+  action_receipts: true
+  precise_facets: false  # v4.9 查证实验保留手动开关，默认继续平衡档
   enabled: true
-  short_chat_bypass: false  # 仅限无图、无引用、无继承话题的短私聊，待实测后再启用
+  short_chat_bypass: true   # 仅限无图、无引用、无继承话题的短私聊或直球短群聊
   typed_evidence_filter: true
   model: "deepseek-flash"
   timeout_seconds: 4.0          # 群聊前置理解
@@ -635,7 +653,7 @@ understanding:
   fallback_timeout_seconds: 5.0        # 每轮最多一次，遵守整轮时限和生成预留
   failure_threshold: 3          # 连续超时或服务不可用
   recovery_seconds: 60          # 到期后仅放行一条正常理解请求探测
-  sticker_timeout_seconds: 2.0  # 避免表情选择随前置理解放宽
+  sticker_timeout_seconds: 2.5  # 避免表情选择随前置理解放宽
   max_tokens: 320
   topics_enabled: true
   event_routes: true
@@ -728,7 +746,7 @@ stickers:
   group_cooldown: 10
   speaker_cooldown: 60
   reaction_hourly: 3
-  sticker_hourly: 10
+  sticker_hourly: 6
   repeat_seconds: 21600
   max_light_chars: 18
   max_input_chars: 64
@@ -740,6 +758,6 @@ stickers:
   max_items: 400
   max_cache: 256
   media_cache_seconds: 1800
-  timeout_seconds: 8.0
+  timeout_seconds: 4.0
   command_cooldown: 10
   reference_seconds: 300

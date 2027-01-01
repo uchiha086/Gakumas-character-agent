@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
@@ -43,17 +43,33 @@ def test_synthetic_nonbuiltin_mood_gear_schema_and_model() -> None:
 
 @pytest.mark.asyncio
 async def test_minimal_three_file_pack_arimura_mao_full_dm_turn(tmp_path: Path) -> None:
+    import shutil
+
     from backend.app.main import create_app
 
     pack_dir = REPO_ROOT / "characters" / "arimura_mao"
-    present = {p.name for p in pack_dir.glob("*.json")}
-    core_minimal = {"character_card.json", "initial_state.json", "lorebook.json"}
-    optional_minimal = {"relationships.json", "knowledge_view.json"}
-    assert core_minimal <= present
-    assert present <= (core_minimal | optional_minimal)
+    for full_file in ("canon_episodes.json", "canon_scenes.json", "style_exemplars.json", "voice_anchors.json"):
+        assert (pack_dir / full_file).exists(), f"expected flagship file {full_file}"
+
+    # Verify minimal 3-file pack runtime using an isolated copy of core files only.
+    mini_root = tmp_path / "mini_root"
+    mini_chars = mini_root / "characters" / "arimura_mao"
+    mini_chars.mkdir(parents=True)
+    for fn in ("character_card.json", "initial_state.json", "lorebook.json"):
+        shutil.copy2(pack_dir / fn, mini_chars / fn)
+    for sub in ("configs", "prompts", "schemas", "shared_canon"):
+        shutil.copytree(REPO_ROOT / sub, mini_root / sub)
+
+    from backend.tests.conftest import FakeEmbeddingProvider
 
     llm = ScriptedLLMClient(responses=[["[expr:smile]麻央在这儿呢，找我有什么事吗？"]])
-    app = create_app(db_path=tmp_path / "mao.db", llm_client=llm, warmup_embeddings=False)
+    app = create_app(
+        root=mini_root,
+        db_path=tmp_path / "mao.db",
+        llm_client=llm,
+        embedding_provider=FakeEmbeddingProvider(),
+        warmup_embeddings=False,
+    )
     async with app.router.lifespan_context(app):
         store, orch, assets = app.state.store, app.state.orchestrator, app.state.assets
         state = assets.get_initial_state("arimura_mao", "mao_min_1")
@@ -125,7 +141,8 @@ async def test_public_search_persistent_pool_and_api_provider_fallback() -> None
 
 
 @pytest.mark.asyncio
-async def test_trace_search_query_sent_audit(tmp_path: Path) -> None:
+@pytest.mark.parametrize("local_day", [date(2026, 5, 18), date(2026, 6, 30), date(2026, 12, 31), date(2028, 2, 28)])
+async def test_trace_search_query_sent_audit(tmp_path: Path, local_day: date) -> None:
     from backend.app.main import create_app
 
     class FakeSearch:
@@ -143,11 +160,12 @@ async def test_trace_search_query_sent_audit(tmp_path: Path) -> None:
         await app.state.store.create_session(app.state.assets.get_initial_state("fujita_kotone", "ws1"))
         evs = [
             ev async for ev in app.state.orchestrator.run_turn_stream(
-                session_id="ws1", user_input="联网查 上海明天天气怎么样"
+                session_id="ws1", user_input="联网查 上海明天天气怎么样",
+                now=datetime.combine(local_day, datetime.min.time(), tzinfo=timezone(timedelta(hours=8)))
             )
         ]
         tr = next(e.data for e in evs if e.event == "trace_complete")
         assert fake_web.queries and tr["search_query_sent"] == fake_web.queries[0]
-        assert "2026-" in tr["search_query_sent"]
+        assert (local_day + timedelta(days=1)).isoformat() in tr["search_query_sent"]
         assert tr["latency_ms"]["search_latency_ms"] >= 0
         assert tr["latency_ms"]["search_turn_ttft_ms"] > 0

@@ -54,6 +54,8 @@ function readerResilienceText(d) {
   const parts = ['前置理解 · ' + route + ' · 共 ' + d.elapsed_ms + ' ms',
     attempt('主', d.primary, d.primary_status, d.primary_ms)];
   if (d.fallback_status !== 'skipped') parts.push(attempt('备用', d.fallback, d.fallback_status, d.fallback_ms));
+  if (d.gateway === 'open') parts.push('共享通道暂时不可用，等待下一次合格请求探测');
+  if (d.primary_fault || d.fallback_fault) parts.push('原因 '+[d.primary_fault,d.fallback_fault].filter(Boolean).join(' / '));
   if (d.probe) parts.push(d.primary_status === 'ok' ? '探测成功，主模型已恢复' : '主模型恢复探测未成功');
   if (d.circuit === 'open') parts.push('熔断中，' + d.retry_after_ms + ' ms 后可重试');
   if (d.circuit === 'half_open') parts.push('半开探测中');

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import re
 from collections import OrderedDict
 from typing import Any
@@ -332,8 +331,8 @@ def create_botpy_client(config: QQBotConfig, bridge: QQBotBridge) -> Any:
                 ref_msg_idx=_raw_ref_msg_idx(raw_d),
                 sender_name=_raw_sender_name(raw_d),
             )
-            # Fire-and-forget task so WebSocket heartbeat is never blocked
-            asyncio.create_task(bridge.handle_incoming(incoming))
+            # Fire-and-forget task tracked on bridge so GC/shutdown never drops active work
+            bridge.spawn_incoming(incoming)
 
         async def on_group_message_create(self, message: Any) -> None:
             # Full-reception mode: the platform may deliver @-bot messages only as
@@ -369,8 +368,8 @@ def create_botpy_client(config: QQBotConfig, bridge: QQBotBridge) -> Any:
                 ref_msg_idx=_raw_ref_msg_idx(raw_d),
                 sender_name=_raw_sender_name(raw_d),
             )
-            # Fire-and-forget task so WebSocket heartbeat is never blocked
-            asyncio.create_task(bridge.handle_incoming(incoming))
+            # Fire-and-forget task tracked on bridge so GC/shutdown never drops active work
+            bridge.spawn_incoming(incoming)
 
         async def on_group_at_message_create(self, message: Any) -> None:
             await self._forward_group_message(message)

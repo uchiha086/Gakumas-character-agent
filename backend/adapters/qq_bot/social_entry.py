@@ -209,7 +209,7 @@ def choose_path(
         if priority and not bridge.social.still_open(msg, audit, bridge._group_history.get(room, ()), cfg):
             audit.skip("stale")
             return "", ""
-        if priority and not bridge.social.priority_available(room, cfg, everyday=everyday, image=shared_image):
+        if priority and not bridge.social.priority_available(room, cfg, everyday=everyday, image=shared_image, audit=audit):
             audit.skip("candidate_quota")
             return "", ""
         audit.mark("selected", "image_share" if shared_image else "everyday" if everyday else detail, "text")

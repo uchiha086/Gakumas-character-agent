@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 from pydantic import BaseModel, Field, model_validator
@@ -20,9 +20,15 @@ from backend.engine.shared.models import (
 class TurnResponse(StreamingResponse):
     """Cancel the upstream iterator on disconnect, not the pending SQLite commit."""
 
-    def __init__(self, events: AsyncIterator[str], disconnected: asyncio.Event) -> None:
+    def __init__(
+        self,
+        events: AsyncIterator[str],
+        disconnected: asyncio.Event,
+        on_close: Callable[[], None] | None = None,
+    ) -> None:
         super().__init__(events, media_type="text/event-stream")
         self.disconnected = disconnected
+        self._on_close = on_close
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         async def watch() -> None:
@@ -33,7 +39,7 @@ class TurnResponse(StreamingResponse):
             if not self.disconnected.is_set():
                 try:
                     await send(message)
-                except OSError:
+                except (OSError, RuntimeError):
                     self.disconnected.set()
 
         watcher = asyncio.create_task(watch())
@@ -42,6 +48,8 @@ class TurnResponse(StreamingResponse):
         finally:
             watcher.cancel()
             await asyncio.gather(watcher, return_exceptions=True)
+            if self._on_close is not None:
+                self._on_close()
 
 
 class CreateSessionRequest(BaseModel):

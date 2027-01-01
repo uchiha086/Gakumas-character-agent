@@ -30,8 +30,8 @@ EPISODE_SYSTEM_PROMPT = """你是一个严谨的日文游戏剧本结构化摘�
 输出必须是合法 JSON 对象，字段如下：
 {
   "title": "6~20字简洁中文剧情标题（准确概括本话事件）",
-  "summary": "60~200字中文结构化事件摘要，包含起因、关键经过/转折、目标角色（如藤田琴音）的真实情绪或心理反应、以及结局",
-  "participants": ["登场人物中文名列表，如藤田琴音、制作人、花海咲季"],
+  "summary": "60~200字中文结构化事件摘要，包含起因、关键经过/转折、目标角色的真实情绪或心理反应、以及结局",
+  "participants": ["登场人物中文名列表，如目标角色、制作人、花海咲季"],
   "entities": ["双语关键实体词列表（人物/曲名/活动/地点，含日文原名和中文名）"],
   "keywords": ["4~8个具体事件中文触发词，避免过于宽泛的词如开心/今天/聊天"],
   "emotional_arc": "8~24字中文情绪变化弧线，如：紧张退缩→被肯定后嘴硬暗爽",
@@ -189,6 +189,18 @@ async def _call_json(
     raise RuntimeError(f"DeepSeek call failed after {retries} attempts: {last_exc}")
 
 
+def _character_display_label(character_id: str) -> str:
+    card_path = ROOT / "characters" / character_id / "character_card.json"
+    if card_path.exists():
+        try:
+            name = str(json.loads(card_path.read_text(encoding="utf-8")).get("name") or "").strip()
+            if name:
+                return f"{name}（{character_id}）"
+        except (OSError, ValueError):
+            pass
+    return character_id
+
+
 async def distill_episodes(
     *,
     client: AsyncOpenAI,
@@ -205,6 +217,7 @@ async def distill_episodes(
     selected = [s for s in all_stories if str(s.get("split")) in target_splits]
     existing_rows = _load_jsonl(checkpoint_path)
     done_map: dict[str, dict[str, Any]] = {str(r["story_id"]): r for r in existing_rows}
+    char_label = _character_display_label(character_id)
 
     pending = [s for s in selected if str(s["story_id"]) not in done_map]
     print(
@@ -226,7 +239,7 @@ async def distill_episodes(
             f"剧情编号：{sid}\n"
             f"剧情类别：{cat}\n"
             f"共现人物：{', '.join(story.get('co_speakers', []))}\n"
-            f"目标角色：{character_id}\n\n"
+            f"目标角色：{char_label}\n\n"
             f"【完整日文剧本】\n{script_text}"
         )
         async with sem:
@@ -305,6 +318,7 @@ async def distill_third_party(
     existing_rows = _load_jsonl(checkpoint_path)
     done_map: dict[str, dict[str, Any]] = {str(r["story_id"]): r for r in existing_rows}
     pending = [m for m in mentions if str(m["story_id"]) not in done_map]
+    char_label = _character_display_label(character_id)
     print(
         f"[third_party] total={len(mentions)}, already_done={len(mentions) - len(pending)}, pending={len(pending)}"
     )
@@ -326,7 +340,7 @@ async def distill_third_party(
             f"剧情编号：{sid}\n"
             f"剧情类别：{cat}\n"
             f"登场发言人：{', '.join(item.get('speakers', []))}\n"
-            f"目标角色：{character_id}（本话未出场）\n\n"
+            f"目标角色：{char_label}（本话未出场）\n\n"
             f"【提及片段上下文】\n" + "\n---\n".join(excerpts_text)
         )
         async with sem:

@@ -191,7 +191,12 @@ async def test_simulated_commands_cannot_change_durable_sessions(tmp_path: Path)
         with pytest.raises(SessionConflictError):
             await rig.b.handle_incoming(item.msg)
         app = create_qq_console_app(bridge=rig.b, telemetry=rig.b.telemetry, mode_label="live")
-        with TestClient(app) as client:
+        with TestClient(
+            app,
+            base_url="http://127.0.0.1:8088",
+            client=("127.0.0.1", 50000),
+            headers={"X-QQ-Console": "console"},
+        ) as client:
             response = client.post("/api/qq/simulate", json={"channel_type": "c2c", "actor_openid": "a",
                                                              "content": "/reset"})
             assert response.status_code == 200

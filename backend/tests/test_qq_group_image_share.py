@@ -285,3 +285,49 @@ async def test_quote_with_rendered_mention_recovers_the_right_chart_across_speak
     assert "每小时处理的 token" in trace.ephemeral_tail and "1.50B" in trace.ephemeral_tail
     assert "gchat.qpic.cn" not in trace.ephemeral_tail and len(room.vision.calls) == 1
     assert room.sender.sent == [first, second]
+
+
+@pytest.mark.parametrize("arm", ["A", "B", "C"])
+async def test_same_author_adds_detail_while_vision_runs(room: Room, arm: Any) -> None:
+    opt = room.bridge.assets.get_config().pipeline.understanding
+    previous = opt.image_strategy
+    opt.image_strategy = arm
+    room.vision.resume.clear()
+    pending = asyncio.create_task(room.receive(photo("inflight")))
+    try:
+        await asyncio.wait_for(room.vision.started.wait(), timeout=5)
+        await room.bridge.handle_incoming(_group_msg("extra", "看左边", mentioned=False))
+    finally:
+        room.vision.resume.set()
+        await pending
+        opt.image_strategy = previous
+    events = room.bridge.social.snapshot()
+    assert len(room.vision.calls) == 1 and not room.bridge.picture_flights
+    assert events[0]["supplement"] == (arm == "C")
+    assert (events[1]["detail"] == "merged") == (arm == "C")
+    assert len(room.sender.sent) == int(arm == "C")
+    if arm == "C":
+        assert events[1]["linked"] == events[0]["event"]
+        assert "看左边" in str(room.reader.requests)
+
+
+@pytest.mark.parametrize("arm", ["A", "B", "C"])
+async def test_direct_question_supersedes_inflight_image(room: Room, arm: Any) -> None:
+    opt = room.bridge.assets.get_config().pipeline.understanding
+    previous = opt.image_strategy
+    opt.image_strategy = arm
+    room.vision.resume.clear()
+    pending = asyncio.create_task(room.receive(photo("low")))
+    try:
+        await asyncio.wait_for(room.vision.started.wait(), timeout=5)
+        await room.bridge.handle_incoming(_group_msg("high", "你喜欢哪种颜色？", mentioned=True, member_openid="u2"))
+    finally:
+        room.vision.resume.set()
+        await pending
+        await room.bridge.drain_all()  # The second actor entered after the first drain captured its queues.
+        opt.image_strategy = previous
+    events = room.bridge.social.snapshot()
+    assert not events[0]["supplement"] and events[0]["status"] == "skipped"
+    assert events[1]["status"] == "sent" and len(room.sender.sent) == 1
+    assert len(room.vision.calls) == 1 and not room.bridge.picture_flights
+    assert SUBJECT not in str(room.reader.requests)

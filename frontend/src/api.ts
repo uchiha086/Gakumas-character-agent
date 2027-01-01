@@ -194,19 +194,23 @@ async function consumeSseResponse(
     }
   };
 
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let sepIdx = buffer.search(/\r?\n\r?\n/);
-    while (sepIdx !== -1) {
-      const match = buffer.match(/\r?\n\r?\n/);
-      const sepLen = match ? match[0].length : 2;
-      const block = buffer.slice(0, sepIdx);
-      buffer = buffer.slice(sepIdx + sepLen);
-      if (block.trim()) dispatch(block);
-      sepIdx = buffer.search(/\r?\n\r?\n/);
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let sepIdx = buffer.search(/\r?\n\r?\n/);
+      while (sepIdx !== -1) {
+        const match = buffer.match(/\r?\n\r?\n/);
+        const sepLen = match ? match[0].length : 2;
+        const block = buffer.slice(0, sepIdx);
+        buffer = buffer.slice(sepIdx + sepLen);
+        if (block.trim()) dispatch(block);
+        sepIdx = buffer.search(/\r?\n\r?\n/);
+      }
     }
+  } finally {
+    reader.releaseLock();
   }
   if (buffer.trim()) dispatch(buffer);
 }

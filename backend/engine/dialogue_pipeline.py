@@ -255,6 +255,9 @@ async def run_dialogue_stage(
                     disconnected=disconnected, long_form=long_form,
                     is_group=(group_context is not None and group_context.mode == "group"),
                     temperature_override=temperature_override, deadline=deadline,
+                    private_social=(route.execution_path == "fast_path" and not do_two_stage
+                                    and not rag_metrics.retrieval_status.get("research", {}).get("attempted")
+                                    and not observations and "[图片内容识别" not in pre_sanitized_input),
                     generation_trace=generation_trace, is_disconnected=is_disconnected,
                 ):
                     if is_disconnected is not None and await is_disconnected():
@@ -327,7 +330,8 @@ async def run_dialogue_stage(
                 return
             finally:
                 if generation_trace:
-                    rag_metrics.retrieval_status["group_generation"] = generation_trace
+                    channel = "private_generation" if generation_trace.get("private_fast") else "group_generation"
+                    rag_metrics.retrieval_status[channel] = generation_trace
 
             if disconnected is not None and disconnected.is_set():
                 aborted = True

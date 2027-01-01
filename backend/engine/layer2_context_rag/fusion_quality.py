@@ -120,14 +120,236 @@ def _match(term: str, body: str) -> bool:
     return True
 
 
+_LANDMARKS = str.maketrans(
+    "閣樓館橋園場臺廟宮灣戶戸瀨瀬濱浜島區県縣東國門龍長廣鉄鐵澤沢", "阁楼馆桥园场台庙宫湾户户濑濑滨滨岛区县县东国门龙长广铁铁泽泽",
+)
+_DIGIT_UNITS = {
+    "长度": ("厘米", "毫米", "公分", "公尺", "米", "cm", "mm", "meters", "metres"),
+    "时长": ("分钟", "秒钟", "秒", "小时", "minutes", "seconds", "hours"),
+    "价格": ("元", "圆", "円", "块钱", "日元", "美元", "人民币"),
+    "重量": ("克", "千克", "公斤", "斤", "吨", "kg", "mg"),
+    "面积": ("平方公里", "平方千米", "平方米", "公顷", "亩", "km2", "m2"),
+    "时间": ("年", "月", "日", "世纪"),
+}
+_UNITS = frozenset(u for units in _DIGIT_UNITS.values() for u in units)
+
+_EVENT_TERMS = {
+    "建造": ("始建", "初建", "兴建", "修建", "开建", "建造", "建于", "建於", "开始建筑", "開始建築"),
+    "重建": ("重建", "复建", "復建", "再建", "重修"),
+    "建成": ("建成", "落成", "竣工", "完工"),
+    "开工": ("开工", "动工"),
+    "通车": ("通车", "通車", "開通", "开通"),
+    "开港": ("开港", "开埠", "開港"),
+    "成立": ("成立", "创立", "创办"),
+    "签署": ("签署", "签订"),
+    "发生": ("发生", "爆发"),
+}
+_ATTRIBUTES = {
+    **_EVENT_TERMS,
+    "连接": ("连接", "连结", "连通", "相连", "連接", "連結", "結ぶ"),
+    "占地面积": ("占地", "用地面积"),
+    "重量": ("重量", "体重"),
+}
+
+
+def is_guided_event(term: str) -> bool:
+    return term in _EVENT_TERMS
+
+
+def bare_event(term: str, text: str) -> bool:
+    """Only an elliptical predicate (without another noun) can borrow a heading."""
+    for word in sorted(_EVENT_TERMS[term], key=len, reverse=True):
+        text = text.replace(word, "")
+    for particle in ("正式", "首次", "日期", "时间", "年份", "公元"):
+        text = text.replace(particle, "")
+    return not text.strip(" 年月日于於的是为在:：|")
+
+
+def matches_required(term: str, body: str) -> bool:
+    """Guided attributes stay mandatory both at retrieval and at evidence admission."""
+    if term == "建造":
+        # A rebuilding date is not the date of the original construction.
+        for prefix in ("重", "改", "扩", "复", "擴", "復"):
+            body = body.replace(prefix + "建", " ")
+    return any(_match(word, body) for word in _ATTRIBUTES.get(term, (term,)))
+
+
+def _landmark_name(term: str, body: str) -> str:
+    if term in body:
+        return term
+    # Allow a geographic prefix to appear after the landmark, never to disappear.
+    return next((term[i:] for i in range(2, len(term) - 2)
+                 if term[:i] in body and term[i:] in body), "")
+
+
+def subject_matches(term: str, body: str, *, guided: bool = False) -> bool:
+    if _match(term, body):
+        return True
+    if not guided:
+        return False
+    term = term.translate(_LANDMARKS)
+    if not term.endswith(tuple("阁楼塔馆桥园场台庙山湖寺城港宫湾")) or not term.isalpha() or term.isascii():
+        return False
+    # Place names often occur after the complete landmark ("…塔位于…市").
+    # Keep BOTH components; no standalone suffix, edit distance or first-word match.
+    return bool(_landmark_name(term, body.translate(_LANDMARKS)))
+
+
+def event_matches_subject(term: str, subject: str, body: str) -> bool:
+    """A different landmark in the same listing cannot supply the requested event."""
+    subject, body = subject.translate(_LANDMARKS), body.translate(_LANDMARKS)
+    if not subject.endswith(("桥", "港", "寺", "城", "宫", "塔", "馆", "园")):
+        return True
+    name = _landmark_name(subject, body)
+    if not name:
+        return False
+    remaining = body.replace(name, "")
+    for word in _EVENT_TERMS[term]:
+        remaining = remaining.replace(word, "")
+    if subject[-1] not in remaining:
+        return True
+    for part in body.translate(_CLAUSES).splitlines():
+        if not matches_required(term, part) or not _has_measure(part, "时间"):
+            continue
+        rest = part.replace(name, "")
+        for word in _EVENT_TERMS[term]:
+            rest = rest.replace(word, "")
+        if subject[-1] not in rest:
+            return True
+    return False
+
+
+_CLAUSES = str.maketrans(dict.fromkeys("。！？!?；;，,、", "\n"))
+
+
+def _has_measure(body: str, name: str) -> bool:
+    for unit in _DIGIT_UNITS.get(name, ()):
+        for prefix in body.split(unit)[:-1]:
+            if prefix.rstrip()[-1:].isdigit():
+                return True
+    return False
+
+
+def _stem(text: str, endings: Sequence[str]) -> str:
+    """Peel only adjacent grammatical suffixes after recognising a question pattern."""
+    text = text.strip()
+    while suffix := next((e for e in endings if text.endswith(e) and len(text) >= len(e) + 2), ""):
+        text = text[:-len(suffix)].rstrip()
+    return text
+
+
+_QUALIFIERS = ("到底", "一共", "总共", "共有", "目前", "现在", "大约", "大概", "通常", "一般", "具体", "平均")
+_WHEN = ("哪一年", "哪一天", "什么时候", "哪年", "哪天", "何时", "何年", "时间", "日期", "年份", "年代")
+
+
+def _event_terms(raw: str) -> tuple[str, str, str] | None:
+    # Both “主体最初是哪年动工的” and “主体的动工日期” need the event, not just a year.
+    for marker in _WHEN:
+        left, sep, right = raw.rpartition(marker)
+        if not sep:
+            continue
+        event = right.strip().removesuffix("的").removeprefix("正式").removeprefix("开始")
+        head = _stem(left, (*_QUALIFIERS, "最初", "最早", "首次", "正式", "的", "是", "在", "于"))
+        for key, words in _EVENT_TERMS.items():
+            if event and event in words and len(head) >= 2:
+                return head, key, "时间"
+            if not right:
+                for word in words:
+                    if head.endswith(word) and len(head) >= len(word) + 2:
+                        subject = _stem(head[:-len(word)], (*_QUALIFIERS, "正式", "首次", "最初", "的"))
+                        return subject, key, "时间"
+    return None
+
+
+def _attribute_terms(raw: str) -> tuple[str, str, str] | None:
+    for verb in _ATTRIBUTES["连接"]:
+        head, sep, tail = raw.partition(verb)
+        if sep and len(head.strip()) >= 2:
+            tail = tail.strip().removeprefix("了").removesuffix("的")
+            for ask in ("哪两个", "哪两座", "哪两", "哪几个", "哪些", "哪个"):
+                if tail.startswith(ask) and tail != ask:
+                    return head.strip(), "连接", tail[len(ask):].strip()
+    for ask in ("有几", "有多少", "共有几", "共有多少"):
+        head, sep, noun = raw.partition(ask)
+        if sep and len(head.strip()) >= 2 and noun:
+            noun = noun.strip()
+            if noun.startswith(tuple("颗个座枚条只种辆件栋所台家名位艘")):
+                noun = noun[1:].strip()
+            if len(noun) >= 2 and noun not in _UNITS:
+                return _stem(head, (*_QUALIFIERS, "共")), noun, ""
+    # Preserve the dimension: a radius with the same unit must not answer a diameter query.
+    head = _stem(raw, ("多少", "多重", "多大", "多少公里", "多少米", "多少公斤", "多少千克",
+                       "多少平方公里", "多少平方米", "多少公顷", "多少吨"))
+    head = _stem(head, (*_QUALIFIERS, "是", "有", "约为", "为"))
+    for attr in ("直径", "半径", "周长", "占地面积", "建筑面积", "使用面积", "面积", "体重", "重量"):
+        if head.endswith(attr) and len(head) >= len(attr) + 2:
+            subject = _stem(head[:-len(attr)], (*_QUALIFIERS, "的"))
+            if attr in {"体重", "重量", "面积"}:
+                return subject, "", "面积" if attr == "面积" else "重量"
+            return subject, attr, ""
+    if raw.endswith("多重") and len(head) >= 2:
+        return head, "", "重量"
+    return None
+
+
+def guided_terms(query: str) -> tuple[str, str, str]:
+    """Local match terms only. Never alter outbound queries, links or quoted titles."""
+    raw = query.strip().rstrip("呢吗呀啊吧 ?？！!。")
+    if "《" in raw and raw.endswith("》"):
+        return raw, "", ""
+    for prefix in ("请问一下", "请问", "我想知道", "告诉我", "这座", "那座", "这条", "那条"):
+        if raw.startswith(prefix) and len(raw) >= len(prefix) + 2:
+            raw = raw[len(prefix):].lstrip(" ，,")
+    for binder in ("所以", "也就是说", "这么说", "那就是"):
+        head, sep, guess = raw.rpartition(binder)
+        if sep and len(head.strip()) >= 2 and _has_measure(guess, "价格"):
+            # The amount proposed by the user is not a required search hit.
+            return head.strip(), "", "价格"
+    if terms := _event_terms(raw) or _attribute_terms(raw):
+        return terms
+    for tail, requested in (
+        ("需要多长时间", "时长"), ("多长时间", "时长"), ("多少分钟", "时长"),
+        ("几分钟", "时长"), ("几小时", "时长"), ("多久", "时长"),
+        ("有多长", "长度"), ("多长", "长度"), ("长度", "长度"),
+    ):
+        if not raw.endswith(tail):
+            continue
+        head = raw.removesuffix(tail).rstrip()
+        for modifier in ("需要", "大约", "大概", "通常", "一般", "需要", "要", "约"):
+            head = head.removesuffix(modifier).rstrip()
+        if len(head) < 2:
+            break
+        if requested == "时长" and head.endswith(("一圈", "一周", "一趟")):
+            for verb in ("围绕", "绕行", "环绕", "绕", "走完", "跑完"):
+                subject, sep, obj = head[:-2].partition(verb)
+                if sep and len(subject.strip()) >= 2 and len(obj.strip()) >= 2:
+                    return subject.strip(), obj.strip(), requested
+        subject, sep, attr = head.partition("的")
+        if sep and len(subject.strip()) >= 2 and len(attr.strip()) >= 2:
+            return subject.strip(), attr.strip(), requested
+        return head, "", requested
+    return raw, "", ""
+
+
 @dataclass(frozen=True)
 class _Topic:
     groups: tuple[tuple[str, ...], ...]
+    guided: bool = False
+    required: str = ""
+    measure: str = ""
 
     def relevance(self, body: str) -> float:
         body = _fold(body)
         # The first subject must survive. Generic qualifiers cannot rescue an unrelated page.
-        if not self.groups or not any(_match(term, body) for term in self.groups[0]):
+        if not self.groups or not any(subject_matches(term, body, guided=self.guided) for term in self.groups[0]):
+            return 0.0
+        if self.required and not matches_required(self.required, body):
+            return 0.0
+        if is_guided_event(self.required) and not any(
+            event_matches_subject(self.required, term, body) for term in self.groups[0]
+        ):
+            return 0.0
+        if self.measure and not matches_required(self.measure, body) and not _has_measure(body, self.measure):
             return 0.0
         count = 1
         for group in self.groups[1:]:
@@ -144,10 +366,13 @@ class _Topic:
         return score + 0.2 if score and _facts(text) else score
 
 
-def _topic(query: str, aliases: Aliases | None) -> _Topic:
+def _topic(query: str, aliases: Aliases | None, *, guided: bool = False) -> _Topic:
     query = _plain(query).casefold().rstrip("呢吗呀啊吧 ?！!。")
     if _UNSAFE.search(query) or _RESTRICTED.search(query):
         return _Topic(())
+    required, measure = "", ""
+    if guided:
+        query, required, measure = guided_terms(query)
     # Keep the subject mandatory even when the original CJK question has no spaces.
     query = _WHEN_ACTION.sub(r" \1 时间", query)
     for intent, endings in _QUESTION_ENDINGS.items():
@@ -176,7 +401,7 @@ def _topic(query: str, aliases: Aliases | None) -> _Topic:
             groups.append(mapped[part])
         else:
             groups.extend((term,) for term in _WORDS.findall(_TRIM.sub(" ", part)) if len(term) >= 2)
-    return _Topic(tuple(dict.fromkeys(groups)))
+    return _Topic(tuple(dict.fromkeys(groups)), guided, required, measure)
 
 
 def _url(value: str) -> tuple[str, str, str] | None:
@@ -271,9 +496,10 @@ def merge_hits(
     query: str, sources: dict[str, list[SearchHit]], *, limit: int, today: date,
     max_snippet_chars: int = 240, trusted_domains: Sequence[str] = (),
     aliases: Aliases | None = None, min_coverage: float = 0.6, duplicate_overlap: float = 0.8,
+    guided: bool = False,
 ) -> list[SearchHit]:
     """Merge without treating copied articles or repeated listings as corroboration."""
-    topic = _topic(query, aliases)
+    topic = _topic(query, aliases, guided=guided)
     if not topic.groups or limit <= 0 or max_snippet_chars <= 0:
         return []
     fresh = bool(_RECENT.search(query) and not _YEAR.search(query))
@@ -292,9 +518,9 @@ def merge_hits(
                    for label in ("api", "vpn", "软件下载")):
                 continue
             if len(snippet) > max_snippet_chars:
-                excerpt = extract_excerpt(query, snippet, limit=max_snippet_chars, aliases=aliases)
+                excerpt = extract_excerpt(query, snippet, limit=max_snippet_chars, aliases=aliases, guided=guided)
                 snippet = excerpt or snippet[:max_snippet_chars]
-            body = title + " " + snippet
+            body = title + ("。" if is_guided_event(topic.required) else " ") + snippet
             authority = _authority(host, trusted_domains, query)
             homepage = (
                 bool(re.search(r"官网|官方网站|公式サイト", query)) and authority == 1
@@ -332,9 +558,11 @@ def merge_hits(
     return (first + extra)[:limit]
 
 
-def extract_excerpt(query: str, content: str, *, limit: int, aliases: Aliases | None = None) -> str:
+def extract_excerpt(
+    query: str, content: str, *, limit: int, aliases: Aliases | None = None, guided: bool = False,
+) -> str:
     """Rank short passages, including the value line right after a relevant heading."""
-    topic = _topic(query, aliases)
+    topic = _topic(query, aliases, guided=guided)
     if limit <= 0 or not topic.groups or _RESTRICTED.search(_plain(content)):
         return ""
     text = re.sub(r"(?s)\x60{3}.*?(?:\x60{3}|$)|(?is:<(?:script|style)\b.*?</(?:script|style)>)", " ", content)
@@ -352,6 +580,11 @@ def extract_excerpt(query: str, content: str, *, limit: int, aliases: Aliases | 
             continue  # Never join across a rejected instruction or sensitive field.
         relevance = topic.relevance(sentence)
         named = bool(relevance)
+        if not named and guided and any(
+            subject_matches(term, _fold(sentence), guided=True) for term in topic.groups[0]
+        ):
+            previous = sentence
+            continue
         if not named and anchor:
             combined = anchor + " " + sentence
             relevance = topic.relevance(combined)
@@ -384,43 +617,19 @@ def extract_excerpt(query: str, content: str, *, limit: int, aliases: Aliases | 
     return " ".join(chosen[i] for i in sorted(chosen))
 
 
-def best_excerpt(query: str, snippet: str, body: str, *, limit: int, aliases: Aliases) -> str:
+def choose_excerpt(
+    query: str, snippet: str, body: str, *, limit: int, aliases: Aliases, guided: bool = False,
+) -> tuple[str, bool]:
     """Reading a page must not discard a better, dated search result for a navigation header."""
-    passage = extract_excerpt(query, body, limit=limit, aliases=aliases)
+    passage = extract_excerpt(query, body, limit=limit, aliases=aliases, guided=guided)
     if not passage:
-        return ""
-    topic = _topic(query, aliases)
+        return "", False
+    topic = _topic(query, aliases, guided=guided)
     original = _clean(snippet[:limit])
     if original and topic.passage_score(original) > topic.passage_score(passage):
-        return original
-    return passage
+        return original, False
+    return passage, True
 
 
-def needs_more(query: str, hits: list[SearchHit], *, min_sources: int = 2) -> bool:
-    """A second round may help when evidence comes from one site or disagrees on a date."""
-    publishers: set[str] = set()
-    days: list[set[str]] = []
-    versions: list[set[str]] = []
-    prices: list[set[str]] = []
-    for hit in hits:
-        url = _url(hit.url)
-        if url:
-            publishers.add(_publisher(url[2]))
-            facts = _facts(hit.title + " " + hit.snippet)
-            if dates := {fact for fact in facts if _DAY.fullmatch(fact)}:
-                days.append(dates)
-            if amounts := {fact for fact in facts if fact.endswith(("元", "円"))}:
-                prices.append(amounts)
-            if numbers := {fact for fact in facts if fact.count(".") >= 2}:
-                versions.append(numbers)
-    if len(publishers) < max(1, min_sources):
-        return True
-    if re.search(r"日期|几号|什么时候|何日|日程|開催日|(?:上线|开放|着陆|成立|发布)时间|\b(?:date|when)\b", query, re.I):
-        return not days or not set.intersection(*days)
-    if "地点" in query:
-        return sum(any(t in h.snippet.casefold() for t in ("地点", *_INTENTS["地点"])) for h in hits) < min_sources
-    if re.search(r"版本|最新版|バージョン|\bversion\b", query, re.I):
-        return len(versions) > 1 and not set.intersection(*versions)
-    if re.search(r"价格|票价|料金|価格", query):
-        return len(prices) > 1 and not set.intersection(*prices)
-    return False
+def best_excerpt(query: str, snippet: str, body: str, *, limit: int, aliases: Aliases) -> str:
+    return choose_excerpt(query, snippet, body, limit=limit, aliases=aliases)[0]

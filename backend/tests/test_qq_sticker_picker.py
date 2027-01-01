@@ -49,7 +49,7 @@ async def test_uses_recent_anonymous_public_text_and_restricted_candidates() -> 
     assert await pick_tag(llm=llm, **args) == "庆祝"
     params = llm.complete_json.call_args.kwargs
     assert params["model"] == opt.model
-    assert params["timeout_seconds"] == opt.sticker_timeout_seconds == 2.0
+    assert params["timeout_seconds"] == opt.sticker_timeout_seconds == 2.5
     assert params["max_tokens"] == opt.max_tokens
     assert params["temperature"] == 0
     assert [item["role"] for item in params["messages"]] == ["system", "user"]

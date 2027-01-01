@@ -200,9 +200,10 @@ async def test_source_admin_requires_a_local_console_and_an_exact_group(room: QQ
     ))
     app = create_qq_console_app(bridge=room, telemetry=room.telemetry)
     remote = httpx.ASGITransport(app=app, client=("192.0.2.1", 12345))
-    async with httpx.AsyncClient(transport=remote, base_url="http://test") as client:
+    async with httpx.AsyncClient(transport=remote, base_url="http://127.0.0.1:8088", headers={"X-QQ-Console": "ops"}) as client:
         assert (await client.post(ops + "/revoke-source", json=body)).status_code == 403
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+    local = httpx.ASGITransport(app=app, client=("127.0.0.1", 50000))
+    async with httpx.AsyncClient(transport=local, base_url="http://127.0.0.1:8088", headers={"X-QQ-Console": "ops"}) as client:
         assert (await client.post(ops + "/revoke-source", json={**body, "admin": True})).status_code == 422
         status = await client.get(ops, params={"group_openid": GROUP, "character_id": cid})
         assert status.json()["items"][0]["sources"] == [{"message_id": "source-test", "speaker_id": "a"}]
@@ -235,9 +236,14 @@ async def test_shared_admin_writes_refused_even_if_forced(room: QQBotBridge) -> 
         ("POST", "/api/qq/ops/group-memory/batch-reset",
             {"group_openid": GROUP, "scopes": ["state"], "backup_first": False, "include_owner": True}),
     ]
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 50000)),
+        base_url="http://127.0.0.1:8088",
+        headers={"X-QQ-Console": "console"},
+    ) as client:
         for method, url, body in cases:
-            response = await client.request(method, url, json=body)
+            panel = "ops" if url.startswith("/api/qq/ops/") else "console"
+            response = await client.request(method, url, json=body, headers={"X-QQ-Console": panel})
             assert response.status_code == 409, (url, response.text)
             assert "共享" in response.json()["detail"]
             assert await room.store.get_state(SID) == before
@@ -382,7 +388,11 @@ async def test_regenerate_http_conflict_keeps_original_and_releases_session(tmp_
             pass
         await engine.drain_session_jobs(sid)
         saved = await store.get_messages(sid)
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 50000)),
+        base_url="http://127.0.0.1:8088",
+        headers={"X-QQ-Console": "console"},
+    ) as client:
             response = await client.post(f"/api/sessions/{sid}/regenerate")
             assert response.status_code == 409, response.text[:200]
             assert "重生成" in response.json()["detail"]
@@ -415,7 +425,11 @@ async def test_generic_debug_writes_cannot_bypass_qq_group_or_identity_guards(tm
              {**body, "session_id": "qq_c2c_guest"} if "session_id" in body else body)
             for method, url, body in cases
         ]
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 50000)),
+        base_url="http://127.0.0.1:8088",
+        headers={"X-QQ-Console": "console"},
+    ) as client:
             for method, url, body in cases:
                 response = await client.request(method, url, json=body)
                 assert response.status_code == 409 and "QQ" in response.json()["detail"], (url, response.text)

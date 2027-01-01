@@ -370,8 +370,10 @@ class FileSystemAssetProvider:
         # Editing a card also reloads YAML. Preserve the bound client's runtime projection.
         current = self._config.pipeline
         new_cfg.pipeline.web_search._strategy = current.web_search._strategy
+        if (mode := current.web_search._reliability_override) is not None:
+            new_cfg.pipeline.web_search.reliability_mode = new_cfg.pipeline.web_search._reliability_override = mode
         if current.llm_provider._original_slots:
-            from backend.adapters.qq_bot.opencode_mode import project_slots, slot_values
+            from backend.adapters.runtime_bootstrap import project_slots, slot_values
 
             project_slots(new_cfg.pipeline, slot_values(current), only=current.llm_provider.opencode_only)
         new_prompts = self._load_prompts()

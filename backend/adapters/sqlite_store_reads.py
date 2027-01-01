@@ -12,6 +12,7 @@ import aiosqlite
 import numpy as np
 
 from backend.adapters import sqlite_group_sources as groups
+from backend.adapters.sqlite_codecs import _blob_to_vec, _row_to_episodic, _row_to_state
 from backend.engine.shared.errors import SessionNotFoundError
 from backend.engine.shared.models import (
     CharacterState,
@@ -44,7 +45,7 @@ class _SQLiteReadMixin:
         def _segment_text(self, character_id: str, text: str, *, filter_stopwords: bool) -> list[str]: ...
 
     async def list_sessions(self, character_id: str | None = None) -> list[SessionSummary]:
-        conn = self._require_conn()
+        conn = self._require_read_conn()
         sql = """
             SELECT s.session_id, s.character_id, s.created_at, s.updated_at,
                    st.turn_count, st.relationship_stage, st.affection, st.mood
@@ -73,7 +74,6 @@ class _SQLiteReadMixin:
         ]
 
     async def get_state(self, session_id: str) -> CharacterState:
-        from backend.adapters.sqlite_store import _row_to_state
         conn = self._require_read_conn()
         async with conn.execute(
             "SELECT * FROM session_states WHERE session_id = ?", (session_id,)
@@ -248,7 +248,6 @@ class _SQLiteReadMixin:
         include_inactive: bool = False,
         speaker_id: str | None = None,
     ) -> list[EpisodicMemory]:
-        from backend.adapters.sqlite_store import _row_to_episodic
         conn = self._require_read_conn()
         if include_inactive:
             sql = """
@@ -273,7 +272,6 @@ class _SQLiteReadMixin:
     async def _load_vec_entries(
         self, character_id: str, session_id: str
     ) -> tuple[list[EpisodicMemory], np.ndarray[Any, np.dtype[np.float32]]]:
-        from backend.adapters.sqlite_store import _blob_to_vec, _row_to_episodic
         key = (character_id, session_id)
         epoch = self._cache_epoch
         in_batch = self._batch_owner is asyncio.current_task()

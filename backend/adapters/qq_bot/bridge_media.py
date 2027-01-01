@@ -112,6 +112,7 @@ class _BridgeMediaMixin:
 
     if TYPE_CHECKING:
         config: QQBotConfig
+        picture_flights: dict[str, _QueuedMessage]
         assets: AssetProviderProtocol
         orchestrator: TurnOrchestrator
         store: SessionStoreProtocol
@@ -446,8 +447,27 @@ class _BridgeMediaMixin:
         group = item.msg.channel_type == "group"
         shared = bool(group and item.audit.social and item.audit.social.reason == "image_share")
         recent = not group and not parsed.text and await self._recent_image_question(item.session_id, turn)
-        with item.audit.metrics.duration("vision"):
-            caps, statuses = await self._caption_images(parsed, char_id, recent=recent, group=group)
+        from .field_review import begin_image
+
+        room = item.msg.group_openid
+        seconds = begin_image(self.picture_flights, item, shared, self.assets.get_config().pipeline.understanding)
+        if seconds is not None and seconds <= 0:
+            item.audit.skip("image_deadline")
+            return False
+        try:
+            item.audit.vision_started = True
+            with item.audit.metrics.duration("vision"):
+                async with asyncio.timeout(seconds):
+                    caps, statuses = await self._caption_images(parsed, char_id, recent=recent, group=group)
+        except TimeoutError:
+            item.audit.skip("image_deadline")
+            return False
+        finally:
+            if self.picture_flights.get(room) is item:
+                self.picture_flights.pop(room)
+        if shared and item.audit.supplement_text:
+            parsed.text = (parsed.text + " " + item.audit.supplement_text).strip()
+            item.original_text = parsed.text
         if abort.is_set() or not self.ticket_current(item):
             item.audit.skip("cancelled")
             return False
@@ -590,6 +610,21 @@ class _BridgeMediaMixin:
                 names.append(resolved)
         return names
 
+    def _resolve_mentioned_map(self, msg: QQIncomingMessage, self_name: str, clean_text: str) -> dict[str, str]:
+        """Map non-self QQ openids in mentions or raw text to display names for prompt rendering."""
+        mapping: dict[str, str] = {}
+        for m in msg.mentions:
+            if m.openid and not m.matches_self(self._self_bot_id, self._self_bot_name, self_name):
+                resolved = self._resolve_mention_name(m.openid, m.name)
+                if resolved:
+                    mapping[m.openid] = resolved
+        for oid in re.findall(r"<@!?([A-Za-z0-9_-]{1,160})>", clean_text):
+            if oid not in mapping and oid != msg.room_bot_id(self._self_bot_id):
+                alias = self.aliases.get_member_alias(oid)
+                if alias:
+                    mapping[oid] = alias
+        return mapping
+
     def _leading_other_mention(self, raw: str, self_name: str) -> str:
         """First leading @ target that is not us, for GroupContext.reply_to_speaker."""
         text = raw.strip()
@@ -618,12 +653,9 @@ class _BridgeMediaMixin:
                 return n
         return ""
 
-    def _inline_interaction_target(
-        self, msg: QQIncomingMessage, inline: str, self_name: str
-    ) -> tuple[str, str]:
+    def _inline_interaction_target(self, msg: QQIncomingMessage, inline: str, self_name: str) -> tuple[str, str]:
         """Resolve both '@me talk to @peer' and '@peer talk to @me' from one event."""
-        peers = []
-        selves = []
+        peers, selves = [], []
         for member in msg.mentions:
             if not member.openid:
                 return "", ""
@@ -697,18 +729,11 @@ class _BridgeMediaMixin:
             return "", ""
         return target, oid
 
-    def _detect_group_interaction_target(
-        self, msg: QQIncomingMessage, text: str, self_name: str
-    ) -> tuple[str, str]:
-        """Detect "你和X聊两句" style group interaction intent and resolve X to an openid.
-
-        The grammar suggests a candidate only. An unknown name stays in the user's
-        text. A confirmed but ambiguous name gets neither a real @ nor an excerpt.
-        """
+    def _detect_group_interaction_target(self, msg: QQIncomingMessage, text: str, self_name: str) -> tuple[str, str]:
+        """Detect '你和X聊两句' intent and resolve X to a unique openid."""
         if msg.channel_type != "group":
             return "", ""
-        text = (text or "").strip()
-        text = re.sub(r"^(?:宝宝|宝贝|饱饱)[，,\s]*(?=[你妳@＠]|和|跟|给|向|艾特)", "", text)
+        text = re.sub(r"^(?:宝宝|宝贝|饱饱)[，,\s]*(?=[你妳@＠]|和|跟|给|向|艾特)", "", (text or "").strip())
         # A bot name followed by a pause is an address, not reported speech.
         self_names = {n for n in (self_name, self._self_bot_name) if n}
         for name in self_names:
@@ -722,8 +747,7 @@ class _BridgeMediaMixin:
         suffix = text[match.end():].lstrip()
         if re.match(r"^(?:天|话)?(?:过|了|的|着|完|什么|得|吗|记录|时|怎么样)", suffix):
             return "", ""
-        # An inline token alone is untrusted. Bind it to this event's structured
-        # mentions, never a guessed name, a different room or a quoted message.
+        # Bind inline tokens only to this event's structured mentions.
         if oid := match.group("oid"):
             return self._inline_interaction_target(msg, oid, self_name)
         if "<@" in text:
@@ -731,11 +755,7 @@ class _BridgeMediaMixin:
         target = match.group("target").strip()
         if not target or target in {"我", "你", "妳", "自己", "大家", "各位", "我们", "你们"}:
             return "", ""
-        actor_names = {
-            n
-            for n in (msg.sender_name.strip(), self.aliases.get_member_name(msg.actor_openid))
-            if n
-        }
+        actor_names = {n for n in (msg.sender_name.strip(), self.aliases.get_member_name(msg.actor_openid)) if n}
         if target in self_names or target in actor_names:
             return "", ""
         if ping:

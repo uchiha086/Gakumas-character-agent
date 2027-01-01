@@ -82,6 +82,13 @@ async def followup_action(
                 return "image_" + str(states[0])
             return "image_unknown"
         if audit.get("searched"):
+            # Coverage can qualify a fresh search, never establish that one occurred.
+            active = {"guide", "balanced", "enforce"}
+            if cfg.pipeline.web_search.reliability_mode in active:
+                evidence = audit.get("reliability")
+                if (isinstance(evidence, dict) and evidence.get("mode") in active
+                        and evidence.get("coverage", "not_checked") not in {"full", "not_checked"}):
+                    return "previous_inconclusive"
             return "previous_web" if audit.get("delivered") else "previous_inconclusive"
         if any(item.get("cache") for item in audit.get("rounds", [])):
             return "previous_cached"

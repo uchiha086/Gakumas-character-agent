@@ -22,7 +22,12 @@ def test_search_strategy_post_is_separate_from_model_controls(monkeypatch: pytes
     monkeypatch.setattr(console_llm_routes, "LLMProviderService", lambda bridge: service)
     app = FastAPI()
     console_llm_routes.register_llm_routes(app, Mock())
-    with TestClient(app) as client:
+    with TestClient(
+        app,
+        base_url="http://127.0.0.1:8088",
+        client=("127.0.0.1", 50000),
+        headers={"X-QQ-Console": "llm"},
+    ) as client:
         assert client.post(BASE + "/routing", json={}).status_code == 409
         for strategy in ("free", "fusion", "deep", "official", "auto"):
             service.set_search_strategy.return_value = {"search_strategy": strategy, "opencode_only": True}

@@ -2,21 +2,13 @@
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
 from backend.engine.shared.models import GroupMessageItem
+from backend.engine.shared.text_utils import split_expr_and_body as _split_expr_and_body
 
-_EXPR_PREFIX_RE = re.compile(r"^\[expr:([a-z_]+)\]\s*")
 _INTERJECTION_LEADS = frozenset("嗯诶哦啊唉呜呃哼唔")
 _OPENER_STRIP_PUNCT = " \t\r\n，。、…—～「」『』（）()~!！?？:：·-"
-
-
-def _split_expr_and_body(line: str, default_expr: str = "neutral") -> tuple[str, str]:
-    m = _EXPR_PREFIX_RE.match(line.strip())
-    if m:
-        return m.group(1), line.strip()[m.end() :]
-    return default_expr, line.strip()
 
 
 def _normalize_opener_key(body: str) -> str:

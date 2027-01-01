@@ -1,0 +1,184 @@
+
+    <div class="ops-grid" id="ops-llm" data-ops-section hidden>
+      <section class="card" style="grid-column:1 / -1;" aria-labelledby="llmModeHeading">
+        <div class="card-head">
+          <span id="llmModeHeading">模型调用模式</span>
+          <span id="llmModeBadge" class="badge info">读取中</span>
+        </div>
+        <div class="card-body ops-stack">
+          <div class="row" style="flex-wrap:wrap;">
+            <button type="button" id="llmModeToggle" class="primary sm" disabled onclick="llmSwitchMode()">启用 OpenCode Only</button>
+            <button type="button" id="llmModeRefresh" class="sm" onclick="llmLoadConfig()">重新读取配置</button>
+          </div>
+          <p id="llmModeResult" class="ops-hint" role="status" aria-live="polite"></p>
+          <div id="llmModeError" role="alert" class="ops-notice caution" hidden></div>
+          <div id="llmModeSummary" class="form-grid"></div>
+          <p class="ops-hint">OpenCode Only 让模型请求统一走 OpenCode，默认使用免费公共搜索。下方单独选定的联网策略会随模型切换保留。主备模型共用同一网关，网关故障时可能一起不可用。</p>
+          <p class="ops-hint">启用后锁定供应商、路由与连通性测试。切回混合模式可恢复原分工。切换使用已保存的配置，请先保存编辑中的更改。</p>
+        </div>
+      </section>
+
+      <section class="card" style="grid-column:1 / -1;" aria-labelledby="llmSearchHeading">
+        <div class="card-head">
+          <span id="llmSearchHeading">联网搜索策略</span>
+          <span id="llmSearchBadge" class="badge info">读取中</span>
+        </div>
+        <div class="card-body ops-stack">
+          <div class="row" role="group" aria-label="选择搜索策略" aria-describedby="llmSearchCost" style="flex-wrap:wrap;gap:6px;">
+            <button type="button" id="llmSearch-free" class="sm" disabled onclick="llmSwitchSearch('free')">免费搜索</button>
+            <button type="button" id="llmSearch-official" class="sm" disabled onclick="llmSwitchSearch('official')">官方搜索 · 付费</button>
+            <button type="button" id="llmSearch-fusion" class="sm" disabled onclick="llmSwitchSearch('fusion')">融合搜索 · 付费</button>
+            <button type="button" id="llmSearch-deep" class="sm" disabled onclick="llmSwitchSearch('deep')">深度研究 · 付费</button>
+            <button type="button" id="llmSearch-auto" class="sm" disabled onclick="llmSwitchSearch('auto')">跟随模型</button>
+          </div>
+          <p id="llmSearchResult" class="ops-hint" role="status" aria-live="polite"></p>
+          <div id="llmSearchError" role="alert" class="ops-notice caution" hidden></div>
+          <p class="ops-hint">免费搜索汇总 DuckDuckGo 和 Bing 的结果。官方搜索只用 DeepSeek。融合搜索合并三路结果，按需阅读网页。深度研究可换关键词补查。融合与深度研究在官方接口故障时仍可使用免费来源。</p>
+          <p class="ops-hint">跟随模型时，OpenCode Only 采用先返回的有效免费结果，混合模式沿用原联网配置，可能计费。单独选定搜索策略会关闭旧版按图联网，保留识图模型、天气和曲目目录。</p>
+          <p class="ops-notice" id="llmSearchCost">点击即保存。切换本身不发起搜索。后续联网会向所选渠道发送经筛选的公开查询词，网页抓取会提交目标网址。官方 Search 和 Fetch 每次成功请求各 ¥0.005，一轮可能请求多次。深度研究在 OpenCode Only 模式下有足够资料时，最多额外调用一次理解模型核验证据。模型费用另计。</p>
+        </div>
+      </section>
+
+      <section class="card" style="grid-column:1 / -1;" aria-labelledby="llmReliabilityHeading">
+        <div class="card-head">
+          <span id="llmReliabilityHeading">联网回答的事实检查</span>
+          <span id="llmReliabilityBadge" class="badge info">读取中</span>
+        </div>
+        <div class="card-body ops-stack">
+          <div class="row" role="group" aria-label="选择事实检查方式" aria-describedby="llmReliabilityResult" style="flex-wrap:wrap;gap:6px;">
+            <button type="button" id="llmReliability-off" class="sm" disabled onclick="llmSwitchReliability('off')">关闭</button>
+            <button type="button" id="llmReliability-observe" class="sm" disabled onclick="llmSwitchReliability('observe')">只记录</button>
+            <button type="button" id="llmReliability-guide" class="sm" disabled onclick="llmSwitchReliability('guide')">证据提示</button>
+            <button type="button" id="llmReliability-balanced" class="sm" disabled onclick="llmSwitchReliability('balanced')">平衡校验</button>
+            <button type="button" id="llmReliability-enforce" class="sm" disabled onclick="llmSwitchReliability('enforce')">局部校验</button>
+          </div>
+          <p id="llmReliabilityResult" class="ops-hint" role="status" aria-live="polite"></p>
+          <div id="llmReliabilityError" role="alert" class="ops-notice caution" hidden></div>
+          <p class="ops-hint">单独保存，不更换模型或搜索策略。选择「只记录」可以观察问题并保留原回答。模拟进程的设置在退出后清除。</p>
+        </div>
+      </section>
+
+      <p class="ops-notice" data-llm-editor><b>模型与 API 配置（多供应商并发）</b> 可同时配置 <code>DeepSeek</code>、<code>OpenCode Zen</code>、OpenAI、Anthropic 等多个 API，并按槽位分配不同供应商同时工作。配置写入本地 <code>data/qq_llm_provider.json</code>，Key 始终脱敏显示。</p>
+
+      <section class="card" data-llm-editor>
+        <div class="card-head">
+          <span>供应商列表与编辑</span>
+          <span id="llmStatusBadge" class="badge info">未加载</span>
+        </div>
+        <fieldset class="card-body ops-stack" style="margin:0;border:0;min-width:0" disabled aria-label="供应商编辑">
+          <div id="llmProviderTabs" class="row" style="flex-wrap:wrap;gap:6px;"></div>
+          <div class="row" style="flex-wrap:wrap;">
+            <span class="ops-subtitle">快捷预设</span>
+            <button type="button" class="sm" onclick="llmApplyPreset('deepseek')">DeepSeek</button>
+            <button type="button" class="sm" onclick="llmApplyPreset('opencode_go')">OpenCode Go</button>
+            <button type="button" class="sm" onclick="llmApplyPreset('opencode_zen')">OpenCode Zen</button>
+            <button type="button" class="sm" onclick="llmApplyPreset('openai')">OpenAI</button>
+            <button type="button" class="sm" onclick="llmApplyPreset('anthropic')">Anthropic</button>
+          </div>
+          <div class="form-grid">
+            <label class="ops-label">供应商 ID（英文/数字/-/_）
+              <input id="llmProviderId" class="ops-input" placeholder="例如 deepseek / opencode"/>
+            </label>
+            <label class="ops-label">显示名称
+              <input id="llmProviderName" class="ops-input" placeholder="例如 DeepSeek / OpenCode Zen"/>
+            </label>
+          </div>
+          <label class="ops-label">协议格式
+            <select id="llmApiFormat" class="ops-select">
+              <option value="openai_chat">OpenAI Chat Completions (/chat/completions)</option>
+              <option value="openai_responses">OpenAI Responses (/responses)</option>
+              <option value="anthropic">Anthropic Messages (/v1/messages)</option>
+              <option value="opencode_zen">OpenCode Zen (按模型自动路由)</option>
+            </select>
+          </label>
+          <label class="ops-label">API Base URL
+            <input id="llmBaseUrl" class="ops-input" placeholder="https://api.deepseek.com"/>
+          </label>
+          <div class="row" style="flex-wrap:wrap;align-items:flex-end;">
+            <label class="ops-label" style="flex:1;min-width:220px;">API Key（留空保留已保存或 .env 的 Key）
+              <input id="llmApiKey" type="password" autocomplete="off" class="ops-input" placeholder="sk-..."/>
+            </label>
+            <button type="button" class="sm" onclick="llmToggleKeyVisibility(this)">显示</button>
+            <span id="llmKeyMaskBadge" class="badge">未设置</span>
+          </div>
+          <div class="row" style="flex-wrap:wrap;align-items:flex-end;">
+            <label class="ops-label" style="flex:1;min-width:200px;">测试/默认模型名
+              <input id="llmProbeModel" list="llmActiveModelList" class="ops-input" placeholder="deepseek-chat / claude-sonnet-4-5"/>
+            </label>
+            <label class="ops-label" style="min-width:200px;">从已拉取列表直接选
+              <select id="llmProbeModelSelect" class="ops-select" onchange="if(this.value){document.getElementById('llmProbeModel').value=this.value;}">
+                <option value="">（先点下方「拉取模型列表」）</option>
+              </select>
+            </label>
+            <datalist id="llmActiveModelList"></datalist>
+          </div>
+          <details class="ops-fold">
+            <summary>自定义请求头 Headers（JSON，可选）</summary>
+            <textarea id="llmHeadersJson" class="ops-ta" rows="2" placeholder='{"X-Custom-Header":"value"}'></textarea>
+          </details>
+          <div class="row" style="flex-wrap:wrap;justify-content:space-between;">
+            <div class="row" style="flex-wrap:wrap;">
+              <button type="button" class="sm" onclick="llmTestConnection()">测试连通性</button>
+              <button type="button" class="sm" onclick="llmFetchModels()">拉取模型列表</button>
+              <span id="llmReloadBadge" class="badge ok">热更新就绪</span>
+            </div>
+            <div class="row" style="flex-wrap:wrap;">
+              <button type="button" id="llmDeleteProviderBtn" class="danger sm" hidden onclick="llmDeleteProvider()">删除此供应商</button>
+              <button type="button" class="primary sm" onclick="llmSaveProvider()">保存此供应商</button>
+            </div>
+          </div>
+          <div id="llmProbeResult" class="ops-hint" aria-live="polite">尚未执行连通性测试。</div>
+        </fieldset>
+      </section>
+
+      <section class="card" data-llm-editor>
+        <div class="card-head">
+          <span>模型分工与槽位路由</span>
+          <span class="badge info">多 API 并行</span>
+        </div>
+        <fieldset class="card-body ops-stack" style="margin:0;border:0;min-width:0" disabled aria-label="模型分工">
+          <div class="row" style="flex-wrap:wrap;">
+            <button type="button" class="sm" onclick="llmApplyRecommendedSplit()">推荐分工：OpenCode/第三方主对话 + DeepSeek 理解与后处理</button>
+          </div>
+          <div class="form-grid">
+            <label class="ops-label">切换范围
+              <select id="llmSlotMode" class="ops-select" onchange="llmRenderSlotVisibility()">
+                <option value="per_slot">按槽位分工（可同时用 DS + OpenCode）</option>
+                <option value="unified">统一切换全部槽位</option>
+              </select>
+            </label>
+            <label class="ops-label">默认回退供应商
+              <select id="llmDefaultProvider" class="ops-select"></select>
+            </label>
+          </div>
+          <div class="row" style="flex-wrap:wrap;align-items:flex-end;">
+            <label class="ops-label" style="flex:1;min-width:200px;">主模型（unified / 未填槽位回退）
+              <input id="llmUnifiedModel" list="llmAllModelList" class="ops-input" placeholder="例如 deepseek-chat / claude-sonnet-4-5"/>
+            </label>
+            <datalist id="llmAllModelList"></datalist>
+          </div>
+          <div id="llmPerSlotBox" class="ops-stack" style="gap:8px;"></div>
+          <label class="ops-hint"><input type="checkbox" id="llmKeepDeepseekExtras" checked/> 保留原 DeepSeek 识图及联网研究配置，独立搜索策略优先</label>
+          <div class="row" style="justify-content:space-between;flex-wrap:wrap;">
+            <button type="button" class="danger sm" onclick="llmResetConfig()">恢复默认 (.env)</button>
+            <button type="button" class="primary sm" onclick="llmSaveRouting()">保存分工并热生效</button>
+          </div>
+        </fieldset>
+      </section>
+
+      <section class="card" style="grid-column:1 / -1;" data-llm-editor>
+        <div class="card-head">
+          <span>OpenCode 配置一键导入（V1 / V2 JSONC）</span>
+          <span class="badge info">导入后与 DeepSeek 并存</span>
+        </div>
+        <fieldset class="card-body ops-stack" style="margin:0;border:0;min-width:0" disabled aria-label="导入配置">
+          <div class="ops-hint">粘贴 <code>opencode.json</code> / <code>opencode.jsonc</code> 全文或单个 provider 对象，解析后自动填入上方「供应商编辑」，点击「保存此供应商」即可与 DeepSeek 共存。</div>
+          <textarea id="llmOpenCodeInput" class="ops-ta" rows="5" placeholder='{"providers":{"opencode":{"package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"https://opencode.ai/zen/v1","apiKey":"sk-..."},"models":{"claude-sonnet-4-5":{"name":"Sonnet 4.5"}}}},"model":"opencode/claude-sonnet-4-5"}'></textarea>
+          <div class="row" style="flex-wrap:wrap;">
+            <button type="button" class="primary sm" onclick="llmParseOpenCode()">解析并填入编辑器</button>
+            <select id="llmOpenCodeProviderSel" class="ops-select" style="width:auto;" hidden onchange="llmApplyParsedProvider(Number(this.value))"></select>
+            <span id="llmOpenCodeStatus" class="ops-hint" aria-live="polite"></span>
+          </div>
+        </fieldset>
+      </section>
+    </div>

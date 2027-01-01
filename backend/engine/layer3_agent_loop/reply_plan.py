@@ -81,7 +81,7 @@ def plan_reply(
     plan = ReplyPlan()
     if state.correction:
         plan.mode = "recheck"
-        plan.cues.append("被纠正了，自然改口即可。")
+        plan.cues.append("对方纠正或澄清了，痛快改口接新话，别再坚持上一轮的误会。")
     if state.ambiguous:
         plan.cues.append("上文有多个人，不确定就简短问一下指谁。")
     if decision and decision.local_candidate:

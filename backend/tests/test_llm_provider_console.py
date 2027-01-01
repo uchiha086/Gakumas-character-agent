@@ -235,7 +235,12 @@ async def test_console_llm_routes_persist_mask_and_hot_reload(
 
     try:
         app = create_qq_console_app(bridge=bridge, telemetry=bridge.telemetry, mode_label="mock")
-        with TestClient(app) as client:
+        with TestClient(
+            app,
+            base_url="http://127.0.0.1:8088",
+            client=("127.0.0.1", 50000),
+            headers={"X-QQ-Console": "llm"},
+        ) as client:
             html = client.get("/").text
             assert 'id="ops-llm"' in html
             assert 'id="llmProbeModelSelect"' in html
@@ -435,7 +440,12 @@ async def test_console_multi_provider_ds_plus_opencode_routing_and_persistence(
     )
     try:
         app = create_qq_console_app(bridge=bridge, telemetry=bridge.telemetry, mode_label="mock")
-        with TestClient(app) as client:
+        with TestClient(
+            app,
+            base_url="http://127.0.0.1:8088",
+            client=("127.0.0.1", 50000),
+            headers={"X-QQ-Console": "llm"},
+        ) as client:
             # Add OpenCode alongside built-in DeepSeek
             add = client.post(
                 "/api/qq/ops/llm/providers",
@@ -612,3 +622,49 @@ async def test_reasoning_model_raises_max_tokens_budget() -> None:
     finally:
         await oc.close()
         await ds.close()
+
+
+def test_validate_base_url_blocks_ssrf_and_masks_secret_suffix(monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend.adapters.qq_bot.llm_url_guard import mask_api_key, validate_base_url
+
+    assert mask_api_key("sk-1234567890abcd") == "***abcd"
+    assert mask_api_key("1234") == "***"
+    monkeypatch.delenv("QQ_ALLOW_LOCAL_LLM_URL", raising=False)
+    for bad in (
+        "http://169.254.169.254/latest/meta-data",
+        "http://10.0.0.1:8080/v1",
+        "http://127.0.0.1:11434/v1",
+        "http://localhost:11434/v1",
+    ):
+        with pytest.raises(ValueError):
+            validate_base_url(bad)
+
+    monkeypatch.setenv("QQ_ALLOW_LOCAL_LLM_URL", "1")
+    assert validate_base_url("http://127.0.0.1:11434/v1") == "http://127.0.0.1:11434/v1"
+    with pytest.raises(ValueError):
+        validate_base_url("http://169.254.169.254/latest/meta-data")
+
+
+def test_llm_routes_reject_unknown_extra_fields(tmp_path: Path) -> None:
+    from unittest.mock import Mock
+
+    from backend.adapters.qq_bot import console_llm_routes
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    svc = Mock()
+    svc.get_public_state.return_value = {"opencode_only": False}
+    app = FastAPI()
+    monkeypatch_svc = console_llm_routes.LLMProviderService
+    try:
+        console_llm_routes.LLMProviderService = lambda _bridge: svc  # type: ignore[assignment,misc]
+        console_llm_routes.register_llm_routes(app, Mock())
+    finally:
+        console_llm_routes.LLMProviderService = monkeypatch_svc  # type: ignore[misc]
+    with TestClient(
+        app, base_url="http://127.0.0.1:8088", client=("127.0.0.1", 50000),
+        headers={"X-QQ-Console": "llm"},
+    ) as client:
+        for path in ("/config", "/providers", "/routing", "/test", "/models"):
+            resp = client.post(f"/api/qq/ops/llm{path}", json={"unexpected_field": 1})
+            assert resp.status_code == 422

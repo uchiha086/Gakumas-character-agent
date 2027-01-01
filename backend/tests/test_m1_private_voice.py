@@ -119,8 +119,14 @@ def test_private_register_is_one_verified_ephemeral_change(assets: FileSystemAss
     args["state"].session_id = "qq_c2c_other"
     assert REGISTER not in ctx.assemble(**args, speaker_policy=policy, verified_audience=auth).ephemeral_tail
     mao = _args(assets, "arimura_mao")
-    assert ctx.assemble(**mao, speaker_policy=policy).messages == ctx.assemble(
-        **mao, speaker_policy=policy, verified_audience=auth
+    mao_no_reg = {
+        **mao,
+        "card": mao["card"].model_copy(
+            update={"speech_style": mao["card"].speech_style.model_copy(update={"owner_private_register": ""})}
+        ),
+    }
+    assert ctx.assemble(**mao_no_reg, speaker_policy=policy).messages == ctx.assemble(
+        **mao_no_reg, speaker_policy=policy, verified_audience=auth
     ).messages
 
 

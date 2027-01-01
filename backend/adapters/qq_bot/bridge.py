@@ -9,15 +9,19 @@ import re
 import time
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, Protocol
+from typing import Any
 from weakref import WeakValueDictionary
 
 from backend.adapters.qq_bot import social_entry
 from backend.adapters.qq_bot.audience import speaker_policy_for_actor, verified_qq_audience
 from backend.adapters.qq_bot.bridge_admin import _BridgeAdminMixin
-from backend.adapters.qq_bot.bridge_delivery import PlatformRejected, TextDelivery, is_fallback_text
+from backend.adapters.qq_bot.bridge_delivery import (
+    PlatformRejected,
+    TextDelivery,
+    is_fallback_text,
+    shutdown_bridge,
+)
 from backend.adapters.qq_bot.bridge_media import (
     _INTERACTION_TAG,
     _BridgeMediaMixin,
@@ -25,22 +29,34 @@ from backend.adapters.qq_bot.bridge_media import (
     quoted_reply_words,
 )
 from backend.adapters.qq_bot.bridge_sessions import SessionCoordinator
+from backend.adapters.qq_bot.bridge_types import (
+    NoopReplySender as NoopReplySender,
+)
+from backend.adapters.qq_bot.bridge_types import (
+    ReplySenderProtocol as ReplySenderProtocol,
+)
+from backend.adapters.qq_bot.bridge_types import (
+    _PendingGroupTurn as _PendingGroupTurn,
+)
+from backend.adapters.qq_bot.bridge_types import (
+    _QueuedMessage as _QueuedMessage,
+)
 from backend.adapters.qq_bot.config import QQBotConfig
 from backend.adapters.qq_bot.delivery_ledger import DeliveryLedger
+from backend.adapters.qq_bot.field_review import merge_inflight, record_event
 from backend.adapters.qq_bot.formatter import (
-    group_reply_text,
     split_qq_segments,
 )
-from backend.adapters.qq_bot.group_repeats import GroupRepeats, RepeatCheck
+from backend.adapters.qq_bot.group_repeats import GroupRepeats
 from backend.adapters.qq_bot.group_social import Decision, SocialTracker
 from backend.adapters.qq_bot.message_content import (
-    ParsedQQMessage,
     attachment_evidence,
     format_model_user_input,
     parse_qq_message,
 )
 from backend.adapters.qq_bot.participation import Participation
 from backend.adapters.qq_bot.performance import outcome
+from backend.adapters.qq_bot.reliability_diagnostics import feed_reliability
 from backend.adapters.qq_bot.safety_filter import QQPlatformSafetyFilter
 from backend.adapters.qq_bot.session_router import (
     QQAliasStore,
@@ -62,7 +78,6 @@ from backend.engine.shared.models import (
     GroupContext,
     GroupImageItem,
     GroupMessageItem,
-    ImageEvidence,
     SpeakerPolicy,
     TurnTrace,
 )
@@ -107,10 +122,6 @@ _ALLOWED_PATCH_FIELDS = frozenset(
 )
 
 
-class ReplySenderProtocol(Protocol):
-    async def send_reply(self, msg: QQIncomingMessage, text: str, msg_seq: int) -> str | None: ...
-
-
 def _quoted_self(recent: list[GroupMessageItem], ref: str, excerpt: str,
                  author: str = "", bot_id: str = "") -> bool:
     """Only resolve against this room. A known ID wins over copied text."""
@@ -122,63 +133,6 @@ def _quoted_self(recent: list[GroupMessageItem], ref: str, excerpt: str,
     words = quoted_reply_words(excerpt)
     matching = [item for item in recent if words and item.content.split() == words]
     return len(matching) == 1 and matching[0].is_self
-
-
-@dataclass
-class _QueuedMessage:
-    msg: QQIncomingMessage
-    session_id: str
-    clean_text: str
-    enqueued_at: float
-    audit: Decision = field(default_factory=Decision)
-    group_recent: list[GroupMessageItem] = field(default_factory=list)
-    random_trigger: bool = False
-    reaction_only: bool = False
-    solo_only: bool = False
-    sticker_decided: bool = False
-    prepend_attempted: bool = False
-    repeat: RepeatCheck | None = None
-    request_tag: str = ""
-    quote_author_id: str = ""
-    reply_to_speaker_fallback: str = ""
-    reply_to_excerpt: str = ""
-    interaction_target: str = ""
-    interaction_target_openid: str = ""
-    original_text: str = ""
-    pending_image: ParsedQQMessage | None = None
-    attachments: list[ImageEvidence] = field(default_factory=list)
-    recent_images: list[GroupImageItem] = field(default_factory=list)
-    image_reference_missing: bool = False
-    playful_mode: bool = False
-    fact_check_mode: bool = False
-
-    @property
-    def generation(self) -> int:
-        return self.audit.generation
-
-    @property
-    def auth_version(self) -> int:
-        return self.audit.auth_version
-
-
-@dataclass
-class _PendingGroupTurn:
-    item: _QueuedMessage
-    timer: asyncio.Task[None] | None = None
-
-
-class NoopReplySender:
-    """Used in --mock / console simulation mode to capture outbound replies."""
-
-    def __init__(self, config: QQBotConfig | None = None) -> None:
-        self.config = config
-        self.sent: list[tuple[str, int, str]] = []
-
-    async def send_reply(self, msg: QQIncomingMessage, text: str, msg_seq: int) -> str:
-        if msg.channel_type == "group":
-            text = group_reply_text(text, msg.reply_mention_openid, self.config, mention=msg.group_reply_mention)
-        self.sent.append((msg.msg_id, msg_seq, text))
-        return f"sim-{msg.msg_id}-{msg_seq}"
 
 
 class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
@@ -206,9 +160,11 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
         self.config = config
         self.assets = assets
         self.store = store
+        self.picture_flights: dict[str, _QueuedMessage] = {}
         self.delivery = DeliveryLedger(
             getattr(store, "db_file_path", None), assets.get_config().pipeline.understanding.qq_receipt_window_hours,
         )
+        self.delivery.note_config(assets.get_config())
         self.memory_store = memory_store
         self.embedding_provider = embedding_provider
         self.tokenizer = tokenizer
@@ -229,6 +185,7 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
 
         self._queues: dict[str, asyncio.Queue[_QueuedMessage | None]] = {}
         self._workers: dict[str, asyncio.Task[None]] = {}
+        self._incoming_tasks: set[asyncio.Task[None]] = set()
         self._in_flight: set[str] = set()
         self._closing = False
         self._group_history: dict[str, deque[GroupMessageItem]] = {}
@@ -259,6 +216,17 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
 
             self._ops = ConsoleOps(self)
         return self._ops
+
+    def spawn_incoming(self, incoming: QQIncomingMessage) -> asyncio.Task[None]:
+        task = asyncio.create_task(self.handle_incoming(incoming))
+        self._incoming_tasks.add(task)
+        task.add_done_callback(self._on_incoming_done)
+        return task
+
+    def _on_incoming_done(self, task: asyncio.Task[None]) -> None:
+        self._incoming_tasks.discard(task)
+        if not task.cancelled() and (exc := task.exception()) is not None:
+            logging.getLogger(__name__).warning("qq_incoming_failed", exc_info=exc)
 
     def set_bot_identity(self, bot_id: str = "", bot_name: str = "") -> None:
         bid = bot_id.strip()
@@ -601,13 +569,7 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
             await self._enqueue_item(pending.item)
 
     def _finish_sample(self, msg: QQIncomingMessage, audit: Decision) -> None:
-        try:
-            self.delivery.finish_inbound(msg, audit.key, outcome(audit))
-        except Exception as exc:
-            self.delivery.paused.add(build_session_id(msg, self.config.group_session_scope))
-            audit.mark("failed", "journal_conflict")
-            logging.getLogger(__name__).error("QQ receipt journal unavailable (%s)", type(exc).__name__)
-        self.telemetry.performance.finish(audit, msg.channel_type, self.assets.get_config().pipeline.understanding)
+        record_event(self, msg, audit)
 
     async def handle_incoming(self, msg: QQIncomingMessage) -> None:
         """Non-blocking entrypoint called from botpy event handlers or simulator."""
@@ -615,6 +577,7 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
             return
         if msg.simulated and getattr(self.store, "db_file_path", None) is not None:
             raise SessionConflictError("模拟消息不能写入正式会话")
+        self.delivery.note_config(self.assets.get_config())
         audit = self.social.begin(msg, self.assets.get_config()) if msg.channel_type == "group" else Decision()
         audit.simulated = msg.simulated
         if audit.status == "skipped":
@@ -713,6 +676,8 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
             live_sticker = bool(repeat and repeat.url)
             history_text = "[群聊表情]" if live_sticker else parsed.group_history_text()
             self._observe_group(msg, history_text, event_key=audit.key)
+            if merge_inflight(self, msg, audit, parsed, session_id, repeat, clean_text):
+                return
             if live_sticker:
                 path, tag = "repeat", ""
             else:
@@ -1164,6 +1129,7 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
                 mentioned_names = self._resolve_mentioned_names(msg, card.name)
                 if item.interaction_target and item.interaction_target not in mentioned_names:
                     mentioned_names.append(item.interaction_target)
+                mentioned_map = self._resolve_mentioned_map(msg, card.name, item.clean_text)
                 group_context = GroupContext(
                     mode="group", social=audit.social,
                     group_name=self.aliases.get_group_alias(msg.group_openid),
@@ -1185,6 +1151,7 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
                         m.openid for m in msg.mentions if m.openid and not m.matches_self(
                             self._self_bot_id, self._self_bot_name, card.name)
                     )),
+                    mentioned_map=mentioned_map,
                     mentioned_bot=not item.random_trigger,
                     sampled=item.random_trigger,
                     reply_to_is_bot=_quoted_self(
@@ -1194,7 +1161,7 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
                     recent_messages=item.group_recent,
                     recent_images=item.recent_images,
                     image_reference_missing=item.image_reference_missing,
-                    trigger_message_id=msg.msg_id,
+                    trigger_message_id=msg.msg_id, trigger_timestamp=msg.received_at.isoformat(),
                     playful_mode=item.playful_mode,
                     fact_check_mode=item.fact_check_mode,
                 )
@@ -1336,9 +1303,13 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
             # Only a complete, confirmed text reply may be followed by optional media.
             if (complete and sent_count and not guarded and not blocked
                     and not is_fallback_text(clean_reply, card)):
+                prep = delivery.prepared_sticker if delivery else None
+                if delivery:
+                    delivery.prepared_sticker = None
                 try:
                     await self.stickers.after_text(
-                        item, char_id, clean_reply, expr_seen, trace_obj, sent_count, abort_event
+                        item, char_id, clean_reply, expr_seen, trace_obj, sent_count, abort_event,
+                        prepared=prep,
                     )
                 except Exception:
                     # A media error must never replay the already delivered text.
@@ -1408,6 +1379,7 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
                     raw_content=msg.content,
                     raw_mentions=msg.raw_mentions,
                     search_status=trace_obj.search_status if trace_obj else "",
+                    reliability=feed_reliability(trace_obj),
                     search_reason=trace_obj.search_reason if trace_obj else "",
                     trimmed_items=list(trace_obj.trimmed_items) if trace_obj else [],
                     injected_context_counts=(
@@ -1454,6 +1426,7 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
                     and social_entry.social_current(self, item, char_id)):
                 await self.sessions.notice(msg, self.config.busy_reply_text, 1, "busy", audit)
         finally:
+            await delivery.cleanup_prepared_sticker()
             if organic:
                 self._participation.pending.discard(msg.group_openid)
             self._in_flight.discard(session_id)
@@ -1537,40 +1510,4 @@ class QQBotBridge(_BridgeMediaMixin, _BridgeAdminMixin):
             await asyncio.wait_for(q.join(), timeout=timeout_seconds)
 
     async def shutdown(self, timeout_seconds: float = 15.0) -> None:
-        self._closing = True
-        self.repeats.rooms.clear()
-        timers = []
-        for pending in self._pending_group_turns.values():
-            pending.item.audit.skip("shutdown")
-            self._finish_sample(pending.item.msg, pending.item.audit)
-            if pending.timer:
-                pending.timer.cancel()
-                timers.append(pending.timer)
-        self._pending_group_turns.clear()
-        if timers:
-            await asyncio.gather(*timers, return_exceptions=True)
-        for q in list(self._queues.values()):
-            await q.put(None)
-        workers = list(self._workers.values())
-        if workers:
-            await asyncio.wait_for(
-                asyncio.gather(*workers, return_exceptions=True),
-                timeout=timeout_seconds,
-            )
-        self._queues.clear()
-        self._workers.clear()
-        if self._expiry:
-            self._expiry.cancel()
-            self._expiry = None
-        self._recent_images.clear()
-        if self._owns_vision_captioner and self._vision_captioner is not None:
-            try:
-                await self._vision_captioner.aclose()
-            except Exception:
-                pass
-            self._vision_captioner = None
-        await self.stickers.diagnostics.flush()
-
-    # ---- Member Memory CRUD (Profile / Milestone / Episodic) ----
-
-    # ---- Character Knowledge Base CRUD (Lorebook / Relationships) ----
+        await shutdown_bridge(self, timeout_seconds)

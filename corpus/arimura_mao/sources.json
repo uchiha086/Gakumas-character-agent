@@ -1,0 +1,60 @@
+{
+  "character_id": "arimura_mao",
+  "updated_at": "2026-12-30T01:15:00+08:00",
+  "sources": [
+    {
+      "source_id": "campus_story_repo",
+      "title": "DreamGallery/Campus-Story (CSV/Subtitles)",
+      "source_type": "official_story_repo",
+      "url_or_repo": "https://github.com/DreamGallery/Campus-Story",
+      "commit_or_date": "b8af1116e6fcb99657b557987936c485e76fbb83",
+      "reliability": "extracted_game_data",
+      "notes": "4,124 CSV files across cidol/csprt/dear/event/live/other/pevent/pgrowth/pstory/unit. Strictly extracted Japanese original `text` column; `trans` column stored only in `zh_ref`."
+    },
+    {
+      "source_id": "gakuen_adapted_stories_repo",
+      "title": "imas-tools/gakuen-adapted-stories",
+      "source_type": "official_story_repo",
+      "url_or_repo": "https://github.com/imas-tools/gakuen-adapted-stories",
+      "commit_or_date": "ea01413fa4a4ecc97cbec178d769ef2a61f10136",
+      "reliability": "extracted_game_data",
+      "notes": "4,124 CSV files under data/adv/ with explicit story category paths (gasha, pstep, pweek, presult, produce, startup, tutorial). Deduplicated and merged with Campus-Story."
+    },
+    {
+      "source_id": "gakuen_adapted_translation_data",
+      "title": "imas-tools/gakuen-adapted-translation-data",
+      "source_type": "wiki_reference",
+      "url_or_repo": "https://github.com/imas-tools/gakuen-adapted-translation-data",
+      "commit_or_date": "a4af9e9836834197923ed9ab88563404d28d9be4",
+      "reliability": "secondary_wiki",
+      "notes": "Upstream Chinese subtitle translations used strictly as `zh_ref` reference; Japanese `text` column remains the canonical source."
+    },
+    {
+      "source_id": "idolmaster_official_profile",
+      "title": "学園アイドルマスター 公式サイト — 有村麻央",
+      "source_type": "official_web",
+      "url_or_repo": "https://gakuen.idolmaster-official.jp/idol/mao/",
+      "commit_or_date": "2026-12-30",
+      "reliability": "primary_official",
+      "notes": "Official profile bio, CV, birthday, measurements, hobby, specialty, and character description."
+    },
+    {
+      "source_id": "seesaawiki_gakumas",
+      "title": "学園アイドルマスターwiki (seesaawiki.jp/gakumas)",
+      "source_type": "wiki_reference",
+      "url_or_repo": "https://seesaawiki.jp/gakumas/",
+      "commit_or_date": "2026-12-30",
+      "reliability": "secondary_wiki",
+      "notes": "Cross-checked profile table, affinity story structure, class 3-1 membership, and card listings."
+    },
+    {
+      "source_id": "official_music_discography",
+      "title": "学園アイドルマスター 官方音乐资料 — 有村麻央",
+      "source_type": "official_web",
+      "url_or_repo": "https://gakuen.idolmaster-official.jp/media/",
+      "commit_or_date": "2026-12-30",
+      "reliability": "primary_official",
+      "notes": "Official song titles and creator credits only. No lyrics text is stored in the character pack."
+    }
+  ]
+}

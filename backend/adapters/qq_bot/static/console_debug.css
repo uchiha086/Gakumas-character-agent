@@ -1,0 +1,2 @@
+
+  .ops-hub [data-ops-section][hidden], #traceModalMask:not([open]) { display:none !important; }

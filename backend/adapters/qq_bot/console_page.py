@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 from html import escape
 from pathlib import Path
 
@@ -31,14 +32,17 @@ _POLICY = (
 )
 
 
+@lru_cache(maxsize=16)
+def _read_static(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
 def console_page(mode_label: str, template: str = CONSOLE_HTML) -> HTMLResponse:
     """Compose static resources only. No user content, bot state or media in this response."""
     folder = Path(__file__).parent
     parts = {
-        "/*__CONSOLE_THEME__*/": (folder / "console_theme.css").read_text(encoding="utf-8"),
-        "/*__DEBUG_CSS__*/": DEBUG_CSS
-        + "\n"
-        + (folder / "console_debug.css").read_text(encoding="utf-8"),
+        "/*__CONSOLE_THEME__*/": _read_static(folder / "console_theme.css"),
+        "/*__DEBUG_CSS__*/": DEBUG_CSS + "\n" + _read_static(folder / "console_debug.css"),
         "__DEBUG_NAV__": DEBUG_NAV_BUTTONS,
         "<!--__DEBUG_TABS__-->": (
             DEBUG_TABS_HTML.replace("<!--__LLM_SETTINGS_HTML__-->", LLM_SETTINGS_HTML)
@@ -46,7 +50,7 @@ def console_page(mode_label: str, template: str = CONSOLE_HTML) -> HTMLResponse:
             + DEBUG_MODAL_HTML
         ),
         "/*__DEBUG_JS__*/": DEBUG_JS + "\n" + LLM_SETTINGS_JS,
-        "/*__CONSOLE_SHELL__*/": (folder / "console_shell.js").read_text(encoding="utf-8"),
+        "/*__CONSOLE_SHELL__*/": _read_static(folder / "console_shell.js"),
         "__MODE__": escape(mode_label),
     }
     html = template

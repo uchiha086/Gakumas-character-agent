@@ -60,6 +60,7 @@ class _BridgeAdminMixin:
 
     if TYPE_CHECKING:
         config: QQBotConfig
+        delivery: Any
         assets: AssetProviderProtocol
         store: SessionStoreProtocol
         memory_store: MemoryStoreProtocol | None
@@ -772,13 +773,13 @@ class _BridgeAdminMixin:
         self.orchestrator.reload_config()
         self._reload_jieba_for_character(character_id)
         return True
-
     def get_extra_info(self) -> dict[str, Any]:
         opt = self.assets.get_config().pipeline.understanding
         return {
             "v60": {"social": dict(self._participation.stats), "usage": usage_snapshot(opt),
+                    "versions": self.delivery.versions(opt.field_observation_hours) if opt.telemetry else [],
                     "recent_decisions": self.social.snapshot() if opt.telemetry else [],
-                    **self.telemetry.decision_summary(opt)},
+                    "hourly": self.delivery.hours(opt.field_observation_hours) if opt.telemetry else [], **self.telemetry.decision_summary(opt)},
             "group_session_scope": self.config.group_session_scope,
             "max_queue_depth": self.config.max_queue_depth,
             "passive_reply_ttl_seconds": self.config.passive_reply_ttl_seconds,

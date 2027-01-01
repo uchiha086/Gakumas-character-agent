@@ -134,6 +134,11 @@ class Decision:
     generated: bool = False
     segments: int = 0
     linked_key: str = ""
+    loss: str = ""
+    supplement_key: str = ""
+    supplement_text: str = ""
+    reservation: tuple[float, str] | None = None
+    vision_started: bool = False
     model_target: str = ""
     model_participation: str = ""
     model_confidence: str = ""
@@ -248,7 +253,8 @@ class Decision:
     def public(self) -> dict[str, Any]:
         hint = self.social or GroupSocial()
         return {
-            "event": self.key, "at": self.at, "config": self.config,
+            "event": self.key, "at": self.at, "config": self.config, "loss": self.loss,
+            "supplement": bool(self.supplement_key),
             "status": self.status, "detail": self.detail, "selected": self.selected,
             "generated": self.generated, "action": self.action, "media": self.media, "feedback": self.feedback,
             "segments": self.segments, "elapsed_ms": self.elapsed_ms,
@@ -353,6 +359,7 @@ class SocialTracker:
 
     def priority_available(
         self, room: str, cfg: RuntimeConfig, *, everyday: bool = False, image: bool = False,
+        audit: Decision | None = None,
     ) -> bool:
         """Charge a single shared slot before starting potentially costly perception."""
         opt = cfg.pipeline.understanding
@@ -366,8 +373,22 @@ class SocialTracker:
         cap = opt.image_candidate_limit if image else opt.everyday_candidate_limit if everyday else None
         if cap is not None and sum(k == kind for _, k in bucket) >= cap:
             return False
-        bucket.append((now, kind))
+        ticket = (now, kind)
+        bucket.append(ticket)
+        if image and audit and opt.image_strategy != "A":
+            audit.reservation = ticket
         return True
+
+    def settle_image(self, room: str, audit: Decision) -> None:
+        ticket, audit.reservation = audit.reservation, None
+        if ticket is None or audit.vision_started:
+            return
+        bucket = self._budget.get(room)
+        if bucket:
+            for i, entry in enumerate(bucket):
+                if entry is ticket:
+                    del bucket[i]
+                    break
 
     def still_open(
         self, msg: QQIncomingMessage, event: Decision, history: Iterable[GroupMessageItem], cfg: RuntimeConfig,
@@ -393,15 +414,19 @@ class SocialTracker:
         seconds = (opt.social_followup_seconds if event.social.reason == "continuation"
                    else opt.social_window_seconds)
         if max(time.monotonic() - event.start, datetime.now(UTC).timestamp() - msg.received_at.timestamp()) > seconds:
+            event.loss = "past_window"
             return False
-        rows = list(history)
+        rows = [m for m in history if not event.supplement_key or m.event_key != event.supplement_key]
         idx = next((i for i, m in enumerate(rows) if m.event_key == event.key), -1)
         if idx < 0 or rows[idx].is_bot or len(rows) - idx - 1 > opt.social_interruption_limit:
+            event.loss = "evicted" if idx < 0 else "interrupted"
             return False
         for later in rows[idx + 1:]:
             if (later.is_self or later.addressed_self or later.speaker_id == msg.actor_openid
                     or rows[idx].matches_reference(later.reply_to_message_id)
                     or _accepts(later.content, rows[idx], cfg)):
+                event.loss = ("handoff" if later.addressed_self else "superseded"
+                              if later.speaker_id == msg.actor_openid else "answered")
                 return False
         return True
 

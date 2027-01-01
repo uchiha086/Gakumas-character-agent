@@ -169,3 +169,87 @@ def test_layer_a_hard_gates_dataset(case: dict[str, Any]) -> None:
         assert cfg.pipeline.agent_loop.deep_tool_hard_cap <= exp["hard_cap"]
         # Sanity check key regex doesn't break unrelated logic
         assert re.match(r"^[a-z_]+$", "search_memory")
+
+
+@pytest.mark.asyncio
+async def test_turn_response_on_close_runs_when_send_fails() -> None:
+    import asyncio
+
+    from backend.app.http_contracts import TurnResponse
+
+    closed: list[bool] = []
+
+    async def _gen():
+        yield "data: {}\n\n"
+
+    async def _receive():
+        return {"type": "http.disconnect"}
+
+    async def _send(_msg):
+        raise RuntimeError("socket closed during start")
+
+    resp = TurnResponse(_gen(), asyncio.Event(), on_close=lambda: closed.append(True))
+    await resp({"type": "http"}, _receive, _send)
+    assert closed == [True]
+
+
+def test_events_rejects_negative_last_event_id_and_sanitizes_stream_error(tmp_path: Path) -> None:
+    from backend.tests.conftest import FakeEmbeddingProvider
+
+    app = create_app(
+        root=REPO_ROOT,
+        db_path=tmp_path / "sse_sec.sqlite3",
+        llm_client=ScriptedLLMClient(),
+        embedding_provider=FakeEmbeddingProvider(),
+        warmup_embeddings=False,
+    )
+    with TestClient(app) as client:
+        sid = client.post("/api/sessions", json={"character_id": "fujita_kotone"}).json()["session_id"]
+        assert client.get(f"/api/sessions/{sid}/events?last_event_id=-1").status_code == 422
+
+        async def _boom(**_kw):
+            raise RuntimeError("SECRET_INTERNAL_PATH_TOKEN")
+            yield  # pragma: no cover
+
+        app.state.orchestrator.run_turn_stream = _boom
+        body = client.post("/api/chat/stream", json={"session_id": sid, "user_input": "你好"}).text
+        assert "SECRET_INTERNAL_PATH_TOKEN" not in body
+        assert "internal_error" in body
+        assert sid not in app.state.orchestrator._active_sessions
+
+
+@pytest.mark.asyncio
+async def test_update_episodic_forgotten_purges_fts_row() -> None:
+    from backend.adapters.sqlite_store import SQLiteSessionStore
+    from backend.engine.shared.models import EpisodicMemory
+
+    assets = FileSystemAssetProvider(REPO_ROOT)
+    store = SQLiteSessionStore(":memory:")
+    await store.initialize()
+    try:
+        sid = "fts_purge_sess"
+        await store.create_session(assets.get_initial_state("fujita_kotone", sid))
+        mem = await store.add_episodic_memory(
+            EpisodicMemory(
+                id="m_fts_1",
+                character_id="fujita_kotone",
+                session_id=sid,
+                content="最喜欢的咖啡店在涉谷角角",
+                category="preference",
+                source="user_fact",
+            ),
+            embedding=[1.0, 0.0],
+        )
+        async with store._require_conn().execute(
+            "SELECT COUNT(*) FROM episodic_fts WHERE memory_id = ?", (mem.id,)
+        ) as cur:
+            row = await cur.fetchone()
+            assert row is not None and row[0] == 1
+        await store.update_episodic_memory(sid, mem.id, content=mem.content, status="forgotten")
+        async with store._require_conn().execute(
+            "SELECT COUNT(*) FROM episodic_fts WHERE memory_id = ?", (mem.id,)
+        ) as cur:
+            row = await cur.fetchone()
+            assert row is not None and row[0] == 0
+    finally:
+        await store.close()

@@ -190,7 +190,7 @@ def resolve_work(
         result.cues.append("对方在更正自己的说法，按最新信息接下去。不必替他认错，也不要擅自改动没提到的细节。")
     if matches("praise_me"):
         result.cues.append("对方想听你夸他。只夸他实际说过的努力，别把话转回自己、讨回礼或暗讽。")
-    if matches("view"):
+    if matches("view") and not lyric_text_ask(question):
         result.local = True
         result.cues.append("看不到窗外和对方周围，坦率说清就好。若刚才猜了景色，直接收回；别责怪对方、猜他在做什么或给建议。")
     performance, excerpt = result.task.kind == "performance", matches("excerpt") or result.task.kind == "excerpt"

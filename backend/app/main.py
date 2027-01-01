@@ -117,7 +117,13 @@ def create_app(
     from backend.adapters.embedding_provider import FastEmbedProvider
     from backend.adapters.jieba_tokenizer import PerCharacterJiebaTokenizer
     from backend.adapters.llm_router_client import MultiProviderLLMClient
-    from backend.adapters.qq_bot.opencode_mode import standalone_go_client
+    from backend.adapters.runtime_bootstrap import (
+        load_all_jieba_terms as _load_all_jieba_terms,
+    )
+    from backend.adapters.runtime_bootstrap import (
+        normalize_no_proxy_env,
+        standalone_go_client,
+    )
     from backend.adapters.sqlite_store import SQLiteSessionStore
     from backend.adapters.style_store import InMemoryStyleStore
     from backend.adapters.voice_model_store import InMemoryVoiceModelStore
@@ -228,19 +234,35 @@ def create_app(
         try:
             yield
         finally:
-            await orchestrator.shutdown()
+            log = logging.getLogger(__name__)
+            try:
+                await orchestrator.shutdown()
+            except Exception:
+                log.warning("orchestrator_shutdown_failed", exc_info=True)
             if (resolved_web_search is not None and resolved_web_search is not web_search
                     and hasattr(resolved_web_search, "aclose")):
-                await resolved_web_search.aclose()
+                try:
+                    await resolved_web_search.aclose()
+                except Exception:
+                    log.warning("web_search_close_failed", exc_info=True)
             if (
                 external_research is None
                 and resolved_external_research is not None
                 and hasattr(resolved_external_research, "aclose")
             ):
-                await resolved_external_research.aclose()
-            await store.close()
+                try:
+                    await resolved_external_research.aclose()
+                except Exception:
+                    log.warning("external_research_close_failed", exc_info=True)
+            try:
+                await store.close()
+            except Exception:
+                log.warning("store_close_failed", exc_info=True)
             if llm_client is None and isinstance(resolved_llm, (DeepSeekLLMClient, MultiProviderLLMClient)):
-                await resolved_llm.close()
+                try:
+                    await resolved_llm.close()
+                except Exception:
+                    log.warning("llm_close_failed", exc_info=True)
 
     app = FastAPI(title="Gakumas character chat", version="3.0.0", lifespan=lifespan)
     app.add_middleware(

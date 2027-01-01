@@ -1,0 +1,7 @@
+
+  .ops-research { display:grid; gap:8px; padding:12px; overflow-wrap:anywhere; }
+  .ops-research .ops-round { display:grid; gap:5px; border-top:1px solid var(--border); padding-top:8px; min-width:0; }
+  .ops-fact-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+  .feed-fact-filter { display:flex; align-items:center; flex-wrap:wrap; gap:8px; font-size:12px;
+     color:var(--muted); padding:7px 16px; border-bottom:1px solid var(--rule); }
+  .feed-fact-filter select { font-size:12px; width:auto; max-width:100%; min-height:30px; }

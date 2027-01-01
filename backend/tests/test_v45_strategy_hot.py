@@ -91,7 +91,11 @@ async def console(
     app = FastAPI()
     register_llm_routes(app, bridge)
     try:
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://console") as http:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 50000)),
+            base_url="http://127.0.0.1:8088",
+            headers={"X-QQ-Console": "llm"},
+        ) as http:
             yield bridge, http, router
     finally:
         await bridge.ops.close_sandbox()

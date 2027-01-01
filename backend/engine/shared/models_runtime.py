@@ -24,6 +24,7 @@ from backend.engine.shared.models_conversation import (
     OutputBubble,
     SpeakerPolicy,
 )
+from backend.engine.shared.web_facts import WebAssessment
 
 
 class SceneState(BaseModel):
@@ -314,6 +315,8 @@ class EvidenceLedger(BaseModel):
     web_searched: bool = False
     web_state: str = "not_requested"
     web_quality: str = "none"
+    # Only the final prompt's evidence can support a claim. Never persist raw values.
+    web_facts: WebAssessment | None = Field(default=None, exclude=True)
 
     @property
     def can_see_image(self) -> bool:

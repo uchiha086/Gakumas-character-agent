@@ -13,6 +13,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator
 
 from backend.adapters.qq_bot.performance import PerformanceBook
+from backend.adapters.qq_bot.reliability_diagnostics import public_reliability
 from backend.engine.shared.config import UnderstandingConfig
 
 InvocationKind = Literal["reply", "command", "overflow", "expired", "error", "cancelled"]
@@ -41,6 +42,11 @@ def public_resilience(value: Any) -> dict[str, Any]:
         return {}
     result: dict[str, Any] = {"route": value["route"], "circuit": value["circuit"],
                               "probe": value.get("probe") is True}
+    if value.get("gateway") in ("closed", "open", "half_open"):
+        result["gateway"] = value["gateway"]
+        for name in ("primary_fault", "fallback_fault"):
+            if value.get(name) in ("connection", "moderation", "configuration", "schema", "rate_limit", "unknown"):
+                result[name] = value[name]
     for key in ("primary", "fallback"):
         result[key] = _public_model(value.get(key))
         status = value.get(key + "_status")
@@ -54,6 +60,9 @@ def public_resilience(value: Any) -> dict[str, Any]:
 def public_reader_trace(trace: dict[str, Any]) -> dict[str, Any]:
     """Filter new reader diagnostics in the JSON copy, never mutate a saved trace."""
     info = trace["rag_retrieval"]["retrieval_status"].get("understanding")
+    research = trace["rag_retrieval"]["retrieval_status"].get("research")
+    if isinstance(research, dict) and "reliability" in research:
+        research["reliability"] = public_reliability(research["reliability"])
     for record in (info, trace.get("group_willingness")):
         if isinstance(record, dict) and "resilience" in record:
             record["resilience"] = public_resilience(record["resilience"])
@@ -96,6 +105,7 @@ class QQInvocationRecord(BaseModel):
     reply_preview: str = ""
     group_decision: dict[str, Any] = Field(default_factory=dict)
     resilience: dict[str, Any] = Field(default_factory=dict)
+    reliability: dict[str, Any] = Field(default_factory=dict)
     delivery_result: str = ""
     timings_ms: dict[str, float] = Field(default_factory=dict)
     body_hidden: bool = False
@@ -120,6 +130,11 @@ class QQInvocationRecord(BaseModel):
     @classmethod
     def _public_reader(cls, value: Any) -> dict[str, Any]:
         return public_resilience(value)
+
+    @field_validator("reliability", mode="before")
+    @classmethod
+    def _public_reliability(cls, value: Any) -> dict[str, Any]:
+        return public_reliability(value, summary=True)
 
 
 class QQSessionStatus(BaseModel):

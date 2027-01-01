@@ -6,80 +6,25 @@ import argparse
 import asyncio
 import os
 import sys
-from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
 from backend.adapters.asset_loader import FileSystemAssetProvider, load_dotenv_file
 from backend.adapters.deepseek_client import DeepSeekLLMClient
 from backend.adapters.llm_router_client import MultiProviderLLMClient
-from backend.adapters.qq_bot.opencode_mode import standalone_go_client
+from backend.adapters.runtime_bootstrap import (
+    MockLLMClient as MockLLMClient,
+)
+from backend.adapters.runtime_bootstrap import (
+    normalize_no_proxy_env,
+    standalone_go_client,
+)
 from backend.adapters.search_factory import build_web_search
 from backend.adapters.sqlite_store import SQLiteSessionStore
 from backend.adapters.web_search import PublicSearch
 from backend.engine.orchestrator import TurnOrchestrator
-from backend.engine.shared.models import CacheMetrics, LlmChunk
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-
-
-class MockLLMClient:
-    """Offline deterministic LLM client for smoke testing without API calls."""
-
-    async def stream_chat(
-        self,
-        *,
-        messages: list[dict[str, str]],
-        model: str,
-        sampling: dict[str, Any],
-        timeout_seconds: float,
-    ) -> AsyncIterator[LlmChunk]:
-        is_deep = False  # R1: unified single-stage non-thought generation format
-        chunks = (
-            [
-                "<thought>制作人突然这么认真，我得稳住表情。</thought>",
-                "[expr:shy]嘿嘿，",
-                "本小姐当然时刻保持世界第一可爱的状态啦！",
-            ]
-            if is_deep
-            else [
-                "[expr:happy]制作人早安呀，",
-                "今天排练室见，记得请我喝热可可哦！",
-            ]
-        )
-        for ch in chunks:
-            yield LlmChunk(delta=ch)
-        yield LlmChunk(
-            delta="",
-            usage=CacheMetrics(
-                prompt_tokens=1000,
-                prompt_cache_hit_tokens=720,
-                prompt_cache_miss_tokens=280,
-                completion_tokens=24,
-            ),
-        )
-
-    async def complete_text(
-        self,
-        *,
-        messages: list[dict[str, str]],
-        model: str,
-        temperature: float,
-        max_tokens: int,
-        timeout_seconds: float,
-    ) -> str:
-        return "2026-12-22：制作人与角色进行了愉快的日常交流与排练讨论。"
-
-    async def complete_json(
-        self,
-        *,
-        messages: list[dict[str, str]],
-        model: str,
-        temperature: float,
-        max_tokens: int,
-        timeout_seconds: float,
-    ) -> str:
-        return "{}"
 
 
 def _configure_utf8() -> None:
@@ -114,6 +59,7 @@ async def _run_turn(orchestrator: TurnOrchestrator, session_id: str, text: str) 
 
 async def _main_async(args: argparse.Namespace) -> int:
     load_dotenv_file(REPO_ROOT)
+    normalize_no_proxy_env()
     overrides: dict[str, Any] = {}
     if args.evict_watermark:
         overrides["context_budget"] = {

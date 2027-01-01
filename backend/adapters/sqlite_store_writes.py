@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 import aiosqlite
 
 from backend.adapters import sqlite_group_sources as groups
+from backend.adapters.sqlite_codecs import _row_to_episodic, _vec_to_blob
 from backend.engine.shared.models import (
     EpisodicMemory,
     GroupPublicMemory,
@@ -28,6 +29,7 @@ class _SQLiteWriteMixin:
     if TYPE_CHECKING:
         _memory_turn: Any
         def _require_conn(self) -> aiosqlite.Connection: ...
+        def _require_read_conn(self) -> aiosqlite.Connection: ...
         def _lock_for(self, session_id: str) -> AbstractAsyncContextManager[None]: ...
         def _invalidate_vec_cache(self, character_id: str | None, session_id: str) -> None: ...
         def _segment_text(self, character_id: str, text: str, *, filter_stopwords: bool) -> list[str]: ...
@@ -280,7 +282,6 @@ class _SQLiteWriteMixin:
     async def add_episodic_memory(
         self, memory: EpisodicMemory, embedding: list[float]
     ) -> EpisodicMemory:
-        from backend.adapters.sqlite_store import _vec_to_blob
         conn = self._require_conn()
         sid = "" if memory.scope == "character_global" else memory.session_id or ""
         blob = _vec_to_blob(embedding)
@@ -387,9 +388,9 @@ class _SQLiteWriteMixin:
     async def expire_ttl_memories(
         self, session_id: str, *, now: datetime | None = None
     ) -> int:
-        conn = self._require_conn()
+        read_conn = self._require_read_conn()
         current = now or utc_now()
-        async with conn.execute(
+        async with read_conn.execute(
             """
             SELECT id, ttl_days, created_at FROM episodic_memories
             WHERE (session_id = ? OR scope='character_global') AND status = 'active' AND ttl_days IS NOT NULL
@@ -405,6 +406,7 @@ class _SQLiteWriteMixin:
         if not expired_ids:
             return 0
         placeholders = ",".join("?" for _ in expired_ids)
+        conn = self._require_conn()
         async with self._lock_for(session_id):
             await conn.execute(
                 f"UPDATE episodic_memories SET status = 'expired' WHERE id IN ({placeholders})",
@@ -477,7 +479,7 @@ class _SQLiteWriteMixin:
                 "DELETE FROM milestones WHERE id = ? AND session_id = ?",
                 (milestone_id, session_id),
             )
-            await conn.commit()
+            await self._maybe_commit(session_id)
             return bool(cur.rowcount)
 
     async def update_episodic_memory(
@@ -493,7 +495,6 @@ class _SQLiteWriteMixin:
         status: str | None = None,
         embedding: list[float] | None = None,
     ) -> EpisodicMemory | None:
-        from backend.adapters.sqlite_store import _row_to_episodic, _vec_to_blob
         conn = self._require_conn()
         clean_content = content.strip()
         if not clean_content:
@@ -549,11 +550,12 @@ class _SQLiteWriteMixin:
                 "DELETE FROM episodic_fts WHERE memory_id = ? AND session_id = ?",
                 (memory_id, session_id),
             )
-            await conn.execute(
-                "INSERT INTO episodic_fts(memory_id, character_id, session_id, body) VALUES (?, ?, ?, ?)",
-                (memory_id, existing.character_id, session_id, fts_body),
-            )
-            await conn.commit()
+            if new_status == "active":
+                await conn.execute(
+                    "INSERT INTO episodic_fts(memory_id, character_id, session_id, body) VALUES (?, ?, ?, ?)",
+                    (memory_id, existing.character_id, session_id, fts_body),
+                )
+            await self._maybe_commit(session_id)
             async with conn.execute(
                 "SELECT * FROM episodic_memories WHERE id = ? AND session_id = ?",
                 (memory_id, session_id),
@@ -573,7 +575,7 @@ class _SQLiteWriteMixin:
                 "DELETE FROM episodic_fts WHERE memory_id = ? AND session_id = ?",
                 (memory_id, session_id),
             )
-            await conn.commit()
+            await self._maybe_commit(session_id)
             deleted = bool(cur.rowcount)
         if deleted:
             self._invalidate_vec_cache(None, session_id)

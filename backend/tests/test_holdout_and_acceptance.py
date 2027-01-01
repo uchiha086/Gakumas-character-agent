@@ -117,9 +117,14 @@ def test_cost_gate_and_asset_profile_rules(tmp_path: Path) -> None:
     assert confirm_online_cost(est, yes=False, purpose="test") is False  # non-TTY pytest stdin
 
     assert resolve_asset_profile("fujita_kotone") == "full"
-    assert resolve_asset_profile("arimura_mao") == "minimal"
+    assert resolve_asset_profile("arimura_mao") == "full"
+    mini = tmp_path / "characters" / "mini_demo"
+    mini.mkdir(parents=True)
+    for fn in ("character_card.json", "initial_state.json", "lorebook.json"):
+        (mini / fn).write_text("{}", encoding="utf-8")
+    assert resolve_asset_profile("mini_demo", root=tmp_path) == "minimal"
     with pytest.raises(ValueError, match="不能声明为 full"):
-        resolve_asset_profile("arimura_mao", "full")
+        resolve_asset_profile("mini_demo", "full", root=tmp_path)
 
 
 def test_open_domain_guardrail_regexes_avoid_naive_false_positives() -> None:

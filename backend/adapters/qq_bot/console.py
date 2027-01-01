@@ -8,12 +8,13 @@ import uuid
 from collections.abc import AsyncIterator
 from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from backend.adapters.qq_bot.bridge import QQBotBridge
 from backend.adapters.qq_bot.console_llm_routes import register_llm_routes
+from backend.adapters.qq_bot.console_operator import require_operator
 from backend.adapters.qq_bot.console_page import console_page
 from backend.adapters.qq_bot.console_routes import register_debug_routes
 from backend.adapters.qq_bot.console_ui_html import CONSOLE_HTML as _CONSOLE_HTML
@@ -42,8 +43,20 @@ class AliasRequest(BaseModel):
     alias: str = ""
 
 
+class PatchStateUpdates(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mood: str | None = None
+    expression: str | None = None
+    affection: float | None = None
+    relationship_stage: str | None = None
+    scene: dict[str, Any] | None = None
+    next_turn_anchor: str | None = None
+    next_turn_anchor_for_turn: int | None = None
+    custom_flags: dict[str, Any] | None = None
+
+
 class PatchStateBody(BaseModel):
-    updates: dict[str, Any] = Field(default_factory=dict)
+    updates: PatchStateUpdates = Field(default_factory=PatchStateUpdates)
     force: bool = False
 
 
@@ -108,6 +121,11 @@ def create_qq_console_app(
     register_sticker_routes(app, bridge, mode_label=mode_label)
     app.router.on_shutdown.append(ops.close_sandbox)
 
+    def _console_operator(request: Request) -> None:
+        require_operator(request, "console")
+
+    op = [Depends(_console_operator)]
+
     @app.exception_handler(SessionConflictError)
     async def conflict(request: Request, exc: SessionConflictError) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=409)
@@ -128,7 +146,7 @@ def create_qq_console_app(
     async def get_settings() -> dict[str, Any]:
         return bridge.get_runtime_settings()
 
-    @app.patch("/api/qq/settings")
+    @app.patch("/api/qq/settings", dependencies=op)
     async def patch_settings(body: RuntimeSettingsPatch) -> dict[str, Any]:
         payload = body.model_dump(exclude_none=True)
         try:
@@ -150,11 +168,11 @@ def create_qq_console_app(
         except SessionNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    @app.patch("/api/qq/sessions/{session_id}/state")
+    @app.patch("/api/qq/sessions/{session_id}/state", dependencies=op)
     async def patch_session_state(session_id: str, body: PatchStateBody) -> dict[str, Any]:
         try:
             updated = await bridge.patch_member_state(
-                session_id, body.updates, force=body.force
+                session_id, body.updates.model_dump(exclude_unset=True), force=body.force
             )
         except SessionNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -162,7 +180,7 @@ def create_qq_console_app(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return updated.model_dump(mode="json")
 
-    @app.post("/api/qq/owners")
+    @app.post("/api/qq/owners", dependencies=op)
     async def set_owner(req: OwnerToggleRequest) -> dict[str, Any]:
         try:
             return await bridge.set_owner_openid(
@@ -171,7 +189,7 @@ def create_qq_console_app(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    @app.post("/api/qq/sessions/{session_id}/memories/profile")
+    @app.post("/api/qq/sessions/{session_id}/memories/profile", dependencies=op)
     async def upsert_profile(session_id: str, body: ProfileSlotBody) -> dict[str, Any]:
         try:
             slot = await bridge.upsert_member_profile_slot(
@@ -183,7 +201,7 @@ def create_qq_console_app(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return slot.model_dump(mode="json")
 
-    @app.delete("/api/qq/sessions/{session_id}/memories/profile/{key}")
+    @app.delete("/api/qq/sessions/{session_id}/memories/profile/{key}", dependencies=op)
     async def delete_profile(session_id: str, key: str) -> dict[str, Any]:
         try:
             deleted = await bridge.delete_member_profile_slot(session_id, key)
@@ -191,7 +209,7 @@ def create_qq_console_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return {"deleted": deleted, "key": key}
 
-    @app.post("/api/qq/sessions/{session_id}/memories/milestones")
+    @app.post("/api/qq/sessions/{session_id}/memories/milestones", dependencies=op)
     async def add_milestone(session_id: str, body: MilestoneBody) -> dict[str, Any]:
         try:
             ms = await bridge.add_member_milestone(
@@ -207,12 +225,12 @@ def create_qq_console_app(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return ms.model_dump(mode="json")
 
-    @app.delete("/api/qq/sessions/{session_id}/memories/milestones/{milestone_id}")
+    @app.delete("/api/qq/sessions/{session_id}/memories/milestones/{milestone_id}", dependencies=op)
     async def delete_milestone(session_id: str, milestone_id: str) -> dict[str, Any]:
         deleted = await bridge.delete_member_milestone(session_id, milestone_id)
         return {"deleted": deleted, "milestone_id": milestone_id}
 
-    @app.post("/api/qq/sessions/{session_id}/memories/episodic")
+    @app.post("/api/qq/sessions/{session_id}/memories/episodic", dependencies=op)
     async def add_episodic(session_id: str, body: EpisodicMemoryBody) -> dict[str, Any]:
         try:
             mem = await bridge.add_member_episodic_memory(
@@ -229,7 +247,7 @@ def create_qq_console_app(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return mem.model_dump(mode="json")
 
-    @app.patch("/api/qq/sessions/{session_id}/memories/episodic/{memory_id}")
+    @app.patch("/api/qq/sessions/{session_id}/memories/episodic/{memory_id}", dependencies=op)
     async def update_episodic(
         session_id: str, memory_id: str, body: EpisodicMemoryBody
     ) -> dict[str, Any]:
@@ -250,12 +268,12 @@ def create_qq_console_app(
             raise HTTPException(status_code=404, detail="Episodic memory not found.")
         return mem.model_dump(mode="json")
 
-    @app.delete("/api/qq/sessions/{session_id}/memories/episodic/{memory_id}")
+    @app.delete("/api/qq/sessions/{session_id}/memories/episodic/{memory_id}", dependencies=op)
     async def delete_episodic(session_id: str, memory_id: str) -> dict[str, Any]:
         deleted = await bridge.delete_member_episodic_memory(session_id, memory_id)
         return {"deleted": deleted, "memory_id": memory_id}
 
-    @app.post("/api/qq/characters/{character_id}/lorebook")
+    @app.post("/api/qq/characters/{character_id}/lorebook", dependencies=op)
     async def upsert_lore(character_id: str, body: KBEntryBody) -> dict[str, Any]:
         try:
             entry = bridge.upsert_lorebook_entry(character_id, body.entry)
@@ -263,7 +281,7 @@ def create_qq_console_app(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return entry.model_dump(mode="json")
 
-    @app.delete("/api/qq/characters/{character_id}/lorebook/{entry_id}")
+    @app.delete("/api/qq/characters/{character_id}/lorebook/{entry_id}", dependencies=op)
     async def delete_lore(character_id: str, entry_id: str) -> dict[str, Any]:
         try:
             deleted = bridge.delete_lorebook_entry(character_id, entry_id)
@@ -271,7 +289,7 @@ def create_qq_console_app(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return {"deleted": deleted, "entry_id": entry_id}
 
-    @app.post("/api/qq/characters/{character_id}/relationships")
+    @app.post("/api/qq/characters/{character_id}/relationships", dependencies=op)
     async def upsert_relationship(character_id: str, body: KBEntryBody) -> dict[str, Any]:
         try:
             entry = bridge.upsert_relationship_entry(character_id, body.entry)
@@ -279,7 +297,7 @@ def create_qq_console_app(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return entry.model_dump(mode="json")
 
-    @app.delete("/api/qq/characters/{character_id}/relationships/{entry_id}")
+    @app.delete("/api/qq/characters/{character_id}/relationships/{entry_id}", dependencies=op)
     async def delete_relationship(character_id: str, entry_id: str) -> dict[str, Any]:
         try:
             deleted = bridge.delete_relationship_entry(character_id, entry_id)
@@ -287,7 +305,7 @@ def create_qq_console_app(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return {"deleted": deleted, "entry_id": entry_id}
 
-    @app.post("/api/qq/aliases")
+    @app.post("/api/qq/aliases", dependencies=op)
     async def set_alias(req: AliasRequest) -> dict[str, Any]:
         bridge.aliases.set_alias(req.kind, req.openid, req.alias)
         return {"saved": True, "aliases": bridge.aliases.dump_aliases()}
@@ -318,7 +336,7 @@ def create_qq_console_app(
 
         return StreamingResponse(_gen(), media_type="text/event-stream")
 
-    @app.post("/api/qq/simulate")
+    @app.post("/api/qq/simulate", dependencies=op)
     async def simulate(req: SimulateRequest) -> dict[str, Any]:
         use_isolated = mode_label != "mock" or getattr(bridge.store, "db_file_path", None) is not None
         msg_ids: list[str] = []
@@ -342,12 +360,12 @@ def create_qq_console_app(
             msg_ids.append(mid)
         return {"accepted": len(msg_ids), "msg_ids": msg_ids, "isolated": use_isolated}
 
-    @app.post("/api/qq/sessions/{session_id}/reset")
+    @app.post("/api/qq/sessions/{session_id}/reset", dependencies=op)
     async def reset_session(session_id: str) -> dict[str, Any]:
         await bridge.reset_session(session_id)
         return {"reset": True, "session_id": session_id}
 
-    @app.post("/api/qq/sessions/{session_id}/switch")
+    @app.post("/api/qq/sessions/{session_id}/switch", dependencies=op)
     async def switch_character(session_id: str, req: SwitchCharacterRequest) -> dict[str, Any]:
         try:
             await bridge.switch_session_character(session_id, req.character_id)
@@ -357,7 +375,7 @@ def create_qq_console_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return {"switched": True, "session_id": session_id, "character_id": req.character_id}
 
-    @app.post("/api/qq/safety/reload")
+    @app.post("/api/qq/safety/reload", dependencies=op)
     async def reload_safety() -> dict[str, Any]:
         count = bridge.safety_filter.reload()
         return {"reloaded": True, "rule_count": count}

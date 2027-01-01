@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from ipaddress import ip_address
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from backend.adapters.qq_bot.bridge import QQBotBridge
+from backend.adapters.qq_bot.console_operator import require_operator
 from backend.adapters.qq_bot.console_ops import ConsoleOps
 from backend.engine.shared.errors import (
     SessionConflictError,
@@ -178,11 +178,16 @@ def _err(exc: Exception) -> HTTPException:
 def register_debug_routes(app: FastAPI, bridge: QQBotBridge, ops: ConsoleOps) -> None:
     """Register all `/api/qq/ops/*` endpoints on the console FastAPI app."""
 
+    def _ops_operator(request: Request) -> None:
+        require_operator(request, "ops")
+
+    op = [Depends(_ops_operator)]
+
     @app.get("/api/qq/ops/switches/{session_id}")
     async def get_switches(session_id: str) -> dict[str, Any]:
         return ops.get_session_switches(session_id)
 
-    @app.post("/api/qq/ops/switches/{session_id}")
+    @app.post("/api/qq/ops/switches/{session_id}", dependencies=op)
     async def set_switches(session_id: str, body: SwitchesBody) -> dict[str, Any]:
         if body.injection_overrides is not None:
             ops.set_injection_overrides(session_id, body.injection_overrides)
@@ -190,7 +195,7 @@ def register_debug_routes(app: FastAPI, bridge: QQBotBridge, ops: ConsoleOps) ->
             return ops.set_session_switches(session_id, body.switches)
         return ops.get_session_switches(session_id)
 
-    @app.post("/api/qq/ops/sessions/{session_id}/selective-reset")
+    @app.post("/api/qq/ops/sessions/{session_id}/selective-reset", dependencies=op)
     async def selective_reset(session_id: str, body: SelectiveResetBody) -> dict[str, Any]:
         try:
             return await ops.selective_reset(
@@ -203,7 +208,7 @@ def register_debug_routes(app: FastAPI, bridge: QQBotBridge, ops: ConsoleOps) ->
     async def state_presets() -> dict[str, Any]:
         return {"presets": ops.list_state_presets()}
 
-    @app.post("/api/qq/ops/sessions/{session_id}/presets/{preset}")
+    @app.post("/api/qq/ops/sessions/{session_id}/presets/{preset}", dependencies=op)
     async def apply_preset(
         session_id: str, preset: str, body: PresetBody
     ) -> dict[str, Any]:
@@ -212,7 +217,7 @@ def register_debug_routes(app: FastAPI, bridge: QQBotBridge, ops: ConsoleOps) ->
         except Exception as exc:
             raise _err(exc) from exc
 
-    @app.post("/api/qq/ops/sessions/{session_id}/memory-control")
+    @app.post("/api/qq/ops/sessions/{session_id}/memory-control", dependencies=op)
     async def memory_control(
         session_id: str, body: MemoryControlBody
     ) -> dict[str, Any]:
@@ -228,7 +233,7 @@ def register_debug_routes(app: FastAPI, bridge: QQBotBridge, ops: ConsoleOps) ->
         except Exception as exc:
             raise _err(exc) from exc
 
-    @app.post("/api/qq/ops/sessions/{session_id}/inject-memory")
+    @app.post("/api/qq/ops/sessions/{session_id}/inject-memory", dependencies=op)
     async def inject_memory(session_id: str, body: DictBody) -> dict[str, Any]:
         try:
             return await ops.inject_test_memory(session_id, body.data)
@@ -242,7 +247,7 @@ def register_debug_routes(app: FastAPI, bridge: QQBotBridge, ops: ConsoleOps) ->
         except Exception as exc:
             raise _err(exc) from exc
 
-    @app.post("/api/qq/ops/sessions/{session_id}/import")
+    @app.post("/api/qq/ops/sessions/{session_id}/import", dependencies=op)
     async def import_bundle(
         session_id: str, body: ImportBundleBody
     ) -> dict[str, Any]:
@@ -257,7 +262,7 @@ def register_debug_routes(app: FastAPI, bridge: QQBotBridge, ops: ConsoleOps) ->
         except Exception as exc:
             raise _err(exc) from exc
 
-    @app.post("/api/qq/ops/sessions/{session_id}/copy-memories")
+    @app.post("/api/qq/ops/sessions/{session_id}/copy-memories", dependencies=op)
     async def copy_memories(
         session_id: str, body: CopyMemoryBody
     ) -> dict[str, Any]:
@@ -273,7 +278,7 @@ def register_debug_routes(app: FastAPI, bridge: QQBotBridge, ops: ConsoleOps) ->
         except Exception as exc:
             raise _err(exc) from exc
 
-    @app.post("/api/qq/ops/sessions/{session_id}/rollback")
+    @app.post("/api/qq/ops/sessions/{session_id}/rollback", dependencies=op)
     async def rollback_session(session_id: str, body: RollbackBody) -> dict[str, Any]:
         try:
             return await ops.rollback_session(session_id, body.target_turn)
@@ -287,7 +292,7 @@ def register_debug_routes(app: FastAPI, bridge: QQBotBridge, ops: ConsoleOps) ->
         except Exception as exc:
             raise _err(exc) from exc
 
-    @app.post("/api/qq/ops/sessions/{session_id}/anchor-flags")
+    @app.post("/api/qq/ops/sessions/{session_id}/anchor-flags", dependencies=op)
     async def post_anchor_flags(
         session_id: str, body: AnchorFlagsBody
     ) -> dict[str, Any]:
@@ -320,7 +325,7 @@ def register_debug_routes(app: FastAPI, bridge: QQBotBridge, ops: ConsoleOps) ->
         except Exception as exc:
             raise _err(exc) from exc
 
-    @app.post("/api/qq/ops/dry-run")
+    @app.post("/api/qq/ops/dry-run", dependencies=op)
     async def dry_run(body: DryRunBody) -> dict[str, Any]:
         try:
             return await ops.rag_dry_run(
@@ -337,18 +342,18 @@ def register_debug_routes(app: FastAPI, bridge: QQBotBridge, ops: ConsoleOps) ->
     async def list_test_cases() -> dict[str, Any]:
         return {"items": ops.list_test_cases()}
 
-    @app.post("/api/qq/ops/test-cases")
+    @app.post("/api/qq/ops/test-cases", dependencies=op)
     async def upsert_test_case(body: DictBody) -> dict[str, Any]:
         try:
             return ops.upsert_test_case(body.data)
         except Exception as exc:
             raise _err(exc) from exc
 
-    @app.delete("/api/qq/ops/test-cases/{case_id}")
+    @app.delete("/api/qq/ops/test-cases/{case_id}", dependencies=op)
     async def delete_test_case(case_id: str) -> dict[str, Any]:
         return {"deleted": ops.delete_test_case(case_id)}
 
-    @app.post("/api/qq/ops/test-cases/run")
+    @app.post("/api/qq/ops/test-cases/run", dependencies=op)
     async def run_test_cases(body: RunTestCasesBody) -> dict[str, Any]:
         try:
             return await ops.run_test_cases(body.case_ids or None)
@@ -368,7 +373,7 @@ def register_debug_routes(app: FastAPI, bridge: QQBotBridge, ops: ConsoleOps) ->
         except Exception as exc:
             raise _err(exc) from exc
 
-    @app.post("/api/qq/ops/sandbox/chat")
+    @app.post("/api/qq/ops/sandbox/chat", dependencies=op)
     async def sandbox_chat(body: SandboxChatBody) -> dict[str, Any]:
         try:
             return await ops.sandbox_chat(
@@ -387,25 +392,25 @@ def register_debug_routes(app: FastAPI, bridge: QQBotBridge, ops: ConsoleOps) ->
         except Exception as exc:
             raise _err(exc) from exc
 
-    @app.post("/api/qq/ops/sandbox/rollback")
+    @app.post("/api/qq/ops/sandbox/rollback", dependencies=op)
     async def sandbox_rollback(body: SandboxRollbackBody) -> dict[str, Any]:
         try:
             return await ops.sandbox_rollback_last(body.sandbox_session_id)
         except Exception as exc:
             raise _err(exc) from exc
 
-    @app.post("/api/qq/ops/sandbox/reset")
+    @app.post("/api/qq/ops/sandbox/reset", dependencies=op)
     async def sandbox_reset() -> dict[str, Any]:
         return await ops.reset_sandbox()
 
-    @app.post("/api/qq/ops/sandbox/fault")
+    @app.post("/api/qq/ops/sandbox/fault", dependencies=op)
     async def sandbox_fault(body: SandboxFaultBody) -> dict[str, Any]:
         try:
             return ops.set_fault_mode(body.mode)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    @app.post("/api/qq/ops/sandbox/script")
+    @app.post("/api/qq/ops/sandbox/script", dependencies=op)
     async def sandbox_script(body: GroupScriptBody) -> dict[str, Any]:
         try:
             return await ops.run_group_script(
@@ -419,7 +424,7 @@ def register_debug_routes(app: FastAPI, bridge: QQBotBridge, ops: ConsoleOps) ->
         except Exception as exc:
             raise _err(exc) from exc
 
-    @app.post("/api/qq/ops/sessions/{session_id}/state-gate-trial")
+    @app.post("/api/qq/ops/sessions/{session_id}/state-gate-trial", dependencies=op)
     async def state_gate_trial(
         session_id: str, body: StateGateTrialBody
     ) -> dict[str, Any]:
@@ -432,11 +437,11 @@ def register_debug_routes(app: FastAPI, bridge: QQBotBridge, ops: ConsoleOps) ->
     async def queue_status() -> dict[str, Any]:
         return ops.queue_status()
 
-    @app.post("/api/qq/ops/queue/cancel")
+    @app.post("/api/qq/ops/queue/cancel", dependencies=op)
     async def queue_cancel(body: QueueCancelBody) -> dict[str, Any]:
         return ops.cancel_queued(body.msg_ids)
 
-    @app.post("/api/qq/ops/queue/abort")
+    @app.post("/api/qq/ops/queue/abort", dependencies=op)
     async def queue_abort(body: QueueAbortBody) -> dict[str, Any]:
         return ops.abort_in_flight(body.session_id)
 
@@ -450,21 +455,21 @@ def register_debug_routes(app: FastAPI, bridge: QQBotBridge, ops: ConsoleOps) ->
     async def audit_list(limit: int = Query(default=150, ge=1, le=600)) -> dict[str, Any]:
         return {"items": ops.list_audit(limit)}
 
-    @app.post("/api/qq/ops/recovery/soft")
+    @app.post("/api/qq/ops/recovery/soft", dependencies=op)
     async def recovery_soft() -> dict[str, Any]:
         try:
             return await ops.soft_recovery()
         except Exception as exc:
             raise _err(exc) from exc
 
-    @app.post("/api/qq/ops/recovery/hot")
+    @app.post("/api/qq/ops/recovery/hot", dependencies=op)
     async def recovery_hot() -> dict[str, Any]:
         try:
             return await ops.hot_reload()
         except Exception as exc:
             raise HTTPException(status_code=422, detail=f"热重载校验失败（未生效）: {exc}") from exc
 
-    @app.post("/api/qq/ops/recovery/restart")
+    @app.post("/api/qq/ops/recovery/restart", dependencies=op)
     async def recovery_restart(body: RestartBody) -> dict[str, Any]:
         return await ops.restart_process(confirm=body.confirm)
 
@@ -472,14 +477,14 @@ def register_debug_routes(app: FastAPI, bridge: QQBotBridge, ops: ConsoleOps) ->
     async def get_group_params() -> dict[str, Any]:
         return ops.get_group_params()
 
-    @app.post("/api/qq/ops/group-params")
+    @app.post("/api/qq/ops/group-params", dependencies=op)
     async def post_group_params(body: DictBody) -> dict[str, Any]:
         try:
             return ops.update_group_params(body.data)
         except Exception as exc:
             raise _err(exc) from exc
 
-    @app.post("/api/qq/ops/group-params/clear")
+    @app.post("/api/qq/ops/group-params/clear", dependencies=op)
     async def clear_group_overrides() -> dict[str, Any]:
         try:
             return ops.clear_group_overrides()
@@ -503,7 +508,7 @@ def register_debug_routes(app: FastAPI, bridge: QQBotBridge, ops: ConsoleOps) ->
         except Exception as exc:
             raise _err(exc) from exc
 
-    @app.post("/api/qq/ops/group-memory/delete-global")
+    @app.post("/api/qq/ops/group-memory/delete-global", dependencies=op)
     async def group_delete_global_memory(body: DictBody) -> dict[str, Any]:
         ops._require_group_writes()
         mid = str(body.data.get("memory_id") or "").strip()
@@ -531,22 +536,16 @@ def register_debug_routes(app: FastAPI, bridge: QQBotBridge, ops: ConsoleOps) ->
         except Exception as exc:
             raise _err(exc) from exc
 
-    @app.post("/api/qq/ops/group-public-memory/revoke-source")
-    async def revoke_group_source(body: GroupSourceRevokeBody, request: Request) -> dict[str, Any]:
+    @app.post("/api/qq/ops/group-public-memory/revoke-source", dependencies=op)
+    async def revoke_group_source(body: GroupSourceRevokeBody) -> dict[str, Any]:
         # Administrative scope is derived from the local console connection,
         # never from a speaker or admin flag in user-supplied JSON.
-        try:
-            local = request.client and ip_address(request.client.host).is_loopback
-        except ValueError:
-            local = False
-        if not local:
-            raise HTTPException(status_code=403, detail="仅本机控制台可以管理公开来源")
         try:
             return await ops.revoke_group_source(body.group_openid, body.character_id, body.message_id)
         except Exception as exc:
             raise _err(exc) from exc
 
-    @app.post("/api/qq/ops/group-public-memory/delete")
+    @app.post("/api/qq/ops/group-public-memory/delete", dependencies=op)
     async def group_public_memory_delete(body: GroupPublicMemoryDeleteBody) -> dict[str, Any]:
         try:
             return await ops.delete_group_public_memory(
@@ -557,7 +556,7 @@ def register_debug_routes(app: FastAPI, bridge: QQBotBridge, ops: ConsoleOps) ->
         except Exception as exc:
             raise _err(exc) from exc
 
-    @app.post("/api/qq/ops/group-public-memory/clear")
+    @app.post("/api/qq/ops/group-public-memory/clear", dependencies=op)
     async def group_public_memory_clear(body: GroupPublicMemoryClearBody) -> dict[str, Any]:
         try:
             return await ops.clear_group_public_memory(
@@ -567,7 +566,7 @@ def register_debug_routes(app: FastAPI, bridge: QQBotBridge, ops: ConsoleOps) ->
         except Exception as exc:
             raise _err(exc) from exc
 
-    @app.post("/api/qq/ops/group-memory/batch-reset")
+    @app.post("/api/qq/ops/group-memory/batch-reset", dependencies=op)
     async def group_batch_reset(body: GroupBatchResetBody) -> dict[str, Any]:
         try:
             return await ops.group_batch_reset(
@@ -580,7 +579,7 @@ def register_debug_routes(app: FastAPI, bridge: QQBotBridge, ops: ConsoleOps) ->
         except Exception as exc:
             raise _err(exc) from exc
 
-    @app.post("/api/qq/ops/group-memory/broadcast")
+    @app.post("/api/qq/ops/group-memory/broadcast", dependencies=op)
     async def group_broadcast_memory(body: GroupBroadcastBody) -> dict[str, Any]:
         try:
             return await ops.group_broadcast_memory(
@@ -600,7 +599,7 @@ def register_debug_routes(app: FastAPI, bridge: QQBotBridge, ops: ConsoleOps) ->
     async def list_backups() -> dict[str, Any]:
         return {"items": ops.list_backups()}
 
-    @app.post("/api/qq/ops/backups")
+    @app.post("/api/qq/ops/backups", dependencies=op)
     async def create_backup(body: BackupBody) -> dict[str, Any]:
         try:
             return await ops.create_backup(body.label)

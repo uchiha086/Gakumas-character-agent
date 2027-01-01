@@ -90,6 +90,7 @@ def test_explicit_lines(text: str) -> None:
 def test_bypass_requires_a_plain_short_private_turn_and_opt_in() -> None:
     variant = cfg.model_copy(deep=True)
     args = dict(group=False, image=False, quoted=False)
+    variant.pipeline.understanding.short_chat_bypass = False
     assert not bypass_short_chat("我到家了", TopicContext(), variant, **args)
     variant.pipeline.understanding.short_chat_bypass = True
     assert bypass_short_chat("我到家了", TopicContext(), variant, **args)

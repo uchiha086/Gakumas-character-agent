@@ -297,7 +297,7 @@ class UniversalLLMClient:
         }
         # A bounded group attempt is exactly one request, including on transient SDK errors.
         client = self._openai.with_options(max_retries=0) if group_attempt else self._openai
-        if group_attempt == "primary":
+        if group_attempt == "primary" or (sampling.get("private_fast") and model == "kimi-k3.1-pro"):
             base_kwargs["extra_body"] = {"thinking": {"type": "disabled"}}
         try:
             try:

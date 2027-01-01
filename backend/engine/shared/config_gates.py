@@ -192,6 +192,16 @@ class GatesConfig(BaseModel):
     followup_projection: str = "(?!)"
     followup_support: str = "(?!)"
     web_bare_request: str = "(?!)"
+    web_fact_rules: dict[str, str] = Field(default_factory=dict)
+    image_supplement: str = "(?!)"
+    image_reaction: str = "(?!)"
+    image_correction: str = "(?!)"
+    submitted_status: str = "(?!)"
+    submitted_return: str = "(?!)"
+    media_return: str = "(?!)"
+    media_action: str = "(?!)"
+    media_ack: str = "(?!)"
+    web_claim_rules: dict[str, str] = Field(default_factory=dict)
     web_interpersonal: str = "(?!)"
     web_schedule: str = "(?!)"
     web_schedule_detail: str = "(?!)"

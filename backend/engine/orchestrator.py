@@ -47,10 +47,6 @@ from backend.engine.layer1_perception.understanding import (
 from backend.engine.layer1_perception.work_dialogue import WorkTurn, resolve_work
 from backend.engine.layer2_context_rag.canon_retriever import (
     CanonStoryRetriever,
-    build_guided_selection_messages,
-    is_producer_episode,
-    parse_guided_selection,
-    resolve_lore_linked_episodes,
     should_retrieve_canon,
 )
 from backend.engine.layer2_context_rag.context_orchestrator import (
@@ -73,7 +69,6 @@ from backend.engine.layer2_context_rag.grounding import (
 from backend.engine.layer2_context_rag.group_public_memory import GroupPublicMemoryRetriever
 from backend.engine.layer2_context_rag.lorebook import (
     LorebookRetriever,
-    compute_lore_vector_scores,
 )
 from backend.engine.layer2_context_rag.opener_cues import (
     _normalize_opener_key as _normalize_opener_key,
@@ -86,7 +81,6 @@ from backend.engine.layer2_context_rag.public_anchor import select_linked_public
 from backend.engine.layer2_context_rag.public_facets import PublicFacets, public_facets
 from backend.engine.layer2_context_rag.relationship_retriever import (
     RelationshipRetriever,
-    filter_canon_hits_for_relationship_query,
 )
 from backend.engine.layer2_context_rag.research import prepare_web
 from backend.engine.layer2_context_rag.style_retriever import StyleExemplarRetriever
@@ -98,12 +92,14 @@ from backend.engine.layer2_context_rag.turn_planning import (
 )
 from backend.engine.layer2_context_rag.voice_anchor_selector import select_voice_anchors
 from backend.engine.layer2_context_rag.voice_guidance import VoiceGuidanceEngine
+from backend.engine.layer2_context_rag.web_continuity import inherit_public_question
 from backend.engine.layer2_context_rag.web_retriever import (
     definition_subject,
     split_user_question_and_quote,
     strip_web_research_notes,
     without_image_research,
 )
+from backend.engine.layer2_context_rag.web_support import assess_research
 from backend.engine.layer2_context_rag.world_canon_retriever import WorldCanonRetriever
 from backend.engine.layer3_agent_loop.dialogue_runner import DialogueRunner
 from backend.engine.layer3_agent_loop.reply_plan import (
@@ -127,7 +123,12 @@ from backend.engine.layer4_post_gate.post_turn_job import PostTurnJobRunner
 from backend.engine.layer4_post_gate.reply_review import ReplyReview
 from backend.engine.layer4_post_gate.research_followup import image_trace
 from backend.engine.layer4_post_gate.session_queue import PerSessionAsyncQueue
+from backend.engine.layer4_post_gate.web_review import WebVerifier
 from backend.engine.replay import ReplayRequest, replay_turn, request_hash
+from backend.engine.retrieval_stage import (
+    get_lore_vector_scores,
+    run_canon_retrieval,
+)
 from backend.engine.shared.audience import VerifiedAudience
 from backend.engine.shared.dates import resolved_dates
 from backend.engine.shared.delivery import DeliveryProtocol, PendingTurn, SettlementProtocol
@@ -183,20 +184,12 @@ from backend.engine.shared.protocols import (
     VoiceModelStoreProtocol,
     WebSearchProtocol,
 )
+from backend.engine.shared.text_utils import split_expr_and_body as _split_expr_and_body
 from backend.engine.shared.text_utils import strip_thought_tags
 from backend.engine.shared.trace_metadata import config_hash, resolve_build_id
 from backend.engine.shared.turn_budget import TurnDeadline, current_budget
 from backend.engine.shared.understanding_health import UnderstandingHealth
 from backend.engine.turn_research import ResearchTurn
-
-_EXPR_PREFIX_RE = re.compile(r"^\[expr:([a-z_]+)\]\s*")
-
-
-def _split_expr_and_body(line: str, default_expr: str = "neutral") -> tuple[str, str]:
-    m = _EXPR_PREFIX_RE.match(line.strip())
-    if m:
-        return m.group(1), line.strip()[m.end() :]
-    return default_expr, line.strip()
 
 
 def apply_lore_debug_overrides(
@@ -425,7 +418,7 @@ class TurnOrchestrator:
         self._intent_matcher = IntentMatcher()
         self._router = LaneRouter(cfg)
         self._lorebook = LorebookRetriever(cfg.pipeline.context_budget.lorebook)
-        self._lore_vec_cache: dict[str, dict[str, list[float]]] = {}
+        self._lore_vec_cache: dict[str, tuple[str, dict[str, list[float]]]] = {}
         self._world_canon_retriever = WorldCanonRetriever(
             cfg.pipeline.context_budget.world_canon_rag
         )
@@ -575,6 +568,31 @@ class TurnOrchestrator:
     @property
     def busy(self) -> bool:
         return bool(self._active_sessions) or self.async_queue.busy
+
+    def runtime_handles(self) -> dict[str, Any]:
+        """Expose read-only handles so adapters stop mutating or probing private attributes."""
+        return {
+            "llm": self._llm,
+            "embed": self._embed,
+            "canon_store": self._canon_store,
+            "style_store": self._style_store,
+            "voice_store": self._voice_store,
+            "web_search": self._web_search,
+            "external_research": self._external_research,
+            "assets": self._assets,
+        }
+
+    def swap_research_clients(
+        self,
+        *,
+        web_search: WebSearchProtocol | None,
+        external_research: ExternalResearchProtocol | None,
+    ) -> tuple[WebSearchProtocol | None, ExternalResearchProtocol | None]:
+        """Atomically replace outbound search/research clients and return the previous pair."""
+        old = (self._web_search, self._external_research)
+        self._web_search = web_search
+        self._external_research = external_research
+        return old
 
     async def shutdown(self) -> None:
         timeout = (
@@ -918,7 +936,13 @@ class TurnOrchestrator:
                 )
             if fresh_image or prior_image:
                 typed_question = strip_image_vocative(typed_question, cfg.gates)
+        opt49 = cfg.pipeline.understanding
+        pending_media = bool(conv_active and opt49.action_receipts and re.search(
+            cfg.gates.media_action, typed_question))
+        from backend.engine.layer1_perception.room_image import image_scope
+
         original_group = group_context
+        isolated_image, group_context = image_scope(group_context, fresh_image, bool(quote_context), typed_question, cfg)
         scope = speaker_scope(typed_question, pre_res.sanitized_input,
                               group_context if conv_active and not fresh_image else None, cfg)
         if group_context and scope.match:
@@ -950,9 +974,13 @@ class TurnOrchestrator:
                     return await self._intent_matcher.match(typed_question, conv_cfg, self._embed)
                 return "", 0.0, None
 
+            gc = group_context if is_group else None
+            direct_short_group = bool(
+                gc and gc.mentioned_bot and not (gc.sampled or gc.reply_to_excerpt or gc.mentioned_names or gc.interaction_target or gc.fact_check_mode)
+            )
             bypass = bypass_short_chat(
                 typed_question, topic_ctx, cfg, group=is_group, quoted=bool(quote_context),
-                image=bool(fresh_image or prior_image),
+                image=bool(fresh_image or prior_image), direct_group=direct_short_group,
             )
             if v6.enabled and not phatic and not ov.dry_run_only and not bypass:
                 private_image = None if is_group else attachments[0] if attachments else prior_image
@@ -1304,26 +1332,13 @@ class TurnOrchestrator:
 
         # Lorebook literal/secondary/scan-depth + optional vectorized/fallback activation (pack-only content).
         lore_vec_scores: dict[str, float] = {}
-        if want_lore_vec and self._embed is not None:
-            cache_key = card.id + ":" + str(
-                hash(
-                    tuple(
-                        (e.id, e.title, tuple(e.triggers[:12]), e.content[:160])
-                        for e in vec_lore_entries
-                    )
-                )
-            )
-            entry_vectors = self._lore_vec_cache.get(cache_key)
-            if entry_vectors is None:
-                texts = [
-                    f"{e.title}。{'、'.join(e.triggers[:12])}。{e.content[:160]}"
-                    for e in vec_lore_entries
-                ]
-                vecs = await self._embed.embed_documents(texts)
-                entry_vectors = {e.id: v for e, v in zip(vec_lore_entries, vecs, strict=True)}
-                self._lore_vec_cache = {cache_key: entry_vectors}
-            lore_vec_scores = compute_lore_vector_scores(
-                query_vector=query_vector, entry_vectors=entry_vectors
+        if want_lore_vec and self._embed is not None and query_vector is not None:
+            lore_vec_scores = await get_lore_vector_scores(
+                cache=self._lore_vec_cache,
+                character_id=card.id,
+                entries=vec_lore_entries,
+                query_vector=query_vector,
+                embedder=self._embed,
             )
         lore_hits: list[LorebookEntry] = []
         lore_depth = max(0, int(getattr(lore_cfg, "context_scan_depth", 0)))
@@ -1429,126 +1444,31 @@ class TurnOrchestrator:
 
         async def _run_canon() -> tuple[list[CanonEpisode], list[CanonHitTrace]]:
             nonlocal canon_trait_hint, local_retry
-            if not (want_canon and self._canon_retriever is not None):
-                return [], []
-            if event_match is not None:
-                return event_match.episodes, [
-                    CanonHitTrace(
-                        episode_id=ep.id, story_id=ep.story_id, title=ep.title,
-                        raw_cosine=0.0, lexical_rank=None, score=0.0,
-                    )
-                    for ep in event_match.episodes
-                ]
-            chits, ctraces, gs_pool_pairs = await self._canon_retriever.retrieve_with_pool(
+            chits, ctraces, hint, retried = await run_canon_retrieval(
+                want_canon=want_canon,
+                canon_retriever=self._canon_retriever,
+                event_match=event_match,
                 character_id=card.id,
                 state=working_state,
-                query=canon_query,
-                precomputed_query_vector=None if canon_query != query else query_vector,
+                canon_query=canon_query,
+                query=query,
+                query_vector=query_vector,
                 focus_person_names=focus_person_names,
-                pool_diag=canon_pool_diag,
+                canon_pool_diag=canon_pool_diag,
+                cfg=cfg,
+                usable=usable,
+                typed_question=typed_question,
+                rel_hits=rel_hits,
+                fuzzy_rel_hits=fuzzy_rel_hits,
+                lore_hits=lore_hits,
+                load_episodes=load_episodes,
+                owner_shared_exp_q=owner_shared_exp_q,
+                dry_run_only=ov.dry_run_only,
+                llm=self._llm,
+                deadline=deadline,
             )
-            if (v6.enabled and usable and usable.intent in {"canon", "followup", "correction"}
-                    and usable.query and re.search(cfg.gates.v6_result, typed_question)
-                    and not any(re.search(cfg.gates.v6_answer_result, ep.summary) for ep in chits)):
-                local_retry = True
-                more, traces, _ = await self._canon_retriever.retrieve_with_pool(
-                    character_id=card.id, state=working_state, query=f"{usable.query} 胜负 结果",
-                    focus_person_names=focus_person_names,
-                )
-                selected = [ep for ep in more if ep.split == "train"
-                            and re.search(cfg.gates.v6_answer_result, ep.summary)]
-                ids = {ep.id for ep in selected}
-                chits = [*selected, *(ep for ep in chits if ep.id not in ids)][:canon_cfg.top_k]
-                ctraces = [t for t in traces if t.episode_id in ids] + [
-                    t for t in ctraces if t.episode_id not in ids and t.episode_id in {ep.id for ep in chits}
-                ]
-            rel_origin_q = bool(
-                (rel_hits or fuzzy_rel_hits)
-                and re.search(cfg.gates.relationship_origin_question, query)
-            )
-            if rel_origin_q and chits:
-                chits = filter_canon_hits_for_relationship_query(
-                    chits, [*rel_hits, *fuzzy_rel_hits]
-                )
-                kept_ids = {ep.id for ep in chits}
-                ctraces = [tr for tr in ctraces if tr.episode_id in kept_ids]
-
-            if canon_cfg.guided_selection_enabled and gs_pool_pairs and not ov.dry_run_only:
-                pool_eps = [ep for ep, _ in gs_pool_pairs]
-                cos_map = {ep.id: rc for ep, rc in gs_pool_pairs}
-                try:
-                    raw = await self._llm.complete_json(
-                        messages=build_guided_selection_messages(
-                            query=query, pool=pool_eps,
-                            max_picked=canon_cfg.guided_selection_max_picked,
-                        ),
-                        model=(cfg.pipeline.models.canon_selector
-                               or cfg.pipeline.models.planner_and_tools),
-                        temperature=0.1,
-                        max_tokens=160,
-                        timeout_seconds=deadline.require(canon_cfg.guided_selection_timeout_seconds),
-                    )
-                    gs_picked, hint = parse_guided_selection(
-                        raw=raw, pool=pool_eps,
-                        max_picked=canon_cfg.guided_selection_max_picked,
-                    )
-                    if gs_picked is not None:
-                        if rel_origin_q and gs_picked:
-                            gs_picked = filter_canon_hits_for_relationship_query(
-                                gs_picked, [*rel_hits, *fuzzy_rel_hits]
-                            )
-                        chits = gs_picked
-                        ctraces = [
-                            CanonHitTrace(
-                                episode_id=ep.id,
-                                story_id=ep.story_id,
-                                title=ep.title,
-                                raw_cosine=round(cos_map.get(ep.id, 0.0), 4),
-                                lexical_rank=None,
-                                score=round(cos_map.get(ep.id, 0.0), 4),
-                            )
-                            for ep in chits
-                        ]
-                        canon_trait_hint = hint
-                except Exception:
-                    # Guided selection is strictly best-effort: fall back to local retrieval.
-                    pass
-            if lore_hits and canon_cfg.lore_story_link_enabled:
-                linked = resolve_lore_linked_episodes(
-                    lore_hits=lore_hits,
-                    episodes=load_episodes(),
-                    config=canon_cfg,
-                    state=working_state,
-                )
-                if linked:
-                    linked_ids = {ep.id for ep in linked}
-                    chits = (linked + [ep for ep in chits if ep.id not in linked_ids])[
-                        : max(canon_cfg.top_k, len(linked))
-                    ]
-                    trace_map = {tr.episode_id: tr for tr in ctraces}
-                    l_traces = [
-                        trace_map.get(ep.id)
-                        or CanonHitTrace(
-                            episode_id=ep.id,
-                            story_id=ep.story_id,
-                            title=ep.title,
-                            raw_cosine=0.0,
-                            lexical_rank=None,
-                            score=round(canon_cfg.min_semantic_similarity + 0.1, 4),
-                        )
-                        for ep in linked
-                    ]
-                    kept_ids = {ep.id for ep in chits}
-                    ctraces = l_traces + [
-                        tr for tr in ctraces if tr.episode_id in kept_ids and tr.episode_id not in linked_ids
-                    ]
-            if owner_shared_exp_q:
-                chits = [
-                    ep for ep in chits
-                    if is_producer_episode(ep, canon_cfg.producer_episode_terms)
-                ]
-                kept_ids = {ep.id for ep in chits}
-                ctraces = [tr for tr in ctraces if tr.episode_id in kept_ids]
+            canon_trait_hint = hint
+            local_retry = retried
             return chits, ctraces
 
         async def _run_style() -> tuple[list[StyleExemplar], list[StyleHitTrace]]:
@@ -1580,7 +1500,17 @@ class TurnOrchestrator:
             is_group=is_group,
         )
         ws_cfg = cfg.pipeline.web_search
+        scoped_followup = ""
+        if (not (phatic or action or quote_context or image_turn or ov.dry_run_only or work.task.kind
+                 or projected_public or pre_res.deflect_in_character) and web_hint in {"", "needs_entity", "public_info"}
+                and ws_cfg._strategy != "auto" and not (group_context and group_context.sampled)):
+            scoped_followup = await inherit_public_question(
+                self._store, session_id, working_state.turn_count, typed_question, group_context, current_time, cfg,
+            )
+            if scoped_followup:
+                planned_question, web_hint = scoped_followup, "public_info"
         search = ResearchTurn(
+            scoped_followup=scoped_followup,
             cfg=cfg, provider=self._web_search, external=self._external_research, dry_run=ov.dry_run_only,
             index_title=index_title, song_index=card.song_index, pack=world_pack, llm=self._llm,
             today=current_time.date(), deadline=deadline, decision=decision,
@@ -1795,8 +1725,15 @@ class TurnOrchestrator:
             "quality": web.quality, "query": research_result.query or search_query_used,
             "rounds": research_result.rounds, "delivered": False,
             "available": bool(web.observation),
+            "inherited_public_subject": bool(scoped_followup),
         }
         rag_metrics.retrieval_status["research"] = research_audit
+        support = assess_research(typed_question, search_sources, research_summary, web.observation,
+                                  research_audit, cfg, current_time.date())
+        compact_notes = dict(notes) if support and support.active else None
+        if support:
+            support.note(notes, cfg)
+            research_audit["available"] = support.material
         vg_cfg = cfg.pipeline.context_budget.voice_guidance
         rewrite_enabled = (self._style_rewrite_override if self._style_rewrite_override is not None
                            else vg_cfg.style_rewrite_enabled)
@@ -1851,7 +1788,7 @@ class TurnOrchestrator:
             bucket, picked_anchors = select_voice_anchors(
                 pack=self._assets.get_voice_anchors(card.id), query=typed_question,
                 turn_count=working_state.turn_count, cfg=anchor_cfg,
-                action=action, group=group_context, owner=is_owner_speaker,
+                action=action, group=group_context, owner=is_owner_speaker, room_voice=opt49.room_voice,
                 group_social_enabled=v6.enabled and v6.group_social_enabled and v6.group_voice_filter_enabled,
                 private_rules=cfg.gates.private_voice, audit=voice_audit, reading=reading,
                 verified_private=bool(verified_audience and verified_audience.allows_private_register(
@@ -1948,6 +1885,19 @@ class TurnOrchestrator:
             if event_match and event_match.route:
                 reply_plan.expected_result = event_match.result
         reply_plan.cues.extend(work.cues)
+        if opt49.room_voice and group_context and not work.cues and not fresh_image and not pending_media and not web.attempted:
+            reply_plan.cues.append("顺着当事人此刻的意思，先给自己的反应。接住就可以停，别复述后再例行追问。")
+        if isolated_image and prompt_group:
+            prompt_group = prompt_group.model_copy(update={"recent_messages": [], "recent_images": []})
+            reply_plan.interpretation = ""
+            reply_plan.preferred_history = []
+            reply_plan.cues = ["单独回应这张图。前面其他人的数字、经历或结论都不属于发图者。"]
+            voice_audit["room_focus"] = "current_image"
+        if not is_group and cfg.pipeline.llm_provider.go_private_social_fast and cfg.pipeline.llm_provider.go_private_social_cue and not (web.attempted or work.cues or image_turn):
+            reply_plan.cues.append("分清对方的‘我’和你自己。听对方讲经历或纠正时，用‘你’接住具体那一点。别替对方添经历，也不用编你俩以前发生过什么；给出你自己的小反应就够了。")
+        if pending_media:
+            reply_plan.cues.insert(0, "本轮没有收藏或原图回发成功的回执。只说明这次没有原件可回发或还没存好。能看到图的描述和能发回原件是两回事，别否认看过，别让人重复上传。")
+            voice_audit["media_state"] = "unconfirmed"
         reply_plan.cues = reply_plan.cues[:2]
 
         long_form = bool(re.search(cfg.pipeline.routing.long_form_request_regex, typed_question))
@@ -1991,7 +1941,9 @@ class TurnOrchestrator:
                 evidence_note=notes[False, False], reply_plan=reply_plan,
                 image_observations=image_observations, image_evidence_note=notes[False, True],
                 image_web_evidence_note=notes[True, True],
-                web_observation=web.observation, web_evidence_note=notes[True, False],
+                web_observation=support.observation if support else web.observation,
+                compact_evidence_notes=compact_notes,
+                web_evidence_note=notes[True, False],
                 max_total_tokens_override=window.limit,
             )
             rag_metrics.retrieval_status["context_window"] = window.record(result.group_message_indices)
@@ -1999,6 +1951,13 @@ class TurnOrchestrator:
                 rag_metrics.retrieval_status["group_focus"] = focus.trace(result.group_message_indices)
             sync_delivery(evidence_ledger, result.image_delivered_ids, image_labels, result.web_delivered)
             evidence_ledger.web_state = web.state(result.web_delivered)
+            if support:
+                support.bind(evidence_ledger, result.web_delivered)
+                support.audit["hint_trimmed"] = "web_hint:budget" in result.trimmed_items
+                if not support.material:
+                    evidence_ledger.web_state = "inconclusive"
+                if support.active and "understanding" in rag_metrics.retrieval_status and not event_match:
+                    rag_metrics.retrieval_status["understanding"]["evidence"] = support.coverage_report()
             research_audit["state"] = evidence_ledger.web_state
             research_audit["drop_reason"] = "budget" if evidence_ledger.web_state == "not_delivered" else ""
             research_audit["delivered"] = result.web_delivered
@@ -2021,6 +1980,8 @@ class TurnOrchestrator:
             if covered and event_match.result in ("won", "lost"):
                 assessment.expected = "won" if event_match.result == "won" else "lost"
             assessment.conflict = bool(check_claim(topic_ctx.prior_claim, assessment.expected, "", cfg))
+        elif support and support.active:
+            assessment = EvidenceAssessment(**support.coverage_report())
         elif research_result.rounds:
             assessment.source = "web"
             assessment.coverage = "covered" if assembled.web_delivered else "missing"
@@ -2182,6 +2143,10 @@ class TurnOrchestrator:
         if temperature is None and private_rhythm and not long_form:
             temperature = anchor_cfg.private_temperature
         review = ReplyReview(
+            pending_media=pending_media,
+            media_return=bool(pending_media and re.search(cfg.gates.media_return, typed_question)),
+            media_status=bool(pending_media and any(w in typed_question for w in ("真的", "好了", "已经", "过吗", "了吗"))),
+            verifier=WebVerifier(support, evidence_ledger, cfg, typed_question) if support else None,
             cfg=cfg, ledger=evidence_ledger, state=conversation, active=conv_active,
             answer=AnswerReview(typed_question, facets, action, cfg.gates, preceding),
             focus=focus, kept=assembled.group_message_indices, observation=web.observation,
@@ -2250,6 +2215,8 @@ class TurnOrchestrator:
                 else:
                     visible_draft += str(st_event.data["delta"])
                 if review.withhold(visible_draft):
+                    if not withheld and review.verifier:
+                        review.verifier.support.audit["action"] = "withhold"
                     withheld = True
                     continue
                 if withheld:
@@ -2283,7 +2250,11 @@ class TurnOrchestrator:
         last_gate_metrics = stage_outcome.last_gate_metrics
         agent_loop = stage_outcome.agent_loop
         # Streaming safety owns hard failures. Never expose those drafts to a softer repair.
-        if used_fallback or used_moderation_fallback or last_gate_metrics.replaced_output is not None:
+        if aborted and withheld:
+            # A disconnect cannot commit a hidden, unchecked suffix into future conversation.
+            final_body = ""
+            yield StreamEvent(event="message_replace", data={"final_text": final_body, "reason": "interrupted"})
+        elif used_fallback or used_moderation_fallback or last_gate_metrics.replaced_output is not None:
             if withheld and final_body.strip():
                 if violations == ["empty_completion"] and not used_moderation_fallback and not aborted:
                     final_body = review.empty_song_reply() or final_body
@@ -2293,7 +2264,7 @@ class TurnOrchestrator:
             review.kept = assembled.group_message_indices
             review.observations.extend(stage_outcome.quality_observations)
             final_body = review.finish(final_body)
-            if withheld and (work.task.kind or work.title):
+            if withheld and (work.task.kind or work.title or review.verifier):
                 visible_ttft_ms = max(1, int((time.perf_counter() - t_start) * 1000))
             if review.hits or withheld or review.decision == "repair":
                 used_fallback = review.decision == "replace"
@@ -2534,12 +2505,8 @@ class TurnOrchestrator:
         return trace
 
     async def regenerate_last_turn(
-        self,
-        *,
-        session_id: str,
-        is_disconnected: Callable[[], Awaitable[bool]] | None = None,
-        disconnected: asyncio.Event | None = None,
-        pre_reserved: bool = False,
+        self, *, session_id: str, is_disconnected: Callable[[], Awaitable[bool]] | None = None,
+        disconnected: asyncio.Event | None = None, pre_reserved: bool = False,
     ) -> AsyncIterator[StreamEvent]:
         async def _run() -> AsyncIterator[StreamEvent]:
             await self.drain_session_jobs(session_id)

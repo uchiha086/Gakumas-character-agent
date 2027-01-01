@@ -438,7 +438,12 @@ def test_console_http_routes_and_html_injection(tmp_path: Path) -> None:
             app = create_qq_console_app(
                 bridge=bridge, telemetry=bridge.telemetry, mode_label="test"
             )
-            with TestClient(app) as client:
+            with TestClient(
+                app,
+                base_url="http://127.0.0.1:8088",
+                client=("127.0.0.1", 50000),
+                headers={"X-QQ-Console": "ops"},
+            ) as client:
                 html = client.get("/").text
                 assert "tab-btn-lab" in html and "tab-btn-ops" in html and "tab-btn-gmem" in html
                 assert "联网判定=" in html and "openTraceModal" in html

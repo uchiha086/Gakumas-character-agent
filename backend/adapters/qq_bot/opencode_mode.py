@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-import os
 from contextlib import suppress
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from backend.adapters.llm_router_client import (
@@ -15,13 +13,20 @@ from backend.adapters.llm_router_client import (
     ProviderEndpoint,
     is_go_url,
 )
+from backend.adapters.qq_bot.console_reliability import require_idle
+from backend.adapters.runtime_bootstrap import (
+    GO_MODELS,
+    GO_ROUTES,
+    project_slots,
+    slot_values,
+    standalone_go_client,
+)
 from backend.adapters.search_factory import (
     build_external_research,
     build_web_search,
     official_search_key,
 )
 from backend.engine.layer1_perception.reader_resilience import independent_model
-from backend.engine.shared.config import PipelineConfig
 
 if TYPE_CHECKING:
     from backend.adapters.qq_bot.llm_provider_service import (
@@ -29,16 +34,10 @@ if TYPE_CHECKING:
         LLMProviderStoredConfig,
     )
 
-GO_MODELS = {
-    "dialogue_generator": "kimi-k3.1-pro",
-    "understanding": "deepseek-v4.1-flash-fast",
-    "post_turn_analyzer": GO_VISION_MODEL,
-    "router": GO_VISION_MODEL,
-    "planner_and_tools": GO_VISION_MODEL,
-    "critic_gate": GO_VISION_MODEL,
-    "canon_selector": GO_VISION_MODEL,
-}
-GO_ROUTES = {key: f"{GO_PROVIDER}/{model}" for key, model in GO_MODELS.items()}
+__all__ = [
+    "GO_MODELS", "GO_ROUTES", "go_endpoint", "mode_state", "project_slots",
+    "require_go", "slot_values", "standalone_go_client", "switch_mode",
+]
 
 
 def go_endpoint(stored: LLMProviderStoredConfig) -> ProviderEndpoint | None:
@@ -64,43 +63,6 @@ def require_go(stored: LLMProviderStoredConfig) -> ProviderEndpoint:
     return ep
 
 
-def slot_values(pipe: PipelineConfig) -> dict[str, str]:
-    return {
-        slot: str(pipe.understanding.model if slot == "understanding" else getattr(pipe.models, slot))
-        for slot in GO_MODELS
-    }
-
-
-def project_slots(pipe: PipelineConfig, models: dict[str, str], *, only: bool) -> None:
-    route = pipe.llm_provider
-    if not route._original_slots:
-        route._original_slots = slot_values(pipe)
-    route.opencode_only = only
-    for key, name in models.items():
-        if key == "understanding":
-            pipe.understanding.model = name
-        else:
-            setattr(pipe.models, key, name)
-
-
-def standalone_go_client(root: Path, pipe: PipelineConfig) -> MultiProviderLLMClient | None:
-    """HTTP and CLI read the same opt-in at process startup. Injected test clients stay isolated."""
-    from backend.adapters.qq_bot.llm_provider_service import load_llm_provider_file
-
-    runtime_file = os.environ.get("QQ_RUNTIME_SETTINGS_FILE", "").strip()
-    directory = (root / runtime_file).parent if runtime_file else root / "data"
-    stored = load_llm_provider_file(directory / "qq_llm_provider.json")
-    pipe.web_search._strategy = stored.search_strategy
-    if not stored.opencode_only:
-        return None
-    endpoint = require_go(stored)
-    project_slots(pipe, GO_ROUTES, only=True)
-    return MultiProviderLLMClient(
-        {GO_PROVIDER: endpoint}, default_provider=GO_PROVIDER,
-        max_retries=pipe.llm_provider.max_retries, trust_env=pipe.llm_provider.trust_env,
-    )
-
-
 def mode_state(service: LLMProviderService) -> dict[str, Any]:
     stored = service._stored
     cfg = service.bridge.assets.get_config()
@@ -111,6 +73,8 @@ def mode_state(service: LLMProviderService) -> dict[str, Any]:
     if not official_search_key() and strategy in {"official", "fusion", "deep"}:
         effective = "disabled" if strategy == "official" else "free"
     extra = {
+        "reliability_mode": cfg.pipeline.web_search.reliability_mode,
+        "reliability_switchable": service._path is not None,
         "search_enabled": cfg.pipeline.web_search.enabled,
         "search_strategy": strategy,
         "effective_search_strategy": effective if cfg.pipeline.web_search.enabled else "disabled",
@@ -144,6 +108,10 @@ async def _release(resources: list[Any]) -> None:
         elif hasattr(resource, "close"):
             with suppress(Exception):
                 await resource.close()
+
+
+def retire_clients(resources: list[Any]) -> None:
+    _retire(resources)
 
 
 def _retire(resources: list[Any]) -> None:
@@ -181,12 +149,7 @@ def switch_mode(
     sim = getattr(ops, "_sim_orch", None)
     sandbox = getattr(ops, "_sandbox_orch", None)
     bridges = [b for b in (bridge, getattr(ops, "_sim_bridge", None)) if b is not None]
-    if (any(getattr(o, "busy", False) for o in (live, sim, sandbox))
-            or any(getattr(b, "_in_flight", None) for b in bridges)
-            or any(getattr(getattr(b, "sessions", None), name, None)
-                   for b in bridges for name in ("_slots", "_owners"))
-            or service._probes):
-        raise ValueError("正在处理消息或测试供应商，请在处理完成后切换。")
+    require_idle(service)
 
     previous = service._stored
     service._stored = previous.model_copy(update={"opencode_only": enabled, "search_strategy": strategy})
@@ -227,12 +190,13 @@ def switch_mode(
     pipe.web_search._strategy = staged.web_search._strategy
     if search is None:
         project_slots(pipe, models, only=enabled)
-    old = [getattr(live, "_web_search", None), getattr(live, "_external_research", None)]
+    handles = live.runtime_handles()
+    old = [handles["web_search"], handles["external_research"]]
     for orch in (live, sim):
         if orch is not None:
-            orch._web_search, orch._external_research = web, research
+            orch.swap_research_clients(web_search=web, external_research=research)
     if sandbox is not None:
-        isolated = sandbox._assets.get_config().pipeline
+        isolated = sandbox.runtime_handles()["assets"].get_config().pipeline
         isolated.web_search._strategy = staged.web_search._strategy
         if search is None:
             project_slots(isolated, models, only=enabled)

@@ -134,6 +134,7 @@ class SessionCoordinator:
             if "first_notice_ack" not in audit.metrics.ms:
                 audit.metrics.offset("first_notice_ack")
             audit.metrics.offset("last_notice_ack")
+            audit.metrics.acknowledge("last_notice_ack")
         return ok
 
     async def burst_limited(self, msg: QQIncomingMessage, audit: Decision) -> bool:

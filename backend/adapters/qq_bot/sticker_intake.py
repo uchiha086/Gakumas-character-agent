@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import threading
 import time
 from collections import OrderedDict
@@ -18,7 +19,7 @@ from backend.adapters.qq_bot.sticker_policy import EMOJI, canonical_tag, scope_k
 from backend.adapters.qq_bot.sticker_sources import AttachmentIndex
 
 if TYPE_CHECKING:
-    from backend.adapters.qq_bot.bridge import QQBotBridge
+    from backend.adapters.qq_bot.bridge import QQBotBridge, _QueuedMessage
     from backend.adapters.qq_bot.group_social import Decision
 
 _ACTIONS: dict[str, Action] = {
@@ -50,6 +51,46 @@ class StickerIntake:
         self._index: AttachmentIndex | None = None
         self.last_submit: OrderedDict[str, float] = OrderedDict()
         self.fetch_slots = asyncio.Semaphore(2)
+        self.submitted: OrderedDict[str, tuple[float, str, str, str, int, int]] = OrderedDict()
+
+    def asset_request(self, msg: QQIncomingMessage, text: str) -> str:
+        if msg.channel_type != "group" or not msg.actor_openid or msg.simulated or msg.author_is_bot:
+            return ""
+        gates = self.bridge.assets.get_config().gates
+        if re.search(gates.media_return, text) and re.fullmatch(gates.submitted_return, text):
+            sid = build_session_id(msg, self.bridge.config.group_session_scope)
+            asset = self.submission(msg, self.bridge.resolve_character_id(sid))
+            return "original:" + (asset.id if asset else "")
+        if re.fullmatch(gates.submitted_status, text):
+            return "submission_status"
+        return ""
+
+    def submission(self, msg: QQIncomingMessage, char: str) -> Sticker | None:
+        entry = self.submitted.get(scope_key(msg.group_openid + "\0" + msg.actor_openid))
+        if not entry:
+            return None
+        when, cid, asset_id, digest, generation, auth = entry
+        sid = build_session_id(msg, self.bridge.config.group_session_scope)
+        if (char != cid or not 0 <= time.monotonic() - when <= self.library.opt.reference_seconds
+                or not self.bridge.sessions.valid(sid, msg.actor_openid, generation, auth)):
+            return None
+        try:
+            item = self.library.find(asset_id)
+        except ValueError:
+            return None
+        if (digest and item.digest == digest and item.character == char and item.source == "group"
+                and item.room == scope_key(msg.group_openid)):
+            return item
+        return None
+
+    def submission_status(self, msg: QQIncomingMessage, char: str) -> tuple[str, str]:
+        item = self.submission(msg, char)
+        if not item or item.state == "disabled":
+            return "missing", "没找到你在这个群里最近那张可用的投稿。"
+        if item.state == "pending":
+            return "pending", "投稿收到了，还在等审核，暂时不能当表情发。"
+        return "approved", "你刚投稿的那张已保存，审核也通过了。"
+
 
     @property
     def library(self) -> StickerLibrary:
@@ -182,7 +223,15 @@ class StickerIntake:
             self.last_submit.move_to_end(key)
             while len(self.last_submit) > self.library.opt.max_cache:
                 self.last_submit.popitem(last=False)
+            self.submitted.pop(key, None)
             new = await self.stage_group(room, char, url, args[0] if args else "", valid)
+            if (command == "/投稿表情" and (not valid or valid())
+                    and self.bridge.assets.get_config().pipeline.understanding.action_receipts):
+                sid = build_session_id(msg, self.bridge.config.group_session_scope)
+                self.submitted[key] = (time.monotonic(), char, new.id, new.digest,
+                                       self.bridge.session_generation(sid), self.bridge.auth_version(actor))
+                while len(self.submitted) > self.library.opt.max_cache:
+                    self.submitted.popitem(last=False)
             return f"{_STATES[new.state]} · {new.id} · {new.tag or '需标注'}。管理员请先核对原图和使用权限。"
         if command in _ACTIONS:
             if not 1 <= len(args) <= 2:
@@ -205,3 +254,45 @@ class StickerIntake:
             and (st.state == "pending" or command == "/表情列表")
         ]
         return "\n".join(entries[:8]) if entries else "本群当前没有匹配的表情。"
+
+class ReceiptBook:
+    """Only the last confirmed personal request can answer a delivery status question."""
+
+    _receipts: OrderedDict[tuple[str, str], tuple[float, str, str]]
+    if TYPE_CHECKING:
+        from typing import Any
+
+        quotas: Any
+        bridge: QQBotBridge
+
+        @staticmethod
+        def scope(msg: QQIncomingMessage) -> str: ...
+
+        def _current(self, item: _QueuedMessage, char: str) -> bool: ...
+
+    @staticmethod
+    def _receipt_version(item: _QueuedMessage, char: str) -> str:
+        return f"{item.generation}:{item.auth_version}:{char}:{item.audit.version}"
+
+    def _remember(self, item: _QueuedMessage, char: str, outcome: str) -> None:
+        msg = item.msg
+        if outcome in {"skipped", "duplicate"} or not self._current(item, char):
+            return
+        status = {"sent": "sent", "uncertain": "unknown"}.get(outcome, "failed")
+        key = self.scope(msg), msg.actor_openid
+        version = self._receipt_version(item, char)
+        self._receipts[key] = (self.quotas.clock(), version, status)
+        self._receipts.move_to_end(key)
+        while len(self._receipts) > self.bridge.assets.get_config().pipeline.stickers.max_cache:
+            self._receipts.popitem(last=False)
+
+    def _receipt(self, item: _QueuedMessage, char: str) -> str:
+        entry = self._receipts.get((self.scope(item.msg), item.msg.actor_openid))
+        if entry:
+            stamp, version, outcome = entry
+            cfg = self.bridge.assets.get_config().pipeline
+            ttl = min(cfg.stickers.reference_seconds, cfg.understanding.topic_ttl)
+            current = self._receipt_version(item, char)
+            if version == current and 0 <= self.quotas.clock() - stamp <= ttl:
+                return outcome
+        return "missing"

@@ -6,6 +6,8 @@
 
 | 要解决的问题 | 入口 |
 |---|---|
+| 群聊为什么错过接话、下一版先修什么 | [12 月 31 日复盘](V49_FIELD_SUMMARY.md) · [v4.9 开发计划](V49_GROUP_RELIABILITY_PLAN.md) · [匿名统计](V49_FIELD_SUMMARY.json) |
+| 如何核实联网回答并保留角色语气 | [v4.8 修改报告与回退](V48_WEB_RELIABILITY.md) · [首轮盲测](V48_WEB_BLIND.md) · [开发计划](V48_WEB_RELIABILITY_PLAN.md) |
 | 查看日系角色还原、私聊分寸与去称呼辨识测试 | [琴音 v4.1 开发与盲测](V41_PRIVATE_VOICE.md) |
 | 看 v4.0 私聊优化、20 段新话题实答和评分 | [琴音私聊扩展盲测](V4_PRIVATE_TRANSFER.md) |
 | 看前轮真实主模型回复与三轮匿名评审 | [私聊体验测试](V4_PRIVATE_EXPERIENCE.md) |

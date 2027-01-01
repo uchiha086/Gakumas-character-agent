@@ -15,9 +15,14 @@ from backend.adapters.qq_bot.session_router import QQIncomingMessage, build_sess
 from backend.adapters.qq_bot.sticker_context import PreparedContext, prepare_context
 from backend.adapters.qq_bot.sticker_diagnostics import StickerDiagnostics
 from backend.adapters.qq_bot.sticker_emotion import solo_cue
-from backend.adapters.qq_bot.sticker_intake import StickerIntake
+from backend.adapters.qq_bot.sticker_intake import ReceiptBook, StickerIntake
 from backend.adapters.qq_bot.sticker_labeler import filter_by_label_token, resolve_label_request
 from backend.adapters.qq_bot.sticker_library import Sticker
+from backend.adapters.qq_bot.sticker_parallel import (
+    PreparedSticker,
+    finish_prepared_after_text,
+)
+from backend.adapters.qq_bot.sticker_parallel import prepare_after_text as _prepare_after_text
 from backend.adapters.qq_bot.sticker_picker import Selection, pick_tag, select_for_turn
 from backend.adapters.qq_bot.sticker_planning import plan_reply
 from backend.adapters.qq_bot.sticker_policy import (
@@ -46,6 +51,8 @@ if TYPE_CHECKING:
     from backend.adapters.qq_bot.bridge import QQBotBridge, _QueuedMessage
 
 _REQUEST_FEEDBACK = {
+    "original_pending": "投稿的那张还在等审核，这次不能发。",
+    "original_missing": "我没找到能回发的那张投稿，不能随便换一张给你。",
     "group_cooldown": "群里的表情包还在冷却，等一会儿再来吧。",
     "speaker_cooldown": "你的表情包还在冷却，稍等一会儿吧。",
     "hourly": "这小时的表情包额度用完啦，晚点再来吧。",
@@ -65,12 +72,13 @@ _RECEIPT_TEXT = {
 }
 
 
-class StickerService(StickerIntake):
+class StickerService(ReceiptBook, StickerIntake):
     def __init__(self, bridge: QQBotBridge, llm: LLMClientProtocol | None = None) -> None:
         super().__init__(bridge)
         self.llm = llm
         self.roll: Callable[[], float] = random.random
         self.quotas = Quotas()
+        self._receipts = OrderedDict()
         self.stats: Counter[str] = Counter()
         self.events: deque[dict[str, Any]] = deque(maxlen=100)
         self.diagnostics = StickerDiagnostics(getattr(getattr(bridge, "store", None), "db_file_path", None))
@@ -79,8 +87,7 @@ class StickerService(StickerIntake):
             self._portrait_tags = {(v.character, v.key): v.tag for v in curated()}
         except (OSError, TypeError, ValueError, KeyError):
             self._portrait_tags = {}
-        # Ephemeral transport results only. No chat text, media or private IDs in telemetry.
-        self._receipts: OrderedDict[tuple[str, str], tuple[float, str, str]] = OrderedDict()
+
 
     @property
     def transport(self) -> QQStickerTransport | None:
@@ -228,10 +235,16 @@ class StickerService(StickerIntake):
         cfg = self.bridge.assets.get_config()
         if len(text) > cfg.pipeline.stickers.max_input_chars:
             return ""
+        if cfg.pipeline.understanding.action_receipts and not (msg.ref_msg_idx or msg.msg_elements or msg.message_type):
+            if (cmd := self.asset_request(msg, text.strip())):
+                return cmd
         if re.fullmatch(cfg.gates.sticker_receipt_query, text.strip()):
             if msg.msg_elements or msg.ref_msg_idx or msg.message_type != 0:
                 return ""
             return _RECEIPT_QUERY
+        if cfg.pipeline.understanding.action_receipts and re.search(cfg.gates.media_action, text):
+            # An exact asset request cannot be fulfilled by choosing a similar random image.
+            return ""
         tag = requested_tag(cfg, text)
         if not tag:
             sid = build_session_id(msg, self.bridge.config.group_session_scope)
@@ -287,35 +300,9 @@ class StickerService(StickerIntake):
     def invalidate(self, room: str, actor: str) -> None:
         # Keep the independently expiring attempt and quota records.
         self._receipts.pop((room or f"c2c:{actor}", actor), None)
+        self.submitted.pop(scope_key(room + "\0" + actor), None)
         if room and self._index:
             self._index.forget(room, actor)
-
-    @staticmethod
-    def _receipt_version(item: _QueuedMessage, char: str) -> str:
-        return f"{item.generation}:{item.auth_version}:{char}:{item.audit.version}"
-
-    def _remember(self, item: _QueuedMessage, char: str, outcome: str) -> None:
-        msg = item.msg
-        if outcome in {"skipped", "duplicate"} or not self._current(item, char):
-            return
-        status = {"sent": "sent", "uncertain": "unknown"}.get(outcome, "failed")
-        key = self.scope(msg), msg.actor_openid
-        version = self._receipt_version(item, char)
-        self._receipts[key] = (self.quotas.clock(), version, status)
-        self._receipts.move_to_end(key)
-        while len(self._receipts) > self.bridge.assets.get_config().pipeline.stickers.max_cache:
-            self._receipts.popitem(last=False)
-
-    def _receipt(self, item: _QueuedMessage, char: str) -> str:
-        entry = self._receipts.get((self.scope(item.msg), item.msg.actor_openid))
-        if entry:
-            stamp, version, outcome = entry
-            cfg = self.bridge.assets.get_config().pipeline
-            ttl = min(cfg.stickers.reference_seconds, cfg.understanding.topic_ttl)
-            current = self._receipt_version(item, char)
-            if version == current and 0 <= self.quotas.clock() - stamp <= ttl:
-                return outcome
-        return "missing"
 
     async def requested(self, item: _QueuedMessage, char: str, cancelled: asyncio.Event) -> None:
         msg = item.msg
@@ -324,8 +311,10 @@ class StickerService(StickerIntake):
             or self.explicit(msg, item.clean_text, item.group_recent) != item.request_tag
         ):
             return
-        query = item.request_tag == _RECEIPT_QUERY
-        if query:
+        query = item.request_tag in {_RECEIPT_QUERY, "submission_status"}
+        if item.request_tag == "submission_status":
+            outcome, feedback = self.submission_status(msg, char)
+        elif query:
             # A status query never enters the image picker, quota reservation or upload.
             outcome = self._receipt(item, char)
             feedback = _RECEIPT_TEXT[outcome]
@@ -426,6 +415,17 @@ class StickerService(StickerIntake):
         cfg = self.bridge.assets.get_config()
         room = self.scope(item.msg)
         excluded = self.quotas.excluded(room, cfg.pipeline.stickers)
+        if tag.startswith("original:"):
+            original = self.submission(msg=item.msg, char=char)
+            if not original or tag != "original:" + original.id:
+                return None, "original_missing", None
+            if original.state == "pending":
+                return None, "original_pending", None
+            if original not in self._candidates(item.msg, char, original.tag):
+                return None, "original_missing", None
+            if (original.digest or original.id) in excluded:
+                return None, "repeat", None
+            return original, "", None
         candidates = self._candidates(
             item.msg, char, None if (context or tag == AUTO_TAG or tag.startswith("label:")) else tag
         )
@@ -630,6 +630,7 @@ class StickerService(StickerIntake):
                 metrics.ms["media_send"] = round(metrics.ms.pop("media_done") - metrics.ms.pop("media_send_start"), 2)
                 if result == "sent":
                     metrics.offset("media_ack")
+                    metrics.acknowledge("media_ack")
                 self.bridge.delivery.media(item, mode, "confirmed" if result == "sent" else "unknown", seq)
         self.note(mode, room, result, tag, sid, selection=selection)
         return result, tag
@@ -733,18 +734,24 @@ class StickerService(StickerIntake):
         await self._automatic(item, char, reply, expression, trace, sent, cancelled, first=True, valid=valid)
         return int(item.prepend_attempted)
 
-    async def after_text(
+    async def prepare_after_text(
         self,
         item: _QueuedMessage,
-        char: str,
-        reply: str,
-        expression: str,
-        trace: TurnTrace | None,
-        sent: int,
+        char: str, reply: str, expression: str, trace: TurnTrace | None,
         cancelled: asyncio.Event,
+    ) -> PreparedSticker | None:
+        return await _prepare_after_text(self, item, char, reply, expression, trace, cancelled)
+
+    async def after_text(
+        self, item: _QueuedMessage, char: str, reply: str, expression: str,
+        trace: TurnTrace | None, sent: int, cancelled: asyncio.Event,
+        *, prepared: asyncio.Task[PreparedSticker | None] | None = None,
     ) -> None:
         """Only complete, confirmed text may be followed by optional media."""
-        await self._automatic(item, char, reply, expression, trace, sent, cancelled, first=False)
+        if prepared is None:
+            await self._automatic(item, char, reply, expression, trace, sent, cancelled, first=False)
+            return
+        await finish_prepared_after_text(self, item, char, sent, cancelled, prepared)
 
     async def _automatic(
         self, item: _QueuedMessage, char: str, reply: str, expression: str,

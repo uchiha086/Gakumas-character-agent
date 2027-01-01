@@ -6,6 +6,20 @@
 ## Summary
 - 
 
+## v4.9 群聊时序与回复依据
+
+- **Goal**　提高及时接住率，分离上下文归属、恢复和操作回执。
+- **Non-Goals**　不切换线上配置，不扩大外发范围，不增加后台模型轮询。
+- **Layer Interface Delta**　QQ 侧候选策略、匿名小时统计和发送确认。L1 理解通道健康、L2 话题和语气、L4 源日期与动作检查。
+- **Invariants**　保留单会话顺序、用户隔离和确认投递后写入，不复用错误图片或过时草稿。
+
+## v4.8 框架内联网证据与回复检查
+
+- **Goal**　把请求、材料送达、问题覆盖和最终说法拆开核验，修正可定位的错误并保留角色表达。
+- **Non-Goals**　不更换模型、不增加默认付费调用、不改原作、关系、群聊参与率或表情概率。
+- **Layer Interface Delta**　共享层增加临时 WebAssessment。L1 限制追问对象，L2 评估来源与属性，编排器按实际送达重算，L4 做局部检查。QQ 控制台读取脱敏诊断并独立切换策略。
+- **Invariants**　资料只进临时不可信区，保持冻结前缀、单次生成、普通流式回复、查询与费用上限、隔离、FIFO 与确认投递后入库。关闭和观察模式不改原有回复。
+
 ## L3 Micro-Spec (required only for L3)
 - **Goal**: 引入共享原作世界知识包（实体注册表、原子事实、关系边、全局事件、连续性标签）与角色认知视图（`CharacterKnowledgeView`），在 Layer 2 增加纯引擎 `WorldCanonRetriever` 并注入 ephemeral tail，修复 Canon 词法候选池、`十王社長` 别名合并、漫画线串戏、Kotone lorebook 触发词污染及 Mao 关系/世界知识过薄问题。
 - **Non-Goals**: 不改好感/心情状态机、Block Eviction 16->8 规则、bounded loop 上限/工具白名单；不开启前台 LLM router 或默认两阶段 voice rewrite；不把第三方未亲历剧情作为角色私人记忆注入。

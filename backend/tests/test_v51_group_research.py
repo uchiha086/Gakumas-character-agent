@@ -37,7 +37,7 @@ def test_other_bot_is_never_my_voice() -> None:
         GroupMessageItem(speaker_name="自己", speaker_id="bot:active", is_bot=True, content="好啦"),
     ]
     prompt = ContextOrchestrator.build_group_native_messages(recent)
-    assert prompt == [{"role": "user", "content": "【同学】：刚才是我在道歉"},
+    assert prompt == [{"role": "user", "content": "【同群机器人·同学】：刚才是我在道歉"},
                       {"role": "assistant", "content": "好啦"}]
 
 

@@ -17,21 +17,28 @@ import subprocess
 import sys
 import time
 from collections import deque
-from collections.abc import AsyncIterator, Callable
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
 from backend.adapters.asset_loader import FileSystemAssetProvider
 from backend.adapters.qq_bot.audience import speaker_policy_for_actor
 from backend.adapters.qq_bot.console_ops_group import _ConsoleOpsGroupMixin
-from backend.adapters.qq_bot.console_ops_sandbox import _ConsoleOpsSandboxMixin
+from backend.adapters.qq_bot.console_ops_sandbox import (
+    FaultEmbedProvider as FaultEmbedProvider,
+)
+from backend.adapters.qq_bot.console_ops_sandbox import (
+    FaultInjectingLLM as FaultInjectingLLM,
+)
+from backend.adapters.qq_bot.console_ops_sandbox import (
+    _ConsoleOpsSandboxMixin,
+)
 from backend.adapters.qq_bot.telemetry import public_reader_trace
 from backend.adapters.sqlite_store import SQLiteSessionStore
 from backend.engine.layer2_context_rag.canon_retriever import is_producer_episode
 from backend.engine.orchestrator import TurnOrchestrator
 from backend.engine.shared.config import GroupChatConfig, UnderstandingConfig
 from backend.engine.shared.errors import (
-    ContentModerationError,
     SessionConflictError,
     SessionNotFoundError,
 )
@@ -47,7 +54,6 @@ from backend.engine.shared.models import (
     UserProfileSlot,
     utc_now,
 )
-from backend.engine.shared.protocols import EmbeddingProviderProtocol, LLMClientProtocol
 
 _READ_SWITCH_KEYS = (
     "read_episodic",
@@ -133,104 +139,6 @@ def _redact(value: Any) -> Any:
     return value
 
 
-class FaultInjectingLLM:
-    """Wraps a real LLM client and raises synthetic failures on demand (sandbox only)."""
-
-    def __init__(self, inner: LLMClientProtocol, fault_ref: Callable[[], str]) -> None:
-        self._inner = inner
-        self._fault_ref = fault_ref
-
-    def _maybe_raise(self) -> None:
-        mode = self._fault_ref()
-        if mode == "llm_timeout":
-            raise TimeoutError("injected llm_timeout: simulated upstream timeout")
-        if mode == "llm_500":
-            raise RuntimeError("injected llm_500: simulated upstream 500 Internal Server Error")
-        if mode == "llm_400_risk":
-            raise ContentModerationError("injected llm_400_risk: simulated 400 risk control")
-
-    def active_provider_ids(self) -> list[str]:
-        return list(getattr(self._inner, "active_provider_ids", lambda: [])())
-
-    async def understand_json(self, **kwargs: Any) -> tuple[str, dict[str, int]]:
-        self._maybe_raise()
-        if hasattr(self._inner, "understand_json"):
-            return cast(tuple[str, dict[str, int]], await self._inner.understand_json(**kwargs))
-        return await self._inner.complete_json(**kwargs), {}
-
-    def stream_chat(
-        self, *, messages: list[dict[str, str]], model: str,
-        sampling: dict[str, Any],
-        timeout_seconds: float,
-    ) -> AsyncIterator[Any]:
-        self._maybe_raise()
-        return self._inner.stream_chat(
-            messages=messages,
-            model=model,
-            sampling=sampling,
-            timeout_seconds=timeout_seconds,
-        )
-
-    async def complete_text(
-        self, *, messages: list[dict[str, str]], model: str,
-        temperature: float,
-        max_tokens: int,
-        timeout_seconds: float,
-    ) -> str:
-        self._maybe_raise()
-        return await self._inner.complete_text(
-            messages=messages,
-            model=model,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            timeout_seconds=timeout_seconds,
-        )
-
-    async def complete_json(
-        self, *, messages: list[dict[str, str]], model: str,
-        temperature: float,
-        max_tokens: int,
-        timeout_seconds: float,
-    ) -> str:
-        self._maybe_raise()
-        return await self._inner.complete_json(
-            messages=messages,
-            model=model,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            timeout_seconds=timeout_seconds,
-        )
-
-
-class FaultEmbedProvider:
-    """Wraps embedding provider and raises synthetic embedding failures when enabled."""
-
-    def __init__(self, inner: EmbeddingProviderProtocol | None, fault_ref: Callable[[], str]) -> None:
-        self._inner = inner
-        self._fault_ref = fault_ref
-
-    def _check(self) -> None:
-        if self._fault_ref() == "embed_fail":
-            raise RuntimeError("injected embed_fail: simulated embedding service failure")
-
-    async def warmup(self) -> None:
-        self._check()
-        if self._inner is not None:
-            await self._inner.warmup()
-
-    async def embed_query(self, query: str) -> list[float]:
-        self._check()
-        if self._inner is None:
-            raise RuntimeError("no embedding provider configured in sandbox")
-        return await self._inner.embed_query(query)
-
-    async def embed_documents(self, texts: list[str]) -> list[list[float]]:
-        self._check()
-        if self._inner is None:
-            raise RuntimeError("no embedding provider configured in sandbox")
-        return await self._inner.embed_documents(texts)
-
-
 class ConsoleOps(_ConsoleOpsGroupMixin, _ConsoleOpsSandboxMixin):
     """Per-bridge state & service hub for the debug console toolkit."""
 
@@ -244,6 +152,9 @@ class ConsoleOps(_ConsoleOpsGroupMixin, _ConsoleOpsSandboxMixin):
         self.bridge = bridge
         self._restarter = restarter
         self._restart_helper: subprocess.Popen[bytes] | None = None
+        self._restart_task: asyncio.Task[None] | None = None
+        self._shutdown_trigger: Callable[[], None] | None = None
+        self._exit_fn: Callable[[int], Any] = os._exit
         self.exit_delay_seconds = float(exit_delay_seconds)
         self._read_switches: dict[str, dict[str, bool]] = {}
         self._injection_overrides: dict[str, dict[str, Any]] = {}
@@ -253,6 +164,7 @@ class ConsoleOps(_ConsoleOpsGroupMixin, _ConsoleOpsSandboxMixin):
         self._audit_log: deque[dict[str, Any]] = deque(maxlen=600)
         self._sandbox_store: SQLiteSessionStore | None = None
         self._sandbox_orch: TurnOrchestrator | None = None
+        self._sandbox_lock = asyncio.Lock()
         self._sim_store: SQLiteSessionStore | None = None
         self._sim_orch: TurnOrchestrator | None = None
         self._sim_bridge: Any = None
@@ -1395,6 +1307,8 @@ class ConsoleOps(_ConsoleOpsGroupMixin, _ConsoleOpsSandboxMixin):
             "state_diff_from_prev_trace": state_diff,
             "recent_messages_count": len(messages),
             "summary": {
+                "trace_origin": ("simulation" if store_any is self._sim_store else
+                                 "sandbox" if store_any is self._sandbox_store else "main"),
                 "session_id": trace.session_id,
                 "turn_index": trace.turn_index,
                 "trace_id": trace.trace_id,
@@ -1492,8 +1406,11 @@ class ConsoleOps(_ConsoleOpsGroupMixin, _ConsoleOpsSandboxMixin):
                 raise SessionConflictError("已请求重启，请等待当前实例退出。")
             self._restart_helper = self._spawn_restart_helper(cmd, root)
         self.audit("recovery.graceful_restart", after={"pid": pid, "command": cmd})
-        asyncio.create_task(self._delayed_exit())
+        self._restart_task = asyncio.create_task(self._delayed_exit())
         return {"restarting": True, "old_pid": pid, "command": cmd}
+
+    def set_shutdown_trigger(self, trigger: Callable[[], None]) -> None:
+        self._shutdown_trigger = trigger
 
     @staticmethod
     def _spawn_restart_helper(cmd: list[str], cwd: Path) -> subprocess.Popen[bytes]:
@@ -1517,12 +1434,20 @@ class ConsoleOps(_ConsoleOpsGroupMixin, _ConsoleOpsSandboxMixin):
         )
 
     async def _delayed_exit(self) -> None:
+        from contextlib import suppress
+
         await asyncio.sleep(self.exit_delay_seconds)
-        try:
-            await self.bridge.shutdown(timeout_seconds=10.0)
-        except Exception:
-            pass
-        os._exit(0)
+        if self._shutdown_trigger is not None:
+            self._shutdown_trigger()
+            return
+        for coro in (self.close_sandbox(), self.bridge.shutdown(timeout_seconds=10.0),
+                     self.bridge.orchestrator.shutdown()):
+            with suppress(Exception):
+                await coro
+        with suppress(Exception):
+            self.bridge.delivery.close()
+            await self.bridge.store.close()
+        self._exit_fn(0)
 
     def get_group_params(self) -> dict[str, Any]:
         cfg = self.bridge.assets.get_config()
@@ -1637,19 +1562,6 @@ class ConsoleOps(_ConsoleOpsGroupMixin, _ConsoleOpsSandboxMixin):
         self.audit("group.clear_overrides")
         return self.get_group_params()
 
-    # ------------------------------------------------------------------
-    # Group-level memory management (whole-group overview & batch ops)
-    # ------------------------------------------------------------------
-
-
-
-
-
-
-
-
-    # ------------------------------------------------------------------
     # Online backup & backup list (#20)
-    # ------------------------------------------------------------------
 
 

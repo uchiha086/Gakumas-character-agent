@@ -27,6 +27,15 @@ from backend.engine.shared.models import (
     GroupImageItem,
     ImageEvidence,
 )
+from backend.engine.shared.text_utils import (
+    _DEICTIC_RE as _DEICTIC_RE,
+)
+from backend.engine.shared.text_utils import (
+    enrich_query_with_entity as enrich_query_with_entity,
+)
+from backend.engine.shared.text_utils import (
+    has_unresolved_deictic as has_unresolved_deictic,
+)
 from backend.engine.shared.visual_text import split_comparison
 
 _IMAGE_BLOCK_RE = re.compile(
@@ -38,10 +47,6 @@ _IMAGE_LINE_RE = re.compile(
     r"(?m)^- *(?:(?:被引用消息里的图片|对方随消息附带的图片)\d+（视觉说明）|图(?:片)?\d*)[：:] *"
 )
 _UNREADABLE_RE = re.compile(r"暂时未能识别|未能识别|无法识别|看不清")
-
-_DEICTIC_RE = re.compile(
-    r"(?:这个|那个|这张|那张|这只|那只|这首|那首|它|她他|上面那|前面那|刚才那|刚刚那|最新那张|同款)"
-)
 
 def _short_id(prefix: str, text: str, index: int) -> str:
     digest = hashlib.sha1(f"{index}:{text}".encode("utf-8", errors="ignore")).hexdigest()[:10]
@@ -97,33 +102,6 @@ def extract_entity_hint(
             return first_line[:max_chars]
     # Never attach an arbitrary neighbour's message to an external lookup.
     return ""
-
-
-def enrich_query_with_entity(query: str, entity_hint: str) -> str:
-    """Attach a same-turn concrete entity hint to an outgoing search query.
-
-    A typed deictic is replaced in place. Complete questions are left alone.
-    The returned string is used only for search and never shown to the user as prose.
-    """
-    hint = (entity_hint or "").strip()
-    text = (query or "").strip()
-    if not hint:
-        return text
-    if _DEICTIC_RE.search(text):
-        return _DEICTIC_RE.sub(hint, text, count=1)
-    return text
-
-
-def has_unresolved_deictic(user_input: str, *, entity_hint: str = "") -> bool:
-    """True when the typed question uses a pronoun but no concrete anchor exists."""
-    if entity_hint.strip():
-        return False
-    main = user_input or ""
-    # Ignore image/quote/research wrapper content; only judge the typed question portion.
-    main = re.sub(r"\[图片内容识别[^\]]*\].*?(?=\n{2,}\[|\Z)", " ", main, flags=re.DOTALL)
-    main = re.sub(r"\[被引用的原消息内容[^\]]*\].*?(?=\n{2,}\[|\Z)", " ", main, flags=re.DOTALL)
-    main = re.sub(r"\[联网检索参考\].*?(?:\[/联网检索参考\]|\Z)", " ", main, flags=re.DOTALL)
-    return bool(_DEICTIC_RE.search(main))
 
 
 def strip_non_content_markers(text: str) -> str:

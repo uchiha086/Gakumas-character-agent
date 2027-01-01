@@ -24,7 +24,7 @@ from typing import Any
 
 from openai import AsyncOpenAI
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 RUBY_TAG_RE = re.compile(r"<r\\?=[^>]*>(.*?)</r>")
 GENERIC_TAG_RE = re.compile(r"</?[a-zA-Z][^>]*>")
 WHITESPACE_RE = re.compile(r"[ \t\u3000]+")

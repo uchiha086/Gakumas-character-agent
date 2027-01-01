@@ -30,6 +30,11 @@ class Measurements:
     def offset(self, name: str) -> None:
         self.ms[name] = round((time.monotonic() - self.started) * 1000, 2)
 
+    def acknowledge(self, key: str) -> None:
+        """A successful send is independent of an earlier upload or draft."""
+        self.ms.setdefault("first_ack", self.ms[key])
+        self.ms["last_ack"] = self.ms[key]
+
     @contextmanager
     def duration(self, name: str) -> Iterator[None]:
         start = time.monotonic()

@@ -3,6 +3,11 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from backend.engine.shared.config import RuntimeConfig
+    from backend.engine.shared.models import ImageEvidence
 
 # These are caption field delimiters, independent of the character and the language of the work.
 _HEADING = re.compile(
@@ -98,3 +103,51 @@ def split_sources(text: str) -> tuple[str, list[str]]:
     if not match:
         return text, []
     return text[:match.start()].strip(), [s.strip() for s in match[1].split("、") if s.strip()]
+
+
+def clean_data(s: str, cfg: RuntimeConfig, limit: int = 100) -> str:
+    s = re.sub(cfg.gates.v6_marker, "", s)
+    return re.sub(cfg.gates.v6_sensitive, "…", s).replace("\n", " ").strip()[:limit]
+
+
+def _visual_field(value: str, cfg: RuntimeConfig) -> str:
+    text = " ".join(value.split())
+    if any(
+        re.search(pattern, text)
+        for pattern in (
+            cfg.gates.group_visual_unsafe,
+            cfg.gates.group_motive_exclude,
+            cfg.gates.v6_sensitive,
+            cfg.gates.memory_unsafe,
+            *cfg.gates.pre_gate.prompt_injection_patterns,
+        )
+    ):
+        return ""
+    return clean_data(text, cfg, cfg.pipeline.understanding.group_visual_field_chars)
+
+
+def _visible_subject(subject: str) -> bool:
+    detail = "".join(c for c in subject if c.isalnum()).removeprefix("一张")
+    if not detail or detail in {"图", "图片", "截图", "照片", "表情包", "画面", "未知", "无"}:
+        return False
+    return not any(
+        word in subject
+        for word in ("看不清", "没看清", "无法看清", "未能识别", "无法识别", "识别失败", "无法读取")
+    )
+
+
+def _group_visual(images: list[ImageEvidence], cfg: RuntimeConfig, shared: bool) -> str:
+    """Keep related actions and captions together. Never pass search results or account metadata."""
+    rows = []
+    for i, im in enumerate(images, 1):
+        if (shared and im.origin != "current") or im.research_status.startswith("unreadable"):
+            continue
+        parts = im.parts
+        subject = _visual_field(parts.subject, cfg)
+        if not subject or (shared and not _visible_subject(subject)):
+            continue
+        body = _visual_field(parts.body, cfg)
+        label = "引用图" if im.origin == "quote" else "图"
+        prefix = f"{label}{i}：" if len(images) > 1 else ""
+        rows.append(prefix + subject + (" 画面文字：" + body if body else ""))
+    return "\n".join(rows)

@@ -14,9 +14,7 @@ if TYPE_CHECKING:
 
 @asynccontextmanager
 async def preview_session(store: SQLiteSessionStore, session: str) -> AsyncIterator[SQLiteSessionStore]:
-    from backend.adapters.sqlite_store import SQLiteSessionStore
-
-    copy = SQLiteSessionStore(":memory:", tokenizer=store._tokenizer)
+    copy = type(store)(":memory:", tokenizer=store._tokenizer)
     await copy.initialize()
     try:
         dst = copy._require_conn()

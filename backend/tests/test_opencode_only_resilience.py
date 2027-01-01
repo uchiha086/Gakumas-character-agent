@@ -46,6 +46,8 @@ async def gateway(
     def handle(request: httpx.Request) -> httpx.Response:
         requests.append(request)
         outcome = outcomes[len(requests) - 1]
+        if outcome == "connect":
+            raise httpx.ConnectError("offline", request=request)
         if outcome == "timeout":
             raise httpx.ReadTimeout("synthetic delay", request=request)
         if isinstance(outcome, int) and outcome != 200:
@@ -222,3 +224,17 @@ async def test_invalid_go_backup_does_not_retry_on_default(
         result = await read(llm, cfg)
         assert result.resilience["fallback_status"] == "disabled"
         assert attempts(requests) == [(FAST, 6.0)]
+
+async def test_shared_disconnect_suppresses_new_attempts_until_probe(cfg: RuntimeConfig) -> None:
+    health = UnderstandingHealth()
+    async with gateway("connect", "connect", 200) as (llm, requests):
+        with patch("backend.engine.layer1_perception.reader_resilience.monotonic") as clock:
+            clock.return_value = 1
+            failed = await read(llm, cfg, health=health)
+            assert failed.resilience["gateway"] == "open"
+            assert failed.resilience["primary_fault"] == "connection"
+            blocked = await read(llm, cfg, health=health)
+            assert blocked.status == "unavailable" and len(requests) == 2
+            clock.return_value = 101
+            recovered = await read(llm, cfg, health=health)
+            assert recovered.status == "ok" and recovered.resilience["gateway"] == "closed"

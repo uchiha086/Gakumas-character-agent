@@ -10,13 +10,13 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from backend.engine.layer2_context_rag.fusion_quality import (
-    best_excerpt,
+    choose_excerpt,
     clean_url,
     merge_hits,
-    needs_more,
 )
 from backend.engine.layer2_context_rag.public_facets import retry_query
 from backend.engine.layer2_context_rag.research import ResearchOutcome, _assess
+from backend.engine.layer2_context_rag.web_facts import evaluate_web, needs_more
 from backend.engine.layer2_context_rag.web_retriever import is_research_text_safe
 from backend.engine.shared.config import RuntimeConfig, WebSearchConfig
 from backend.engine.shared.fusion import FusionProvider, SearchBatch
@@ -159,6 +159,7 @@ def _rank(
         query, sources, limit=ws.fusion.candidates, today=today, aliases=aliases,
         max_snippet_chars=snippet_limit, trusted_domains=ws.trusted_domains,
         duplicate_overlap=ws.fusion.duplicate_overlap, min_coverage=coverage,
+        guided=(ws._reliability_override or ws.reliability_mode) in {"guide", "balanced", "enforce"},
     )
     if cfg and decision:
         ordered = [hit for hit in ordered if _assess(
@@ -222,6 +223,8 @@ async def investigate(
     aliases, alt = _variants(query, ws, cfg, pack)
     sources: dict[str, list[SearchHit]] = {}
     bodies: dict[str, str] = {}
+    body_kinds: dict[str, str] = {}
+    provenance: dict[tuple[str, str], str] = {}
     hits: list[SearchHit] = []
     pages_left = opt.max_pages
     attempted: set[str] = set()
@@ -229,14 +232,18 @@ async def investigate(
     deep = mode == "deep"
     questions = [query, alt] if deep and alt and ws.research_max_rounds > 1 else [query]
     shortened = False
+    guided = bool(cfg and (ws._reliability_override or ws.reliability_mode) in {"guide", "balanced", "enforce"})
+
+    def missing(selected: list[SearchHit], minimum: int) -> bool:
+        return needs_more(query, selected, min_sources=minimum, cfg=cfg if guided else None, today=today)
 
     def enough(batches: dict[str, SearchBatch]) -> bool:
         nonlocal shortened
         if "deepseek" not in batches or len(batches) < 2:
             return False
         usable = {k: _rank(query, {k: b.hits}, ws, aliases, today, cfg, decision) for k, b in batches.items()}
-        shortened = all(usable.values()) and not needs_more(
-            query, _rank(query, usable, ws, aliases, today, cfg, decision), min_sources=opt.min_sources,
+        shortened = all(usable.values()) and not missing(
+            _rank(query, usable, ws, aliases, today, cfg, decision), opt.min_sources,
         )
         return shortened
 
@@ -244,6 +251,7 @@ async def investigate(
         chosen = {h.url for h in hits}
         return {
             "matches": len(hits), "domains": [urlsplit(h.url).hostname for h in hits],
+            "source_kinds": [provenance.get((h.url, h.snippet), "snippet") for h in hits],
             "selected_channels": {
                 k: len(chosen.intersection(clean_url(h.url) for h in group)) for k, group in sources.items()
             },
@@ -267,18 +275,43 @@ async def investigate(
                 found |= not group.cached
                 cached |= group.cached
             sources.setdefault(name, []).extend(group.hits)
-            bodies.update({clean_url(url): text for url, text in group.bodies.items() if text})
+            for url, text in group.bodies.items():
+                if text and (key := clean_url(url)):
+                    bodies[key] = text
+                    body_kinds[key] = "inline"
         # Only ranked, clean URLs from this turn are eligible for a Fetch request.
         hits = _rank(query, sources, ws, aliases, today, None, None)
         pages: dict[str, str] = {}
         if mode != "free" and end > clock():
+            def apply_pages(kind: str) -> None:
+                for items in sources.values():
+                    for i, item in enumerate(items):
+                        key = clean_url(item.url)
+                        if body_kinds.get(key) != kind:
+                            continue
+                        snippet_limit = (
+                            max(ws.max_snippet_chars, 500)
+                            if re.search(r"歌词|歌詞|\blyrics?\b", query, re.I)
+                            else ws.max_snippet_chars
+                        )
+                        part, from_body = choose_excerpt(
+                            query, item.snippet, bodies[key], limit=snippet_limit, aliases=aliases, guided=guided,
+                        )
+                        if part:
+                            items[i] = item.model_copy(update={"snippet": part})
+                            if from_body:
+                                provenance[key, part] = kind
+
+            if guided:
+                apply_pages("inline")
+                hits = _rank(query, sources, ws, aliases, today, None, None)
             to_fetch: list[str] = []
+            incomplete = missing(hits, opt.min_sources)
             for h in hits:
                 if h.url in bodies:
-                    pages[h.url] = "inline"
+                    pages[h.url] = body_kinds[h.url]
                 elif h.url not in attempted and len(to_fetch) < pages_left and (
-                    deep or len(h.snippet) < ws.max_snippet_chars // 2 or
-                    needs_more(query, hits, min_sources=opt.min_sources)
+                    incomplete or (not guided and (deep or len(h.snippet) < ws.max_snippet_chars // 2))
                 ):
                     to_fetch.append(h.url)
             attempted.update(to_fetch)
@@ -290,18 +323,10 @@ async def investigate(
                 pages[url] = state
                 if body:
                     bodies[url] = body
-            for items in sources.values():
-                for i, item in enumerate(items):
-                    body = bodies.get(clean_url(item.url), "")
-                    snippet_limit = (
-                        max(ws.max_snippet_chars, 500)
-                        if re.search(r"歌词|歌詞|\blyrics?\b", query, re.I)
-                        else ws.max_snippet_chars
-                    )
-                    if body and (part := best_excerpt(
-                        query, item.snippet, body, limit=snippet_limit, aliases=aliases,
-                    )):
-                        items[i] = item.model_copy(update={"snippet": part})
+                    body_kinds[url] = "fetch"
+            if not guided:
+                apply_pages("inline")
+            apply_pages("fetch")
         hits = _rank(query, sources, ws, aliases, today, cfg, decision)
         row: dict[str, object] = {
             "query": question, "channels": channels, "searched": found or cached,
@@ -311,12 +336,18 @@ async def investigate(
         }
         out.rounds.append(row)
         min_src = 1 if re.search(r"歌词|歌詞|\blyrics?\b", query, re.I) else opt.min_sources
-        if not needs_more(query, hits, min_sources=min_src):
+        if not missing(hits, min_src):
             break
     if deep and hits and cfg and cfg.pipeline.llm_provider.opencode_only and llm and end > clock():
         started = clock()
+        candidates = hits
         verdict, hits = await _review(llm, cfg.pipeline.understanding.model, query, hits,
                                       min(opt.review_seconds, end - clock()))
+        if guided and verdict == "supported" and len(hits) < len(candidates):
+            # Selecting one side of a contradiction does not resolve it.
+            before = evaluate_web(query, candidates, today=today, cfg=cfg)
+            if any(f.status == "conflict" for f in before.fields):
+                hits = candidates
         out.rounds[-1].update(selection(), review=verdict, review_ms=round(1000 * (clock() - started)))
         if verdict in {"conflict", "insufficient"}:
             out.quality = verdict

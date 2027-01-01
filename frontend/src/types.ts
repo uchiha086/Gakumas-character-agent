@@ -167,11 +167,41 @@ export interface RagRetrievalMetrics {
 }
 
 export interface TurnTrace {
+  delivery_key?: string;
+  delivery_complete?: boolean;
+  delivery_phases?: string[];
+  speaker_policy?: Record<string, unknown> | null;
+  dry_run?: boolean;
+  audience_key?: string;
+  audience_cue?: string;
+  director_cue?: string;
   search_status?: string;
+  search_mode?: string;
+  has_image?: boolean;
+  image_ids?: string[];
+  has_quote?: boolean;
+  has_web_research?: boolean;
+  image_research_used?: boolean;
+  image_research_available?: boolean;
+  image_research_delivered?: boolean;
+  image_research_delivered_ids?: string[];
+  image_research_drop_reason?: string;
+  image_candidate_count?: number;
+  image_candidate_mentioned?: boolean;
+  evidence_sources?: string[];
+  build_id?: string;
+  config_hash?: string;
+  group_scope?: string;
   search_reason?: string;
   trimmed_items?: string[];
   injected_context_counts?: Record<string, number>;
+  injected_canon_ids?: string[];
+  injected_canon_scene_ids?: string[];
+  injected_canon_line_ids?: string[];
+  injected_world_fact_ids?: string[];
+  search_query_sent?: string;
   search_sources?: { title: string; url: string; snippet: string }[];
+  memory_journal?: boolean;
   group_context?: GroupContext | null;
   trace_id: string;
   session_id: string;
@@ -184,6 +214,7 @@ export interface TurnTrace {
   state_snapshot: Record<string, unknown>;
   system_prompt_hash: string;
   history_turn_ids: number[];
+  history_turns_dropped?: number;
   ephemeral_tail: string;
   time_delta: TimeDeltaInfo;
   pre_gate: Record<string, unknown>;
@@ -200,12 +231,14 @@ export interface TurnTrace {
     tool_calls: { name: string; query: string; hits: number }[];
   };
   request_hash?: string;
+  dialogue_model?: string;
   sampling?: Record<string, number>;
   lorebook_hits: string[];
   rag_retrieval?: RagRetrievalMetrics;
   inner_monologue: string;
   streaming_buffer_gate: StreamingGateMetrics;
   post_gate: PostGateMetrics;
+  state_gate?: Record<string, unknown> | null;
   cache_metrics: CacheMetrics;
   final_output: string;
   group_willingness?: ReplySkippedEvent | null;

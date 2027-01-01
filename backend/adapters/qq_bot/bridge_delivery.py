@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from contextlib import suppress
 from typing import TYPE_CHECKING, Any
 
 from backend.adapters.qq_bot.delivery_ledger import Settlement, event_key
@@ -104,13 +105,32 @@ async def send_final_text(
             delivery.item.sticker_decided = True
             offset = int(delivery.item.prepend_attempted)
             bridge.stickers.note("prepend", bridge.stickers.scope(msg), "error")
+    if (delivery and prefix_trace and msg.channel_type == "group" and 0 < len(segments) < 5
+            and delivery.valid() and not delivery.item.sticker_decided
+            and not delivery.item.interaction_target_openid
+            and not msg.simulated
+            and delivery.prepared_sticker is None):
+        delivery.prepared_sticker = asyncio.create_task(
+            bridge.stickers.prepare_after_text(
+                delivery.item,
+                delivery.char,
+                "\n".join(seg for seg, _ in segments),
+                prefix_trace.streaming_buffer_gate.expr_parsed or "",
+                prefix_trace,
+                delivery.abort,
+            )
+        )
     sent = 0
     for seg, delay in segments:
         if sent and delay:
             await asyncio.sleep(delay / 1000)
         if bridge._is_expired(msg):
+            if delivery and delivery.prepared_sticker and not delivery.prepared_sticker.done():
+                delivery.prepared_sticker.cancel()
             return sent, True, False
         if valid and not valid():
+            if delivery and delivery.prepared_sticker and not delivery.prepared_sticker.done():
+                delivery.prepared_sticker.cancel()
             return sent, False, False
         seq = sent + 1
         journal = delivery and delivery.turn
@@ -122,6 +142,8 @@ async def send_final_text(
             delivery.item.audit.metrics.attempts += 1
         if not await bridge._safe_send(msg, seg, seq + offset, receipts=receipts, failures=failures):
             if delivery:
+                if delivery.prepared_sticker and not delivery.prepared_sticker.done():
+                    delivery.prepared_sticker.cancel()
                 delivery.item.audit.metrics.rejection = failures[0] if failures else "unknown"
             if delivery and journal:
                 bridge.delivery.part(delivery.key, seq, failures[0] if failures else "unknown")
@@ -129,8 +151,9 @@ async def send_final_text(
         if delivery:
             metrics = delivery.item.audit.metrics
             if not sent:
-                metrics.offset("first_ack")
-            metrics.offset("last_ack")
+                metrics.offset("first_text_ack")
+            metrics.offset("last_text_ack")
+            metrics.acknowledge("last_text_ack")
             if journal and receipts:
                 bridge.delivery.part(delivery.key, seq, "confirmed", receipts[-1])
             delivery.confirmed.append(seg)
@@ -158,6 +181,29 @@ class TextDelivery(Settlement):
         self.attempted = self.complete = self.expired = self.guarded = self.blocked = False
         self.replaced = False
         self.rule = ""
+        self.prepared_sticker: asyncio.Task[Any] | None = None
+
+    async def cleanup_prepared_sticker(self) -> None:
+        task = self.prepared_sticker
+        self.prepared_sticker = None
+        if task is None:
+            return
+        if not task.done():
+            task.cancel()
+        prep = None
+        with suppress(BaseException):
+            prep = await task
+        reserved = getattr(prep, "reserved_room", "") if prep is not None else ""
+        if reserved:
+            self.bridge.stickers.quotas.pending.discard(reserved)
+
+    def committed(self) -> None:
+        super().committed()
+        self.item.audit.metrics.offset("committed")
+
+    def settled(self) -> None:
+        super().settled()
+        self.item.audit.metrics.offset("settled")
 
     def valid(self) -> bool:
         from backend.adapters.qq_bot.social_entry import social_current
@@ -223,3 +269,61 @@ class TextDelivery(Settlement):
                 b, msg, clean, bubbles, self.receipts, valid=self.valid, delivery=self,
                 prefix_trace=None if self.blocked or self.guarded or fallback else trace,
             )
+
+
+async def shutdown_bridge(bridge: QQBotBridge, timeout_seconds: float = 15.0) -> None:
+    """Drain tracked incoming tasks, pending timers, and session workers without deadlocking."""
+    bridge._closing = True
+    bridge.repeats.rooms.clear()
+    incoming = list(bridge._incoming_tasks)
+    for task in incoming:
+        task.cancel()
+    if incoming:
+        with suppress(TimeoutError):
+            await asyncio.wait_for(
+                asyncio.gather(*incoming, return_exceptions=True),
+                timeout=min(5.0, timeout_seconds),
+            )
+        bridge._incoming_tasks.clear()
+    timers = [p.timer for p in bridge._pending_group_turns.values() if p.timer]
+    for pending in bridge._pending_group_turns.values():
+        pending.item.audit.skip("shutdown")
+        bridge._finish_sample(pending.item.msg, pending.item.audit)
+        if pending.timer:
+            pending.timer.cancel()
+    bridge._pending_group_turns.clear()
+    if timers:
+        await asyncio.gather(*timers, return_exceptions=True)
+    full_sids: set[str] = set()
+    for sid, q in list(bridge._queues.items()):
+        try:
+            q.put_nowait(None)
+        except asyncio.QueueFull:
+            full_sids.add(sid)
+    for sid in full_sids:
+        w = bridge._workers.get(sid)
+        if w is not None and not w.done():
+            w.cancel()
+    workers = list(bridge._workers.values())
+    if workers:
+        try:
+            await asyncio.wait_for(
+                asyncio.gather(*workers, return_exceptions=True),
+                timeout=timeout_seconds,
+            )
+        except TimeoutError:
+            for w in workers:
+                if not w.done():
+                    w.cancel()
+            await asyncio.gather(*workers, return_exceptions=True)
+    bridge._queues.clear()
+    bridge._workers.clear()
+    if bridge._expiry:
+        bridge._expiry.cancel()
+        bridge._expiry = None
+    bridge._recent_images.clear()
+    if bridge._owns_vision_captioner and bridge._vision_captioner is not None:
+        with suppress(Exception):
+            await bridge._vision_captioner.aclose()
+        bridge._vision_captioner = None
+    await bridge.stickers.diagnostics.flush()

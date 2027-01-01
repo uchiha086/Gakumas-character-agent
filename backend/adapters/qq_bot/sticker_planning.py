@@ -95,6 +95,8 @@ async def plan_reply(
     msg = item.msg
     cfg = bridge.assets.get_config()
     opt = cfg.pipeline.stickers
+    if cfg.pipeline.understanding.action_receipts and re.search(cfg.gates.media_action, item.original_text or item.clean_text):
+        return "media_context"
     group = msg.channel_type == "group" and opt.group_expression_enabled
     if item.fact_check_mode or (trace and trace.group_context and trace.group_context.fact_check_mode):
         return "context"

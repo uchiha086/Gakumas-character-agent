@@ -64,6 +64,7 @@ export function App() {
     setTypingIndicator(false);
     generation.current++;
     refresh.current++;
+    abortRef.current?.abort();
     abortRef.current = null;
     setStreaming(false);
     setActivePath(null);
@@ -74,6 +75,10 @@ export function App() {
     setAsyncEvents([]);
     setSelectedSessionId(id);
   };
+
+  useEffect(() => () => {
+    abortRef.current?.abort();
+  }, []);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
@@ -331,7 +336,7 @@ export function App() {
               id: `skip-${Date.now()}`,
               turnIndex: turnIdx,
               role: "assistant",
-              content: `潜伏未插嘴 · score=${data.score.toFixed(2)} · ${data.reason}`,
+              content: `潜伏未插嘴 · score=${typeof data.score === "number" ? data.score.toFixed(2) : "-"} · ${data.reason}`,
               skipped: true,
               skipReason: data.reason,
             }),
@@ -353,7 +358,13 @@ export function App() {
         );
         setTraces((prev) => [trace, ...prev]);
       },
-      onError: (msg: string) => { if (current()) showToast(msg); },
+      onError: (msg: string) => {
+        if (!current()) return;
+        setBubbles((prev) =>
+          prev.map((b) => (b.id === assistantId ? { ...b, streaming: false } : b)),
+        );
+        showToast(msg);
+      },
     };
 
     try {
@@ -375,6 +386,9 @@ export function App() {
     } catch (err) {
       if (!current()) return;
       if (!(err instanceof DOMException && err.name === "AbortError")) {
+        setBubbles((prev) =>
+          prev.map((b) => (b.id === assistantId ? { ...b, streaming: false } : b)),
+        );
         showToast(err instanceof Error ? err.message : "流式请求失败");
       } else {
         setTypingIndicator(false);

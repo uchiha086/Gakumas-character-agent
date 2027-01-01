@@ -9,8 +9,8 @@ from backend.engine.layer2_context_rag.fusion_quality import (
     clean_url,
     extract_excerpt,
     merge_hits,
-    needs_more,
 )
+from backend.engine.layer2_context_rag.web_facts import needs_more
 from backend.engine.shared.models import SearchHit
 
 TODAY = date(2026, 12, 29)

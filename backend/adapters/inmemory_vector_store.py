@@ -122,10 +122,11 @@ class BaseInMemoryVectorStore[T: _HasIdAndEnabled]:
                 return
             pack = self._get_or_load_pack(character_id)
             active = [it for it in self._pack_items(pack) if it.enabled]
-            self._items[character_id] = active
             if not active:
-                self._vectors[character_id] = np.empty((0, 0), dtype=np.float32)
                 self._doc_tokens[character_id] = []
+                self._idf.pop(character_id, None)
+                self._vectors[character_id] = np.empty((0, 0), dtype=np.float32)
+                self._items[character_id] = active
                 return
 
             token_sets: list[set[str]] = []
@@ -139,39 +140,46 @@ class BaseInMemoryVectorStore[T: _HasIdAndEnabled]:
                     if norm:
                         toks.add(norm)
                 token_sets.append(toks)
-            self._doc_tokens[character_id] = token_sets
+            idf_map: dict[str, float] | None = None
             if self._idf_weighted:
                 df = Counter(t for tokens in token_sets for t in tokens)
-                self._idf[character_id] = {
+                idf_map = {
                     t: math.log1p((len(active) - n + 0.5) / (n + 0.5)) for t, n in df.items()
                 }
+
+            mat: np.ndarray[Any, Any]
+            if self._embed is None:
+                mat = np.empty((0, 0), dtype=np.float32)
+            else:
+                digest = stable_content_hash(self._hash_rows(active))
+                cache_file = self._cache_path(character_id, digest) if self._can_use_disk_cache() else None
+                cached_mat: np.ndarray[Any, Any] | None = None
+                if cache_file is not None and cache_file.exists():
+                    with np.load(cache_file) as loaded:
+                        candidate = np.asarray(loaded["vectors"], dtype=np.float32)
+                    if candidate.shape[0] == len(active):
+                        cached_mat = candidate
+                if cached_mat is not None:
+                    mat = cached_mat
+                else:
+                    docs = [self._doc_text(item) for item in active]
+                    vecs = await self._embed.embed_documents(docs)
+                    mat = np.asarray(vecs, dtype=np.float32)
+                    norms = np.linalg.norm(mat, axis=1, keepdims=True)
+                    norms = np.where(norms == 0.0, 1.0, norms).astype(np.float32)
+                    mat = (mat / norms).astype(np.float32)
+                    if cache_file is not None and self._cache_dir is not None:
+                        self._cache_dir.mkdir(parents=True, exist_ok=True)
+                        np.savez_compressed(cache_file, vectors=mat)
+
+            self._doc_tokens[character_id] = token_sets
+            if idf_map is not None:
+                self._idf[character_id] = idf_map
             else:
                 self._idf.pop(character_id, None)
-
-            if self._embed is None:
-                self._vectors[character_id] = np.empty((0, 0), dtype=np.float32)
-                return
-
-            digest = stable_content_hash(self._hash_rows(active))
-            cache_file = self._cache_path(character_id, digest) if self._can_use_disk_cache() else None
-            if cache_file is not None and cache_file.exists():
-                loaded = np.load(cache_file)
-                mat = np.asarray(loaded["vectors"], dtype=np.float32)
-                if mat.shape[0] == len(active):
-                    self._vectors[character_id] = mat
-                    return
-
-            docs = [self._doc_text(item) for item in active]
-            vecs = await self._embed.embed_documents(docs)
-            mat = np.asarray(vecs, dtype=np.float32)
-            norms = np.linalg.norm(mat, axis=1, keepdims=True)
-            norms = np.where(norms == 0.0, 1.0, norms).astype(np.float32)
-            mat = (mat / norms).astype(np.float32)
             self._vectors[character_id] = mat
-
-            if cache_file is not None and self._cache_dir is not None:
-                self._cache_dir.mkdir(parents=True, exist_ok=True)
-                np.savez_compressed(cache_file, vectors=mat)
+            # Publish _items last so concurrent readers never observe an unindexed entry.
+            self._items[character_id] = active
 
     async def _search_vectors(
         self, character_id: str, query_vector: list[float], *, top_k: int

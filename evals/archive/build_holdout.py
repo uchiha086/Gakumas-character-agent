@@ -13,7 +13,7 @@ from pathlib import Path
 from backend.adapters.asset_loader import FileSystemAssetProvider
 from backend.engine.layer1_perception.pre_gate import PreGate
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "evals" / "datasets" / "holdout"
 
 

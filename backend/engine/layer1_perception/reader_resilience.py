@@ -51,6 +51,7 @@ class _Attempt:
     ms: int = 0
     usage: dict[str, int] = field(default_factory=dict)
     plan: RetrievalPlan | None = None
+    fault: str = ""
 
 
 async def _read(
@@ -77,10 +78,21 @@ async def _read(
     except TimeoutError:
         # Time lost to vision or other upstream work is not evidence of a reader outage.
         result.status = "budget" if timeout < cap else "timeout"
-    except (ContentModerationError, ValueError, TypeError):
-        result.status = "invalid"
-    except Exception:
+    except ContentModerationError:
+        result.status, result.fault = "invalid", "moderation"
+    except (ValueError, TypeError):
+        result.status, result.fault = "invalid", "schema"
+    except Exception as exc:
         result.status = "unavailable"
+        code = getattr(exc, "status_code", None)
+        if code == 429:
+            result.fault = "rate_limit"
+        elif code in (401, 403):
+            result.fault = "configuration"
+        elif isinstance(exc, ConnectionError) or type(exc).__name__ in {"APIConnectionError", "ConnectError"}:
+            result.fault = "connection"
+        else:
+            result.fault = "unknown"
     result.ms = round((monotonic() - started) * 1000)
     return result
 
@@ -100,25 +112,52 @@ async def read_plan(
     # With no independent route a persistent open circuit would suppress the only reader.
     circuit = health if health is not None and backup else UnderstandingHealth()
     started = monotonic()
+    guarded = bool(opt.shared_channel_guard and route.opencode_only and backup and health)
+    gateway = circuit.gateway()
+    key = model + "|" + backup
+    slot = gateway.acquire(key, now=started) if guarded else None
+    if slot and slot.mode == "open":
+        blocked = ConversationUnderstanding(status="unavailable", elapsed_ms=0)
+        if opt.telemetry:
+            blocked.resilience = {
+                "primary": model, "fallback": backup, "primary_status": "open", "fallback_status": "open",
+                "route": "degraded", "circuit": "open", "gateway": "open", "probe": False,
+                "retry_after_ms": gateway.snapshot(key, now=started)["retry_after_ms"],
+            }
+        return blocked
     ticket = circuit.acquire(model, now=started)
     main = _Attempt("open")
     second = _Attempt()
     if ticket.mode != "open":
         try:
             main = await _read(llm, model, messages, opt.max_tokens, cap, deadline)
+        except BaseException:
+            if slot:
+                gateway.finish(slot, result="cancelled", now=monotonic(), threshold=1, cooldown=opt.recovery_seconds)
+            raise
         finally:
             circuit.finish(
                 ticket, result="cancelled" if main.status in {"open", "budget"} else main.status,
                 now=monotonic(), threshold=opt.failure_threshold, cooldown=opt.recovery_seconds,
             )
     picked = main
-    if main.status in {"open", "timeout", "unavailable"}:
+    if main.status in {"open", "timeout", "unavailable"} or (guarded and main.fault == "schema"):
         # The admin console may replace a route while the primary request is in flight.
         if backup and cfg.pipeline.understanding.model == model and independent_model(llm, cfg) == backup:
-            second = await _read(llm, backup, messages, opt.max_tokens, backup_cap, deadline)
+            try:
+                second = await _read(llm, backup, messages, opt.max_tokens, backup_cap, deadline)
+            except BaseException:
+                if slot:
+                    gateway.finish(slot, result="cancelled", now=monotonic(), threshold=1, cooldown=opt.recovery_seconds)
+                raise
             picked = second
         else:
             second.status = "disabled"
+    if slot:
+        failed = main.fault == second.fault == "connection"
+        responsive = any(item.status in {"ok", "invalid"} for item in (main, second))
+        gateway.finish(slot, result="unavailable" if failed else "ok" if responsive else "cancelled",
+                       now=monotonic(), threshold=1, cooldown=opt.recovery_seconds)
     elapsed = round((monotonic() - started) * 1000)
     snapshot = circuit.snapshot(model, now=monotonic())
     result = ConversationUnderstanding(
@@ -133,5 +172,7 @@ async def read_plan(
             "circuit": snapshot["state"], "failures": snapshot["failures"],
             "retry_after_ms": snapshot["retry_after_ms"], "probe": ticket.mode == "probe",
             "elapsed_ms": elapsed,
+            **({"gateway": gateway.snapshot(key, now=monotonic())["state"],
+                "primary_fault": main.fault, "fallback_fault": second.fault} if guarded else {}),
         }
     return result

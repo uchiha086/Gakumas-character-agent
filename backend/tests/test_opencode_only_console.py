@@ -39,7 +39,12 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     app = FastAPI()
     monkeypatch.setattr(console_llm_routes, "LLMProviderService", lambda bridge: _Service())
     console_llm_routes.register_llm_routes(app, Mock())
-    return TestClient(app)
+    return TestClient(
+        app,
+        base_url="http://127.0.0.1:8088",
+        client=("127.0.0.1", 50000),
+        headers={"X-QQ-Console": "llm"},
+    )
 
 
 def test_mode_api_blocks_stale_mixed_console_and_can_restore(client: TestClient) -> None:

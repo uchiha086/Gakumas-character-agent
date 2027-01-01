@@ -15,11 +15,17 @@ class UnderstandingHealth:
     """Use monotonic seconds. No timers, background requests or chat data."""
 
     def __init__(self) -> None:
+        self._gateway: UnderstandingHealth | None = None
         self._model: str | None = None
         self._epoch = object()
         self._failures = 0
         self._until: float | None = None
         self._probing = False
+
+    def gateway(self) -> UnderstandingHealth:
+        if self._gateway is None:
+            self._gateway = UnderstandingHealth()
+        return self._gateway
 
     def acquire(self, model: str, *, now: float) -> Ticket:
         if model != self._model:

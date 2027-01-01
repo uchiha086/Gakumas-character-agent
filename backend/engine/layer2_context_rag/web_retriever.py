@@ -79,6 +79,9 @@ def search_observation_line(status: str) -> str:
     return "本轮联网未查到可用实时资料：自然说明暂时没查到确切结果，不编造数字。"
 
 
+_LYRIC_CONT_RE = re.compile(r"下一句|上一句|后半句|前一句|接下[来去]|歌词|歌詞|原词|唱两句|唱几句")
+
+
 def build_search_query(
     text: str, settings: WebSearchConfig, today: date, cfg: RuntimeConfig | None = None,
 ) -> str:
@@ -88,7 +91,7 @@ def build_search_query(
         q = _ADDRESS_PREFIX_RE.sub("", q)
     q = _CMD_PREFIX_RE.sub("", q).strip(" ：:，。？?!")
     q = re.sub(r"[，,](?:我想知道|我想问|告诉我)", " ", q).strip(" ，,。？?!")
-    if re.search(r"天气|气温|会下雨", q):
+    if re.search(r"天气|气温|会下雨", q) and not _LYRIC_CONT_RE.search(q):
         q = re.sub(r"(怎么样|如何|吗|呢)$", "", q).strip(" ，,？?")
         cap = min(settings.max_query_chars, settings.external_query_max_chars - 12)
         city = extract_weather_city(q)
@@ -121,7 +124,7 @@ async def lookup_public(
     query = build_search_query(text, settings, today, cfg)
     if not query or re.fullmatch(r"(今天|明天|现在)?(的)?(天气|气温|会下雨)(怎么样|如何|吗)?", query):
         return "needs_detail", []
-    if re.search("天气|气温|会下雨", query) and not extract_weather_city(query):
+    if re.search("天气|气温|会下雨", query) and not _LYRIC_CONT_RE.search(query) and not extract_weather_city(query):
         return "needs_detail", []
     try:
         timeout = deadline.require(settings.timeout_seconds) if deadline else settings.timeout_seconds

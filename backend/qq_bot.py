@@ -36,17 +36,24 @@ from backend.adapters.qq_bot.bridge import NoopReplySender, QQBotBridge
 from backend.adapters.qq_bot.config import QQBotConfig, load_qq_bot_config
 from backend.adapters.qq_bot.console import create_qq_console_app
 from backend.adapters.qq_bot.console_lease import ConsoleLease
+from backend.adapters.qq_bot.console_reliability import restore_reliability
 from backend.adapters.qq_bot.llm_provider_service import (
     apply_stored_models,
     build_runtime_endpoints,
     load_llm_provider_file,
 )
 from backend.adapters.qq_bot.writer_lease import WriterConflict, writer_lease
+from backend.adapters.runtime_bootstrap import (
+    MockLLMClient,
+    normalize_no_proxy_env,
+)
+from backend.adapters.runtime_bootstrap import (
+    load_all_jieba_terms as _load_all_jieba_terms,
+)
 from backend.adapters.search_factory import build_external_research, build_web_search
 from backend.adapters.sqlite_store import SQLiteSessionStore
 from backend.adapters.style_store import InMemoryStyleStore
-from backend.app.main import _load_all_jieba_terms
-from backend.cli import MockLLMClient
+from backend.adapters.voice_model_store import InMemoryVoiceModelStore
 from backend.engine.orchestrator import TurnOrchestrator
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -77,6 +84,7 @@ def build_live_orchestrator(
     canon_store: InMemoryCanonStore | None,
     style_store: InMemoryStyleStore | None,
     external_research: Any | None = None,
+    voice_store: InMemoryVoiceModelStore | None = None,
 ) -> TurnOrchestrator:
     """Live QQ orchestrator with the same public web-search wiring as the API app."""
     return TurnOrchestrator(
@@ -87,6 +95,7 @@ def build_live_orchestrator(
         embedding_provider=embed,
         canon_store=canon_store,
         style_store=style_store,
+        voice_store=voice_store,
         web_search=build_web_search(
             assets.get_config().pipeline.web_search,
             opencode_only=assets.get_config().pipeline.llm_provider.opencode_only,
@@ -258,6 +267,7 @@ async def _claim_console_listener(
 
 async def _main_async(args: argparse.Namespace) -> int:
     load_dotenv_file(REPO_ROOT)
+    normalize_no_proxy_env()
     qq_cfg = load_qq_bot_config()
     if args.default_character:
         qq_cfg.default_character_id = args.default_character
@@ -342,6 +352,8 @@ async def _start_locked(
             else None
         )
         try:
+            if saved_llm_path is not None:
+                restore_reliability(pipe_cfg.web_search, saved_llm_path.parent)
             saved_llm = load_llm_provider_file(saved_llm_path)
             env_key = default_base_url = ""
             if not saved_llm.opencode_only:
@@ -386,12 +398,19 @@ async def _start_locked(
             tokenizer=tokenizer,
             cache_dir=REPO_ROOT / pipe_cfg.embeddings.local_cache_dir,
         )
+        voice_store = InMemoryVoiceModelStore(
+            assets=assets,
+            embedding_provider=embed,
+            tokenizer=tokenizer,
+            cache_dir=REPO_ROOT / pipe_cfg.embeddings.local_cache_dir,
+        )
         try:
             print("[QQBot] Warming up BGE embeddings, canon & style RAG indices...")
             await embed.warmup()
             for card in assets.list_characters():
                 await canon_store.ensure_indexed(card.id)
                 await style_store.ensure_indexed(card.id)
+                await voice_store.ensure_indexed(card.id)
             print("[QQBot] P2-P4.5 Hybrid/Canon/Style RAG ready.")
         except Exception as exc:
             print(f"[QQBot] WARNING: Embedding/RAG warmup failed (continuing degraded): {exc}")
@@ -400,6 +419,7 @@ async def _start_locked(
         orchestrator = build_live_orchestrator(
             assets, store, llm, embed, canon_store, style_store,
             external_research=research_client,
+            voice_store=voice_store,
         )
 
     sender = NoopReplySender()
@@ -439,6 +459,11 @@ async def _start_locked(
                 timeout_graceful_shutdown=3,
             )
             uvicorn_server = uvicorn.Server(uv_cfg)
+            def _trigger_shutdown() -> None:
+                if not stream_shutdown.done():
+                    stream_shutdown.set_result(None)
+                uvicorn_server.should_exit = True
+            bridge.ops.set_shutdown_trigger(_trigger_shutdown)
             print(
                 f"[QQConsole] Live debug console: {console_url} "
                 f"(mode={mode_label}, scope={qq_cfg.group_session_scope}, "
@@ -471,7 +496,8 @@ async def _start_locked(
         pass
     finally:
         if uvicorn_server is not None:
-            stream_shutdown.set_result(None)
+            if not stream_shutdown.done():
+                stream_shutdown.set_result(None)
             uvicorn_server.should_exit = True
         if browser_task is not None:
             tasks.append(browser_task)
@@ -479,24 +505,31 @@ async def _start_locked(
             if task is not server_task:
                 task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        try:
-            if bridge._ops is not None:
-                await bridge._ops.close_sandbox()
-            await bridge.shutdown()
-            await orchestrator.shutdown()
-        finally:
+
+        async def _safe_async(label: str, coro: Any) -> None:
+            try:
+                await coro
+            except Exception as exc:
+                print(f"[QQBot] shutdown warning ({label}): {exc}", file=sys.stderr)
+
+        if bridge._ops is not None:
+            await _safe_async("close_sandbox", bridge._ops.close_sandbox())
+        await _safe_async("bridge.shutdown", bridge.shutdown())
+        await _safe_async("orchestrator.shutdown", orchestrator.shutdown())
+        with suppress(Exception):
             bridge.delivery.close()
         research_client = getattr(orchestrator, "_external_research", None)
         if research_client is not None and hasattr(research_client, "aclose"):
-            await research_client.aclose()
+            await _safe_async("research.aclose", research_client.aclose())
         ws_client = getattr(orchestrator, "_web_search", None)
         if ws_client is not None and hasattr(ws_client, "aclose"):
-            await ws_client.aclose()
+            await _safe_async("web_search.aclose", ws_client.aclose())
         if hasattr(llm, "close"):
-            await llm.close()
-        await store.close()
+            await _safe_async("llm.close", llm.close())
+        await _safe_async("store.close", store.close())
         if listener is not None:
-            listener.close()
+            with suppress(Exception):
+                listener.close()
         if lease is not None:
             try:
                 lease.release()

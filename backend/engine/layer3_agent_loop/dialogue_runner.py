@@ -84,6 +84,7 @@ class DialogueRunner:
         disconnected: asyncio.Event | None = None,
         long_form: bool = False,
         is_group: bool = False,
+        private_social: bool = False,
         temperature_override: float | None = None,
         deadline: TurnDeadline | None = None,
         generation_trace: dict[str, Any] | None = None,
@@ -95,6 +96,11 @@ class DialogueRunner:
         if temperature_override is not None:
             sampling["temperature"] = float(temperature_override)
         model = pipeline.models.dialogue_generator
+        if (not is_group and not long_form and private_social and pipeline.llm_provider.opencode_only
+                and pipeline.llm_provider.go_private_social_fast and model == "opencode-go/kimi-k3.1-pro"):
+            sampling["private_fast"] = True
+            if generation_trace is not None:
+                generation_trace["private_fast"] = True
         timeout = pipeline.llm_provider.request_timeout_seconds
         if deadline:
             timeout = deadline.require(timeout, generating=True)

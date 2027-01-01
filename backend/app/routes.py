@@ -1,6 +1,7 @@
 """FastAPI HTTP/SSE route registration extracted from backend.app.main (B7a)."""
 
 import asyncio
+import logging
 import uuid
 from collections.abc import AsyncIterator, Callable
 from typing import TYPE_CHECKING, Any
@@ -151,18 +152,23 @@ def register_api_routes(
                     yield format_sse_fn(evt.event, evt.data)
             except SessionConflictError as exc:
                 yield format_sse_fn("error", {"code": "conflict", "message": str(exc)})
-            except Exception as exc:
-                yield format_sse_fn("error", {"code": "internal_error", "message": str(exc)})
+            except Exception:
+                logging.getLogger(__name__).exception("chat_stream_failed session=%s", req.session_id)
+                yield format_sse_fn("error", {"code": "internal_error", "message": "内部服务异常，请查看服务端日志"})
             finally:
                 orchestrator.release_session(req.session_id)
 
-        return turn_response_cls(event_gen(), disconnected)
+        return turn_response_cls(
+            event_gen(),
+            disconnected,
+            on_close=lambda: orchestrator.release_session(req.session_id),
+        )
 
     @app.get("/api/sessions/{session_id}/events")
     async def session_events(
         session_id: str,
         last_event_id_header: str | None = Header(default=None, alias="Last-Event-ID"),
-        last_event_id_query: int | None = Query(default=None, alias="last_event_id"),
+        last_event_id_query: int | None = Query(default=None, alias="last_event_id", ge=0),
         once: bool = Query(default=False),
     ) -> StreamingResponse:
         try:
@@ -226,10 +232,17 @@ def register_api_routes(
                     yield format_sse_fn(evt.event, evt.data)
             except (TimeoutError, SessionConflictError) as exc:
                 yield format_sse_fn("error", {"code": "conflict", "message": str(exc)})
+            except Exception:
+                logging.getLogger(__name__).exception("regenerate_failed session=%s", session_id)
+                yield format_sse_fn("error", {"code": "internal_error", "message": "内部服务异常，请查看服务端日志"})
             finally:
                 orchestrator.release_session(session_id)
 
-        return turn_response_cls(event_gen(), disconnected)
+        return turn_response_cls(
+            event_gen(),
+            disconnected,
+            on_close=lambda: orchestrator.release_session(session_id),
+        )
 
     @app.post("/api/sessions/{session_id}/rollback")
     async def rollback(session_id: str, req: RollbackRequest) -> dict[str, Any]:

@@ -18,6 +18,7 @@ from backend.engine.shared.models import TurnTrace
 if TYPE_CHECKING:
     from backend.adapters.qq_bot.bridge import QQBotBridge, _QueuedMessage
     from backend.adapters.qq_bot.session_router import QQIncomingMessage
+    from backend.engine.shared.config import RuntimeConfig
 
 log = logging.getLogger(__name__)
 
@@ -95,6 +96,39 @@ class DeliveryLedger:
         UPDATE parts SET status='unknown' WHERE status IN ('sending','uploading');
         UPDATE events SET status='interrupted' WHERE status='admitted';
         """)
+
+        from .field_review import init_hours
+
+        init_hours(self.db)
+        self._last_config: object | None = None
+
+    def note_config(self, cfg: RuntimeConfig) -> None:
+        if cfg is not self._last_config:
+            opt = cfg.pipeline.understanding
+            stamp = int(time.time())
+            signature = hashlib.sha256(cfg.model_dump_json().encode()).hexdigest()[:12]
+            try:
+                with self.lock, self.db:
+                    self.db.execute("DELETE FROM field_versions WHERE stamp<=?", (stamp-opt.field_observation_hours*3600,))
+                    self.db.execute("DELETE FROM field_hours WHERE hour<=?", (stamp//3600-opt.field_observation_hours,))
+                    if opt.telemetry and opt.field_observation_hours:
+                        self.db.execute("INSERT INTO field_versions VALUES (?,?,?,?)",
+                                        (stamp, "4.9", signature, opt.image_strategy))
+                self._last_config = cfg
+            except sqlite3.Error:
+                log.warning("Anonymous config summary unavailable")
+
+    def versions(self, keep: int) -> list[dict[str, object]]:
+        with self.lock:
+            return [dict(r) for r in self.db.execute(
+                "SELECT * FROM field_versions WHERE stamp>? ORDER BY rowid DESC LIMIT 20", (time.time()-keep*3600,),
+            )]
+
+    def hours(self, keep: int) -> list[dict[str, object]]:
+        from .field_review import hourly
+
+        with self.lock:
+            return hourly(self.db, keep)
 
     def summary(self) -> dict[str, int]:
         """Counters only. No IDs, request bodies, receipts or group/member names."""

@@ -263,3 +263,18 @@ async def test_real_group_turn_records_actual_route_and_only_final_reply(blocked
                 assert len(calls) == 2
             assert calls[0]["messages"] == calls[1]["messages"]
         await client.close()
+
+
+@pytest.mark.parametrize(("enabled","social","long","fast"),[
+    (True,True,False,True),(False,True,False,False),(True,False,False,False),(True,True,True,False)
+])
+async def test_private_kimi_experiment_is_bounded(
+    pipe: PipelineConfig,enabled:bool,social:bool,long:bool,fast:bool,
+) -> None:
+    pipe.llm_provider.go_private_social_fast=enabled
+    audit:dict[str,Any]={}
+    async with gateway(lambda _: sse("好呀")) as (runner,calls):
+        await run(runner,pipe,audit,group=False,private_social=social,long_form=long)
+        assert len(calls)==1 and calls[0]["model"]=="kimi-k3.1-pro"
+        assert (calls[0].get("thinking")=={"type":"disabled"})==fast
+        assert bool(audit.get("private_fast"))==fast

@@ -1,0 +1,70 @@
+{
+  "character_id": "arimura_mao",
+  "schema_version": "1.1.0",
+  "generated_at": "2026-12-29T17:09:07.655659+00:00",
+  "counts": {
+    "stories": 375,
+    "stories_full": 375,
+    "stories_full_total_lines": 12773,
+    "mentions_by_others": 26,
+    "dialogue_lines": 5252,
+    "multi_turn_scenes": 1250,
+    "home_or_system_adjacent_voices": 24,
+    "relationships_mined": 64,
+    "speech_patterns_mined": 30,
+    "emotional_scenes_mined": 10,
+    "cat_cidol": 44,
+    "cat_csprt": 96,
+    "cat_dear": 53,
+    "cat_event": 38,
+    "cat_live": 8,
+    "cat_pevent": 83,
+    "cat_pgrowth": 3,
+    "cat_pstory": 46,
+    "cat_startup": 2,
+    "cat_unit": 2
+  },
+  "split_counts": {
+    "stories": {
+      "train": 230,
+      "dev": 77,
+      "blind": 68
+    },
+    "stories_full": {
+      "train": 230,
+      "dev": 77,
+      "blind": 68
+    },
+    "mentions_by_others": {
+      "train": 17,
+      "dev": 4,
+      "blind": 5
+    },
+    "dialogue_lines": {
+      "train": 3362,
+      "dev": 996,
+      "blind": 894
+    },
+    "multi_turn_scenes": {
+      "train": 813,
+      "dev": 229,
+      "blind": 208
+    },
+    "home_voices": {
+      "train": 12,
+      "dev": 10,
+      "blind": 2
+    }
+  },
+  "source_commits": {
+    "campus_story_repo": "b8af1116e6fcb99657b557987936c485e76fbb83",
+    "gakuen_adapted_stories_repo": "ea01413fa4a4ecc97cbec178d769ef2a61f10136"
+  },
+  "notes": [
+    "files_scanned=8248, files_matched=750, duplicates_merged=375, mentions_matched=52, mentions_duplicates_merged=26",
+    "stories_full_total_lines=12773",
+    "length_stats={\"total_lines\": 5252, \"p25_chars\": 14, \"median_chars\": 22, \"p75_chars\": 27, \"p90_chars\": 30, \"max_chars\": 50}",
+    "All story-level splits are deterministic SHA-256 hashes of story_id (60% train / 20% dev / 20% blind).",
+    "Japanese `text` column is strictly preserved as canon; `trans` column is stored only in `zh_ref`."
+  ]
+}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -11,7 +12,7 @@ from backend.adapters.qq_bot.telemetry import QQInvocationRecord, QQTelemetryHub
 from backend.adapters.sqlite_store import SQLiteSessionStore
 from backend.engine.layer4_post_gate.state_transition_gate import StateTransitionGate
 from backend.engine.orchestrator import TurnOrchestrator
-from backend.engine.shared.errors import SessionNotFoundError
+from backend.engine.shared.errors import ContentModerationError, SessionNotFoundError
 from backend.engine.shared.models import (
     CharacterState,
     GroupContext,
@@ -20,9 +21,116 @@ from backend.engine.shared.models import (
     TurnTrace,
     utc_now,
 )
-from backend.engine.shared.protocols import LLMClientProtocol
+from backend.engine.shared.protocols import EmbeddingProviderProtocol, LLMClientProtocol
 
 _FAULT_MODES = ("", "llm_timeout", "llm_500", "llm_400_risk", "embed_fail")
+
+
+class FaultInjectingLLM:
+    """Wraps a real LLM client and raises synthetic failures on demand (sandbox only)."""
+
+    def __init__(self, inner: LLMClientProtocol, fault_ref: Callable[[], str]) -> None:
+        self._inner = inner
+        self._fault_ref = fault_ref
+
+    def _maybe_raise(self) -> None:
+        mode = self._fault_ref()
+        if mode == "llm_timeout":
+            raise TimeoutError("injected llm_timeout: simulated upstream timeout")
+        if mode == "llm_500":
+            raise RuntimeError("injected llm_500: simulated upstream 500 Internal Server Error")
+        if mode == "llm_400_risk":
+            raise ContentModerationError("injected llm_400_risk: simulated 400 risk control")
+
+    def active_provider_ids(self) -> list[str]:
+        return list(getattr(self._inner, "active_provider_ids", lambda: [])())
+
+    async def understand_json(self, **kwargs: Any) -> tuple[str, dict[str, int]]:
+        self._maybe_raise()
+        if hasattr(self._inner, "understand_json"):
+            return cast(tuple[str, dict[str, int]], await self._inner.understand_json(**kwargs))
+        return await self._inner.complete_json(**kwargs), {}
+
+    def stream_chat(
+        self,
+        *,
+        messages: list[dict[str, str]],
+        model: str,
+        sampling: dict[str, Any],
+        timeout_seconds: float,
+    ) -> AsyncIterator[Any]:
+        self._maybe_raise()
+        return self._inner.stream_chat(
+            messages=messages,
+            model=model,
+            sampling=sampling,
+            timeout_seconds=timeout_seconds,
+        )
+
+    async def complete_text(
+        self,
+        *,
+        messages: list[dict[str, str]],
+        model: str,
+        temperature: float,
+        max_tokens: int,
+        timeout_seconds: float,
+    ) -> str:
+        self._maybe_raise()
+        return await self._inner.complete_text(
+            messages=messages,
+            model=model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            timeout_seconds=timeout_seconds,
+        )
+
+    async def complete_json(
+        self,
+        *,
+        messages: list[dict[str, str]],
+        model: str,
+        temperature: float,
+        max_tokens: int,
+        timeout_seconds: float,
+    ) -> str:
+        self._maybe_raise()
+        return await self._inner.complete_json(
+            messages=messages,
+            model=model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            timeout_seconds=timeout_seconds,
+        )
+
+
+class FaultEmbedProvider:
+    """Wraps embedding provider and raises synthetic embedding failures when enabled."""
+
+    def __init__(self, inner: EmbeddingProviderProtocol | None, fault_ref: Callable[[], str]) -> None:
+        self._inner = inner
+        self._fault_ref = fault_ref
+
+    def _check(self) -> None:
+        if self._fault_ref() == "embed_fail":
+            raise RuntimeError("injected embed_fail: simulated embedding service failure")
+
+    async def warmup(self) -> None:
+        self._check()
+        if self._inner is not None:
+            await self._inner.warmup()
+
+    async def embed_query(self, query: str) -> list[float]:
+        self._check()
+        if self._inner is None:
+            raise RuntimeError("no embedding provider configured in sandbox")
+        return await self._inner.embed_query(query)
+
+    async def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        self._check()
+        if self._inner is None:
+            raise RuntimeError("no embedding provider configured in sandbox")
+        return await self._inner.embed_documents(texts)
 
 
 class _SimTelemetryProxy:
@@ -71,51 +179,52 @@ class _ConsoleOpsSandboxMixin:
     async def _ensure_sandbox(
         self, *, force_new: bool = False
     ) -> tuple[SQLiteSessionStore, TurnOrchestrator]:
-        if force_new and self._sandbox_orch is not None:
-            try:
-                await self._sandbox_orch.async_queue.drain_all(timeout=5.0)
-            except Exception:
-                pass
-            if self._sandbox_store is not None:
-                await self._sandbox_store.close()
-            self._sandbox_orch = None
-            self._sandbox_store = None
-        if self._sandbox_store is not None and self._sandbox_orch is not None:
-            return self._sandbox_store, self._sandbox_orch
+        async with self._sandbox_lock:
+            if force_new and self._sandbox_orch is not None:
+                try:
+                    await self._sandbox_orch.shutdown()
+                except Exception:
+                    pass
+                if self._sandbox_store is not None:
+                    await self._sandbox_store.close()
+                self._sandbox_orch = None
+                self._sandbox_store = None
+            if self._sandbox_store is not None and self._sandbox_orch is not None:
+                return self._sandbox_store, self._sandbox_orch
+            sb_store = SQLiteSessionStore(":memory:")
+            await sb_store.initialize()
+            root_attr = getattr(self.bridge.assets, "root", None)
+            if isinstance(root_attr, Path):
+                sb_assets: Any = FileSystemAssetProvider(root_attr)
+                self._sandbox_assets = sb_assets
+                from backend.adapters.runtime_bootstrap import project_slots, slot_values
 
-        sb_store = SQLiteSessionStore(":memory:")
-        await sb_store.initialize()
-        root_attr = getattr(self.bridge.assets, "root", None)
-        if isinstance(root_attr, Path):
-            sb_assets: Any = FileSystemAssetProvider(root_attr)
-            self._sandbox_assets = sb_assets
-            from backend.adapters.qq_bot.opencode_mode import project_slots, slot_values
-
-            live = self.bridge.assets.get_config().pipeline
-            sb_assets.get_config().pipeline.web_search._strategy = live.web_search._strategy
-            if live.llm_provider.opencode_only:
-                project_slots(sb_assets.get_config().pipeline, slot_values(live), only=True)
-        else:
-            sb_assets = self.bridge.assets
-        from backend.adapters.qq_bot.console_ops import FaultEmbedProvider, FaultInjectingLLM
-
-        inner_llm: LLMClientProtocol = self.bridge.orchestrator._llm
-        fault_llm = FaultInjectingLLM(inner_llm, lambda: self.fault_mode)
-        embed_wrap = FaultEmbedProvider(
-            getattr(self.bridge, "embedding_provider", None), lambda: self.fault_mode
-        )
-        sb_orch = TurnOrchestrator(
-            assets=sb_assets,
-            store=sb_store,
-            llm_client=fault_llm,
-            memory_store=sb_store,
-            embedding_provider=embed_wrap,
-            web_search=None,
-            external_research=None,
-        )
-        self._sandbox_store = sb_store
-        self._sandbox_orch = sb_orch
-        return sb_store, sb_orch
+                live = self.bridge.assets.get_config().pipeline
+                sb_assets.get_config().pipeline.web_search._strategy = live.web_search._strategy
+                web = sb_assets.get_config().pipeline.web_search
+                web.reliability_mode = live.web_search.reliability_mode
+                web._reliability_override = live.web_search._reliability_override
+                if live.llm_provider.opencode_only:
+                    project_slots(sb_assets.get_config().pipeline, slot_values(live), only=True)
+            else:
+                sb_assets = self.bridge.assets
+            inner_llm: LLMClientProtocol = self.bridge.orchestrator.runtime_handles()["llm"]
+            fault_llm = FaultInjectingLLM(inner_llm, lambda: self.fault_mode)
+            embed_wrap = FaultEmbedProvider(
+                getattr(self.bridge, "embedding_provider", None), lambda: self.fault_mode
+            )
+            sb_orch = TurnOrchestrator(
+                assets=sb_assets,
+                store=sb_store,
+                llm_client=fault_llm,
+                memory_store=sb_store,
+                embedding_provider=embed_wrap,
+                web_search=None,
+                external_research=None,
+            )
+            self._sandbox_store = sb_store
+            self._sandbox_orch = sb_orch
+            return sb_store, sb_orch
 
     def set_fault_mode(self, mode: str) -> dict[str, Any]:
         if mode not in _FAULT_MODES:
@@ -145,23 +254,22 @@ class _ConsoleOpsSandboxMixin:
         if self._sim_bridge is not None:
             self._sync_sim_bridge_config(self._sim_bridge)
             return self._sim_bridge
-        from backend.adapters.qq_bot.bridge import NoopReplySender, QQBotBridge
         from backend.adapters.qq_bot.session_router import QQAliasStore, QQBindingStore
 
         sim_store = SQLiteSessionStore(":memory:")
         await sim_store.initialize()
-        live_orch = self.bridge.orchestrator
+        live_handles = self.bridge.orchestrator.runtime_handles()
         sim_orch = TurnOrchestrator(
             assets=self.bridge.assets,
             store=sim_store,
-            llm_client=live_orch._llm,
+            llm_client=live_handles["llm"],
             memory_store=sim_store,
-            embedding_provider=getattr(live_orch, "_embed", None),
-            canon_store=getattr(live_orch, "_canon_store", None),
-            style_store=getattr(live_orch, "_style_store", None),
-            voice_store=getattr(live_orch, "_voice_store", None),
-            web_search=getattr(live_orch, "_web_search", None),
-            external_research=getattr(live_orch, "_external_research", None),
+            embedding_provider=live_handles["embed"],
+            canon_store=live_handles["canon_store"],
+            style_store=live_handles["style_store"],
+            voice_store=live_handles["voice_store"],
+            web_search=live_handles["web_search"],
+            external_research=live_handles["external_research"],
         )
         sim_cfg = self.bridge.config.model_copy(
             update={
@@ -171,12 +279,14 @@ class _ConsoleOpsSandboxMixin:
                 "safety_words_file": "",
             }
         )
-        sim_bridge = QQBotBridge(
+        bridge_cls = type(self.bridge)
+        noop_sender_cls = type(self.bridge._sim_sender)
+        sim_bridge = bridge_cls(
             config=sim_cfg,
             assets=self.bridge.assets,
             store=sim_store,
             orchestrator=sim_orch,
-            sender=NoopReplySender(sim_cfg),
+            sender=noop_sender_cls(sim_cfg),
             memory_store=sim_store,
             embedding_provider=getattr(self.bridge, "embedding_provider", None),
             tokenizer=getattr(self.bridge, "tokenizer", None),
@@ -209,7 +319,10 @@ class _ConsoleOpsSandboxMixin:
             trace: TurnTrace | None = None
             if trace_id:
                 trace = await store_any.get_trace_by_id(trace_id)
-            if trace is None and session_id:
+                # A simulator and a live chat may share a session id. Keep the exact lookup authoritative.
+                if trace is None or (session_id and trace.session_id != session_id):
+                    continue
+            elif session_id:
                 if turn_index is not None:
                     trace = await store_any.get_trace_by_turn(session_id, turn_index)
                 else:
@@ -484,6 +597,11 @@ class _ConsoleOpsSandboxMixin:
 
     async def close_sandbox(self) -> None:
         await self._close_sim_bridge()
+        if self._sandbox_orch is not None:
+            try:
+                await self._sandbox_orch.shutdown()
+            except Exception:
+                pass
         if self._sandbox_store is not None:
             try:
                 await self._sandbox_store.close()

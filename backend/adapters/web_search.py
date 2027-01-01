@@ -124,18 +124,23 @@ class PublicSearch:
                 return []
             data = resp.json()
             areas = data.get("nearest_area") or []
-            place = areas[0]["areaName"][0]["value"] if areas else city
+            area_names = areas[0].get("areaName") or [] if areas and isinstance(areas[0], dict) else []
+            place = area_names[0].get("value", city) if area_names and isinstance(area_names[0], dict) else city
             date_match = re.search(r"\d{4}-\d{2}-\d{2}", query)
             if not date_match:
                 return []
             base_day = date.fromisoformat(date_match[0])
             # build_search_query already appends the resolved target YYYY-MM-DD via resolved_dates.
             target = base_day
-            day = next((w for w in data.get("weather", []) if w.get("date") == target.isoformat()), None)
+            day = next((w for w in (data.get("weather") or []) if w.get("date") == target.isoformat()), None)
             if day is None:
                 return []
-            conditions = (data.get("current_condition") or [{}])[0]
-            rain = max(int(h.get("chanceofrain", 0)) for h in day.get("hourly", [{"chanceofrain": 0}]))
+            cur_list = data.get("current_condition") or []
+            conditions = cur_list[0] if cur_list and isinstance(cur_list[0], dict) else {}
+            rain = max(
+                (int(h.get("chanceofrain", 0) or 0) for h in (day.get("hourly") or []) if isinstance(h, dict)),
+                default=0,
+            )
             desc = (
                 f"{place} {day['date']} {day.get('mintempC', '')}～{day.get('maxtempC', '')}°C，"
                 f"分时降雨概率最高 {rain}%"

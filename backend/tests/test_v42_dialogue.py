@@ -116,9 +116,11 @@ def test_resolving_a_title_is_not_evidence_for_its_credits():
 
 
 def test_ambiguous_fragments_do_not_become_titles_or_live_observations():
-    for text in ("窗外在下雨吗", "窗外的天气下一句"):
-        work = resolve_work(text, None, TopicContext(), book, cfg)
-        assert work.cues and not work.title
+    work_rain = resolve_work("窗外在下雨吗", None, TopicContext(), book, cfg)
+    assert work_rain.cues and not work_rain.title
+    work_lyric = resolve_work("窗外的天气下一句", None, TopicContext(), book, cfg)
+    assert not work_lyric.title
+    assert not any("看不到窗外" in cue for cue in work_lyric.cues)
     assert not resolve_work("假如窗外下雨了，写一段故事", None, TopicContext(), book, cfg).local
 
 

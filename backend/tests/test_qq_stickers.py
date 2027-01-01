@@ -203,7 +203,7 @@ def test_short_cooldowns_and_rolling_six_picture_quota(room: str) -> None:
     opt = settings().pipeline.stickers
     for cfg in (opt, StickerConfig()):
         assert (cfg.group_cooldown, cfg.speaker_cooldown, cfg.sticker_hourly) == (
-            (10, 60, 10) if cfg is opt else (15, 60, 6)
+            (10, 60, 6) if cfg is opt else (15, 60, 6)
         )
     now = 0
     quotas = Quotas(lambda: now)
@@ -214,14 +214,14 @@ def test_short_cooldowns_and_rolling_six_picture_quota(room: str) -> None:
     assert not quotas.check(opt, room, "bob", "next", False)
     now = 59
     assert quotas.check(opt, room, "alice", "next", False) == "speaker_cooldown"
-    for seq in range(1, 10):
+    for seq in range(1, 6):
         now = 60 * seq
         assert not quotas.check(opt, room, "alice", str(seq), False)
         quotas.delivered(room, "alice", str(seq), opt)
-    now = 600
-    assert quotas.check(opt, room, "alice", "eleventh", False) == "hourly"
+    now = 360
+    assert quotas.check(opt, room, "alice", "seventh", False) == "hourly"
     now = 3600
-    assert not quotas.check(opt, room, "alice", "eleventh", False)
+    assert not quotas.check(opt, room, "alice", "seventh", False)
     assert "first" in quotas.excluded(room, opt)
 
 

@@ -14,7 +14,7 @@ Row = dict[str, Any]
 # See docs/P45_CLOSURE_EVAL_REPORT.md and the B3 inventory in docs/CONFIG_AND_ASSETS.md.
 MERGED = {
     "fujita_kotone": {"canon_episodes.json", "canon_scenes.json", "knowledge_view.json"},
-    "arimura_mao": {"knowledge_view.json"},
+    "arimura_mao": {"canon_episodes.json", "canon_scenes.json", "knowledge_view.json"},
 }
 
 
@@ -69,7 +69,7 @@ def check_pack(pack: Path, splits: dict[str, str], errors: list[str]) -> None:
 def _check_text(path: Path, splits: dict[str, str], errors: list[str]) -> None:
     text = path.read_text(encoding="utf8")
     for sid, split in splits.items():
-        if split != "train" and sid in text:
+        if split != "train" and re.search(rf"(?<![a-zA-Z0-9-]){re.escape(sid)}(?![a-zA-Z0-9_-])", text):
             errors.append(f"{path.name}: {split} story_id in train-only input: {sid}")
             break
 

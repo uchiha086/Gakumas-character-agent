@@ -18,13 +18,11 @@ _FORBIDDEN_LINK_PREFIXES = ("logs/", "data/", ".env")
 
 # Legacy files already >800 lines post-B9b: warn until refactored down, fail if bloated past ceiling.
 LEGACY_LINE_CEILINGS: dict[str, int] = {
-    "backend/engine/orchestrator.py": 2650,
-    "backend/adapters/qq_bot/console_ops.py": 1660,
-    "backend/adapters/qq_bot/bridge.py": 1580,
+    "backend/engine/orchestrator.py": 2580,
+    "backend/adapters/qq_bot/console_ops.py": 1580,
+    "backend/adapters/qq_bot/bridge.py": 1530,
     "backend/engine/layer2_context_rag/context_orchestrator.py": 1540,
-    "backend/adapters/qq_bot/console_debug_ui.py": 1510,
-    "backend/adapters/qq_bot/console_ui_html.py": 1450,
-    "backend/adapters/sqlite_store.py": 1200,
+    "backend/adapters/sqlite_store.py": 970,
     "backend/engine/layer2_context_rag/canon_retriever.py": 910,
     "backend/adapters/sqlite_store_writes.py": 890,
 }

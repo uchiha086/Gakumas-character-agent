@@ -279,7 +279,12 @@ def test_qq_console_endpoints_and_safety_reload(tmp_path: Path) -> None:
                 bindings=QQBindingStore(default_character_id=char_id, bindings_file=None),
             )
             app = create_qq_console_app(bridge=bridge, telemetry=bridge.telemetry, mode_label="mock")
-            with TestClient(app) as client:
+            with TestClient(
+                app,
+                base_url="http://127.0.0.1:8088",
+                client=("127.0.0.1", 50000),
+                headers={"X-QQ-Console": "console"},
+            ) as client:
                 html = client.get("/")
                 assert html.status_code == 200
                 assert "QQ Bot 实时调试控制台" in html.text
@@ -401,7 +406,12 @@ def test_groups_member_detail_aliases_and_kb_unlock() -> None:
             assert parse_session_id("qq_c2c_u1", "per_user") == ("c2c", "", "u1")
 
             app = create_qq_console_app(bridge=bridge, telemetry=bridge.telemetry, mode_label="mock")
-            with TestClient(app) as client:
+            with TestClient(
+                app,
+                base_url="http://127.0.0.1:8088",
+                client=("127.0.0.1", 50000),
+                headers={"X-QQ-Console": "console"},
+            ) as client:
                 # Set readable aliases
                 assert (
                     client.post(
@@ -720,7 +730,12 @@ def test_console_member_memory_and_kb_crud_isolated(tmp_path: Path) -> None:
             await store.create_session(assets.get_initial_state(char_id, guest_sid))
 
             app = create_qq_console_app(bridge=bridge, telemetry=bridge.telemetry, mode_label="mock")
-            with TestClient(app) as client:
+            with TestClient(
+                app,
+                base_url="http://127.0.0.1:8088",
+                client=("127.0.0.1", 50000),
+                headers={"X-QQ-Console": "console"},
+            ) as client:
                 # Profile CRUD
                 r = client.post(
                     f"/api/qq/sessions/{owner_sid}/memories/profile",
@@ -1827,7 +1842,12 @@ def test_runtime_settings_persistence_and_console_endpoints(
                 aliases=QQAliasStore(aliases_file=None),
             )
             app = create_qq_console_app(bridge=bridge, telemetry=bridge.telemetry, mode_label="mock")
-            with TestClient(app) as client:
+            with TestClient(
+                app,
+                base_url="http://127.0.0.1:8088",
+                client=("127.0.0.1", 50000),
+                headers={"X-QQ-Console": "console"},
+            ) as client:
                 get_r = client.get("/api/qq/settings")
                 assert get_r.status_code == 200
                 assert get_r.json()["random_reply_probability"] == pytest.approx(0.35)
@@ -2001,11 +2021,47 @@ def test_avoid_group_at_reply_persistence_and_patch(
                 aliases=QQAliasStore(aliases_file=None),
             )
             app = create_qq_console_app(bridge=bridge, telemetry=bridge.telemetry, mode_label="mock")
-            with TestClient(app) as client:
+            with TestClient(
+                app,
+                base_url="http://127.0.0.1:8088",
+                client=("127.0.0.1", 50000),
+                headers={"X-QQ-Console": "console"},
+            ) as client:
                 r = client.patch("/api/qq/settings", json={"avoid_group_at_reply": True})
                 assert r.status_code == 200
                 assert r.json()["avoid_group_at_reply"] is True
             assert load_qq_bot_config().avoid_group_at_reply is True
+            await bridge.shutdown()
+            await orch.shutdown()
+        finally:
+            await store.close()
+
+    asyncio.run(_run())
+
+
+def test_spawn_incoming_tracks_and_cleans_tasks() -> None:
+    async def _run() -> None:
+        assets = FileSystemAssetProvider(REPO_ROOT)
+        store = SQLiteSessionStore(":memory:")
+        await store.initialize()
+        try:
+            orch = TurnOrchestrator(assets=assets, store=store, llm_client=ScriptedLLMClient())
+            cfg = QQBotConfig(bindings_file="", aliases_file="")
+            bridge = QQBotBridge(
+                config=cfg, assets=assets, store=store, orchestrator=orch, sender=NoopReplySender(cfg)
+            )
+
+            async def _boom(_incoming: Any) -> None:
+                await asyncio.sleep(0)
+                raise RuntimeError("boom")
+
+            bridge.handle_incoming = _boom  # type: ignore[assignment,method-assign]
+            task = bridge.spawn_incoming(
+                QQIncomingMessage(channel_type="c2c", msg_id="m_err", content="hi", user_openid="u1")
+            )
+            assert task in bridge._incoming_tasks
+            await asyncio.sleep(0.05)
+            assert task not in bridge._incoming_tasks
             await bridge.shutdown()
             await orch.shutdown()
         finally:

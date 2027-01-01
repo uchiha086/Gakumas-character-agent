@@ -66,6 +66,30 @@ def test_unclosed_thought_capped_and_invalid_expr_fallback() -> None:
     assert "排练室" in res2.flushed_body
 
 
+def test_long_thought_over_cap_never_leaks_to_visible_tokens() -> None:
+    assets = FileSystemAssetProvider(REPO_ROOT)
+    cfg = assets.get_config()
+    card = assets.list_characters()[0]
+
+    gate = StreamingBufferGate(config=cfg, card=card, execution_path="deep_inline")
+    secret_tail = "绝不能泄露的内部独白尾巴"
+    raw = "<thought>" + ("思考" * 110) + secret_tail + "</tho"
+    events: list = []
+    for i in range(0, len(raw), 17):
+        events.extend(gate.feed(raw[i : i + 17]))
+    events.extend(gate.feed("ught>[expr:happy]今天排练很顺利呀！"))
+    fin_events, res = gate.finish()
+    all_events = [*events, *fin_events]
+    tokens = "".join(e.data.get("delta", "") for e in all_events if e.event == "token")
+    assert res.thought_capped
+    assert len(res.thought) <= 200
+    assert "思考" not in tokens
+    assert secret_tail not in tokens
+    assert not res.post_flush_violation
+    assert not res.aborted_before_flush
+    assert "今天排练很顺利呀！" in res.flushed_body
+
+
 def test_stage3_message_replace_and_whitelist() -> None:
     assets = FileSystemAssetProvider(REPO_ROOT)
     cfg = assets.get_config()

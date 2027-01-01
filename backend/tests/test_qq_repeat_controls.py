@@ -45,7 +45,12 @@ def test_repeat_controls_roundtrip(
     opt.group_repeat_probability = 0.417
     initial = opt.probabilities.copy()
     app = create_qq_console_app(bridge=bridge, telemetry=bridge.telemetry)
-    with TestClient(app, base_url="http://127.0.0.1:8088", client=("127.0.0.1", 50000)) as client:
+    with TestClient(
+        app,
+        base_url="http://127.0.0.1:8088",
+        client=("127.0.0.1", 50000),
+        headers={"X-QQ-Console": "console"},
+    ) as client:
         url = "/api/qq/settings"
         original = client.get(url).json()
         assert original["group_repeat_probability"] == 0.417

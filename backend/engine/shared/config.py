@@ -50,6 +50,8 @@ class LLMProviderConfig(BaseModel):
     go_backup_model: str = "opencode-go/glm-5.3-flash"
     go_reader_seconds: float = Field(default=6, gt=0, le=30)
     go_backup_seconds: float = Field(default=9, gt=0, le=30)
+    go_private_social_fast: bool = False
+    go_private_social_cue: bool = True
     go_group_first_text_seconds: float = Field(default=6.0, ge=0, le=15)
     max_retries: int = Field(default=2, ge=0, le=4)
     name: str = "deepseek"
@@ -290,9 +292,16 @@ class FusionConfig(BaseModel):
     cooldown_seconds: float = Field(default=60, gt=0, le=900)
 
 
+ReliabilityMode = Literal["off", "observe", "guide", "balanced", "enforce"]
+
+
 class WebSearchConfig(BaseModel):
     # The console owns the runtime selection. YAML only owns thresholds.
     _strategy: SearchStrategy = PrivateAttr(default="auto")
+    _reliability_override: ReliabilityMode | None = PrivateAttr(default=None)
+    reliability_mode: ReliabilityMode = "balanced"
+    reliability_fresh_days: int = Field(default=30, ge=1, le=365)
+    reliability_hint_chars: int = Field(default=210, ge=80, le=480)
     fusion: FusionConfig = Field(default_factory=FusionConfig)
     song_index_enabled: bool = False
     lyrics_excerpt_enabled: bool = False
@@ -381,6 +390,17 @@ class ConversationConfig(BaseModel):
 
 
 class UnderstandingConfig(BaseModel):
+    image_strategy: Literal["A", "B", "C"] = "A"
+    image_open_seconds: float = Field(default=10, gt=0, le=60)
+    image_reserve_seconds: float = Field(default=5, gt=0, le=30)
+    image_merge_seconds: float = Field(default=6, gt=0, le=15)
+    field_observation_hours: int = Field(default=168, ge=0, le=720)
+    room_focus: bool = False
+    room_voice: bool = False
+    shared_channel_guard: bool = False
+    date_grounding: bool = False
+    action_receipts: bool = False
+    precise_facets: bool = False
     short_chat_bypass: bool = False
     typed_evidence_filter: bool = False
     reject_topics: dict[str, list[str]] = Field(default_factory=dict)

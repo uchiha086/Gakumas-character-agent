@@ -130,10 +130,13 @@ def select_voice_anchors(
     recent_replies: list[str] | None = None,
     audit: dict[str, Any] | None = None,
     reading: PrivateFrame | None = None,
+    room_voice: bool = False,
 ) -> tuple[str, list[VoiceAnchor]]:
     trace = audit if audit is not None else {}
     pairs = _library(pack, cfg, group=group is not None, authorized=verified_private)
     if not cfg.enabled or not pairs or not query.strip():
+        if group and room_voice:
+            trace["reason"] = "empty_input" if not query.strip() else "no_public_library"
         return "", []
     bucket = classify_social_act(query, cfg)
     if bucket != "tech_calm":
@@ -177,12 +180,23 @@ def select_voice_anchors(
                 pairs, query, bucket, act, cfg, recent_replies or [], _query_seed(query, turn_count), trace,
             )
     if selective and group and group.social and group.social.reason == "continuation":
+        if room_voice:
+            trace["reason"] = "ongoing_exchange"
         # The actual exchange is a better voice reference than a new example mid-conversation.
         return bucket, []
+    if selective and room_voice and bucket == "casual_banter" and not action:
+        # Prefer a specific public social act only with an unambiguous literal pack trigger.
+        matches = {p.social_act for p in pairs if p.enabled and p.social_act in {
+            "banter_tease", "praise_fluster", "tired_care", "casual_banter"
+        } and any(len(k) >= 2 and k in query for k in p.trigger_keywords)}
+        if len(matches) == 1:
+            bucket = next(iter(matches))
     pool = [p for p in pairs if p.enabled and p.social_act == bucket]
     if not selective and not pool and bucket not in ("tech_calm", "casual_banter"):
         pool = [p for p in pairs if p.enabled and p.social_act == "casual_banter"]
     if not pool:
+        if room_voice and selective:
+            trace["reason"] = "no_public_act"
         return bucket, []
 
     # Group by keyword overlap (high overlap first); rotate only within equal-overlap ties.
@@ -190,10 +204,14 @@ def select_voice_anchors(
     for p in pool:
         overlap = sum(1 for kw in p.trigger_keywords if kw and kw in query)
         if selective and not overlap:
-            continue
+            if not (room_voice and action in {"comfort", "peer_echo", "photo_banter", "self_echo"}
+                    and bucket in {"tired_care", "banter_tease"}):
+                continue
         by_overlap.setdefault(overlap, []).append(p)
     trace.update(candidates=[p.id for rows in by_overlap.values() for p in rows],
                  reason="group_overlap" if selective else "bucket_rotation")
+    if selective and room_voice and not by_overlap:
+        trace["reason"] = "no_matching_trigger"
     # Avoid mirroring a just-used opening. Never expand the eligible pack or prompt budget.
     recent = [m.content.strip() for m in group.recent_messages if m.is_self] if group else []
     seed = _query_seed(query, turn_count)

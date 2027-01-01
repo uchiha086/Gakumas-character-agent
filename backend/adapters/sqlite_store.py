@@ -16,6 +16,18 @@ from typing import Any
 import aiosqlite
 import numpy as np
 
+from backend.adapters.sqlite_codecs import (
+    _blob_to_vec as _blob_to_vec,
+)
+from backend.adapters.sqlite_codecs import (
+    _row_to_episodic as _row_to_episodic,
+)
+from backend.adapters.sqlite_codecs import (
+    _row_to_state as _row_to_state,
+)
+from backend.adapters.sqlite_codecs import (
+    _vec_to_blob as _vec_to_blob,
+)
 from backend.adapters.sqlite_familiarity import SPEAKER_TOTALS
 from backend.adapters.sqlite_group_sources import (
     blocked,
@@ -25,16 +37,15 @@ from backend.adapters.sqlite_group_sources import (
     rollback_sources,
 )
 from backend.adapters.sqlite_preview import preview_session, replace_turn
+from backend.adapters.sqlite_schema import _SCHEMA_SQL as _SCHEMA_SQL
 from backend.adapters.sqlite_store_reads import _SQLiteReadMixin
 from backend.adapters.sqlite_store_writes import _SQLiteWriteMixin
 from backend.engine.layer2_context_rag.web_retriever import without_image_research
 from backend.engine.shared.delivery import check_authorization
 from backend.engine.shared.errors import SessionConflictError, SessionNotFoundError
 from backend.engine.shared.models import (
-    AffectionGateMeta,
     CharacterState,
     EpisodicMemory,
-    SceneState,
     SessionSummary,
     TurnTrace,
     utc_now,
@@ -42,169 +53,6 @@ from backend.engine.shared.models import (
 from backend.engine.shared.protocols import TokenizerProtocol
 
 logger = logging.getLogger(__name__)
-
-_SCHEMA_SQL = """
-CREATE TABLE IF NOT EXISTS sessions (
-    session_id TEXT PRIMARY KEY,
-    character_id TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS session_states (
-    session_id TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
-    character_id TEXT NOT NULL,
-    state_version INTEGER NOT NULL DEFAULT 0,
-    active_window_start_turn INTEGER NOT NULL DEFAULT 0,
-    mood TEXT NOT NULL,
-    expression TEXT NOT NULL,
-    affection REAL NOT NULL,
-    relationship_stage TEXT NOT NULL,
-    scene_json TEXT NOT NULL,
-    turn_count INTEGER NOT NULL DEFAULT 0,
-    rolling_summary TEXT NOT NULL DEFAULT '',
-    next_turn_anchor TEXT NOT NULL DEFAULT '',
-    next_turn_anchor_for_turn INTEGER,
-    custom_flags_json TEXT NOT NULL DEFAULT '{}',
-    last_interaction_at TEXT,
-    affection_gate_meta_json TEXT NOT NULL DEFAULT '{}',
-    state_source_turn INTEGER NOT NULL DEFAULT 0,
-    updated_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS messages (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
-    turn_index INTEGER NOT NULL,
-    role TEXT NOT NULL,
-    content TEXT NOT NULL,
-    aborted INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_messages_session_turn
-    ON messages(session_id, turn_index, id);
-
-CREATE TABLE IF NOT EXISTS turn_traces (
-    trace_id TEXT PRIMARY KEY,
-    session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
-    turn_index INTEGER NOT NULL,
-    execution_path TEXT NOT NULL,
-    aborted INTEGER NOT NULL DEFAULT 0,
-    trace_json TEXT NOT NULL,
-    created_at TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_traces_session_turn
-    ON turn_traces(session_id, turn_index);
-
-CREATE TABLE IF NOT EXISTS user_profile_slots (
-    character_id TEXT NOT NULL,
-    session_id TEXT NOT NULL,
-    speaker_id TEXT NOT NULL DEFAULT 'default',
-    scope TEXT NOT NULL DEFAULT 'session',
-    key TEXT NOT NULL,
-    value TEXT NOT NULL,
-    confidence REAL NOT NULL DEFAULT 0.8,
-    source_turn INTEGER NOT NULL DEFAULT 0,
-    supersedes TEXT,
-    updated_at TEXT NOT NULL,
-    importance REAL NOT NULL DEFAULT 0.5,
-    canonical_key TEXT,
-    updated_source_turn INTEGER NOT NULL DEFAULT 0,
-    pinned INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (character_id, session_id, speaker_id, key)
-);
-
-CREATE TABLE IF NOT EXISTS milestones (
-    id TEXT PRIMARY KEY,
-    character_id TEXT NOT NULL,
-    session_id TEXT NOT NULL,
-    scope TEXT NOT NULL DEFAULT 'session',
-    title TEXT NOT NULL,
-    summary TEXT NOT NULL,
-    trigger_turn INTEGER NOT NULL DEFAULT 0,
-    pinned INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS episodic_memories (
-    id TEXT PRIMARY KEY,
-    character_id TEXT NOT NULL,
-    session_id TEXT NOT NULL,
-    speaker_id TEXT NOT NULL DEFAULT 'default',
-    scope TEXT NOT NULL DEFAULT 'session',
-    content TEXT NOT NULL,
-    category TEXT NOT NULL,
-    source TEXT NOT NULL,
-    event_date TEXT,
-    importance REAL NOT NULL DEFAULT 0.6,
-    mention_count INTEGER NOT NULL DEFAULT 1,
-    entities_json TEXT NOT NULL DEFAULT '[]',
-    status TEXT NOT NULL DEFAULT 'active',
-    ttl_days INTEGER,
-    consolidated_into_id TEXT,
-    superseded_by_id TEXT,
-    source_turn INTEGER NOT NULL DEFAULT 0,
-    embedding_blob BLOB NOT NULL,
-    created_at TEXT NOT NULL,
-    last_accessed_at TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_episodic_lookup
-    ON episodic_memories(character_id, session_id, status);
-
-CREATE VIRTUAL TABLE IF NOT EXISTS episodic_fts
-    USING fts5(memory_id UNINDEXED, character_id UNINDEXED, session_id UNINDEXED, body);
-
-CREATE TABLE IF NOT EXISTS group_public_memories (
-    id TEXT PRIMARY KEY,
-    character_id TEXT NOT NULL,
-    group_scope TEXT NOT NULL,
-    content TEXT NOT NULL,
-    category TEXT NOT NULL DEFAULT 'group_fact',
-    confidence REAL NOT NULL DEFAULT 0.6,
-    keywords_json TEXT NOT NULL DEFAULT '[]',
-    source_message_ids_json TEXT NOT NULL DEFAULT '[]',
-    source_speaker_ids_json TEXT NOT NULL DEFAULT '[]',
-    mention_count INTEGER NOT NULL DEFAULT 1,
-    active INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    expires_at TEXT,
-    dedup_key TEXT NOT NULL DEFAULT ''
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS idx_group_public_memory_dedup
-    ON group_public_memories(character_id, group_scope, dedup_key);
-CREATE INDEX IF NOT EXISTS idx_group_public_memory_lookup
-    ON group_public_memories(character_id, group_scope, active);
-
--- Record only changed rows, never duplicate embedding blobs or whole histories.
-CREATE TABLE IF NOT EXISTS memory_undo (
-    seq INTEGER PRIMARY KEY AUTOINCREMENT,
-    session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
-    turn_index INTEGER NOT NULL,
-    kind TEXT NOT NULL,
-    item TEXT NOT NULL,
-    previous TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_memory_undo ON memory_undo(session_id, turn_index);
-CREATE TEMP TABLE IF NOT EXISTS memory_writer(session_id TEXT PRIMARY KEY, turn_index INTEGER);
-
-CREATE TABLE IF NOT EXISTS state_checkpoints (
-    session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
-    turn_index INTEGER NOT NULL,
-    state_json TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    PRIMARY KEY (session_id, turn_index)
-);
-
-CREATE TABLE IF NOT EXISTS metric_counters (
-    key TEXT PRIMARY KEY,
-    value INTEGER NOT NULL DEFAULT 0
-);
-"""
 
 # All memory mutations from a session's FIFO worker are tagged with its own turn,
 # even if another foreground turn has already advanced session_states.turn_count.
@@ -362,69 +210,6 @@ _STATE_COLUMN_MAP: dict[str, tuple[str, bool]] = {
     "affection_gate_meta": ("affection_gate_meta_json", True),
     "state_source_turn": ("state_source_turn", False),
 }
-
-
-def _row_to_state(row: aiosqlite.Row) -> CharacterState:
-    last_raw = row["last_interaction_at"]
-    return CharacterState(
-        session_id=row["session_id"],
-        character_id=row["character_id"],
-        state_version=row["state_version"],
-        active_window_start_turn=row["active_window_start_turn"],
-        mood=row["mood"],
-        expression=row["expression"],
-        affection=row["affection"],
-        relationship_stage=row["relationship_stage"],
-        scene=SceneState.model_validate(json.loads(row["scene_json"])),
-        turn_count=row["turn_count"],
-        rolling_summary=row["rolling_summary"],
-        next_turn_anchor=row["next_turn_anchor"],
-        next_turn_anchor_for_turn=row["next_turn_anchor_for_turn"],
-        custom_flags=json.loads(row["custom_flags_json"]),
-        last_interaction_at=datetime.fromisoformat(last_raw) if last_raw else None,
-        affection_gate_meta=AffectionGateMeta.model_validate(
-            json.loads(row["affection_gate_meta_json"])
-        ),
-        state_source_turn=(row["state_source_turn"] if "state_source_turn" in row.keys() else 0),
-        updated_at=datetime.fromisoformat(row["updated_at"]),
-    )
-
-
-def _vec_to_blob(vec: list[float]) -> bytes:
-    arr = np.asarray(vec, dtype=np.float32)
-    norm = float(np.linalg.norm(arr))
-    if norm > 0:
-        arr = arr / norm
-    return arr.tobytes()
-
-
-def _blob_to_vec(blob: bytes) -> np.ndarray[Any, np.dtype[np.float32]]:
-    return np.frombuffer(blob, dtype=np.float32)
-
-
-def _row_to_episodic(row: aiosqlite.Row) -> EpisodicMemory:
-    row_keys = row.keys()
-    return EpisodicMemory(
-        id=row["id"],
-        character_id=row["character_id"],
-        session_id=row["session_id"],
-        speaker_id=row["speaker_id"] if "speaker_id" in row_keys else "",
-        scope=row["scope"],
-        content=row["content"],
-        category=row["category"],
-        source=row["source"],
-        event_date=row["event_date"],
-        importance=row["importance"],
-        mention_count=row["mention_count"],
-        entities=json.loads(row["entities_json"]),
-        status=row["status"],
-        ttl_days=row["ttl_days"],
-        consolidated_into_id=row["consolidated_into_id"],
-        superseded_by_id=(row["superseded_by_id"] if "superseded_by_id" in row_keys else None),
-        source_turn=(row["source_turn"] if "source_turn" in row_keys else 0),
-        created_at=datetime.fromisoformat(row["created_at"]),
-        last_accessed_at=datetime.fromisoformat(row["last_accessed_at"]),
-    )
 
 
 class SQLiteSessionStore(_SQLiteReadMixin, _SQLiteWriteMixin):
@@ -692,10 +477,10 @@ class SQLiteSessionStore(_SQLiteReadMixin, _SQLiteWriteMixin):
                 session_id, fields, expected_min_source_turn=expected_min_source_turn
             )
             await self._maybe_commit(session_id)
-        async with self._require_conn().execute(
-            "SELECT * FROM session_states WHERE session_id = ?", (session_id,)
-        ) as cur:
-            row = await cur.fetchone()
+            async with self._require_conn().execute(
+                "SELECT * FROM session_states WHERE session_id = ?", (session_id,)
+            ) as cur:
+                row = await cur.fetchone()
         if row is not None:
             return _row_to_state(row)
         raise SessionNotFoundError(f"Session '{session_id}' not found.")
@@ -890,6 +675,7 @@ class SQLiteSessionStore(_SQLiteReadMixin, _SQLiteWriteMixin):
                 "ON CONFLICT(key) DO UPDATE SET value = value + excluded.value",
                 (key, delta),
             )
+            rows = list(await conn.execute_fetchall("SELECT value FROM metric_counters WHERE key=?", (key,)))
         else:
             async with self._writer:
                 await conn.execute(
@@ -898,7 +684,7 @@ class SQLiteSessionStore(_SQLiteReadMixin, _SQLiteWriteMixin):
                     (key, delta),
                 )
                 await conn.commit()
-        rows = list(await conn.execute_fetchall("SELECT value FROM metric_counters WHERE key=?", (key,)))
+                rows = list(await conn.execute_fetchall("SELECT value FROM metric_counters WHERE key=?", (key,)))
         return int(rows[0][0]) if rows else 0
 
     @property

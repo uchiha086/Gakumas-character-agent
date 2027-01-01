@@ -176,9 +176,15 @@ class PerSessionAsyncQueue:
             queue.put_nowait(None)
         workers = list(self._workers.values())
         if workers:
-            await asyncio.wait_for(
-                asyncio.gather(*workers, return_exceptions=True),
-                timeout=timeout_seconds,
-            )
+            try:
+                await asyncio.wait_for(
+                    asyncio.gather(*workers, return_exceptions=True),
+                    timeout=timeout_seconds,
+                )
+            except TimeoutError:
+                for worker in workers:
+                    if not worker.done():
+                        worker.cancel()
+                await asyncio.gather(*workers, return_exceptions=True)
         self._queues.clear()
         self._workers.clear()

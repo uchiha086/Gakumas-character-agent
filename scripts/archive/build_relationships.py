@@ -24,7 +24,7 @@ from typing import Any
 
 from openai import AsyncOpenAI
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 
 SKIP_SPEAKERS = frozenset(
     {

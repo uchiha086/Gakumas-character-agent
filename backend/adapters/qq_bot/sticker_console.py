@@ -12,6 +12,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.adapters.qq_bot.bridge import QQBotBridge
+from backend.adapters.qq_bot.console_operator import require_operator
 from backend.adapters.qq_bot.console_page import UI_HEADERS, console_page
 from backend.adapters.qq_bot.sticker_labeler import auto_label_library, guess_label
 from backend.adapters.qq_bot.sticker_library import Action
@@ -25,27 +26,11 @@ from backend.adapters.qq_bot.sticker_sources import (
 )
 from backend.adapters.qq_bot.sticker_transport import sticker_format
 
-_LOCAL = {"localhost", "127.0.0.1", "::1"}
 _BASE = "/api/qq/stickers"
 
 
 def _operator(request: Request) -> None:
-    # Both the peer and the host must be loopback. The custom write header prevents
-    # an unrelated web page from using a local administrator's browser as a deputy.
-    if not request.client or request.client.host not in _LOCAL:
-        raise HTTPException(403, "仅允许本机管理")
-    host = request.headers.get("host", "").lower()
-    local_hosts = {"localhost", "127.0.0.1", "[::1]"}
-    port = request.scope.get("server", ("", None))[1]
-    if port:
-        local_hosts |= {f"{name}:{port}" for name in local_hosts}
-    if host not in local_hosts or request.headers.get("sec-fetch-site") == "cross-site":
-        raise HTTPException(403, "请从本机控制台访问")
-    origin = request.headers.get("origin")
-    if origin and origin != f"{request.url.scheme}://{host}":
-        raise HTTPException(403, "禁止跨站请求")
-    if request.method != "GET" and request.headers.get("x-qq-console") != "stickers":
-        raise HTTPException(403, "请在本机控制台操作")
+    require_operator(request, "stickers")
 
 
 class _Body(BaseModel):

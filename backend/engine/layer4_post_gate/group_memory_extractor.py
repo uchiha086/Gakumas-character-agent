@@ -198,7 +198,9 @@ class GroupMemoryExtractor:
             m.message_id.strip(): (m.speaker_id, m.content.partition("（引用：")[0].strip())
             for m in group_context.recent_messages if m.message_id and not m.is_bot
         }
+        stamps = {m.message_id.strip(): m.timestamp for m in group_context.recent_messages if not m.is_bot}
         if trigger_id:
+            stamps.setdefault(trigger_id, group_context.trigger_timestamp or instant.isoformat())
             body = user_input.partition("[被引用的原消息内容")[0].partition("[图片内容识别")[0].strip()
             sources[trigger_id] = (group_context.speaker_id, body)
         bot_lines = {
@@ -250,6 +252,15 @@ class GroupMemoryExtractor:
             if any(not sources[key][1] or sources[key][1] in bot_lines
                    or re.search(cfg.gates.group_repeat, sources[key][1]) for key in source_ids):
                 continue
+            expiry = expires_at
+            if cfg.pipeline.understanding.date_grounding:
+                from .public_dates import anchor_dates
+
+                dated = anchor_dates(content, [(sources[k][1], stamps.get(k, "")) for k in source_ids],
+                                     instant, expiry, cfg.pipeline.temporal_hook.timezone)
+                if not dated or len(dated[0]) > gm_cfg.max_content_chars:
+                    continue
+                content, expiry = dated
             memory = GroupPublicMemory(
                 character_id=card.id,
                 group_scope=group_scope,
@@ -262,7 +273,7 @@ class GroupMemoryExtractor:
                 dedup_key=" ".join(content.lower().split()),
                 created_at=instant,
                 updated_at=instant,
-                expires_at=expires_at,
+                expires_at=expiry,
             )
             if writer:
                 batch.append(memory)

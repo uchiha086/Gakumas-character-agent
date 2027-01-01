@@ -20,6 +20,8 @@
 | `scripts/eval_p45_voice_compare.py` | `git grep` 0 处引用 | **已执行删除（B10b）** | 已从 `bot` 分支移除 |
 | `scripts/build_style_exemplars.py` | `git grep` 0 处引用；G1 已裁决 `style_exemplar_rag.enabled: false` | **已执行删除（B10b）** | 若未来重新开启风格示例实验可从 Git 历史恢复 |
 | `scripts/learn_voice_model.py` | `git grep` 0 处引用 | **已执行删除（B10b）** | 已从 `bot` 分支移除 |
+| `evals/archive/{build_holdout,run_v49,v49_cases,v49_score}.py` | 零运行时/测试/外部调用引用（`v49` 为封闭 3 文件簇） | **已归档（Phase C）** | 移入 `evals/archive/`；`run_v43`/`v43_ballot`/`run_v4_voice`/`v48_trials` 因仍有外部 `evals/` 引用予以保留 |
+| `scripts/archive/{build_relationships,enrich_corpus_translations}.py` | 零运行时/测试/外部调用引用 | **已归档（Phase C）** | 移入 `scripts/archive/`，保留以便人工按需运行 |
 
 ## 三、回退与门控策略
 

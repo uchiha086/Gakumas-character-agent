@@ -79,6 +79,8 @@ python -m evals.run_holdout
 
 [v4.5 多源联网与验收](docs/V45_FUSION_SEARCH.md) 支持独立切换免费、官方、融合和深度研究。默认跟随原有设置。选择付费搜索后，OpenCode Only 仍然用 OpenCode 跑模型，检索和网页读取会另外使用官方 DeepSeek 工具。
 
+[v4.8 联网回答的事实检查](docs/V48_WEB_RELIABILITY.md) 提供五档开关，分开显示查询、读页、证据送达、回复核验与投递结果。
+
 [v4.6 群聊表情与真实记录回放](docs/V46_GROUP_STICKERS.md) 支持先图后文、文字后配图和独立回应。可以在[表情工坊](docs/QQ_STICKERS.md)查看命中、跳过和发送失败的原因。
 
 ```powershell

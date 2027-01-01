@@ -361,6 +361,19 @@ def _render_style_block(
     )
 
 
+_INLINE_MENTION_RE = re.compile(r"<@!?([A-Za-z0-9_-]{1,160})>")
+
+
+def _render_inline_mentions(text: str, mentioned_map: dict[str, str]) -> str:
+    """Render raw QQ `<@openid>` tags as `@nickname` inside prompt view without mutating stored input."""
+    if not mentioned_map or "<@" not in text:
+        return text
+    return _INLINE_MENTION_RE.sub(
+        lambda m: f"@{mentioned_map[m.group(1)]}" if m.group(1) in mentioned_map else m.group(0),
+        text,
+    )
+
+
 def _render_group_untrusted_parts(
     *,
     group_context: GroupContext | None,
@@ -384,8 +397,10 @@ def _render_group_untrusted_parts(
                 if "T" in gm.timestamp:
                     ts_label = gm.timestamp.split("T", 1)[1][:5]
                 reply_tag = f"(回复{gm.reply_to_speaker})" if gm.reply_to_speaker else ""
+                spk_name = (gm.speaker_name or "群友").strip() or "群友"
+                spk_label = f"同群机器人·{spk_name}" if (gm.is_bot and not gm.is_self) else spk_name
                 lines.append(
-                    f"- [{ts_label}] {gm.speaker_name}{reply_tag}: {_clean_group_history_text(strip_thought_tags(gm.content))}"
+                    f"- [{ts_label}] {spk_label}{reply_tag}: {_clean_group_history_text(strip_thought_tags(gm.content))}"
                 )
             grp_title = f"群名：{group_context.group_name} | " if group_context.group_name else ""
             group_body = "\n".join(lines) if lines else "（暂无更早群消息）"
@@ -885,10 +900,11 @@ class ContextOrchestrator:
                 role = "assistant"
             else:
                 who = (gm.speaker_name or "群友").strip() or "群友"
+                label = f"同群机器人·{who}" if gm.is_bot else who
                 clean_raw = _clean_group_history_text(strip_thought_tags(raw))
                 if not clean_raw:
                     continue
-                text = f"【{who}】：{clean_raw}"
+                text = f"【{label}】：{clean_raw}"
                 role = "user"
             if not text:
                 continue
@@ -1081,6 +1097,11 @@ class ContextOrchestrator:
             if (ev_text and not is_empty_ev)
             else ""
         )
+        rendered_user_input = (
+            _render_inline_mentions(user_input, group_context.mentioned_map)
+            if (is_group and group_context is not None and group_context.mentioned_map)
+            else user_input
+        )
         return (
             f"[时间与时段感知（Layer 1 Time-Delta 0ms 注入）]\n{time_delta_text}\n\n"
             "<trusted_canon_context>\n"
@@ -1097,7 +1118,7 @@ class ContextOrchestrator:
             f"{role_section}"
             f"{evidence_block}"
             f"{author_note_block}"
-            f"<user_message>\n{escape(user_header + user_input, quote=False)}\n</user_message>"
+            f"<user_message>\n{escape(user_header + rendered_user_input, quote=False)}\n</user_message>"
         )
 
     def assemble(
@@ -1147,6 +1168,7 @@ class ContextOrchestrator:
         image_web_evidence_note: str = "",
         web_observation: str = "",
         web_evidence_note: str = "",
+        compact_evidence_notes: dict[tuple[bool, bool], str] | None = None,
         max_total_tokens_override: int | None = None,
         verified_audience: VerifiedAudience | None = None,
         omit_dynamic_anchors: bool = False,
@@ -1314,6 +1336,15 @@ class ContextOrchestrator:
             return tail_str, fixed_tokens + self._estimate_tokens(tail_str) + per_msg
 
         tail, est_tokens = _build_and_count()
+        # Extra instructions must never evict a voice anchor or a user's recent messages.
+        # The original delivery note and the evidence itself remain atomic.
+        if compact_evidence_notes and est_tokens > max_tokens:
+            evidence_note = compact_evidence_notes[False, False]
+            image_evidence_note = compact_evidence_notes[False, True]
+            web_evidence_note = compact_evidence_notes[True, False]
+            image_web_evidence_note = compact_evidence_notes[True, True]
+            trimmed.append("web_hint:budget")
+            tail, est_tokens = _build_and_count()
         # Public lookup and room chatter should not lose the thread to incidental story hits.
         # For explicit event recall, retain normal canon floors and ranking.
         trim_cats, floor_order = _resolve_effective_trim_orders(

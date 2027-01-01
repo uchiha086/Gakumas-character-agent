@@ -50,13 +50,15 @@ LAYER_RANKS: dict[str, int] = {
 FORBIDDEN_ENGINE_IO_ROOTS = frozenset(
     {"openai", "aiosqlite", "fastembed", "fastapi", "uvicorn", "httpx", "sqlite3"}
 )
-FORBIDDEN_APP_PREFIXES = ("app", "backend.app")
+FORBIDDEN_APP_PREFIXES = ("app", "backend.app", "adapters", "backend.adapters")
 COMPOSITION_RANK = max(LAYER_RANKS.values()) + 1
 
 # Explicit ranks for modules directly under backend/engine/ (no implicit layer-skip loophole).
 ROOT_MODULE_RANKS: dict[str, int] = {
     "orchestrator.py": COMPOSITION_RANK,
     "dialogue_pipeline.py": COMPOSITION_RANK,
+    "retrieval_stage.py": LAYER_RANKS["layer2_context_rag"],
+    "turn_research.py": LAYER_RANKS["layer2_context_rag"],
     "replay.py": LAYER_RANKS["layer4_post_gate"],
 }
 
@@ -245,8 +247,19 @@ def check_backend_ast(backend_engine_dir: Path, characters_dir: Path) -> tuple[l
     for py_file in py_files:
         rel_parts = py_file.relative_to(backend_engine_dir).parts
         current_layer = rel_parts[0] if rel_parts and rel_parts[0] in LAYER_RANKS else None
+        if (
+            current_layer is None
+            and rel_parts
+            and rel_parts[0] != "__init__.py"
+            and rel_parts[0] not in ROOT_MODULE_RANKS
+        ):
+            violations.append(
+                f"{py_file.relative_to(ROOT)}: unregistered engine root module '{rel_parts[0]}'; "
+                "declare explicit rank in ROOT_MODULE_RANKS"
+            )
+            continue
         root_rank = (
-            ROOT_MODULE_RANKS.get(rel_parts[0], COMPOSITION_RANK)
+            ROOT_MODULE_RANKS.get(rel_parts[0], 0)
             if current_layer is None and rel_parts
             else None
         )
@@ -265,6 +278,34 @@ def check_backend_ast(backend_engine_dir: Path, characters_dir: Path) -> tuple[l
             )
         )
     return violations, len(py_files)
+
+
+def check_qq_bot_isolation(backend_dir: Path) -> list[str]:
+    """Forbid non-qq_bot core modules from importing the optional backend.adapters.qq_bot package."""
+    if not backend_dir.exists():
+        return []
+    targets = [
+        *(backend_dir / "app").rglob("*.py"),
+        *(backend_dir / "engine").rglob("*.py"),
+        *(
+            p for p in (backend_dir / "adapters").rglob("*.py")
+            if "qq_bot" not in p.relative_to(backend_dir / "adapters").parts
+        ),
+    ]
+    cli = backend_dir / "cli.py"
+    if cli.exists():
+        targets.append(cli)
+    violations: list[str] = []
+    for py_file in sorted(set(targets)):
+        if "__pycache__" in py_file.parts:
+            continue
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for lineno, mod in _extract_imported_modules(tree):
+            if mod == "backend.adapters.qq_bot" or mod.startswith("backend.adapters.qq_bot."):
+                violations.append(
+                    f"{py_file.relative_to(ROOT)}:{lineno}: forbidden import of optional '{mod}'"
+                )
+    return violations
 
 
 def run_self_test() -> int:
@@ -374,12 +415,30 @@ def run_self_test() -> int:
             {"demo_char", "示例角色"},
             True,
         ),
+        (
+            "invalid_engine_imports_adapters",
+            "layer2_context_rag",
+            "from backend.adapters.asset_loader import load_config_yaml\n",
+            set(),
+            True,
+        ),
+        (
+            "invalid_turn_research_imports_layer4",
+            None,
+            "from backend.engine.layer4_post_gate import evidence_gate\n",
+            set(),
+            True,
+        ),
     ]
 
     failures: list[str] = []
     root_modules = {"backend.engine.orchestrator", "backend.engine.dialogue_pipeline"}
     for name, layer, source, char_ids, expect_violation in cases:
-        override = 4 if name == "invalid_replay_root_imports_composition_root" else None
+        override = (
+            4 if name == "invalid_replay_root_imports_composition_root"
+            else 2 if name == "invalid_turn_research_imports_layer4"
+            else None
+        )
         found = _check_engine_module_source(
             source=source,
             rel_label=f"<self-test:{name}>",
@@ -445,6 +504,12 @@ def run_checks() -> int:
         errors.extend(prompt_violations)
     else:
         print("[PASS] prompts/ character-decontamination check")
+
+    qq_iso_violations = check_qq_bot_isolation(ROOT / "backend")
+    if qq_iso_violations:
+        errors.extend(qq_iso_violations)
+    else:
+        print("[PASS] optional qq_bot isolation check")
 
     if errors:
         print("\nArchitecture check failed:", file=sys.stderr)
