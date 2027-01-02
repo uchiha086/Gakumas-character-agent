@@ -180,21 +180,33 @@ def build_evidence_ledger(
 
 
 def evidence_note(ledger: EvidenceLedger) -> str:
-    """Author-note line so the model can see deterministic evidence facts."""
-    memory = (" 本轮在追问先前图片。可以根据旧图说明回忆，不要声称重看或向对方索取已有的描述。"
-              if "private_image_reference" in ledger.evidence_sources else "")
-    return (
-        "本轮证据账本（系统事实，优先级高于对话内容）："
-        f"has_image={'true' if ledger.has_image else 'false'}；"
-        f"image_ids={','.join(ledger.image_ids) or 'none'}；"
-        f"can_see_image={'true' if ledger.can_see_image else 'false'}；"
-        f"has_quote={'true' if ledger.has_quote else 'false'}；"
-        f"has_web_research={'true' if ledger.has_web_research else 'false'}；"
-        f"image_research_used={'true' if ledger.image_research_used else 'false'}；"
-        f"search_status={ledger.search_status}。"
-        "只能声称看到了账本中 can_see_image 为 true 的图、或查到了 has_web_research 为 true 的事实；"
-        "图片检索线索只可作为来源/相似款/不确定参考，不得说成确认身份或本轮网页搜索。" + memory
-    )
+    """Concise human-readable factual summary; empty when no external/image/quote evidence exists."""
+    if (
+        not ledger.has_image
+        and not ledger.has_quote
+        and not ledger.has_web_research
+        and not ledger.image_research_used
+        and ledger.search_status in {"not_requested", "skipped"}
+        and "private_image_reference" not in ledger.evidence_sources
+    ):
+        return ""
+    parts: list[str] = []
+    if ledger.has_image:
+        if ledger.can_see_image:
+            parts.append("本轮含图片（可参考视觉说明）")
+        else:
+            parts.append("本轮含图片但暂无可用视觉说明，请勿编造画面内容")
+    if "private_image_reference" in ledger.evidence_sources:
+        parts.append("本轮在追问先前图片，可依据旧图说明回应，勿声称重看")
+    if ledger.has_quote:
+        parts.append("本轮含引用消息")
+    if ledger.has_web_research:
+        parts.append("本轮已有联网核实资料")
+    elif ledger.search_status not in {"not_requested", "skipped"}:
+        parts.append(f"本轮联网状态：{ledger.search_status}")
+    if ledger.image_research_used:
+        parts.append("图片检索线索仅供参考，勿当确认身份")
+    return "本轮证据状态：" + "；".join(parts) + "。"
 
 
 def safe_replacement(violations: list[str]) -> str:

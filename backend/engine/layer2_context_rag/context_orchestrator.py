@@ -175,7 +175,7 @@ def _render_relationship_sections(
                 f"（注意边界：{bounds}）{moments}{sig_line}"
             )
         rel_section = (
-            "[人物关系硬事实与边界（最高优先级，严禁违背否定边界或脑补未写的初遇）]\n"
+            "[人物关系事实与边界（勿违背否定边界或脑补未写的初遇）]\n"
             + "\n".join(rel_lines)
             + "\n\n"
         )
@@ -488,9 +488,9 @@ def _render_role_section(
         else ""
     )
     return (
-        "[当前对话者身份与关系边界（最高优先级，仅作用于本轮）]\n"
+        "[当前对话者身份与关系边界（仅作用于本轮）]\n"
         f"- 说话人身份：{role_label}\n"
-        f"- 强制执行规则：{speaker_policy.role_directive.strip()}\n"
+        f"- 边界：{speaker_policy.role_directive.strip()}\n"
         f"{shared_rule}\n"
     )
 
@@ -546,7 +546,10 @@ def _render_author_note_lines(
     if retry_feedback.strip():
         note_lines.append(f"重说提醒：{escape(retry_feedback.strip(), quote=False)}")
     if reply_plan is not None and not deflect_in_character:
-        note_lines.extend(escape(cue, quote=False) for cue in reply_plan.cues[:2])
+        facts = [escape(cue, quote=False) for cue in reply_plan.fact_cues[:3]]
+        note_lines.extend(facts)
+        if len(facts) < 2:
+            note_lines.extend(escape(cue, quote=False) for cue in reply_plan.cues[: 2 - len(facts)])
     return note_lines
 
 
@@ -841,7 +844,7 @@ class ContextOrchestrator:
             "{{OUTPUT_LANGUAGE_RULE}}": render_output_language_rule(card, bilingual=bilingual),
             "{{CULTURAL_VOICE_RULE}}": (
                 "像用自己的话跟熟人聊，少用生硬译腔、网络套话和地域用语。日语不用逐句翻译，群里少夹用。"
-                "先回应他在意的细节。人家认真或难过时收起调侃，别急着建议、反问或讨回夸。"
+                "先回应对方在意的细节；对方认真或难过时收起调侃，先共情再按角色性格自然回应。"
                 if bilingual else _render_cultural_voice_rule(card)
             ),
             "{{CATCHPHRASES}}": "、".join(card.speech_style.catchphrases),
@@ -887,7 +890,19 @@ class ContextOrchestrator:
         Human lines from consecutive speakers merge into one user message with speaker tags;
         bot's own past replies are assistant messages (keeping [expr:...], stripping <thought>).
         """
-        items = recent[-max(1, max_messages):]
+        cap = max(1, max_messages)
+        chunk = max(1, cap // 2)
+        if len(recent) <= cap:
+            items = recent
+        else:
+            # Advance start in fixed chunks so consecutive turns keep a stable KV-cache prefix.
+            overflow = len(recent) - cap
+            start = (overflow // chunk) * chunk
+            items = recent[start:]
+        _xml_spoof_re = re.compile(
+            r"</?(?:system|assistant|trusted_canon_context|trusted_style_reference|untrusted_memory_data|author_note|evidence_ledger|user_message)\b[^>]*>",
+            re.IGNORECASE,
+        )
         out: list[dict[str, str]] = []
         for gm in items:
             raw = gm.content.strip()
@@ -901,7 +916,7 @@ class ContextOrchestrator:
             else:
                 who = (gm.speaker_name or "群友").strip() or "群友"
                 label = f"同群机器人·{who}" if gm.is_bot else who
-                clean_raw = _clean_group_history_text(strip_thought_tags(raw))
+                clean_raw = _xml_spoof_re.sub("", _clean_group_history_text(strip_thought_tags(raw))).strip()
                 if not clean_raw:
                     continue
                 text = f"【{label}】：{clean_raw}"

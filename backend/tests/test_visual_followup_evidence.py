@@ -66,7 +66,7 @@ def test_previous_image_licenses_recollection_only() -> None:
     ledger = ledger_for(SCREEN)
     assert not ledger.has_image and not ledger.image_ids and not ledger.image_research_used
     assert not ledger.images[0].research
-    assert "can_see_image=false" in evidence_note(ledger)
+    assert "追问先前图片" in evidence_note(ledger)
     assert ledger.decision.candidates == ["有村麻央"]
     answer = "你问刚才那张图里的人呀？看着有点像麻央前辈。"
     assert not detect_unsupported_claims(answer, ledger)

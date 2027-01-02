@@ -31,6 +31,7 @@ DIALOGUE_PROMPT = "prompts/dialogue_generator.md"
 REVIEWED_DIALOGUE_PROMPTS = {
     "12b2a03eae64d6446bdb58b8254012aad7136495b93545355331161480378d55",
     "6d81d79295d8cfac121e9582ff2b11466afef13c9369e6ca722d790a8e55a502",
+    "2a03a0ade3822822962f7dff0d4d3e14c38c8fec49cb954d83ba65d0f1fc7688",
 }
 M0_PIPELINE = "ef1a43ad686f0528a97ead680ae34b697eabca22f3aecc84d05a14d3c383f91c"
 M0_GATES = "eff4145d74e4024f4fe7f071a32fc650a7d3435c3fe52b55570a744cbf5c7edb"
@@ -88,7 +89,10 @@ V49_GATES = "f7971667feb79abc43527f1a45e0d04c88c6238c00ea9a8aa2bec0fce630cdb7"
 V49_PIPELINE = "93bf9e3469382acc4bdcb4c58ee31debda15c28e5c0a2d00910d86fc6d4c0882"
 V410_PIPELINE = "25d7ea70e914e6641ffd37391880e5fc793edcbf6042abf2f6cc56ed85f942a3"
 V410_GATES = "6d9d02bade761975a0747435df7c9a98d3f807cb88864bdb5e3f26381efb99dd"
+AGENCY_REFACTOR_PIPELINE = "c6b4594a97540c0e75198055e41bfb4a1bea0050d333c0d4d913a640199713b3"
+AGENCY_REFACTOR_GATES = "f46b34add3c0e90e68adab206c39fefc4262b37804a296f4f65eec4514a76166"
 GATE_REVISIONS = {
+    AGENCY_REFACTOR_GATES: "agency-refactor-v1",
     V410_GATES: "v410-group-grounding-speed",
     V49_GATES: "v49-group",
     V48_GATES: "v48-web-reliability",
@@ -119,6 +123,7 @@ GATE_REVISIONS = {
 }
 # Each entry is one reviewed (pipeline, rules) combination. Never mix revisions implicitly.
 CONFIG_REVISIONS = {
+    (AGENCY_REFACTOR_PIPELINE, AGENCY_REFACTOR_GATES): "agency-refactor-v1",
     (V410_PIPELINE, V410_GATES): "v410-group-grounding-speed",
     (V49_PIPELINE, V49_GATES): "v49-group",
     (V48_PIPELINE, V48_GATES): "v48-web-reliability",

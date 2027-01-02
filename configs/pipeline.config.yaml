@@ -115,7 +115,7 @@ sampling:
     top_p: 0.9
     frequency_penalty: 0.15          # P2：降低重复惩罚避免模型刻意避开自身惯用句式导致措辞生硬
     presence_penalty: 0.10           # P2：降低主题漂移惩罚，减少强行换生僻词
-    max_tokens: 320                  # 日常私聊充足容量（详细展开走 dialogue_generator_long 640）
+    max_tokens: 512                  # 日常私聊充足容量（详细展开走 dialogue_generator_long 640）
   dialogue_generator_long:           # 用户明确要求写代码/详细展开时切换的采样档（配合 post_gate.max_output_chars_long）
     enforce_json_object: false
     empty_response_fallback: true
@@ -486,7 +486,7 @@ group_chat:
     top_p: 0.9
     frequency_penalty: 0.25
     presence_penalty: 0.15
-    max_tokens: 150
+    max_tokens: 280
 
 # P2: 轻量群公共记忆（公开群聊事实，按 character x group 隔离；不含私聊/画像/关系推断）
 group_memory:
@@ -560,9 +560,9 @@ agent_loop:
   deep_tool_enabled: false               # Phase 1A/1B/2 仅启用 fast_path + deep_inline；Phase 3 按实测决定是否开启
   strip_unexpected_thought_in_fast_path: true # fast_path 若偶发吐出 <thought>，Stage 1 静默剥离而不重试翻倍延迟
   deep_inline_thought_max_chars: 200     # <thought> 标签安全上限，超限强制转正文
-  deep_tool_max_steps: 1                 # 默认 1 步工具调用
+  deep_tool_max_steps: 2                 # 默认 2 步只读工具调用（支持空结果/报错自纠）
   deep_tool_hard_cap: 2                  # 硬上限 2 步
-  planner_timeout_seconds: 2.0           # 整个规划环路共用
+  planner_timeout_seconds: 3.5           # 整个规划环路共用
   use_native_function_calling: true
   allowed_tools:
     - "search_memory"

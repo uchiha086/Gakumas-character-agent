@@ -184,7 +184,7 @@ def test_long_form_sampling_tier_and_output_cap() -> None:
     runner = DialogueRunner(ScriptedLLMClient())
     short_p = runner.build_sampling_params(pipeline=cfg.pipeline, card=card, long_form=False)
     long_p = runner.build_sampling_params(pipeline=cfg.pipeline, card=card, long_form=True)
-    assert short_p["max_tokens"] == 320
+    assert short_p["max_tokens"] == 512
     assert long_p["max_tokens"] == 640
 
     long_text = "字" * 900

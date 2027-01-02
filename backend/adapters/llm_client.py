@@ -309,7 +309,7 @@ class UniversalLLMClient:
                     raise ContentModerationError(str(exc)) from exc
                 if group_attempt or "stream_options" not in str(exc).lower():
                     raise
-                stream = await self._openai.chat.completions.create(**base_kwargs)
+                stream = await client.chat.completions.create(**base_kwargs)
             async for event in stream:
                 usage_obj = getattr(event, "usage", None)
                 if usage_obj is not None:
@@ -411,7 +411,12 @@ class UniversalLLMClient:
         ) as resp:
             if resp.status_code >= 400:
                 body = (await resp.aread()).decode("utf-8", errors="ignore")
-                raise RuntimeError(f"Anthropic HTTP {resp.status_code}: {_redact(body[:300], self._api_key)}")
+                redacted = _redact(body[:300], self._api_key)
+                if resp.status_code == 400 and any(
+                    k in redacted.lower() for k in ("content_filter", "content exists risk", "safety", "moderation")
+                ):
+                    raise ContentModerationError(redacted)
+                raise RuntimeError(f"Anthropic HTTP {resp.status_code}: {redacted}")
             async for evt_name, obj in _iter_sse_json(resp):
                 kind = str(obj.get("type") or evt_name)
                 if kind == "message_start":

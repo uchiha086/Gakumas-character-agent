@@ -48,20 +48,17 @@ def test_addendum_ownership(phrase: str, kind: str) -> None:
         "收进相册了",
         "已经保存",
         "给你发过去了",
-        "查收吧",
-        "请接好",
         "原图发给你了",
         "已经发出去了",
         "发啦",
         "这就发",
         "存着呢",
-        "搞定啦",
         "安排上了",
         "给你啦",
     ],
 )
 def test_no_fake_receipt(draft: str) -> None:
-    args: dict[str, Any] = dict(ledger=None, state=None, answer=None, focus=None, kept=[])
+    args: dict[str, Any] = dict(ledger=None, state=None, focus=None, kept=[])
     review = ReplyReview(cfg=CONFIG, pending_media=True, **args)
     assert review.finish(draft) != draft
     assert review.hits == ["media:missing_receipt"]

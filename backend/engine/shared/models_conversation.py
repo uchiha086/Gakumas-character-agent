@@ -40,6 +40,7 @@ class RetrievalPlan(BaseModel, extra="forbid"):
     knowledge_gap: bool = False
     speech_act: Literal["", "other", "report", "echo", "continue", "clarify", "opinion", "mixed", "review"] = ""
     intent: Literal["chat", "public", "canon", "correction", "followup", "image", "clarify", "memory"]
+    needs: list[Literal["canon", "memory", "web", "image"]] = Field(default_factory=list, max_length=4)
     search_kind: Literal["", "lyrics", "fact", "term", "current_event"] = ""
     search_keywords: list[str] = Field(default_factory=list, max_length=5)
     topic: str = Field(default="", max_length=48)
@@ -201,6 +202,7 @@ class ReplyPlan(BaseModel):
     preferred_history: list[int] = Field(default_factory=list)
     expected_result: str = ""
     mode: Literal["ordinary", "recheck", "recall", "brief", "continue"] = "ordinary"
+    fact_cues: list[str] = Field(default_factory=list)
     cues: list[str] = Field(default_factory=list)
     required_ids: list[str] = Field(default_factory=list)
 

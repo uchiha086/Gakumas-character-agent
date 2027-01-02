@@ -48,10 +48,10 @@ async def test_non_owner_directive_distinguishes_identity_from_p_topic() -> None
         assert not guest.lock_relationship and guest.max_stage == "close"
         assert guest.max_affection == 20.0 and guest.allow_new_milestones
         assert not guest.allow_flag_updates
-        assert "【身份边界】" in guest.role_directive
-        assert "【话题区分】" in guest.role_directive
-        assert "Producer（制作人）这个角色概念" in guest.role_directive
-        assert "不要当成无关路人的隐私" in guest.role_directive
+        assert "普通群友（非制作人）" in guest.role_directive
+        assert "概念时按角色关系自然接话" in guest.role_directive
+        assert "P/制作人" in guest.role_directive
+        assert "最高到 close" in guest.role_directive
 
         owner = bridge.build_speaker_policy("owner_openid_1")
         assert owner is not None and owner.is_owner and "【身份边界】" not in owner.role_directive

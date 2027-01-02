@@ -143,7 +143,7 @@ class LorebookRetriever:
 
             matched = False
             match_count = 0
-            candidates = [entry.title, *entry.triggers] if exact else entry.triggers
+            candidates = [entry.title, *entry.triggers]
             for trigger in candidates:
                 if len(trigger.strip()) < min_chars:
                     continue
@@ -155,7 +155,7 @@ class LorebookRetriever:
                         matched = True
                         match_count = max(match_count, 1)
                         break
-                elif needle in full_hay:
+                elif needle in full_hay or (len(q_hay) >= 2 and q_hay in needle):
                     matched = True
                     match_count += 1
 

@@ -141,7 +141,10 @@ def test_tool_cap_and_allowlist_in_live_turn(invalid: str) -> None:
         trace = http.get(f"/api/sessions/{sid}/traces").json()[0]
         loop = trace["agent_loop"]
         assert {t["function"]["name"] for t in llm.plans[0]["tools"]} == {"search_memory", "lookup_lore"}
-        if invalid:
+        if invalid == "bad_args":
+            assert loop["steps_taken"] >= 1 and "[工具观测结果]" in trace["ephemeral_tail"]
+            assert any("invalid_arguments" in o for o in llm.plans[-1]["messages"][1]["content"].split(",")) or "invalid_arguments" in trace["ephemeral_tail"]
+        elif invalid:
             assert len(llm.plans) == 1 and loop["stop_reason"] == "rejected"
             assert loop["steps_taken"] == 0 and "[工具观测结果]" not in trace["ephemeral_tail"]
         else:

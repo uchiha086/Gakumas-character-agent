@@ -149,7 +149,7 @@ def test_short_chat_bypass_direct_group_and_config_defaults() -> None:
     assets = FileSystemAssetProvider(REPO_ROOT)
     cfg = assets.get_config()
     assert cfg.pipeline.understanding.short_chat_bypass is True
-    assert cfg.pipeline.group_chat.sampling.max_tokens == 150
+    assert cfg.pipeline.group_chat.sampling.max_tokens == 280
     assert cfg.pipeline.group_chat.sampling.frequency_penalty == 0.25
     assert cfg.pipeline.group_chat.sampling.presence_penalty == 0.15
     assert cfg.pipeline.stickers.sticker_hourly == 6

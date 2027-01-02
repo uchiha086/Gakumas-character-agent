@@ -248,6 +248,6 @@ def test_live_qq_dm_skips_opener_nag_and_uses_compact_evidence_ledger() -> None:
 def test_sampling_temperature_and_max_tokens_lowered() -> None:
     dg = CFG.pipeline.sampling.dialogue_generator
     assert dg.temperature == 1.0
-    assert dg.max_tokens == 320
+    assert dg.max_tokens == 512
     assert CARD.sampling_overrides is not None
     assert CARD.sampling_overrides.temperature == 0.95

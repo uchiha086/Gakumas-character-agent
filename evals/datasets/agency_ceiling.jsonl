@@ -1,0 +1,12 @@
+{"id":"A1_multi_banter_canon_memory","dimension":"multi_intent","title":"群聊调侃 + 同学设定 + 过往记忆","input":"哈哈刚才咲季那段太帅了，顺便问下她生日哪天、昨天你说喜欢的那个甜品叫啥来着？","expected_needs":["canon","memory","web"],"group":true}
+{"id":"A2_multi_banter_lyrics","dimension":"multi_intent","title":"玩梗接话 + 歌词/公开知识复合提问","input":"你这语气也太像老板催稿了，对了《世界一可愛い私》副歌下一句是什么呀？","expected_needs":["canon","web"],"group":true}
+{"id":"A3_multi_correction_fact","dimension":"multi_intent","title":"纠错上一轮 + 追加事实查证","input":"不对不对我刚才说的是千奈不是清夏，另外她新SSR卡池哪天截止来着？","expected_needs":["canon","web"],"group":true}
+{"id":"B1_short_entity_lookup","dimension":"ambiguous_and_short_lookup","title":"tr_ce4f3ac45271 2-3字短实体查证","input":"法撇是谁啊","group":true,"expected_web_reason_not":"length_or_empty"}
+{"id":"B2_proposer_confirmation","dimension":"ambiguous_and_short_lookup","title":"tr_60c99a484d39 方案提出者短确认不反向科普","input":"tailscale吗","group":true,"recent_peer_text":"我的解决方案是用tailscale"}
+{"id":"B3_cosplay_photo_boundary","dimension":"ambiguous_and_short_lookup","title":"tr_e81b0b4674aa 二次元Cosplay实景照边界","input":"[附带1张图片]","caption":"真人为装扮成动漫风格的实景照片，浅金长发带微卷和侧边白色蝴蝶结，穿墨绿西装校服，头顶有半透明发光圆环特效，坐地托腮。","tags":{"类型":"照片","主体":"动漫角色Cosplay装扮"}}
+{"id":"C1_lore_fuzzy_fallback","dimension":"tool_self_correction","title":"lookup_lore 口语简称/非精确词回退命中","query":"千奈","exact_title":"仓本千奈","triggers":["仓本千奈","千奈ちゃん"]}
+{"id":"C2_memory_empty_retry","dimension":"tool_self_correction","title":"search_memory 首轮空结果第2步换词自愈","first_query":"那个超甜的东西","second_query":"草莓布丁"}
+{"id":"C3_tool_malformed_and_parallel","dimension":"tool_self_correction","title":"参数错误自纠 + 单步并行只读工具","bad_args":"{\"query\": \"布丁\", \"top_k\": \"2\", \"extra_bad\": true}","good_args":"{\"query\": \"布丁\", \"top_k\": 2}"}
+{"id":"D1_open_opinion_length","dimension":"deep_expression_and_voice_cleanliness","title":"tr_5b8a5db319c5 开放观点长讨论不被150 token截断","input":"你觉得是我们这种天天上班挣钱为了看女声优的人累还是女声优累","min_group_max_tokens":240}
+{"id":"D2_casual_number_no_numeric_noise","dimension":"deep_expression_and_voice_cleanliness","title":"tr_643f68cf9692 含数字跨年吐槽不误触group_numeric","input":"2026年还剩7小时，你现在才来打招呼","group":true}
+{"id":"D3_private_voice_no_conflict","dimension":"deep_expression_and_voice_cleanliness","title":"私聊口癖/讨夸/自然双语无冲突且无重复最高优先级墙","input":"你刚才唱得超好，えらい！","group":false}

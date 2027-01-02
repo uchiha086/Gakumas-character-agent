@@ -344,7 +344,9 @@ def should_auto_knowledge_lookup(
         return "disabled", "", ""
     main, _ = split_user_question_and_quote(text)
     typed_check = split_user_question_and_quote(raw_typed)[0] if raw_typed else main
-    if not main or len(main) < 3 or len(main) > settings.max_query_chars:
+    if not main or len(main) < 2 or len(main) > settings.max_query_chars:
+        return "length_or_empty", "", ""
+    if len(main) < 3 and not re.search(r"是谁|是什么|啥意思|什么意思", main):
         return "length_or_empty", "", ""
     if (
         re.search(gates.web_search_exclude, main)
@@ -362,7 +364,8 @@ def should_auto_knowledge_lookup(
     current = bool(re.search(gates.web_current_intent, main)) or semantic == "current_info"
     definition = definition_subject(main, cfg)
     if not current and re.fullmatch(gates.web_definition, main) and not definition:
-        return "too_vague", "", ""
+        if not (knowledge_gap and re.search(r"是谁|是什么|啥意思|什么意思", main)):
+            return "too_vague", "", ""
     has_intent = (
         bool(definition)
         or current
@@ -380,7 +383,11 @@ def should_auto_knowledge_lookup(
     if (
         re.fullmatch(filler_re, typed_check.strip())
         or re.fullmatch(filler_re, main.strip())
-        or (not definition and len(_salient_bigrams(main)) < settings.min_salient_bigrams_for_lookup)
+        or (
+            not definition
+            and not (knowledge_gap and re.search(r"是谁|是什么|啥意思|什么意思", main))
+            and len(_salient_bigrams(main)) < settings.min_salient_bigrams_for_lookup
+        )
     ):
         return "too_vague", "", ""
     if not current and is_kb_covered(

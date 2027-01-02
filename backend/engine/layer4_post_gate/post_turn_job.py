@@ -6,6 +6,7 @@ only final column updates and memory batches acquire the store's short write loc
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections.abc import Callable
@@ -86,18 +87,26 @@ class PostTurnJobRunner:
                 and self._post_analyzer is not None
                 and speaker_id != "anonymous:"
             ):
-                payload = await self._post_analyzer.analyze_and_apply(
-                    session_id=session_id,
-                    card=card,
-                    lorebook=lorebook,
-                    turn_index=turn_index,
-                    user_input=user_input,
-                    final_output=final_output,
-                    speaker_id=speaker_id,
-                    speaker_name=speaker_name,
-                    now=current_time,
-                    speaker_policy=speaker_policy,
-                )
+                for _attempt in range(2):
+                    try:
+                        payload = await self._post_analyzer.analyze_and_apply(
+                            session_id=session_id,
+                            card=card,
+                            lorebook=lorebook,
+                            turn_index=turn_index,
+                            user_input=user_input,
+                            final_output=final_output,
+                            speaker_id=speaker_id,
+                            speaker_name=speaker_name,
+                            now=current_time,
+                            speaker_policy=speaker_policy,
+                        )
+                        break
+                    except Exception as exc:
+                        if _attempt == 0 and type(exc).__name__ in {"APIConnectionError", "APITimeoutError", "TimeoutError"}:
+                            await asyncio.sleep(1.0)
+                            continue
+                        raise
             else:
                 if self._post_analyzer is not None:
                     await self._post_analyzer.maintain(session_id, card.id, turn_index, current_time)
@@ -208,7 +217,7 @@ class PostTurnJobRunner:
                 summary_text = await self._llm.complete_text(
                     messages=prompt_msgs,
                     model=cfg.pipeline.models.post_turn_analyzer,
-                    temperature=0.1,
+                    temperature=cfg.pipeline.sampling.json_slots.temperature,
                     max_tokens=400,
                     timeout_seconds=cfg.pipeline.llm_provider.request_timeout_seconds,
                 )

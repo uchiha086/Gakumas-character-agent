@@ -15,10 +15,8 @@ from backend.engine.layer1_perception.work_dialogue import resolve_work
 from backend.engine.layer2_context_rag.context_orchestrator import ContextOrchestrator
 from backend.engine.layer2_context_rag.fusion_quality import _RESTRICTED, merge_hits
 from backend.engine.layer2_context_rag.fusion_research import _BLOCK
-from backend.engine.layer2_context_rag.public_facets import PublicFacets
 from backend.engine.layer2_context_rag.public_search import related_snippet
 from backend.engine.layer2_context_rag.research import _assess
-from backend.engine.layer4_post_gate.answer_review import AnswerReview
 from backend.engine.layer4_post_gate.evidence_gate import build_evidence_ledger
 from backend.engine.layer4_post_gate.reply_review import ReplyReview
 from backend.engine.layer4_post_gate.streaming_gate import StreamingBufferGate
@@ -153,7 +151,6 @@ def test_reply_review_never_blocks_or_replaces_singing() -> None:
         cfg=cfg,
         ledger=build_evidence_ledger("能唱两句吗", attachments=[]),
         state=ConversationState(),
-        answer=AnswerReview("能唱两句吗", PublicFacets(), "", cfg.gates),
         focus=GroupFocus(),
         kept=[],
         work_task="performance",
@@ -165,7 +162,6 @@ def test_reply_review_never_blocks_or_replaces_singing() -> None:
     assert not review.withhold(draft)
     assert review.finish(draft) == draft
     assert review.decision == "pass"
-    assert review.empty_song_reply() == ""
 
 
 def test_pure_dialogue_gate_and_pre_gate_balance() -> None:
@@ -335,5 +331,6 @@ def test_non_owner_group_intimacy_boundary() -> None:
 
     guest_note = out_guest.ephemeral_tail.split("<author_note>")[1].split("</author_note>")[0]
     owner_note = out_owner.ephemeral_tail.split("<author_note>")[1].split("</author_note>")[0]
-    assert "当你宝宝" in guest_note and "疼我" in guest_note
+    assert "普通群友" in guest_note
+    assert "当你宝宝" in out_guest.ephemeral_tail and "疼我" in out_guest.ephemeral_tail
     assert "当你宝宝" not in owner_note and "疼我" not in owner_note

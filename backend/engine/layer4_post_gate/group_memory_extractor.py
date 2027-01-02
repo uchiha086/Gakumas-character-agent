@@ -174,7 +174,7 @@ class GroupMemoryExtractor:
             raw_json = await self._llm.complete_json(
                 messages=prompt_messages,
                 model=cfg.pipeline.models.post_turn_analyzer,
-                temperature=0.1,
+                temperature=cfg.pipeline.sampling.json_slots.temperature,
                 max_tokens=gm_cfg.extraction_max_tokens,
                 timeout_seconds=cfg.pipeline.llm_provider.request_timeout_seconds,
             )

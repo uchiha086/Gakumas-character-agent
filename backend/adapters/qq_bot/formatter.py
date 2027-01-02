@@ -39,6 +39,7 @@ _BARE_EXPR_TAGS = frozenset({
 
 
 def _strip_bare_expr_tags(text: str) -> str:
+    """Strip bare expression tags (e.g. [cute], [happy]) while leaving arbitrary bracketed text intact."""
     parts, pos, end = [], 0, len(text)
     while (start := text.find("[", pos)) != -1 and (close := text.find("]", start + 1)) != -1:
         if text[start + 1 : close].strip().lower() in _BARE_EXPR_TAGS:
@@ -133,8 +134,19 @@ def split_qq_segments(text: str, max_chars: int = 300) -> list[tuple[int, str]]:
             if len(sent_s) <= max_chars:
                 pieces.append(sent_s)
             else:
-                for start in range(0, len(sent_s), max_chars):
-                    pieces.append(sent_s[start : start + max_chars])
+                cur = sent_s
+                while len(cur) > max_chars:
+                    cut = max(
+                        cur.rfind("，", 0, max_chars),
+                        cur.rfind(",", 0, max_chars),
+                        cur.rfind(" ", 0, max_chars),
+                    )
+                    if cut < max_chars // 3:
+                        cut = max_chars
+                    pieces.append(cur[:cut].strip() or cur[:max_chars])
+                    cur = cur[cut:].strip()
+                if cur:
+                    pieces.append(cur)
 
     segments: list[str] = []
     buf = ""

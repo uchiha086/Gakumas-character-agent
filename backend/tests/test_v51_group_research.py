@@ -196,7 +196,7 @@ async def test_quoted_image_hint_survives_group_pressure() -> None:
         t = next(e.data for e in events if e.event == "trace_complete")
         await engine.async_queue.drain_session("v7")
         tail = llm.recorded_messages[0][-1]["content"]
-        assert "小黄球" in tail and "引用图" in tail and "image_research_used=true" in tail
+        assert "小黄球" in tail and "引用图" in tail and "图片检索线索仅供参考" in tail
         assert t["image_research_delivered"] and not t["has_web_research"]
         assert t["image_research_delivered_ids"] == t["image_ids"]
         assert t["image_candidate_count"] == 1 and t["image_candidate_mentioned"]

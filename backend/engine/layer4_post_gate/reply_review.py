@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from backend.engine.layer1_perception.group_focus import GroupFocus
-from backend.engine.layer4_post_gate.answer_review import AnswerReview
 from backend.engine.layer4_post_gate.web_review import WebVerifier
 from backend.engine.shared.config import RuntimeConfig
 from backend.engine.shared.models import ConversationState, EvidenceLedger
@@ -17,7 +16,6 @@ class ReplyReview:
     cfg: RuntimeConfig
     ledger: EvidenceLedger
     state: ConversationState
-    answer: AnswerReview
     focus: GroupFocus
     kept: list[int]
     active: bool = True
@@ -49,9 +47,6 @@ class ReplyReview:
 
     def withhold(self, text: str) -> bool:
         return self.pending_media or bool(self.verifier and self.verifier.sensitive(text))
-
-    def empty_song_reply(self) -> str:
-        return ""
 
     def finish(self, draft: str) -> str:
         self.decision = "pass"

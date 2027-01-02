@@ -84,7 +84,8 @@ def group_focus(question: str, group: GroupContext | None, cfg: RuntimeConfig,
     r = cfg.gates
     f.summary = bool(re.search(r.group_summary, question))
     f.correction = bool(re.search(r.group_correct, question))
-    f.numeric = bool(re.search(r.group_numeric, question))
+    _rule_hint = re.search(r"分|阈值|门槛|时长|总量|上限|下限|加时|胜|负|排名|倍率|秒|限制|规则|计算|几倍|单轮|每日|每天|\d+\s*[sm]\b", question)
+    f.numeric = bool(re.search(r.group_numeric, question) and _rule_hint)
     if f.numeric and re.search(r.group_daily, question) and (seconds := re.search(r.group_seconds, question)):
         f.daily = seconds.group(1)
     f.identity = bool(re.search(r.group_identity, question))

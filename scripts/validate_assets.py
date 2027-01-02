@@ -42,7 +42,6 @@ PROMPT_REQUIRED_MARKERS: dict[str, tuple[str, ...]] = {
     "dialogue_generator.md": ("Section A", "Section B", "非运行时模板", "build_ephemeral_tail"),
     "block_eviction_summarizer.md": ("<untrusted_memory_data", "rolling_summary"),
     "post_turn_analyzer.md": ("{{CURRENT_DATE}}", "{{RECENT_TURNS_CONTEXT}}", "profile_slot_updates", "flag_updates", "ooc_review"),
-    "router.md": ("fast_path", "deep_inline", "deep_tool"),
     "critic_gate.md": ("persona_voice", "anti_ai_cliche", "memory_consistency", "boundary_safety"),
     "voice_rewriter.md": ("{{CHARACTER_NAME}}", "{{BRAIN_DRAFT}}", "{{DIRECTOR_CUE}}"),
     "group_memory_extractor.md": (

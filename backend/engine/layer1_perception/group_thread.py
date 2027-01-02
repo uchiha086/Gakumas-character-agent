@@ -214,7 +214,7 @@ def select_group_thread(
     named = {group.reply_to_speaker, *group.mentioned_names} - {""}
     named.update(name for name, ids in names.items() if len(ids) > 1 and name in question)
     ambiguous = direct < 0 and not mentioned and any(len(names[name]) > 1 for name in named)
-    if group.reply_to_message_id and direct < 0 and not group.reply_to_is_bot:
+    if group.reply_to_message_id and direct < 0 and not group.reply_to_is_bot and not (group.reply_to_speaker or group.reply_to_excerpt):
         ambiguous = True
     if not mentioned:
         mentioned = {sid for name in named if len(names[name]) == 1 for sid in names[name]}

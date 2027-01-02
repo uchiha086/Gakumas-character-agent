@@ -228,7 +228,7 @@ async def test_group_sampling_max_tokens_and_dm_contrast_e2e() -> None:
     g_long = runner.build_sampling_params(
         pipeline=assets.get_config().pipeline, card=card, is_group=True, long_form=True
     )
-    assert g_short["max_tokens"] == 150
+    assert g_short["max_tokens"] == 280
     assert g_long["max_tokens"] == 640
 
     from backend.app.main import create_app
@@ -264,7 +264,7 @@ async def test_group_sampling_max_tokens_and_dm_contrast_e2e() -> None:
         ]
         assert any(x.event == "trace_complete" for x in ev2)
         m2 = llm.recorded_messages[-1]
-        assert llm.recorded_sampling[-1]["max_tokens"] == 150
+        assert llm.recorded_sampling[-1]["max_tokens"] == 280
         assert m2[-1]["role"] == "user" and "<author_note>" in m2[-1]["content"]
         assert "普通群友" in m2[-1]["content"] and "发言人：小满" in m2[-1]["content"]
         # Static prefix system prompt byte-identical across DM and group turns.

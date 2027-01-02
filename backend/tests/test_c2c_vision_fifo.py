@@ -137,7 +137,7 @@ async def test_repeated_image_followups_stay_with_the_original_private_session(c
         conv = trace.rag_retrieval.retrieval_status["conversation"]
         assert conv["image_reference"] and conv["image_origins"] == ["recent"]
         assert conv["image_memory"]["source_turn"] == 1
-        assert CAPTION in trace.ephemeral_tail and "can_see_image=false" in trace.ephemeral_tail
+        assert CAPTION in trace.ephemeral_tail and "追问先前图片" in trace.ephemeral_tail
         assert not trace.image_research_used and not trace.search_query_sent
     assert list(cap.hints) == ["start"]
     await bridge.handle_incoming(message("continuation", image=True))

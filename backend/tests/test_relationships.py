@@ -250,7 +250,7 @@ def test_prefix_cache_invariance_with_relationship_card() -> None:
         next_turn_anchor="",
     )
     assert p_plain.system_prompt_hash == p_rel.system_prompt_hash
-    assert "人物关系硬事实" in p_rel.ephemeral_tail or "[人物关系硬事实与边界" in p_rel.ephemeral_tail
+    assert "人物关系事实" in p_rel.ephemeral_tail or "[人物关系事实与边界" in p_rel.ephemeral_tail
     assert "主角不是学生会成员" in p_rel.ephemeral_tail
     assert "藤田琴音" in p_plain.messages[0]["content"]
 

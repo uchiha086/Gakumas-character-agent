@@ -313,5 +313,5 @@ async def test_multi_hop_overrides_local_hit_and_stops_duplicate_tool() -> None:
             pass
         trace = (await s.get_traces("tools"))[0]
         assert trace.execution_path == "deep_tool"
-        assert trace.agent_loop.rejection_reason == "duplicate_call"
-        assert trace.agent_loop.steps_taken == 1
+        assert trace.agent_loop.steps_taken == 2
+        assert "duplicate_call" in trace.ephemeral_tail

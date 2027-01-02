@@ -171,8 +171,9 @@ async def run_canon_retrieval(
                     for ep in chits
                 ]
                 canon_trait_hint = hint
-        except Exception:
-            pass
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).warning("guided_selection_failed type=%s", type(exc).__name__)
     if lore_hits and canon_cfg.lore_story_link_enabled:
         linked = resolve_lore_linked_episodes(
             lore_hits=lore_hits,

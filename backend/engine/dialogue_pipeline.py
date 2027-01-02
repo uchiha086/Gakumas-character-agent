@@ -218,6 +218,10 @@ async def run_dialogue_stage(
                 entries = lorebook_retriever.retrieve(
                     lorebook=lorebook, state=working_state, query=term, exact=True
                 )
+                if not entries:
+                    entries = lorebook_retriever.retrieve(
+                        lorebook=lorebook, state=working_state, query=term, exact=False
+                    )[:2]
                 return [f"{e.title}: {e.content}" for e in entries]
 
             agent_loop, tool_observations = await plan_tools(

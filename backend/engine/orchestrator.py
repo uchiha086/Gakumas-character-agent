@@ -43,6 +43,7 @@ from backend.engine.layer1_perception.understanding import (
     bypass_short_chat,
     interpret,
     select_topic,
+    should_inject_interpretation,
 )
 from backend.engine.layer1_perception.work_dialogue import WorkTurn, resolve_work
 from backend.engine.layer2_context_rag.canon_retriever import (
@@ -109,7 +110,6 @@ from backend.engine.layer3_agent_loop.reply_plan import (
     plan_reply,
 )
 from backend.engine.layer4_post_gate import group_clarify
-from backend.engine.layer4_post_gate.answer_review import AnswerReview
 from backend.engine.layer4_post_gate.bubble_splitter import BubbleStream
 from backend.engine.layer4_post_gate.conversation import fold_replies
 from backend.engine.layer4_post_gate.evidence_gate import (
@@ -187,7 +187,7 @@ from backend.engine.shared.protocols import (
 from backend.engine.shared.text_utils import split_expr_and_body as _split_expr_and_body
 from backend.engine.shared.text_utils import strip_thought_tags
 from backend.engine.shared.trace_metadata import config_hash, resolve_build_id
-from backend.engine.shared.turn_budget import TurnDeadline, current_budget
+from backend.engine.shared.turn_budget import current_budget
 from backend.engine.shared.understanding_health import UnderstandingHealth
 from backend.engine.turn_research import ResearchTurn
 
@@ -669,49 +669,6 @@ class TurnOrchestrator:
         finally:
             self.release_session(session_id)
 
-    async def _expand_retrieval_query(
-        self, query: str, card_name: str, ecfg: Any, model: str, deadline: TurnDeadline | None = None
-    ) -> str | None:
-        """Best-effort LLM query understanding/expansion; canonical retrieval query or None.
-
-        Subject-aware: third-party subjects must not be prefixed with the protagonist.
-        Never raises; on timeout/format failure returns None so caller keeps original query.
-        """
-        if self._llm is None:
-            return None
-        system = (
-            "你是检索查询改写器。把用户口语提问改写成1-2条用于检索《学园偶像大师》原作剧情/设定库的书面检索句。"
-            "库内使用书面词如：舞蹈对决、初遇、组合结成、胜负、认输。"
-            "注意主语：若问题主语是其他角色（如莉莉娅、清夏），检索句以该角色为主语，不要强行加上主角名字。"
-            '只输出JSON {"queries":[...]}，不要回答用户问题。'
-        )
-        user = f"当前角色：{card_name}。用户提问：{query}"
-        try:
-            timeout = deadline.require(ecfg.timeout_seconds) if deadline else ecfg.timeout_seconds
-            raw = await asyncio.wait_for(
-                self._llm.complete_json(
-                    messages=[
-                        {"role": "system", "content": system},
-                        {"role": "user", "content": user},
-                    ],
-                    model=model,
-                    temperature=0.0,
-                    max_tokens=ecfg.max_tokens,
-                    timeout_seconds=timeout,
-                ),
-                timeout=timeout,
-            )
-        except Exception:
-            return None
-        try:
-            obj = json.loads(raw[raw.index("{") : raw.rindex("}") + 1])
-            qs = [str(x).strip() for x in obj.get("queries", []) if str(x).strip()]
-        except Exception:
-            return None
-        if not qs:
-            return None
-        return qs[0] if len(qs) == 1 else " ".join(qs[: ecfg.max_queries])
-
     async def _world_fact_vector_scores(
         self, pack: WorldCanonPack, query_vector: list[float]
     ) -> dict[str, float]:
@@ -1061,7 +1018,7 @@ class TurnOrchestrator:
                 willingness_payload["understanding_usage"] = understood.usage
             yield StreamEvent(event="reply_skipped", data=willingness_payload)
             return
-        if usable and usable.intent == "memory" and ov.read_episodic and not phatic and not is_group:
+        if usable and (usable.intent == "memory" or "memory" in usable.needs) and ov.read_episodic and not phatic and not is_group:
             route.need_episodic_rag = True
         if usable and usable.intent == "correction":
             conversation.correction = True
@@ -1273,23 +1230,6 @@ class TurnOrchestrator:
             )
         if want_canon and usable and usable.query and usable.intent in {"canon", "correction", "followup"}:
             canon_query = f"{canon_query} {usable.query}"
-        exp_cfg = cfg.pipeline.llm_query_expansion
-        if (
-            exp_cfg.enabled and not v6.enabled and not ov.dry_run_only
-            and want_canon
-            and event_match is None and not conversation.topic
-            and self._llm is not None
-            and re.search(exp_cfg.trigger, query)
-        ):
-            expanded = await self._expand_retrieval_query(
-                query,
-                card.name,
-                exp_cfg,
-                exp_cfg.model or cfg.pipeline.models.canon_selector,
-                deadline=deadline,
-            )
-            if expanded and expanded != query:
-                canon_query = expanded
         if want_canon and conversation.topic:
             canon_query = f"{conversation.topic} {canon_query}"
         want_style = (
@@ -1865,12 +1805,14 @@ class TurnOrchestrator:
                 "追问刚才那张图。旧图说明（非本轮重新观察）：" + prior_image.parts.subject[:300]
             )
         elif prior_issue:
-            reply_plan.cues.append({
+            reply_plan.fact_cues.append({
                 "expired": "之前图片的说明已过期，请对方重新发图，别凭旧猜测认人。",
                 "multiple": "之前收到多张图，问清指的是哪张，别自行挑一张认人。",
                 "unavailable": "之前收到过图，但没有可用的画面说明。请对方补一张清晰裁图，别猜名字。",
             }[prior_issue["reference"]])
-        elif usable and usable.query and usable.intent in {"followup", "correction", "public", "canon"}:
+        elif usable and should_inject_interpretation(
+            usable, typed_question, group_context.recent_messages if group_context else None
+        ):
             reply_plan.interpretation = usable.query
         if conv_active:
             mute_bucket = rewrite_enabled or private_intent not in ("", "praise")
@@ -1884,20 +1826,22 @@ class TurnOrchestrator:
         if v6.enabled and conv_active and not phatic:
             if event_match and event_match.route:
                 reply_plan.expected_result = event_match.result
-        reply_plan.cues.extend(work.cues)
+        reply_plan.fact_cues.extend(work.cues)
         if opt49.room_voice and group_context and not work.cues and not fresh_image and not pending_media and not web.attempted:
             reply_plan.cues.append("顺着当事人此刻的意思，先给自己的反应。接住就可以停，别复述后再例行追问。")
         if isolated_image and prompt_group:
             prompt_group = prompt_group.model_copy(update={"recent_messages": [], "recent_images": []})
             reply_plan.interpretation = ""
             reply_plan.preferred_history = []
-            reply_plan.cues = ["单独回应这张图。前面其他人的数字、经历或结论都不属于发图者。"]
+            reply_plan.fact_cues = ["单独回应这张图。前面其他人的数字、经历或结论都不属于发图者。"]
+            reply_plan.cues = []
             voice_audit["room_focus"] = "current_image"
         if not is_group and cfg.pipeline.llm_provider.go_private_social_fast and cfg.pipeline.llm_provider.go_private_social_cue and not (web.attempted or work.cues or image_turn):
             reply_plan.cues.append("分清对方的‘我’和你自己。听对方讲经历或纠正时，用‘你’接住具体那一点。别替对方添经历，也不用编你俩以前发生过什么；给出你自己的小反应就够了。")
         if pending_media:
-            reply_plan.cues.insert(0, "本轮没有收藏或原图回发成功的回执。只说明这次没有原件可回发或还没存好。能看到图的描述和能发回原件是两回事，别否认看过，别让人重复上传。")
+            reply_plan.fact_cues.insert(0, "本轮没有收藏或原图回发成功的回执。只说明这次没有原件可回发或还没存好。能看到图的描述和能发回原件是两回事，别否认看过，别让人重复上传。")
             voice_audit["media_state"] = "unconfirmed"
+        reply_plan.fact_cues = reply_plan.fact_cues[:3]
         reply_plan.cues = reply_plan.cues[:2]
 
         long_form = bool(re.search(cfg.pipeline.routing.long_form_request_regex, typed_question))
@@ -2136,9 +2080,6 @@ class TurnOrchestrator:
         t_l3 = time.perf_counter()
         stage_outcome = DialogueStageOutcome(assembled=assembled)
 
-        preceding = ""
-        if action == "finish_echo" and group_context:
-            preceding = " ".join(m.content.partition("（引用：")[0] for m in group_context.recent_messages[-2:])
         temperature = ov.temperature_override
         if temperature is None and private_rhythm and not long_form:
             temperature = anchor_cfg.private_temperature
@@ -2148,7 +2089,6 @@ class TurnOrchestrator:
             media_status=bool(pending_media and any(w in typed_question for w in ("真的", "好了", "已经", "过吗", "了吗"))),
             verifier=WebVerifier(support, evidence_ledger, cfg, typed_question) if support else None,
             cfg=cfg, ledger=evidence_ledger, state=conversation, active=conv_active,
-            answer=AnswerReview(typed_question, facets, action, cfg.gates, preceding),
             focus=focus, kept=assembled.group_message_indices, observation=web.observation,
             expected=(assessment.expected or "unknown")
             if v6.enabled and event_match and event_match.route and event_match.result else "",
@@ -2256,8 +2196,6 @@ class TurnOrchestrator:
             yield StreamEvent(event="message_replace", data={"final_text": final_body, "reason": "interrupted"})
         elif used_fallback or used_moderation_fallback or last_gate_metrics.replaced_output is not None:
             if withheld and final_body.strip():
-                if violations == ["empty_completion"] and not used_moderation_fallback and not aborted:
-                    final_body = review.empty_song_reply() or final_body
                 yield StreamEvent(event="message_replace", data={"final_text": final_body, "reason": "hard"})
             review.decision = "hard"
         elif not aborted and final_body.strip():
@@ -2305,7 +2243,11 @@ class TurnOrchestrator:
         )
         if temperature is not None:
             sampling["temperature"] = float(temperature)
-        generation_info = rag_metrics.retrieval_status.get("group_generation", {})
+        generation_info = (
+            rag_metrics.retrieval_status.get("group_generation")
+            or rag_metrics.retrieval_status.get("private_generation")
+            or {}
+        )
         model = generation_info.get("model", cfg.pipeline.models.dialogue_generator)
         trace = TurnTrace(
             group_context=original_group if scope.match else group_context,
